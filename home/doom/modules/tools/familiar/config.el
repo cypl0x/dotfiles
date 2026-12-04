@@ -13,6 +13,9 @@
 ;;   M-g, SPC m g              in a commit message buffer: write the message (M-r, SPC m G: say why first)
 ;;   c g / c G, d x / d v      in Magit: commit with the message written · explain · review
 ;;   X                         embark action on regions, defuns and identifiers
+;;   SPC z                     everything, and who answers (familiar-menu)
+;;   SPC o l z / ? / n / h / j familiar in Doom's llm prefix: menu · ask · new · earlier · the one that waits
+;;   SPC m q / u / i / m       in a conversation: asked next · usage · how it is answered · raise
 ;;
 ;;; Code:
 
@@ -53,9 +56,20 @@
 ;; Once every module is configured: Doom's own bindings (:config default,
 ;; after :tools) make SPC o a keymap of their own (`doom-leader-open-map'),
 ;; and a key put under SPC o before that is gone with the old one.
+;; SPC o l is Doom's llm prefix (:tools llm has a e f l L s m r o O there):
+;; familiar joins it on keys those leave free.  Each key in full: a
+;; (:prefix ("o l" . "llm") …) form makes a new keymap there, and Doom's
+;; keys are gone (it happened, in the running session, 2026-12-05).
 (add-hook 'doom-after-modules-config-hook
           (defun +familiar-bind-open-keys-h ()
-            (map! :leader :desc "AI analytics (familiar)" "o $" #'familiar-analytics)))
+            (map! :leader
+                  :desc "AI analytics (familiar)" "o $" #'familiar-analytics
+                  :desc "familiar: everything" "o l z" #'familiar-menu
+                  :desc "familiar: ask" "o l ?" #'familiar-ask
+                  :desc "familiar: new conversation" "o l n" #'familiar-ask-new
+                  :desc "familiar: earlier conversations" "o l h" #'familiar-ask-sessions
+                  :desc "familiar: the one that waits" "o l j" #'familiar-ask-jump
+                  :desc "familiar: complete here" "o l TAB" #'familiar-complete)))
 
 ;;;; SPC z: everything familiar does, and who answers, in one menu
 ;; (familiar-menu.el; the same menu as M-x familiar-menu anywhere else).

@@ -72,6 +72,7 @@ The manual: =M-x familiar-info=.
 | =SPC A=            | the agent menu: explain, fix, commit, spend, sessions       |
 | =SPC A w=          | write to a running Claude Code session                      |
 | =SPC o $=          | analytics: spend per backend, plots, speed, recommendations |
+| =SPC o l z=, =?=, =n=, =h=, =j= | in Doom's llm prefix: the menu, ask, a new conversation, earlier ones, the one that waits |
 | =SPC b R=          | rename the buffer; a name from its contents is offered      |
 | =c g=, =c G=       | in Magit's commit menu: commit, the message written (=G=: after you said why) |
 | =d x=, =d v=       | in Magit's diff menu: explain, review                       |
