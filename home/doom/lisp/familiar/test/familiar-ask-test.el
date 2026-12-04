@@ -1995,3 +1995,14 @@ REPORT-FN is flymake's."
     (should (equal (funcall (gptel-tool-function tool) "The build\n  is done") "Shown to the user"))
     (should (equal said '(("familiar" . "The build is done"))))
     (should-not (gptel-tool-confirm tool))))
+
+(ert-deftest familiar-ask-test-eval-elisp-wants-a-string ()
+  "eval_elisp without its expression fails; it doesn't ask in the minibuffer."
+  (skip-unless test-familiar-available)
+  (let ((tool (seq-find (lambda (tl) (equal (gptel-tool-name tl) "eval_elisp")) familiar-ask-tools)))
+    (cl-letf (((symbol-function 'read-from-minibuffer)
+               (lambda (&rest _) (ert-fail "Asked in the minibuffer")))
+              ((symbol-function 'read-string)
+               (lambda (&rest _) (ert-fail "Asked in the minibuffer"))))
+      (should-error (funcall (gptel-tool-function tool) nil))
+      (should (equal (funcall (gptel-tool-function tool) "(+ 1 2)") "3")))))

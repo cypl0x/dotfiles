@@ -22,7 +22,8 @@ while IFS= read -r line; do
   id=$(id_of "$line")
   case "$line" in
     *'"method":"initialize"'*)
-      say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}}" ;;
+      if [ -n "${FAKE_ACP_HTTP:-}" ]; then caps='{"mcpCapabilities":{"http":true}}'; else caps='{}'; fi
+      say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":$caps}}" ;;
     *'"method":"session/new"'*)
       say "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"sessionId\":\"acp-session-1\"}}" ;;
     *'"method":"session/resume"'*)

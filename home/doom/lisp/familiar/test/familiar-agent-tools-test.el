@@ -140,7 +140,14 @@ and returns the parsed answer, or the HTTP status when there is no body."
       (should (eq (plist-get (plist-get answer :result) :isError) t)))
     (let ((answer (rpc "tools/call" '(:name "nope"))))
       (should (string-match-p "No tool named nope" (test-agent-tools--text answer)))
-      (should (eq (plist-get (plist-get answer :result) :isError) t)))))
+      (should (eq (plist-get (plist-get answer :result) :isError) t)))
+    ;; A required argument left out: the tool isn't called with nil for it.
+    (setq test-agent-tools--log nil)
+    (dolist (params '((:name "add" :arguments (:b 2)) (:name "add")))
+      (let ((answer (rpc "tools/call" params)))
+        (should (equal (test-agent-tools--text answer) "Error: missing argument: a"))
+        (should (eq (plist-get (plist-get answer :result) :isError) t))))
+    (should-not test-agent-tools--log)))
 
 (ert-deftest familiar-agent-tools/confirmation ()
   "Calls that change things wait for the user; a refusal reaches the agent."

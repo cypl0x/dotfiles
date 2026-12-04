@@ -515,6 +515,9 @@ BUFFER is a name (default: the buffer asked from); SINCE as the tool
     :description "Evaluate an Emacs Lisp expression in the user's Emacs and return the printed value. Use for introspection (variables, modes, keymaps, packages) and, when the user asks for an action, to perform it."
     :args '((:name "expression" :type string :description "One elisp form"))
     :function (lambda (expression)
+                ;; `read' of anything else asks in the minibuffer.
+                (unless (stringp expression)
+                  (error "The argument `expression' must be a string holding one form"))
                 (let ((print-length 50) (print-level 6))
                   (format "%S" (eval (read expression) t))))
     :confirm t :include t)
@@ -1177,7 +1180,8 @@ colon: a model name (the current backend's first) or an agent."
 (declare-function gptel--stream-convert-markdown->org "gptel-org" (start-marker))
 (declare-function familiar-agent-tools-offer "familiar-agent-tools" (tools &rest args))
 (declare-function familiar-agent-tools-withdraw "familiar-agent-tools" (offer))
-(declare-function familiar-agent-tools-config "familiar-agent-tools" (offer))
+(declare-function familiar-agent-tools-options "familiar-agent-tools" (transport offer))
+(defvar familiar-agent-transport)
 (declare-function familiar-agent-tools-names "familiar-agent-tools" (offer))
 (declare-function familiar-agent-tools-display-name "familiar-agent-tools" (name))
 
@@ -1333,8 +1337,8 @@ FORK: as a session of its own that starts as ID's."
      :options (append
                (and id (list :resume id))
                (and id fork (list :fork t))
-               (and names (list :mcp-config (familiar-agent-tools-config offer)
-                                :emacs-tools names))
+               (and names (append (familiar-agent-tools-options familiar-agent-transport offer)
+                                  (list :emacs-tools names)))
                (list :tools familiar-ask-agent-builtin-tools
                      :allowed-tools (append names familiar-ask-agent-builtin-tools)
                      :name name)))))

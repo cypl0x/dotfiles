@@ -500,6 +500,12 @@ File: familiar.info,  Node: Another agent over ACP,  Prev: Running a particular 
 ‘familiar-agent-acp-model-option’ names the agent's configuration option
 that sets its model.
 
+   An ACP agent gets Emacs' tools too, as an MCP server of its session,
+if it says it takes one over HTTP.  Its requests for permission are
+granted for those tools (whether a call waits for you is asked in Emacs,
+as always) and refused for its own: what an ACP agent may do by itself
+without asking is the agent's business, and differs between agents.
+
 
 File: familiar.info,  Node: Tasks,  Next: Completion,  Prev: The agent,  Up: Top
 
@@ -735,15 +741,15 @@ Node: The subscription's limits16608
 Node: Billing17052
 Node: Running a particular Claude Code17734
 Node: Another agent over ACP18174
-Node: Tasks18638
-Node: Completion19621
-Node: Magit20351
-Node: The menu21227
-Node: Cost and analytics22798
-Node: History and prompts23547
-Node: Bridges24218
-Node: Writing a transport25091
-Node: Development26838
+Node: Tasks18991
+Node: Completion19974
+Node: Magit20704
+Node: The menu21580
+Node: Cost and analytics23151
+Node: History and prompts23900
+Node: Bridges24571
+Node: Writing a transport25444
+Node: Development27191
 
 End Tag Table
 

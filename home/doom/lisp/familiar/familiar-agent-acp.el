@@ -159,8 +159,19 @@ A failure ends the session, saying it could not WHAT."
   (let* ((options (familiar-agent-session-options session))
          (resume (plist-get options :resume))
          (cwd (familiar-agent-session-directory session))
-         (servers (or (plist-get options :mcp-servers) []))
+         (http (eq (map-nested-elt (familiar-agent-acp--get session 'agent)
+                                   '(agentCapabilities mcpCapabilities http))
+                   t))
+         ;; A server over HTTP only for an agent that said it speaks it:
+         ;; another would refuse the whole session.
+         (servers (vconcat (seq-filter (lambda (server)
+                                         (or http (not (equal (map-elt server 'type) "http"))))
+                                       (plist-get options :mcp-servers))))
          (system (familiar-agent-session-system session)))
+    (when (< (length servers) (length (plist-get options :mcp-servers)))
+      (familiar-agent-acp--put session 'stderr
+                               "This agent takes no MCP server over HTTP: it has no Emacs tools")
+      (message "familiar: this ACP agent takes no MCP server over HTTP; it answers without Emacs' tools"))
     (familiar-agent-acp--request
      session
      (if resume

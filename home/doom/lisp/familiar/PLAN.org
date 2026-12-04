@@ -114,7 +114,7 @@ rate-limit, done, error.  Session object: id, transport, process, cwd,
 model, effort, state, queue.
 *** DONE P2.2 Transport C (=familiar-agent-claude.el=): process, line framing, parser, multi-turn stdin, cancel, resume, exit handling — 19 tests + bench/familiar-agent-live.el against the real CLI (LIVE OK 2026-12-04)
 *** DONE P2.3 Transport B (=familiar-agent-acp.el=): any ACP agent through acp.el — handshake, new or resumed session, model as a configuration option, prompt, text/thought/tool events, usage and cost, cancel, permission requests answered as the session's =:permit= says, the agent's death — familiar-agent-acp/* (6, against a stand-in agent through the real acp.el); live against claude-agent-acp 0.114 (bench/familiar-acp-live.el, ACP LIVE OK 2026-12-04, two turns, the second knew the first)
-*** TODO P2.3b M-ß on the ACP transport: Emacs' tools as ACP =mcpServers= and which permission requests to grant (how an adapter names an MCP tool call isn't known yet); tried only at the transport so far
+*** DONE P2.3b M-ß on the ACP transport: Emacs' tools as an MCP server of the session (HTTP, if the agent says it takes that), permission granted for those and refused for the agent's own — familiar-agent-acp/emacs-tools-*; live: bench/familiar-ask-acp-live.el (claude-agent-acp called eval_elisp, the follow-up stayed in the session).  Found on the way: a tool call lacking a required argument reached =read= and asked in the minibuffer; such calls are refused now
 *** DONE P2.4 Sessions: one per conversation; a process started when the prompt opens and taken by the conversation if it fits (model, effort, directory, tools), ended after =familiar-ask-agent-prewarm-idle= when not asked; a follow-up's own process taken up again ahead; never a foreign session — /started-when-the-prompt-opens, /started-ahead-but-not-fitting, /started-ahead-only-when-the-agent-answers; measured 1.60 s → 0.97 s to the first word
 *** DONE P2.5 ERT: recorded stream fixtures replayed through a fake process; stream cut at every position gives the same events; mutation-checked (broken framing and a deaf cancel fail 5 tests)
 
@@ -150,7 +150,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 
 ** P7 Interface
 *** DONE P7.1 Transient =familiar-menu= in the package (was Doom-only): who answers M-ß, tier, effort, Emacs' tools, who does the other tasks, end the processes; spend, backend and the subscription's window in the heading; =@transient= with who answers and how hard — familiar-menu/* (3); rendered in a batch Emacs.  Needs transient 0.9.2 (groups).  Sessions list: P7.11
-*** TODO P7.2 Keys and which-key (Doom =SPC o l= llm prefix)
+*** DONE P7.2 Keys: =SPC z= the menu; =SPC o l z ? n h j TAB= in Doom's llm prefix (bound key by key: a prefix form replaced Doom's keymap there, in the running session; restored); =SPC m q u i m= in a conversation; all with which-key descriptions
 *** DONE P7.3 vertico / orderless / marginalia: the conversations picker is a completion table with a category (=familiar-conversation=), annotations, groups by day and month, newest first; plain strings, so any completion style matches — /earlier-conversations.  The model picker is as it was
 *** DONE P7.4 embark: on a conversation in the picker: open, delete, end its agent, copy its file (=familiar-embark-conversation-map=); answers and @words had theirs — /earlier-conversations (the commands; the keymap not driven through embark in a test)
 *** DONE P7.5 corfu: =familiar-complete= reads the answer as it is written (one JSON object a line): the popup opens with the first completion, later ones are added to the open popup (corfu's cache reset, the selection kept; =*Completions*= listed again), typing on narrows, a popup left drops the rest — familiar-complete/candidates-join-the-popup-as-they-arrive, /ranked-explained-and-dropped-when-stale; live on the agent (bench/familiar-complete-live.el): candidates 0.2–0.4 s apart.  Not seen in a real corfu popup yet (P9.3)
@@ -173,7 +173,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P8.4 Info manual: =doc/familiar.org= → =make info= → =doc/familiar.texi=, =doc/familiar.info= (kept in the repository); =M-x familiar-info=, from a checkout too.  Tests: every node reachable; every =familiar-= name in it exists (mutation-checked)
 
 ** P9 Proof
-*** DONE P9.1 212/212 ERT, =make compile= and =make melpa= clean for the whole package
+*** DONE P9.1 215/215 ERT, =make compile= and =make melpa= clean for the whole package
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8

@@ -164,5 +164,58 @@ DURING, a function, is called once the first event of the turn is here."
     (should-not (familiar-agent-available-p 'acp))
     (should-error (familiar-agent-start :transport 'acp) :type 'user-error)))
 
+
+;;;; Emacs' tools for an ACP agent
+
+(ert-deftest familiar-agent-acp/emacs-tools-are-permitted-others-not ()
+  "Only the tools of Emacs' own MCP server are granted unasked."
+  (skip-unless test-agent-acp--available)
+  (require 'familiar-agent-tools)
+  (should (familiar-agent-tools-acp-permit '((toolCallId . "1") (title . "emacs: describe"))))
+  (should (familiar-agent-tools-acp-permit '((title . "mcp__emacs__eval_elisp"))))
+  (should-not (familiar-agent-tools-acp-permit '((title . "Bash"))))
+  (should-not (familiar-agent-tools-acp-permit '((title . "delete_everything"))))
+  (should-not (familiar-agent-tools-acp-permit '((title . "macs: describe"))))
+  (should-not (familiar-agent-tools-acp-permit nil))
+  (should (equal (familiar-agent-tools-display-name "emacs: describe") "describe"))
+  (should (equal (familiar-agent-tools-display-name "mcp__emacs__describe") "describe")))
+
+(ert-deftest familiar-agent-acp/emacs-tools-go-with-the-session ()
+  "An agent that takes MCP over HTTP is given Emacs' tools; another is not."
+  (skip-unless test-agent-acp--available)
+  (require 'familiar-agent-tools)
+  (require 'gptel)
+  (let* ((tool (gptel-make-tool :name "probe" :description "A probe" :args nil
+                                :function (lambda () "probed")))
+         (offer (familiar-agent-tools-offer (list tool) :confirm nil)))
+    (unwind-protect
+        (progn
+          (test-agent-acp--with nil
+            (let ((familiar-agent-acp-environment
+                   (cons "FAKE_ACP_HTTP=1" familiar-agent-acp-environment)))
+              (let* ((options (familiar-agent-tools-options 'acp offer))
+                     (session (familiar-agent-start :transport 'acp :options options)))
+                (should (eq (plist-get options :permit) #'familiar-agent-tools-acp-permit))
+                (test-agent-acp--turn session "ping")
+                (let* ((new (test-agent-acp--sent log "session/new"))
+                       (server (car (alist-get 'mcpServers new))))
+                  (should (equal (map-elt server 'name) "emacs"))
+                  (should (equal (map-elt server 'type) "http"))
+                  (should (string-match-p "\\`http://127\\.0\\.0\\.1:[0-9]+/agent-tools/"
+                                          (map-elt server 'url)))
+                  (should (string-prefix-p
+                           "Bearer "
+                           (map-elt (car (map-elt server 'headers)) 'value)))))))
+          ;; This one said nothing of HTTP: the session is opened without.
+          (test-agent-acp--with nil
+            (let ((session (familiar-agent-start
+                            :transport 'acp
+                            :options (familiar-agent-tools-options 'acp offer))))
+              (test-agent-acp--turn session "ping")
+              ;; An empty list, not null: the protocol wants the field.
+              (should (string-match-p
+                       "\"method\":\"session/new\".*\"mcpServers\":\\[\\]"
+                       (with-temp-buffer (insert-file-contents log) (buffer-string)))))))
+      (familiar-agent-tools-withdraw offer))))
 (provide 'familiar-agent-acp-test)
 ;;; familiar-agent-acp-test.el ends here

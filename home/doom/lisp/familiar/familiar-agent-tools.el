@@ -121,9 +121,42 @@ Readable by you alone: it holds the server's token."
     (plist-put offer :files (cons file (plist-get offer :files)))
     file))
 
+(defun familiar-agent-tools-acp-server (offer)
+  "OFFER as an MCP server the way ACP describes one (for session/new).
+An alist; it holds the server's token, so it goes to the agent's process
+only, never into a buffer or a log."
+  `((type . "http")
+    (name . ,familiar-agent-tools-server-name)
+    (url . ,(concat (familiar-agent-tools--listening) familiar-agent-tools--route
+                    (plist-get offer :key)))
+    (headers . [((name . "Authorization")
+                 (value . ,(concat "Bearer " (familiar-mcp-http-token))))])))
+
+(defun familiar-agent-tools-acp-permit (tool-call)
+  "Non-nil if TOOL-CALL, of an ACP agent's permission request, is Emacs' own.
+One of the tools offered here: those are granted (whether a call waits for
+you is asked in Emacs, as for any agent).  The agent's other tools are not."
+  (let ((title (format "%s" (or (alist-get 'title tool-call) "")))
+        (server (regexp-quote familiar-agent-tools-server-name)))
+    (and (string-match-p (format "\\`%s: \\|\\bmcp__%s__" server server) title) t)))
+
+(cl-defgeneric familiar-agent-tools-options (transport offer)
+  "The session options that give TRANSPORT's agent OFFER's tools: a plist.
+The default is Claude Code's: a file for --mcp-config."
+  (ignore transport)
+  (list :mcp-config (familiar-agent-tools-config offer)))
+
+(cl-defmethod familiar-agent-tools-options ((_transport (eql 'acp)) offer)
+  "OFFER as an MCP server of the ACP session; its tools need no permission."
+  (list :mcp-servers (vector (familiar-agent-tools-acp-server offer))
+        :permit #'familiar-agent-tools-acp-permit))
+
 (defun familiar-agent-tools-display-name (name)
-  "NAME of a tool as the agent has it, without the server's prefix."
-  (string-remove-prefix (format "mcp__%s__" familiar-agent-tools-server-name) name))
+  "NAME of a tool as the agent has it, without the server's prefix.
+Claude Code says mcp__SERVER__NAME, an ACP agent's title SERVER: NAME."
+  (string-remove-prefix
+   (concat familiar-agent-tools-server-name ": ")
+   (string-remove-prefix (format "mcp__%s__" familiar-agent-tools-server-name) name)))
 
 ;;;; Tools as MCP describes them
 
@@ -211,20 +244,38 @@ the call would do is shown meanwhile, when one of
   (list :content (vector (list :type "text" :text (or text "")))
         :isError (if error t :false)))
 
+(defun familiar-agent-tools--missing (tool arguments)
+  "The names of TOOL's required arguments that ARGUMENTS (a plist) lacks."
+  (seq-keep (lambda (spec)
+              (and (not (plist-get spec :optional))
+                   (not (plist-member arguments (intern (concat ":" (plist-get spec :name)))))
+                   (plist-get spec :name)))
+            (gptel-tool-args tool)))
+
 (defun familiar-agent-tools--run (tool arguments finish)
-  "Call TOOL with ARGUMENTS (a plist from JSON); FINISH gets the MCP result."
+  "Call TOOL with ARGUMENTS (a plist from JSON); FINISH gets the MCP result.
+A call that lacks a required argument isn't made: the agent is told.  Passed
+on as nil it could do anything (`read' of nil asks in the minibuffer)."
   (let ((values (mapcar (lambda (spec)
                           (plist-get arguments (intern (concat ":" (plist-get spec :name)))))
                         (gptel-tool-args tool)))
+        (missing (familiar-agent-tools--missing tool arguments))
         (to-text (lambda (value) (if (stringp value) value (format "%S" value)))))
     (condition-case err
-        (if (gptel-tool-async tool)
-            (apply (gptel-tool-function tool)
-                   (lambda (value)
-                     (funcall finish (familiar-agent-tools--result (funcall to-text value))))
-                   values)
+        (cond
+         (missing
           (funcall finish (familiar-agent-tools--result
-                           (funcall to-text (apply (gptel-tool-function tool) values)))))
+                           (format "Error: missing argument%s: %s"
+                                   (if (cdr missing) "s" "") (string-join missing ", "))
+                           t)))
+         ((gptel-tool-async tool)
+          (apply (gptel-tool-function tool)
+                 (lambda (value)
+                   (funcall finish (familiar-agent-tools--result (funcall to-text value))))
+                 values))
+         (t
+          (funcall finish (familiar-agent-tools--result
+                           (funcall to-text (apply (gptel-tool-function tool) values))))))
       (error (funcall finish (familiar-agent-tools--result
                               (format "Error: %s" (error-message-string err)) t))))))
 
