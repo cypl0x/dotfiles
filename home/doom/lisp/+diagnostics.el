@@ -250,6 +250,39 @@ focus box frames only the word at point, not an entire sentence."
         ('jinx-overlay (nth 3 (+diagnostics-colors)))
         (_ (nth 1 (+diagnostics-colors))))))
 
+(declare-function jinx-correct "ext:jinx" (&optional all))
+(declare-function jinx--get-overlays "ext:jinx" (start end))
+(declare-function well-formed-fix "ext:well-formed" ())
+(declare-function flycheck-overlay-errors-at "ext:flycheck" (pos))
+
+(defun +diagnostics/fix-at-point ()
+  "Fix the diagnostic at point: jinx → correct, well-formed → fix,
+flycheck → display error.  Works from the focus box or anywhere on
+a diagnostic overlay."
+  (interactive)
+  (let ((diag (+diagnostics--diag-at (point))))
+    (cond
+     ;; Jinx misspelling
+     ((and diag (eq (overlay-get diag 'category) 'jinx-overlay)
+           (fboundp 'jinx-correct))
+      (jinx-correct))
+     ;; Flycheck (well-formed goes through flycheck)
+     ((and (fboundp 'flycheck-overlay-errors-at)
+           (flycheck-overlay-errors-at (point)))
+      (if (fboundp 'well-formed-fix) (well-formed-fix)
+        (flycheck-display-error-at-point)))
+     ;; Flymake
+     ((and (bound-and-true-p flymake-mode) (flymake-diagnostics (point)))
+      (flymake-show-diagnostic (point)))
+     (t (message "No fixable diagnostic at point")))))
+
+(defvar +diagnostics-focus-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'+diagnostics/fix-at-point)
+    (define-key map [mouse-1] #'+diagnostics/fix-at-point)
+    map)
+  "Keymap active on the focus box overlay: RET fixes the diagnostic.")
+
 (defun +diagnostics--focus-show (pos &optional buffer)
   "Show focus box at POS in BUFFER.  No-op if already showing there."
   (let ((buf (or buffer (current-buffer))))
@@ -276,6 +309,7 @@ focus box frames only the word at point, not an entire sentence."
                                            (skip-syntax-forward "w_") (point))))
                (ov (make-overlay snap-beg snap-end buf nil t)))
           (overlay-put ov 'face `(:box (:line-width (-1 . -1) :color ,color)))
+          (overlay-put ov 'keymap +diagnostics-focus-map)
           (overlay-put ov 'priority 200)
           (overlay-put ov 'evaporate t)
           (overlay-put ov '+diagnostics-focus t)

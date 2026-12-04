@@ -68,7 +68,7 @@
 (map! :leader
       (:prefix "P"
        :desc "Writing assistant menu" "m" #'well-formed-menu
-       :desc "Fix finding"            "x" #'well-formed-fix
+       :desc "Fix diagnostic"          "x" #'+diagnostics/fix-at-point
        :desc "Fix rule throughout"    "X" #'well-formed-fix-all
        :desc "Ignore finding"         "g" #'well-formed-ignore
        :desc "Explain finding"        "e" #'well-formed-explain

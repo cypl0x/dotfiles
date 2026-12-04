@@ -9,7 +9,12 @@
 
 (after! agent-shell
   (setq agent-shell-permission-responder-function
-        #'agent-shell-permission-allow-always))
+        #'agent-shell-permission-allow-always)
+  ;; agent-shell derives from comint-mode → evil insert state.  In insert
+  ;; state SPC is literal, not the leader; SPC w w, SPC g g etc. don't work.
+  ;; Normal state: SPC prefix works, j/k navigate, `i' enters insert for the
+  ;; prompt — consistent with other special buffers (magit, dired).
+  (evil-set-initial-state 'agent-shell-mode 'normal))
 
 ;;;; Quick-ask — minibuffer prompt without context switch ────────────────────
 

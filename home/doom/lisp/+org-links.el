@@ -50,7 +50,7 @@
          (cons (cond ((eq state 'dir) (nerd-icons-icon-for-dir file :face 'org-link))
                      ((eq state 'remote) (funcall md "nf-md-server_network"))
                      ((null state) (funcall md "nf-md-file_hidden"))
-                     (t (nerd-icons-icon-for-file file)))
+                     (t (nerd-icons-icon-for-file file :face 'org-link)))
                (or state 'missing))))
       ((or "http" "https") (cons (nerd-icons-icon-for-url (concat type ":" path)) nil))
       ((or "id" "roam") (cons (funcall md "nf-md-graph_outline") nil))

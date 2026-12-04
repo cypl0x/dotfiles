@@ -83,21 +83,42 @@ From the minibuffer, the buffers on screen: the M-ß prompt asks about them."
                            (window-list (window-frame (minibuffer-selected-window)) 'nomini)))
     (ensure-list (funcall cape-dabbrev-buffer-function))))
 
+(defun +completion--dict-source-name (file)
+  "Display name for dictionary FILE."
+  (pcase (file-name-nondirectory file)
+    ("words-en" "en_US")
+    ("words-en-gb" "en_GB")
+    ("words-de" "de_DE")
+    (f f)))
+
 (defun +completion--words (input)
   "Words starting with INPUT: from buffers first, then the dictionaries.
-One list without duplicates (`cape-capf-super' keeps a word once per source).
-The word lists are cape's own, not autoloaded: cape is loaded first (after a
-restart nothing had, and M-ß's prompt failed: void cape--dabbrev-list)."
+Each word is propertized with `+completion-source' (\"buffer\" or a
+dictionary name like \"en_US\") for annotation in the popup.
+One list without duplicates; the first source wins."
   (require 'cape)
   (let ((buffers (+completion--word-buffers))
-        (case-fold-search nil))
-    (seq-filter
-     ;; Prose words only: dabbrev also brings code tokens (Work*, WordMap).
-     (lambda (w) (string-match-p "\\`[[:alpha:]]\\(?:[[:lower:]'-]*\\|[[:upper:]]*\\)\\'" w))
-     (delete-dups
-      (append (cdr (dlet ((cape-dabbrev-buffer-function (lambda () buffers)))
-                     (cape--dabbrev-list input)))
-              (cdr (cape--dict-list input)))))))
+        (case-fold-search nil)
+        (seen (make-hash-table :test #'equal))
+        (prose-p (lambda (w)
+                   (string-match-p "\\`[[:alpha:]]\\(?:[[:lower:]'-]*\\|[[:upper:]]*\\)\\'" w)))
+        result)
+    ;; Buffer words first
+    (dolist (w (cdr (dlet ((cape-dabbrev-buffer-function (lambda () buffers)))
+                      (cape--dabbrev-list input))))
+      (when (and (funcall prose-p w) (not (gethash w seen)))
+        (puthash w t seen)
+        (push (propertize w '+completion-source "buffer") result)))
+    ;; Dict words, per file for source attribution
+    (dolist (file (ensure-list (and (boundp 'cape-dict-file) cape-dict-file)))
+      (when (file-readable-p file)
+        (let ((name (+completion--dict-source-name file)))
+          (dolist (w (cdr (let ((cape-dict-file (list file)))
+                            (cape--dict-list input))))
+            (when (and (funcall prose-p w) (not (gethash w seen)))
+              (puthash w t seen)
+              (push (propertize w '+completion-source name) result))))))
+    (nreverse result)))
 
 (defun +completion-prose-capf ()
   "Complete words in prose (Org/Markdown/text, comments, strings, prompts).
@@ -119,7 +140,14 @@ every Org buffer (11,448 of them, duplicate check quadratic)."
                           words (and (length> typed 1) (+completion--words typed))))
                   (complete-with-action action words string pred)))
               :exclusive 'no
-              :company-kind (lambda (_) 'text)
+              :annotation-function
+              (lambda (c)
+                (when-let* ((src (get-text-property 0 '+completion-source c)))
+                  (concat "  " src)))
+              :company-kind
+              (lambda (c)
+                (if (equal (get-text-property 0 '+completion-source c) "buffer")
+                    'variable 'text))
               ;; Counted: among words that fit equally, the ones you pick come first.
               :exit-function (lambda (c status)
                                (when (memq status '(finished exact sole)) (+completion-note-pick c))))))))
@@ -311,15 +339,26 @@ Near: this Org section (or paragraph) and the window; buffer: up to
                   (when (and (length> string 1) (not (equal string dict-for)))
                     (setq dict-for string
                           dict (and (require 'cape nil t) (boundp 'cape-dict-file) cape-dict-file
-                                    (seq-remove (lambda (w) (member w cands))
-                                                (cdr (cape--dict-list string))))))
+                                    (let ((excl (make-hash-table :test #'equal))
+                                          tagged)
+                                      (dolist (w cands) (puthash w t excl))
+                                      (dolist (file (ensure-list cape-dict-file))
+                                        (when (file-readable-p file)
+                                          (let ((name (+completion--dict-source-name file)))
+                                            (dolist (w (cdr (let ((cape-dict-file (list file)))
+                                                              (cape--dict-list string))))
+                                              (unless (gethash w excl)
+                                                (puthash w t excl)
+                                                (push (propertize w '+completion-source name) tagged))))))
+                                      (nreverse tagged)))))
                   (complete-with-action action (if (length> string 1) (append cands dict) cands)
                                         string pred)))
               :annotation-function
               (lambda (c)
                 (let ((row (assoc c rows))
                       (n (gethash c (+completion--picks) 0)))
-                  (concat "  " (if row (nth 3 row) "dictionary")
+                  (concat "  " (if row (nth 3 row)
+                                 (or (get-text-property 0 '+completion-source c) "dictionary"))
                           (if (> n 0) (format " · picked ×%d" n) ""))))
               :exit-function
               (lambda (c status)
@@ -469,6 +508,21 @@ after the path completion, which recognizes a path wherever it is."
       corfu-min-width 24
       corfu-max-width 90
       corfu-count 12)
+
+;; Popupinfo: show full documentation/annotation for the selected candidate
+;; in a secondary popup.  Solves truncated long completions (agent-shell's
+;; /compact, /compress etc.).  Not auto-shown initially (nil car); once
+;; toggled with M-h, updates as you scroll (0.5 s).
+(with-eval-after-load 'corfu
+  (require 'corfu-popupinfo)
+  (setq corfu-popupinfo-delay '(nil . 0.5))
+  (corfu-popupinfo-mode 1))
+
+;; M-h in the corfu popup toggles the info popup (default is M-d which
+;; conflicts with evil-delete-backward-word in some states).
+(with-eval-after-load 'corfu-popupinfo
+  (defvar corfu-popupinfo-map)
+  (define-key corfu-popupinfo-map (kbd "M-h") #'corfu-popupinfo-toggle))
 
 (custom-set-faces!
   '(corfu-border :inherit tooltip)
