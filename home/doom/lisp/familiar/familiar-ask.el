@@ -824,7 +824,10 @@ win over this mode's map;
     ;; Follow the answer as it streams, if wanted.
     (when familiar-ask-auto-scroll
       (add-hook 'gptel-post-stream-hook #'gptel-auto-scroll nil t))
-    (setq header-line-format '(:eval (familiar-ask--header-line)))
+    ;; % doubled: a header line reads %-constructs in what :eval returns
+    ;; ("56% of the week's window" showed as "56of …").
+    (setq header-line-format
+          '(:eval (string-replace "%" "%%" (familiar-ask--header-line))))
     buf))
 
 (defun familiar-ask--new-buffer ()

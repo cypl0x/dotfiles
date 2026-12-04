@@ -211,6 +211,17 @@
       (should (local-variable-p 'gptel-confirm-tool-calls))
       (should (null gptel-confirm-tool-calls)))))
 
+(ert-deftest familiar-ask/header-line-keeps-a-percent-sign ()
+  ;; "56% of the week's window" was shown as "56of the week's window".
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'gptel-mode) #'ignore)
+              ((symbol-function 'familiar-ask--header-line)
+               (lambda () "56% of the week's window")))
+      (familiar-ask--setup (current-buffer))
+      (should (equal (format-mode-line header-line-format)
+                     "56% of the week's window")))))
+
 (ert-deftest familiar-ask/insert-at-prompt-in-eshell-replaces-input ()
   (skip-unless test-familiar-available)
   (require 'eshell)
