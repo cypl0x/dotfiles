@@ -86,7 +86,9 @@ in {
       ++ (with agents; [
         # AI coding agents / harnesses (llm-agents.nix — not nixpkgs)
         antigravity-cli # Google agent CLI (gemini-cli successor; not nixpkgs antigravity)
+        claude-agent-acp # ACP adapter for Claude Code; what agent-shell (Emacs) starts
         claude-code
+        claude-code-router # proxy that routes Claude Code requests to other model providers
         claude-desktop
         codex # OpenAI Codex CLI
         grok # xAI Grok Build (agent-shell ACP: grok agent stdio)
