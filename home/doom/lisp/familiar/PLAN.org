@@ -164,7 +164,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P7.11 Sessions: the conversations picker is the list (live ones marked, actions through embark); the menu ends all agent processes.  No separate tabulated list: nothing it would show that the picker doesn't
 *** DONE P7.12 =familiar-ask-usage= (first word, time, tokens, cache, cost or worth), =familiar-ask-inspect= (process, command line, tools, queue); transport method =familiar-agent-transport-command= — 2 tests (fa47325)
 *** DONE P7.13 =familiar-ask-fork=: go on in a copy, the session forked (=--fork-session=), the original untouched; reopened conversations are the running one and stay with who answered (=FAMILIAR_BACKEND=) — 4 tests; live: bench/familiar-fork-live.el (dddba86)
-*** TODO P7.13b =ob-familiar= (SURVEY 13)
+*** DONE P7.13b =familiar-babel.el=: =#+begin_src familiar= with :via :tier :model :effort :system :format :timeout :var; not asked again on export — 6 tests; live: a table summed by the agent.  Found on the way: gptel's Markdown converter (0.9.9.6) leaves the opening ** of a bold word at the very start of a text ("**Sum:* 8"); worked around for Babel and for the agent's answers in M-ß (the API's answers go through gptel's own call)
 
 ** P8 Package
 *** DONE P8.1 Standalone: =make melpa= clean (package-lint, checkdoc: 44 findings fixed, byte-compile).  The script had reported package-lint as clean whenever it found something (pipefail); fixed and mutation-checked; the =with-eval-after-load= of the embark and Magit integrations allowed by name.  Loaded in =emacs -Q= with gptel and transient only (no magit, embark, corfu, acp, mcp): every file loads, the menu is built, the agent is found, the manual opens (2026-12-04)
@@ -173,7 +173,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P8.4 Info manual: =doc/familiar.org= → =make info= → =doc/familiar.texi=, =doc/familiar.info= (kept in the repository); =M-x familiar-info=, from a checkout too.  Tests: every node reachable; every =familiar-= name in it exists (mutation-checked)
 
 ** P9 Proof
-*** DONE P9.1 215/215 ERT, =make compile= and =make melpa= clean for the whole package
+*** DONE P9.1 222/222 ERT, =make compile= and =make melpa= clean for the whole package
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8

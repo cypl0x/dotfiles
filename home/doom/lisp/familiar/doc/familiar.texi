@@ -39,6 +39,7 @@ and coding agents where you already work.  The source of this manual is
 * The agent::
 * Tasks::
 * Completion::
+* Org source blocks::
 * Magit::
 * The menu::
 * Cost and analytics::
@@ -541,6 +542,52 @@ away is dropped.
 
 @samp{familiar-complete-count} is how many to ask for@comma{}
 @samp{familiar-complete-excerpt} how much text around point goes along.
+
+@node Org source blocks
+@chapter Org source blocks
+
+After @samp{(require 'familiar-babel)} a prompt can live in an Org file@comma{} its
+answer below it@comma{} asked with @samp{C-c C-c}:
+
+@example
+#+name: fruit
+| apple | 3 |
+| pear  | 5 |
+
+#+begin_src familiar :via agent :tier fast :var rows=fruit
+Sum the second column:
+@{@{rows@}@}
+#+end_src
+
+#+RESULTS:
+#+begin_quote
+The sum is 8.
+#+end_quote
+@end example
+
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Header argument
+@tab Meaning
+@item @samp{:via agent} or @samp{api}
+@tab who answers (else as for the task @samp{babel})
+@item @samp{:tier}@comma{} or @samp{:model NAME}
+@tab which model
+@item @samp{:effort}
+@tab how hard an agent thinks
+@item @samp{:system "…"}
+@tab the system prompt (else @samp{familiar-babel-system})
+@item @samp{:format markdown}
+@tab keep the answer as written (else it becomes Org)
+@item @samp{:timeout SECONDS}
+@tab how long to wait (else @samp{familiar-babel-timeout})
+@item @samp{:var name=value}
+@tab @samp{@{@{name@}@}} in the prompt is replaced by the value
+@end multitable
+
+A table given as a variable goes in as lines of tab-separated cells.  The
+answer is waited for (@samp{C-g} stops waiting)@comma{} priced and kept in the history
+like every request.  Blocks are not asked again when the file is exported
+(@samp{:eval no-export}): an answer costs@comma{} and differs each time.
 
 @node Magit
 @chapter Magit

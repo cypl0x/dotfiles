@@ -2006,3 +2006,24 @@ REPORT-FN is flymake's."
                (lambda (&rest _) (ert-fail "Asked in the minibuffer"))))
       (should-error (funcall (gptel-tool-function tool) nil))
       (should (equal (funcall (gptel-tool-function tool) "(+ 1 2)") "3")))))
+
+(ert-deftest familiar-ask-test-an-answer-beginning-in-bold ()
+  "Bold at the very start of an answer is converted like any other."
+  (skip-unless test-familiar-available)
+  (dolist (pieces '(("**Sum:** 8\nmore") ("**Su" "m:** 8\n" "more") ("" "**Sum:** 8\nmore")
+                    ("*" "*Sum:** 8\nmore")))
+    (with-temp-buffer
+      (org-mode)
+      (let ((convert (familiar-ask--stream-converter (point-marker)))
+            (out ""))
+        (dolist (piece pieces) (setq out (concat out (funcall convert piece))))
+        ;; What the converter still holds comes with the next piece.
+        (setq out (concat out (funcall convert "\n\n")))
+        (should (equal (string-trim out) "*Sum:* 8\nmore")))))
+  ;; Text that doesn't start in bold is as before.
+  (with-temp-buffer
+    (org-mode)
+    (let ((convert (familiar-ask--stream-converter (point-marker))))
+      (should (equal (string-trim (concat (funcall convert "Plain `code` and **bold**.\n")
+                                          (funcall convert "\n")))
+                     "Plain =code= and *bold*.")))))

@@ -186,6 +186,8 @@
     (setq familiar-ask-backend 'agent)))
 
 (autoload 'familiar-info "familiar" nil t)
+;; #+begin_src familiar in Org: Babel only needs to find the function.
+(autoload 'org-babel-execute:familiar "familiar-babel")
 
 (set-popup-rule! "^\\*familiar\\*$" :size 0.35 :select nil :quit t :ttl nil
   :parameters '((no-other-window . nil)))  ; an answer to read: SPC w w reaches it

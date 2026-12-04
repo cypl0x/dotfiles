@@ -26,6 +26,7 @@ The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
 | =familiar-agent-tools.el= | Emacs' tools for the agent, over MCP: one endpoint a conversation   |
 | =familiar-menu.el=       | =familiar-menu=: every command and who answers, in one transient     |
 | =familiar-magit.el=      | in Magit's menus: commit with the message written, explain, review   |
+| =familiar-babel.el=      | prompts as Org source blocks (=#+begin_src familiar=), answered below |
 | =familiar-analytics.el=  | spend, speed and recommendations, per backend                        |
 | =familiar-history.el=    | every turn in one Org history, searchable with agent transcripts    |
 | =familiar-mcp.el=        | Emacs' code knowledge (xref, imenu) as MCP tools for agents          |

@@ -357,6 +357,42 @@ away is dropped.
 =familiar-complete-count= is how many to ask for,
 =familiar-complete-excerpt= how much text around point goes along.
 
+* Org source blocks
+
+After =(require 'familiar-babel)= a prompt can live in an Org file, its
+answer below it, asked with =C-c C-c=:
+
+#+begin_example
+,#+name: fruit
+| apple | 3 |
+| pear  | 5 |
+
+,#+begin_src familiar :via agent :tier fast :var rows=fruit
+Sum the second column:
+{{rows}}
+,#+end_src
+
+,#+RESULTS:
+,#+begin_quote
+The sum is 8.
+,#+end_quote
+#+end_example
+
+| Header argument           | Meaning                                         |
+|---------------------------+-------------------------------------------------|
+| =:via agent= or =api=     | who answers (else as for the task =babel=)      |
+| =:tier=, or =:model NAME= | which model                                     |
+| =:effort=                 | how hard an agent thinks                        |
+| =:system "…"=             | the system prompt (else =familiar-babel-system=) |
+| =:format markdown=        | keep the answer as written (else it becomes Org) |
+| =:timeout SECONDS=        | how long to wait (else =familiar-babel-timeout=) |
+| =:var name=value=         | ={{name}}= in the prompt is replaced by the value |
+
+A table given as a variable goes in as lines of tab-separated cells.  The
+answer is waited for (=C-g= stops waiting), priced and kept in the history
+like every request.  Blocks are not asked again when the file is exported
+(=:eval no-export=): an answer costs, and differs each time.
+
 * Magit
 
 =M-x familiar-magit-mode= adds to Magit's menus:

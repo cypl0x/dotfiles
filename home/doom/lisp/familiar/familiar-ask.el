@@ -1663,6 +1663,22 @@ or `ignore' for what a later API turn shouldn't be sent."
             ;; After this answer is saved (a timer set above).
             (run-at-time 0 nil #'familiar-ask--queue-next buf)))))))
 
+(defun familiar-ask--stream-converter (start)
+  "A function turning an answer's Markdown into Org, piece by piece.
+For an answer written from START.  gptel's, begun after a line break: at
+the very start of a text its converter (0.9.9) leaves the opening ** of a
+bold word, so an answer beginning \"**Sum:** 8\" read \"**Sum:* 8\"."
+  (let ((convert (gptel--stream-convert-markdown->org start))
+        ;; t: nothing sent yet.  `sent': the line break put first hasn't
+        ;; come back yet (the converter holds text back).  nil: it has.
+        (opening t))
+    (lambda (text)
+      (let ((org (funcall convert (if (eq opening t) (concat "\n" text) text))))
+        (cond ((null opening) org)
+              ((string-empty-p org) (setq opening 'sent) org)
+              (t (setq opening nil)
+                 (string-remove-prefix "\n" org)))))))
+
 (defun familiar-ask--agent-send (buf prompt &optional model extra retried)
   "Have the agent answer the turn at the end of BUF.
 PROMPT is what the user asked (the turn's heading and text are in BUF
@@ -1701,7 +1717,7 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
                                   (plist-get (familiar-agent-session-options session) :resume))
                     :retried retried
                     :convert (if (and gptel-org-convert-response (derived-mode-p 'org-mode))
-                                 (gptel--stream-convert-markdown->org start)
+                                 (familiar-ask--stream-converter start)
                                #'identity)))
         (familiar-agent-prompt
          session text

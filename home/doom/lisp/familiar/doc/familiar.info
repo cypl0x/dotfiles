@@ -25,6 +25,7 @@ and coding agents where you already work.  The source of this manual is
 * The agent::
 * Tasks::
 * Completion::
+* Org source blocks::
 * Magit::
 * The menu::
 * Cost and analytics::
@@ -527,7 +528,7 @@ Command                                What
 the next one up.
 
 
-File: familiar.info,  Node: Completion,  Next: Magit,  Prev: Tasks,  Up: Top
+File: familiar.info,  Node: Completion,  Next: Org source blocks,  Prev: Tasks,  Up: Top
 
 6 Completion
 ************
@@ -546,9 +547,47 @@ away is dropped.
 ‘familiar-complete-excerpt’ how much text around point goes along.
 
 
-File: familiar.info,  Node: Magit,  Next: The menu,  Prev: Completion,  Up: Top
+File: familiar.info,  Node: Org source blocks,  Next: Magit,  Prev: Completion,  Up: Top
 
-7 Magit
+7 Org source blocks
+*******************
+
+After ‘(require 'familiar-babel)’ a prompt can live in an Org file, its
+answer below it, asked with ‘C-c C-c’:
+
+     #+name: fruit
+     | apple | 3 |
+     | pear  | 5 |
+
+     #+begin_src familiar :via agent :tier fast :var rows=fruit
+     Sum the second column:
+     {{rows}}
+     #+end_src
+
+     #+RESULTS:
+     #+begin_quote
+     The sum is 8.
+     #+end_quote
+
+Header argument             Meaning
+--------------------------------------------------------------------------------
+‘:via agent’ or ‘api’       who answers (else as for the task ‘babel’)
+‘:tier’, or ‘:model NAME’   which model
+‘:effort’                   how hard an agent thinks
+‘:system "…"’               the system prompt (else ‘familiar-babel-system’)
+‘:format markdown’          keep the answer as written (else it becomes Org)
+‘:timeout SECONDS’          how long to wait (else ‘familiar-babel-timeout’)
+‘:var name=value’           ‘{{name}}’ in the prompt is replaced by the value
+
+   A table given as a variable goes in as lines of tab-separated cells.
+The answer is waited for (‘C-g’ stops waiting), priced and kept in the
+history like every request.  Blocks are not asked again when the file is
+exported (‘:eval no-export’): an answer costs, and differs each time.
+
+
+File: familiar.info,  Node: Magit,  Next: The menu,  Prev: Org source blocks,  Up: Top
+
+8 Magit
 *******
 
 ‘M-x familiar-magit-mode’ adds to Magit's menus:
@@ -569,7 +608,7 @@ keys of commit message buffers.  Without Magit only those two are bound.
 
 File: familiar.info,  Node: The menu,  Next: Cost and analytics,  Prev: Magit,  Up: Top
 
-8 The menu
+9 The menu
 **********
 
 ‘M-x familiar-menu’ has every command, and the choices that decide how
@@ -607,8 +646,8 @@ own can include them: ‘familiar-menu-ask-group’,
 
 File: familiar.info,  Node: Cost and analytics,  Next: History and prompts,  Prev: The menu,  Up: Top
 
-9 Cost and analytics
-********************
+10 Cost and analytics
+*********************
 
 Every request is priced and appended to ‘familiar-ledger-file’.
 ‘familiar-spend’ shows it; alerts come at ‘familiar-budget-alerts’ of
@@ -629,7 +668,7 @@ agent-api
 
 File: familiar.info,  Node: History and prompts,  Next: Bridges,  Prev: Cost and analytics,  Up: Top
 
-10 History and prompts
+11 History and prompts
 **********************
 
 ‘familiar-history’ keeps every turn in one Org file, searchable;
@@ -646,7 +685,7 @@ and takes a change back.
 
 File: familiar.info,  Node: Bridges,  Next: Writing a transport,  Prev: History and prompts,  Up: Top
 
-11 Bridges
+12 Bridges
 **********
 
 For other programs to reach Emacs:
@@ -667,7 +706,7 @@ port when that one is taken.  All share one bearer token, kept in
 
 File: familiar.info,  Node: Writing a transport,  Next: Development,  Prev: Bridges,  Up: Top
 
-12 Writing a transport
+13 Writing a transport
 **********************
 
 A transport is a handful of methods on a symbol (‘familiar-agent.el’):
@@ -704,7 +743,7 @@ nothing above it knows which transport answered.
 
 File: familiar.info,  Node: Development,  Prev: Writing a transport,  Up: Top
 
-13 Development
+14 Development
 **************
 
      make test      # ERT, no network: gptel and the agent are faked
@@ -718,38 +757,39 @@ Emacs, each with a session of its own.
 
 Tag Table:
 Node: Top215
-Node: Overview1373
-Node: Installation2933
-Node: Vanilla Emacs3740
-Node: Doom Emacs4515
-Node: Asking4964
-Node: What goes along5511
-Node: Words in the prompt5922
-Node: The conversation7509
-Node: While the agent answers8288
-Node: An answer that waits to be read8958
-Node: What an answer took and how it is answered9650
-Node: Earlier conversations10410
-Node: Tools11525
-Node: The agent12888
-Node: What it is13221
-Node: Choosing who answers14087
-Node: Models and effort14732
-Node: Emacs' tools for the agent15414
-Node: Starting ahead16179
-Node: The subscription's limits16608
-Node: Billing17052
-Node: Running a particular Claude Code17734
-Node: Another agent over ACP18174
-Node: Tasks18991
-Node: Completion19974
-Node: Magit20704
-Node: The menu21580
-Node: Cost and analytics23151
-Node: History and prompts23900
-Node: Bridges24571
-Node: Writing a transport25444
-Node: Development27191
+Node: Overview1395
+Node: Installation2955
+Node: Vanilla Emacs3762
+Node: Doom Emacs4537
+Node: Asking4986
+Node: What goes along5533
+Node: Words in the prompt5944
+Node: The conversation7531
+Node: While the agent answers8310
+Node: An answer that waits to be read8980
+Node: What an answer took and how it is answered9672
+Node: Earlier conversations10432
+Node: Tools11547
+Node: The agent12910
+Node: What it is13243
+Node: Choosing who answers14109
+Node: Models and effort14754
+Node: Emacs' tools for the agent15436
+Node: Starting ahead16201
+Node: The subscription's limits16630
+Node: Billing17074
+Node: Running a particular Claude Code17756
+Node: Another agent over ACP18196
+Node: Tasks19013
+Node: Completion19996
+Node: Org source blocks20738
+Node: Magit22183
+Node: The menu23066
+Node: Cost and analytics24637
+Node: History and prompts25388
+Node: Bridges26059
+Node: Writing a transport26932
+Node: Development28679
 
 End Tag Table
 
