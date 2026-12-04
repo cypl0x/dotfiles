@@ -151,11 +151,12 @@ child frame under the line)."
 
 (defun +diagnostics-colors ()
   "The severity colors: (ERROR WARNING INFO SPELL), from the theme.
-Each derived from a distinct theme face so they auto-adapt."
-  (list (+diagnostics--color 'error :foreground "#ff665c")
-        (+diagnostics--color 'warning :foreground "#FCCE7B")
-        (+diagnostics--color 'font-lock-function-name-face :foreground "#5cEfFF")
-        (+diagnostics--color 'font-lock-builtin-face :foreground "#C57BDB")))
+Each derived from a distinct theme face so they auto-adapt.
+Chosen faces are maximally apart in hue across both dark and light themes."
+  (list (+diagnostics--color 'error :foreground "#ff665c")           ; red
+        (+diagnostics--color 'warning :foreground "#FCCE7B")         ; amber
+        (+diagnostics--color 'font-lock-keyword-face :foreground "#51afef")  ; blue/purple
+        (+diagnostics--color 'success :foreground "#7bc275")))       ; green
 
 (defun +diagnostics--spec (color &optional severity)
   "Face spec for COLOR at SEVERITY (error, warning, info).
