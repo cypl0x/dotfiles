@@ -433,6 +433,17 @@ du -sh .
       (should (string-match-p "continue" (funcall (plist-get (nthcdr 3 capf) :annotation-function)
                                                   "follow-up"))))))
 
+(ert-deftest familiar-ask/prompt-completes-the-word-at-point ()
+  ;; A keyword function that searches moved the start of what is completed
+  ;; far back into the prompt: nothing matched, and other words were offered.
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (insert "Ask (model): explain this @fo")
+    (let* ((familiar-ask-keyword-functions
+            (list (lambda () (string-match "\\(b\\)" "abc") nil)))
+           (capf (familiar-ask--keywords-capf)))
+      (should (equal (buffer-substring (nth 0 capf) (nth 1 capf)) "fo")))))
+
 (ert-deftest familiar-ask/asked-from-a-minibuffer-shows-again-after-it-exits ()
   ;; Leaving M-x undid the popup (`read-minibuffer-restore-windows').
   (skip-unless test-familiar-available)
