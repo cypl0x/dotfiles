@@ -53,8 +53,9 @@ shim pkg-config script returning direct -I/-L/-l flags."
   :config
   (setq jinx-languages "en_US en_GB de_DE")
   (setq +prose/jinx-ready t)
-  (custom-set-faces!
-    '(jinx-misspelled :underline (:style wave :color "#ff6c6b"))))
+  ;; jinx-misspelled face: managed by +diagnostics.el (+diagnostics-apply-look-h)
+  ;; which respects +diagnostics-style (subtle/tint/line/wave).
+  (+diagnostics-apply-look-h))
 
 ;; Safe hook: wrap jinx-mode to swallow compilation failure.
 (defun +prose/jinx-mode-safe ()
