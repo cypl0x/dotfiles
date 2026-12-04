@@ -30,6 +30,12 @@
           (defun +evil-minibuffer-insert-h ()
             (setq-local evil-default-state 'insert))
           -10)
+;; C-g quits the minibuffer immediately, even from insert state.
+;; ESC (capslock) → normal state for vim motions; C-g → bail out.
+(map! :map minibuffer-local-map
+      [remap evil-force-normal-state] #'abort-recursive-edit
+      :i "C-g" #'abort-recursive-edit
+      :n "C-g" #'abort-recursive-edit)
 
 ;; First-class mouse support: right-click context menus everywhere.
 (context-menu-mode 1)
