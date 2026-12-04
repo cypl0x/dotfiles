@@ -405,10 +405,11 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
                 (lambda (prompt &optional initial history default inherit)
                   (minibuffer-with-setup-hook
                       (lambda ()
+                        ;; Use +completion-prose-capf for source-annotated
+                        ;; completions (en_US/en_GB/de_DE/buffer labels).
                         (setq-local completion-at-point-functions
-                                    (append (when (fboundp 'cape-dabbrev) (list #'cape-dabbrev))
-                                            (when (fboundp 'cape-dict) (list #'cape-dict))
-                                            completion-at-point-functions))
+                                    (list #'+completion-prose-capf
+                                          #'+completion-empty-capf))
                         ;; Enable corfu + auto-completion in this minibuffer
                         (when (fboundp 'corfu-mode) (corfu-mode 1))
                         (setq-local corfu-auto t)
