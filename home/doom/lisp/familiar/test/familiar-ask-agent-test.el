@@ -1,0 +1,530 @@
+;;; familiar-ask-agent-test.el --- familiar-ask answered by the agent -*- lexical-binding: t; -*-
+;;
+;; Author: Wolfhard Prell <mail@wolfhard.dev>
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;;
+;; This file is part of familiar (see familiar.el), not of GNU Emacs.
+;;
+;;; Commentary:
+;;
+;; M-ß with the coding agent answering: no network, no Claude Code.  The
+;; agent is test/fixtures/fake-claude.sh (a real process writing a recorded
+;; stream); `gptel-send' is replaced by a recorder, so a turn that should
+;; have gone to the agent and went to the API fails the test, and the other
+;; way round.
+;;
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(unless (fboundp 'test-familiar--with)
+  (load (expand-file-name "familiar-test" (file-name-directory (or load-file-name buffer-file-name))) nil t))
+(when test-familiar-available
+  (require 'familiar-ask)
+  (require 'familiar-agent)
+  (require 'familiar-agent-claude)
+  (require 'familiar-history))
+
+(defconst test-ask-agent--fixtures
+  (expand-file-name "fixtures/" (file-name-directory (or load-file-name buffer-file-name))))
+
+(defvar test-ask-agent--api nil "Buffers `gptel-send' was called in.")
+
+(defmacro test-ask-agent--with (stream mode &rest body)
+  "Run BODY asking from a buffer, the agent being the fake writing STREAM in MODE.
+Bound in BODY: `args' and `stdin', files the fake writes its arguments and
+what it reads to; `origin', the buffer asked from.  Ledger, history and
+conversations go to temporary places."
+  (declare (indent 2))
+  `(progn
+     (skip-unless test-familiar-available)
+     (let* ((args (make-temp-file "familiar-args"))
+            (stdin (make-temp-file "familiar-stdin"))
+            (familiar-agent-claude-command
+             (list (expand-file-name "fake-claude.sh" test-ask-agent--fixtures)))
+            (familiar-agent-transport 'claude)
+            (familiar-ask-directory (make-temp-file "familiar-ask" t))
+            (familiar-history-directory (make-temp-file "familiar-history" t))
+            (familiar-history-enabled t)
+            (familiar-ledger-file (make-temp-file "familiar-ledger"))
+            (familiar--spent nil)
+            (familiar-budget nil)
+            (familiar-ask--buffer-name "*familiar-ask-agent-test*")
+            (familiar-backend test-familiar-backend)
+            (familiar-ask-backend 'api)
+            (familiar-ask-follow-up nil)
+            (familiar-notify-function #'ignore)
+            (test-ask-agent--api nil)
+            (inhibit-message t)
+            (process-environment
+             (append (list (concat "FAKE_CLAUDE_STREAM="
+                                   (expand-file-name ,stream test-ask-agent--fixtures))
+                           (concat "FAKE_CLAUDE_MODE=" (or ,mode ""))
+                           (concat "FAKE_CLAUDE_ARGS=" args)
+                           (concat "FAKE_CLAUDE_STDIN=" stdin))
+                     process-environment)))
+       (cl-letf (((symbol-function 'gptel-send)
+                  (lambda (&rest _) (push (current-buffer) test-ask-agent--api)))
+                 ((symbol-function 'display-buffer) (lambda (&rest _) nil)))
+         (unwind-protect
+             (with-temp-buffer
+               (org-mode)
+               (insert "Some text here\n")
+               (let ((origin (current-buffer)))
+                 (ignore origin)
+                 ,@body))
+           (familiar-agent-stop-all)
+           (dolist (b (buffer-list))
+             (when (string-prefix-p "*familiar-ask-agent-test*" (buffer-name b))
+               (with-current-buffer b (set-buffer-modified-p nil))
+               (kill-buffer b)))
+           (delete-directory familiar-ask-directory t)
+           (delete-directory familiar-history-directory t)
+           (mapc #'delete-file (list args stdin familiar-ledger-file)))))))
+
+(defun test-ask-agent--conversation ()
+  "The conversation buffer."
+  (get-buffer "*familiar-ask-agent-test*"))
+
+(defun test-ask-agent--wait (&optional predicate)
+  "Wait until the agent's turn is over (and PREDICATE holds), timers run."
+  (let ((deadline (+ (float-time) 10))
+        (done (lambda ()
+                (and (test-ask-agent--conversation)
+                     (not (buffer-local-value 'familiar-ask--agent-turn
+                                              (test-ask-agent--conversation)))
+                     (or (null predicate) (funcall predicate))))))
+    (while (and (not (funcall done)) (< (float-time) deadline))
+      (accept-process-output nil 0.02))
+    (should (funcall done))
+    ;; What happens after an answer (saving, the history) is on a timer.
+    (accept-process-output nil 0.05)))
+
+(defun test-ask-agent--file (file)
+  "FILE's contents."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(defun test-ask-agent--prompts (stdin)
+  "The prompts the fake agent read from STDIN, oldest first."
+  (delq nil
+        (mapcar (lambda (line)
+                  (let ((object (json-parse-string line :object-type 'alist :array-type 'list)))
+                    (when (equal (alist-get 'type object) "user")
+                      (alist-get 'text (car (alist-get 'content (alist-get 'message object)))))))
+                (split-string (test-ask-agent--file stdin) "\n" t))))
+
+(defun test-ask-agent--ledger ()
+  "The ledger's entries."
+  (familiar--ledger))
+
+;;;; Who answers
+
+(ert-deftest familiar-ask-agent/backend-for ()
+  (skip-unless test-familiar-available)
+  (let ((familiar-ask-backend 'api))
+    (should (eq (familiar-ask--backend-for nil nil) 'api))
+    (should (eq (familiar-ask--backend-for '(agent) nil) 'agent))
+    (should (eq (familiar-ask--backend-for '(echo) nil 'agent) 'agent))
+    (should (eq (familiar-ask--backend-for '(api) nil 'agent) 'api))
+    (should (eq (familiar-ask--backend-for nil '(claude . "opus")) 'agent))
+    ;; A gptel model named outright, the API being the default: its API.
+    (should (eq (familiar-ask--backend-for nil '(backend . claude-opus-5-5)) 'api))
+    ;; @api wins over a model of the agent's; @agent over a gptel model.
+    (should (eq (familiar-ask--backend-for '(api) '(claude . "opus")) 'api))
+    (should (eq (familiar-ask--backend-for '(agent) '(backend . gpt-5)) 'agent)))
+  (let ((familiar-ask-backend 'agent))
+    (should (eq (familiar-ask--backend-for nil nil) 'agent))
+    (should (eq (familiar-ask--backend-for nil nil 'api) 'api))
+    ;; M-1 M-ß (a tier's model) stays with the agent; another vendor's can't.
+    (should (eq (familiar-ask--backend-for nil '(backend . claude-haiku-5-5)) 'agent))
+    (should (eq (familiar-ask--backend-for nil '(backend . gpt-5)) 'api))))
+
+(ert-deftest familiar-ask-agent/tier-words-and-models ()
+  (skip-unless test-familiar-available)
+  (let ((familiar-models '((fast . claude-haiku-5-5) (smart . claude-sonnet-5-5))))
+    (should (equal (familiar-ask--take-tier "@fast what is this") '("what is this" . claude-haiku-5-5)))
+    (should (equal (familiar-ask--take-tier "what @smart is this") '("what is this" . claude-sonnet-5-5)))
+    (should (equal (familiar-ask--take-tier "mail me@fast.org") '("mail me@fast.org")))
+    (should (equal (familiar-ask--take-tier "plain") '("plain"))))
+  (should (equal (familiar-ask--agent-model '(claude . "opus") 'tier) "opus"))
+  (should (eq (familiar-ask--agent-model '(backend . claude-opus-5-5) 'tier) 'claude-opus-5-5))
+  (should (eq (familiar-ask--agent-model nil 'tier) 'tier))
+  (should (assoc "subscription:opus" (familiar-ask--model-choices)))
+  (should (equal (familiar-ask--resolve-model "subscription:opus") '(claude . "opus"))))
+
+(ert-deftest familiar-ask-agent/api-stays-the-default ()
+  "Without @agent nothing changes: gptel is asked, no agent starts."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "what is this")
+    (should (= (length test-ask-agent--api) 1))
+    (should-not (familiar-agent-sessions))
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (eq familiar-ask--backend 'api)))))
+
+;;;; A turn
+
+(ert-deftest familiar-ask-agent/a-turn ()
+  "@agent: the same turn in the same buffer, the agent's answer under it."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "what is this @agent")
+    (should-not test-ask-agent--api)
+    (test-ask-agent--wait)
+    (with-current-buffer (test-ask-agent--conversation)
+      (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+        ;; The turn as gptel's turns are: stamped heading, folded context.
+        (should (string-match-p "^\\*\\* what is this  \\[[0-9-]+ [[:alpha:]]+ [0-9:]+\\]$" text))
+        (should-not (string-match-p "@agent" text))
+        (should (string-match-p "^#\\+begin_context" text))
+        (should (string-match-p "#\\+end_context\n\npong\n\n\\*\\* \n?\\'" text)))
+      ;; The answer is the model's, to gptel and to everything built on that.
+      (let ((bounds (familiar-ask--last-answer-bounds)))
+        (should bounds)
+        (should (equal (familiar-ask--answer-text bounds) "pong"))
+        (should (eq (get-text-property (car bounds) 'gptel) 'response)))
+      (should-not (get-text-property (1- (point-max)) 'gptel))
+      (should (eq familiar-ask--backend 'agent))
+      (should (eq familiar-ask--last-model 'claude-haiku-5-5))
+      (should (equal familiar-ask--last-tokens '(:input 589 :output 4 :cached 0 :written 587)))
+      (should (= familiar-ask--cost 0.0))
+      (should-not familiar-ask--agent-turn)
+      (should (equal (plist-get familiar-ask--agent-limit :utilization) 0.41))
+      (should (string-match-p "agent  ·  1 prompt  ·  41% of the week's window"
+                              (familiar-ask--header-line)))
+      ;; Saved, with what resumes the session.
+      (should-not (buffer-modified-p))
+      (should (equal (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION")
+                     "88e2827b-bf73-423b-a4aa-d9d9af47c284"))
+      (should (equal (familiar-ask--agent-property "FAMILIAR_AGENT_SEEN") "1")))
+    ;; What the agent was told: the question and where it was asked, once.
+    (let ((prompts (test-ask-agent--prompts stdin)))
+      (should (= (length prompts) 1))
+      (should (string-prefix-p "what is this\n\n#+begin_context" (car prompts)))
+      (should (string-match-p "Some text here" (car prompts)))
+      (should-not (string-match-p "conversation so far" (car prompts))))
+    ;; How it was started: familiar's instructions, no tools, the tier's model.
+    (let ((written (split-string (test-ask-agent--file args) "\n")))
+      (should (equal (cadr (member "--model" written))
+                     (symbol-name (alist-get familiar-ask-tier familiar-models))))
+      (should (member "--system-prompt" written))
+      (should (equal (cadr (member "--tools" written)) ""))
+      (should-not (member "--no-session-persistence" written))
+      (should-not (member "--resume" written)))
+    ;; The ledger: nothing spent, what the API would have charged kept.
+    (let ((entry (car (last (test-ask-agent--ledger)))))
+      (should (eq (nth 1 entry) 'claude-haiku-5-5))
+      (should (eq (nth 2 entry) 'ask))
+      (should (= (nth 3 entry) 589))
+      (should (= (nth 6 entry) 0.0))
+      (should (eq (nth 10 entry) 'agent))
+      (should (= (nth 11 entry) 0.0002445)))
+    (should (= (familiar-spent) 0.0))
+    ;; The history: the turn, linked to the conversation.
+    (let ((history (test-ask-agent--file (familiar-history-file))))
+      (should (string-match-p "^\\* what is this" history))
+      (should (string-match-p ":MODEL:    claude-haiku-5-5" history))
+      (should (string-match-p "pong" history))
+      (should (string-match-p ":LINK:" history)))))
+
+(ert-deftest familiar-ask-agent/default-backend-and-api-word ()
+  "With the agent the default, plain asks go to it and @api to gptel."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-ask-backend 'agent))
+      (familiar-ask "plain question")
+      (test-ask-agent--wait)
+      (should-not test-ask-agent--api)
+      (should (= (length (test-ask-agent--prompts stdin)) 1))
+      (familiar-ask "another @api")
+      (should (= (length test-ask-agent--api) 1))
+      (with-current-buffer (test-ask-agent--conversation)
+        (should (eq familiar-ask--backend 'api))
+        (should-not (string-match-p "@api" (buffer-string)))))))
+
+(ert-deftest familiar-ask-agent/tier-word-picks-the-agents-model ()
+  "@fast with the agent: its model is the fast tier's, the word isn't sent."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "@fast @agent quick one")
+    (test-ask-agent--wait)
+    (should (equal (cadr (member "--model" (split-string (test-ask-agent--file args) "\n")))
+                   (symbol-name (alist-get 'fast familiar-models))))
+    (should (string-prefix-p "quick one\n" (car (test-ask-agent--prompts stdin))))
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (string-match-p "^\\*\\* quick one  \\[" (buffer-string))))))
+
+(ert-deftest familiar-ask-agent/model-word-picks-the-agents-model ()
+  "@model:subscription:opus asks the agent, on that model."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "what @model:subscription:opus")
+    (test-ask-agent--wait)
+    (should-not test-ask-agent--api)
+    (should (equal (cadr (member "--model" (split-string (test-ask-agent--file args) "\n")))
+                   "opus"))))
+
+(ert-deftest familiar-ask-agent/markdown-becomes-org ()
+  "The agent writes Markdown; the conversation is Org, as with gptel."
+  (test-ask-agent--with "claude-markdown.jsonl" nil
+    (familiar-ask "how @agent")
+    (test-ask-agent--wait)
+    (with-current-buffer (test-ask-agent--conversation)
+      (let* ((bounds (familiar-ask--last-answer-bounds))
+             (answer (buffer-substring-no-properties (car bounds) (cdr bounds))))
+        (should (string-match-p "Use \\*bold\\* and =code=:" answer))
+        (should (string-match-p "#\\+begin_src elisp\n(message \"hi\")\n#\\+end_src" answer))
+        (should (string-match-p "Run =M-x revert-buffer= for /Magit/" answer))
+        ;; Streamed pieces only: the whole message isn't written again.
+        (should-not (string-match-p "(whole)" answer))
+        ;; All of it the model's, the piece the converter held back too.
+        (should-not (text-property-not-all
+                     (car bounds) (+ (car bounds) (length (string-trim-right answer)))
+                     'gptel 'response))
+        ;; So its suggestions can be applied like any answer's.
+        (should (member '(elisp "(message \"hi\")\n" "eval: (message \"hi\")")
+                        (familiar-ask-suggestions)))))))
+
+(ert-deftest familiar-ask-agent/echo ()
+  "@echo @agent: the answer in the echo area, labelled, no window."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let (shown messages)
+      (cl-letf (((symbol-function 'display-buffer) (lambda (b &rest _) (push b shown) nil))
+                ((symbol-function 'message)
+                 (lambda (fmt &rest a) (when fmt (push (apply #'format fmt a) messages)) nil)))
+        (familiar-ask "what is this @echo @agent")
+        (test-ask-agent--wait))
+      (should-not shown)
+      (should (seq-some (lambda (m) (string-match-p "familiar · claude-haiku-5-5: pong" m))
+                        messages))
+      ;; The agent was asked to keep it short, as the API is.
+      (should (string-match-p "one to three short lines" (car (test-ask-agent--prompts stdin)))))))
+
+(ert-deftest familiar-ask-agent/tool-calls-are-folded-blocks ()
+  "A tool call and its result: a block in the answer, not part of its text."
+  (test-ask-agent--with "claude-tools.jsonl" nil
+    (familiar-ask "look @agent")
+    (test-ask-agent--wait)
+    (with-current-buffer (test-ask-agent--conversation)
+      (let* ((bounds (familiar-ask--last-answer-bounds))
+             (raw (buffer-substring-no-properties (car bounds) (cdr bounds))))
+        (should (string-match-p
+                 "#\\+begin_tool (Read :file_path \"/tmp/project/a.txt\")\nline one\nline two\n#\\+end_tool"
+                 raw))
+        (should (equal (familiar-ask--answer-text bounds) "Grüße ✦ \nwhole — nothing streamed"))
+        ;; gptel won't send the block to the API as something the model said.
+        (save-excursion
+          (goto-char (car bounds))
+          (search-forward "#+begin_tool")
+          (should (eq (get-text-property (point) 'gptel) 'ignore))))
+      ;; Billed to an API key in this stream: it counts as spent.
+      (should (= familiar-ask--cost 0.0123)))
+    (let ((entry (car (last (test-ask-agent--ledger)))))
+      (should (eq (nth 10 entry) 'agent-api))
+      (should (= (nth 6 entry) 0.0123)))))
+
+;;;; Follow-ups
+
+(ert-deftest familiar-ask-agent/follow-ups-stay-with-the-agent ()
+  "A follow-up, typed in the conversation or asked with @follow-up: same session."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "first @agent")
+    (test-ask-agent--wait)
+    (let ((session (buffer-local-value 'familiar-ask--agent-session (test-ask-agent--conversation))))
+      ;; Typed under the empty heading, sent with C-c C-c.
+      (with-current-buffer (test-ask-agent--conversation)
+        (goto-char (point-max))
+        (insert "second")
+        (familiar-ask-send-follow-up))
+      (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+      ;; Asked from elsewhere, without saying who answers.
+      (familiar-ask "third @follow-up")
+      (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 3)))
+      (should-not test-ask-agent--api)
+      (should (eq session (buffer-local-value 'familiar-ask--agent-session
+                                              (test-ask-agent--conversation))))
+      (should (= (length (familiar-agent-sessions)) 1)))
+    (let ((prompts (test-ask-agent--prompts stdin)))
+      (should (equal (nth 1 prompts) "second"))
+      (should (string-prefix-p "third\n\n#+begin_context" (nth 2 prompts)))
+      ;; The agent kept the conversation: nothing of it is sent again.
+      (should-not (seq-some (lambda (p) (string-match-p "conversation so far" p)) prompts)))
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (= (how-many "^pong$" (point-min) (point-max)) 3))
+      (should (equal (familiar-ask--agent-property "FAMILIAR_AGENT_SEEN") "3")))))
+
+(ert-deftest familiar-ask-agent/a-fresh-ask-is-a-fresh-session ()
+  "A new conversation doesn't inherit the last one's agent; that one's process ends."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "first @agent")
+    (test-ask-agent--wait)
+    (let ((old (buffer-local-value 'familiar-ask--agent-session (test-ask-agent--conversation))))
+      (familiar-ask "second @agent")
+      (test-ask-agent--wait)
+      (let ((new (buffer-local-value 'familiar-ask--agent-session (test-ask-agent--conversation))))
+        (should-not (eq old new))
+        (should-not (familiar-agent-live-p old))
+        (should (familiar-agent-live-p new))))))
+
+(ert-deftest familiar-ask-agent/taking-over-from-the-api ()
+  "After turns the API answered, the agent is handed them with its first prompt."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "asked the api")
+    ;; What gptel would have written.
+    (with-current-buffer (test-ask-agent--conversation)
+      (goto-char (point-max))
+      (insert "\n\n" (propertize "the api's answer" 'gptel 'response) "\n\n** ")
+      (should (eq familiar-ask--backend 'api)))
+    (familiar-ask "and now you @follow-up @agent")
+    (test-ask-agent--wait)
+    (let ((prompt (car (test-ask-agent--prompts stdin))))
+      (should (string-match-p "\\`The conversation so far" prompt))
+      (should (string-match-p "asked the api" prompt))
+      (should (string-match-p "the api's answer" prompt))
+      (should (string-match-p "---\n\nand now you\n\n#\\+begin_context" prompt))
+      ;; The earlier turn's context block isn't sent again.
+      (should (= (how-many-str "#\\+begin_context" prompt) 1)))
+    ;; From here on the agent has it: the next follow-up sends only itself.
+    (with-current-buffer (test-ask-agent--conversation)
+      (goto-char (point-max))
+      (insert "more")
+      (familiar-ask-send-follow-up))
+    (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+    (should (equal (nth 1 (test-ask-agent--prompts stdin)) "more"))))
+
+(defun how-many-str (regexp string)
+  "How often REGEXP matches in STRING."
+  (with-temp-buffer (insert string) (how-many regexp (point-min) (point-max))))
+
+(ert-deftest familiar-ask-agent/api-turn-between-is-handed-over ()
+  "agent, api, agent: the agent's second turn is told what the API said between."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "one @agent")
+    (test-ask-agent--wait)
+    (familiar-ask "two @follow-up @api")
+    (should (= (length test-ask-agent--api) 1))
+    (with-current-buffer (test-ask-agent--conversation)
+      (goto-char (point-max))
+      (insert "\n\n" (propertize "said by the api" 'gptel 'response) "\n\n** "))
+    (familiar-ask "three @follow-up @agent")
+    (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+    (let ((prompt (nth 1 (test-ask-agent--prompts stdin))))
+      (should (string-match-p "conversation so far" prompt))
+      (should (string-match-p "said by the api" prompt))
+      ;; Not what it answered itself.
+      (should-not (string-match-p "^\\*\\* one" prompt)))))
+
+(ert-deftest familiar-ask-agent/resumes-a-reopened-conversation ()
+  "A conversation from an earlier Emacs: the agent takes up its session by id."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "first @agent")
+    (test-ask-agent--wait)
+    (let ((file (buffer-file-name (test-ask-agent--conversation))))
+      (with-current-buffer (test-ask-agent--conversation) (kill-buffer))
+      (should-not (seq-filter #'familiar-agent-live-p familiar-agent--sessions))
+      (delete-file stdin)
+      ;; As `familiar-ask-sessions' reopens one.
+      (with-current-buffer (find-file-noselect file)
+        (rename-buffer "*familiar-ask-agent-test*")
+        (familiar-ask--setup (current-buffer))
+        (should-not familiar-ask--agent-session)
+        (goto-char (point-max))
+        (insert "again @agent")
+        (familiar-ask-send-follow-up))
+      (test-ask-agent--wait (lambda () (file-exists-p stdin)))
+      (should (equal (cadr (member "--resume" (split-string (test-ask-agent--file args) "\n")))
+                     "88e2827b-bf73-423b-a4aa-d9d9af47c284"))
+      ;; Resumed: the agent has the conversation, nothing is sent again.
+      (should (equal (test-ask-agent--prompts stdin) '("again"))))))
+
+;;;; When it goes wrong
+
+(ert-deftest familiar-ask-agent/a-failed-turn-says-so ()
+  "The agent fails: said in the conversation, nothing recorded as answered."
+  (test-ask-agent--with "claude-error.jsonl" nil
+    (familiar-ask "what @agent")
+    (test-ask-agent--wait)
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (string-match-p "The agent failed: Not logged in" (buffer-string)))
+      (should-not familiar-ask--agent-turn)
+      ;; Not an answer: the API wouldn't be sent it, nothing to apply.
+      (save-excursion
+        (goto-char (point-min))
+        (search-forward "The agent failed")
+        (should (eq (get-text-property (point) 'gptel) 'ignore))))
+    (should-not (seq-filter (lambda (e) (memq (nth 10 e) '(agent agent-api)))
+                            (test-ask-agent--ledger)))))
+
+(ert-deftest familiar-ask-agent/abort ()
+  "C-c C-k stops the agent's answer; what it wrote stays, marked stopped."
+  (test-ask-agent--with "claude-pong.jsonl" "hang"
+    (familiar-ask "what @agent")
+    (let ((deadline (+ (float-time) 5)))
+      (while (and (not (buffer-local-value 'familiar-ask--agent-limit (test-ask-agent--conversation)))
+                  (< (float-time) deadline))
+        (accept-process-output nil 0.02)))
+    (with-current-buffer (test-ask-agent--conversation)
+      (should familiar-ask--agent-turn)
+      (should (string-match-p "answering…" (familiar-ask--header-line)))
+      (should-error (familiar-ask--agent-send (current-buffer) "impatient") :type 'user-error)
+      (familiar-ask-abort))
+    (test-ask-agent--wait)
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (string-match-p "(stopped)" (buffer-string)))
+      (should (familiar-agent-live-p familiar-ask--agent-session)))))
+
+(ert-deftest familiar-ask-agent/no-agent-installed ()
+  "Without the agent's program @agent says so, and how to ask anyway."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-agent-claude-command '("no-such-program-familiar")))
+      (should (string-match-p "@api"
+                              (cadr (should-error (familiar-ask "what @agent") :type 'user-error)))))))
+
+;;;; @inline, and familiar's other requests
+
+(ert-deftest familiar-ask-agent/inline ()
+  "@inline @agent: the agent's text goes into the buffer; one undo takes it out."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (buffer-enable-undo)
+    (goto-char (point-max))
+    (undo-boundary)
+    (let ((before (buffer-string)))
+      (familiar-ask "a word @inline @agent")
+      (let ((deadline (+ (float-time) 10)))
+        (while (and (equal (buffer-string) before) (< (float-time) deadline))
+          (accept-process-output nil 0.02))
+        (accept-process-output nil 0.1))
+      (should (string-match-p "pong" (buffer-string)))
+      (should-not test-ask-agent--api)
+      (should-not (test-ask-agent--conversation))
+      ;; The agent got the inline instructions as its system prompt.
+      (should (member familiar-ask--inline-system (split-string (test-ask-agent--file args) "\n")))
+      (let ((entry (car (last (test-ask-agent--ledger)))))
+        (should (eq (nth 10 entry) 'agent))
+        (should (= (nth 6 entry) 0.0)))
+      (undo-boundary)
+      (let ((last-command nil)) (undo))
+      (should (equal (buffer-string) before)))))
+
+(ert-deftest familiar-ask-agent/requests-via-the-agent ()
+  "`familiar-request' answered by the agent: same callback, ledger, history."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let (answer info)
+      (familiar-request "ping" :task 'explain :system "sys" :via 'agent
+                        :callback (lambda (r i) (setq answer r info i)))
+      (let ((deadline (+ (float-time) 10)))
+        (while (and (not answer) (< (float-time) deadline)) (accept-process-output nil 0.02)))
+      (should (equal answer "pong"))
+      (should (eq (plist-get info :model) 'claude-haiku-5-5))
+      (let ((entry (car (last (test-ask-agent--ledger)))))
+        (should (eq (nth 2 entry) 'explain))
+        (should (eq (nth 10 entry) 'agent)))
+      (should (string-match-p ":MODEL:    claude-haiku-5-5 (agent)"
+                              (test-ask-agent--file (familiar-history-file)))))
+    ;; Who answers a task: the task's own setting over the general one.
+    (let ((familiar-request-via 'api) (familiar-task-via '((commit . agent))))
+      (should (eq (familiar-via 'commit) 'agent))
+      (should (eq (familiar-via 'explain) 'api)))
+    ;; Tools are gptel's: such a request stays with the API whatever is set.
+    (let ((familiar-request-via 'agent) called)
+      (cl-letf (((symbol-function 'gptel-request) (lambda (&rest _) (setq called t))))
+        (familiar-request "x" :task 'explain :tools (list 'a-tool) :callback #'ignore))
+      (should called))))
+
+(provide 'familiar-ask-agent-test)
+;;; familiar-ask-agent-test.el ends here

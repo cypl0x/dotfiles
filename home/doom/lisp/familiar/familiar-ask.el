@@ -84,11 +84,26 @@ the prefix arg, continues it.  t: continue, unless @new or the prefix
 arg.  RET at the end of an answer always follows up."
   :type 'boolean :group 'familiar)
 
+(defcustom familiar-ask-backend 'api
+  "Who answers `familiar-ask' unless the prompt says otherwise.
+`api': gptel, billed per token.  `agent': a coding agent on your
+subscription (familiar-agent.el).  @agent and @api in a prompt pick one
+for that conversation; a follow-up stays with whoever answered last."
+  :type '(choice (const :tag "The API, through gptel" api)
+                 (const :tag "A coding agent, on the subscription" agent))
+  :group 'familiar)
+
+(defcustom familiar-ask-agent-models '("fable" "opus" "sonnet" "haiku")
+  "Model names the agent knows besides `familiar-models', for @model:NAME."
+  :type '(repeat string) :group 'familiar)
+
 (defvar familiar-ask-keywords
   '(("follow-up" . "continue the running conversation")
     ("new" . "start a fresh conversation")
     ("echo" . "short answer in the echo area, no window")
     ("model" . "pick who answers: any gptel model, or a running agent (@model:NAME)")
+    ("agent" . "answered by the coding agent, on your subscription")
+    ("api" . "answered over the API (gptel), billed per token")
     ("inline" . "write the answer into the buffer, at point or after the region")
     ("replace" . "write the answer in place of the region")
     ("transient" . "choose where, which conversation and who answers before sending"))
@@ -177,6 +192,23 @@ See `familiar-ask-edit-keep'.")
 (defvar familiar-ask--buffer-name "*familiar-ask*")
 
 (defvar-local familiar-ask--cost 0.0 "Spent in this conversation, in USD.")
+
+(defvar-local familiar-ask--backend nil
+  "Who answered this conversation's last turn: `agent', `api', or nil (none yet).")
+
+(defvar-local familiar-ask--agent-session nil
+  "The agent session of this conversation, while its process runs.")
+
+(defvar-local familiar-ask--agent-seen nil
+  "Marker: up to here the agent's session has seen this conversation.
+Turns after it were answered by someone else (the API), and are handed to
+the agent with its next prompt.")
+
+(defvar-local familiar-ask--agent-turn nil
+  "The agent turn being written here: a plist (:start :end :convert :tools).")
+
+(defvar-local familiar-ask--agent-limit nil
+  "The subscription's limits as last reported: a `rate-limit' event.")
 
 ;;;; Context
 
@@ -423,12 +455,18 @@ See `familiar-ask-edit-keep'.")
 
 ;; Every result goes through `familiar-ask--cap': `describe' on a mode once
 ;; returned its whole keymap, hundreds of lines of tokens.
+(defvar familiar-ask--capped-tools nil
+  "Tools whose results are capped already: loading this file again (a live
+reload) must not wrap them a second time.")
+
 (dolist (tool familiar-ask-tools)
-  (let ((fn (gptel-tool-function tool)))
-    (setf (gptel-tool-function tool)
-          (lambda (&rest args)
-            (let ((result (apply fn args)))
-              (if (stringp result) (familiar-ask--cap result) result))))))
+  (unless (memq tool familiar-ask--capped-tools)
+    (push tool familiar-ask--capped-tools)
+    (let ((fn (gptel-tool-function tool)))
+      (setf (gptel-tool-function tool)
+            (lambda (&rest args)
+              (let ((result (apply fn args)))
+                (if (stringp result) (familiar-ask--cap result) result)))))))
 
 ;;;; The conversation buffer
 
@@ -437,7 +475,7 @@ See `familiar-ask-edit-keep'.")
     (define-key map (kbd "RET") #'familiar-ask-ret)
     (define-key map (kbd "C-c C-c") #'familiar-ask-send-follow-up)
     (define-key map (kbd "<S-return>") #'newline)
-    (define-key map (kbd "C-c C-k") #'gptel-abort)
+    (define-key map (kbd "C-c C-k") #'familiar-ask-abort)
     (define-key map (kbd "C-c C-e") #'familiar-ask-export)
     (define-key map (kbd "C-c !") #'familiar-ask-apply)
     (define-key map (kbd "C-c $") #'familiar-ask-apply-first)
@@ -485,12 +523,24 @@ An @model in it picks who answers, as in the M-ß prompt."
                         (replace-match " ")))))
          (model (and spec (familiar-ask--resolve-model spec))))
     (goto-char (point-max))
-    (if (eq (car model) 'agent)
-        (let ((text (save-excursion
-                      (re-search-backward "^\\*\\* " nil t)
-                      (string-trim (buffer-substring-no-properties (+ (point) 3) (point-max))))))
-          (familiar-ask--hand-off text (cdr model) familiar-ask--origin))
-      (familiar-ask--send-with-model model))))
+    (let* ((start (save-excursion (re-search-backward "^\\*\\* " nil t) (+ (point) 3)))
+           (typed (string-trim (buffer-substring-no-properties start (point-max))))
+           ;; @agent / @api in the follow-up change who answers from here on.
+           (words (familiar-ask--keywords typed))
+           (backend (familiar-ask--backend-for (cdr words) model familiar-ask--backend)))
+      (cond ((eq (car model) 'agent)
+             (familiar-ask--hand-off typed (cdr model) familiar-ask--origin))
+            ((eq backend 'agent)
+             (pcase-let ((`(,text . ,tier) (familiar-ask--take-tier (car words))))
+               (familiar-ask--agent-send (current-buffer) text
+                                         (familiar-ask--agent-model model tier))))
+            (t
+             ;; gptel sends the buffer: the words it doesn't know come out.
+             (when (cdr words)
+               (delete-region start (point-max))
+               (insert (car words)))
+             (setq familiar-ask--backend 'api)
+             (familiar-ask--send-with-model model))))))
 
 (defun familiar-ask-send-follow-up ()
   "Send the follow-up typed under the last prompt heading, from anywhere.
@@ -520,11 +570,18 @@ win over this mode's map;
 
 (defun familiar-ask--header-line ()
   "Model of the last answer, prompt count, cost and start of this conversation."
-  (format " ✦ familiar-ask  ·  %s  ·  %s  ·  $%.4f%s"
+  (format " ✦ familiar-ask  ·  %s%s  ·  %s  ·  %s%s"
           (or familiar-ask--last-model gptel-model)
+          (cond (familiar-ask--agent-turn "  ·  agent, answering…")
+                ((eq familiar-ask--backend 'agent) "  ·  agent")
+                (t ""))
           (let ((n (how-many "^\\*\\* ." (point-min) (point-max))))
             (format "%d prompt%s" n (if (= n 1) "" "s")))
-          familiar-ask--cost
+          ;; On the subscription nothing is spent: how much of it is used.
+          (if-let* (((eq familiar-ask--backend 'agent))
+                    (limit (familiar-ask--limit-text)))
+              (if (> familiar-ask--cost 0) (format "$%.4f  ·  %s" familiar-ask--cost limit) limit)
+            (format "$%.4f" familiar-ask--cost))
           (if buffer-file-name
               (format-time-string "  ·  since %F %R"
                                   (date-to-time (replace-regexp-in-string
@@ -831,7 +888,12 @@ KIND is `command', `keys', `elisp' or `shell'."
    (cl-loop for (target . props) in familiar-handoff-targets
             unless (eq target 'clipboard)
             when (ignore-errors (funcall (plist-get props :available)))
-            collect (cons (format "agent:%s" target) (cons 'agent target)))))
+            collect (cons (format "agent:%s" target) (cons 'agent target)))
+   ;; The coding agent's own models (the subscription answers).
+   (mapcar (lambda (name) (cons (format "subscription:%s" name) (cons 'claude name)))
+           (delete-dups (append familiar-ask-agent-models
+                                (mapcar (lambda (tier) (symbol-name (cdr tier)))
+                                        familiar-models))))))
 
 (defun familiar-ask--model-spec (prompt)
   "PROMPT without its @model, and what it asked for: (TEXT . SPEC).
@@ -884,6 +946,354 @@ colon: a model name (the current backend's first) or an agent."
                              (familiar-handoff-context))))
                prompt))
     (message "familiar: asked %s" target)))
+
+;;;; @agent: the coding agent answers, on the subscription
+
+;; The same conversation buffer, the same turn (heading, context block), the
+;; same things afterwards (saving, history, echo, apply, export): only who
+;; writes the answer differs.  What the agent writes carries gptel's own
+;; text property, so gptel saves it and, should a later turn go to the API,
+;; sends it as what the assistant said.
+
+(declare-function familiar-agent-start "familiar-agent" (&rest args))
+(declare-function familiar-agent-prompt "familiar-agent" (session text handler))
+(declare-function familiar-agent-cancel "familiar-agent" (session))
+(declare-function familiar-agent-stop "familiar-agent" (session))
+(declare-function familiar-agent-live-p "familiar-agent" (session))
+(declare-function familiar-agent-busy-p "familiar-agent" (session))
+(declare-function familiar-agent-available-p "familiar-agent" (&optional transport))
+(declare-function familiar-agent-session-id "familiar-agent" (session))
+(declare-function familiar-agent-session-model "familiar-agent" (session))
+(declare-function familiar-agent-session-directory "familiar-agent" (session))
+(declare-function gptel--stream-convert-markdown->org "gptel-org" (start-marker))
+
+(defconst familiar-ask--agent-system-note
+  "\n\nIn this conversation you have no tools: answer from the context given, \
+and say what the user would have to show you when it isn't enough."
+  "Added to `familiar-ask-system' for an agent without Emacs' tools.")
+
+(defun familiar-ask--backend-for (keywords model &optional current)
+  "Who answers a turn: `agent' or `api'.
+From its KEYWORDS (@agent, @api), then the MODEL asked for (one of the
+agent's own), then CURRENT (who answered the conversation last), then
+`familiar-ask-backend'."
+  (cond ((memq 'api keywords) 'api)
+        ((memq 'agent keywords) 'agent)
+        ((eq (car-safe model) 'claude) 'agent)
+        ;; A model of gptel's named outright: the agent answers with it if
+        ;; it is the agent's turn anyway and the model one of Claude's, else
+        ;; that model's API.
+        ((and model (not (eq (car-safe model) 'agent)))
+         (if (and (eq (or current familiar-ask-backend) 'agent)
+                  (string-prefix-p "claude" (format "%s" (cdr model))))
+             'agent
+           'api))
+        (t (or current familiar-ask-backend))))
+
+(defun familiar-ask--agent-model (model tier)
+  "The agent's model for a turn: from MODEL as @model resolved it, else TIER.
+MODEL is (claude . NAME), or (BACKEND . MODEL) of gptel's, whose name the
+agent takes as it is."
+  (cond ((null model) tier)
+        ((eq (car-safe model) 'agent) tier)
+        (t (cdr model))))
+
+(defun familiar-ask--take-tier (prompt)
+  "PROMPT without its @fast, @smart or @deep, and that tier's model.
+As (TEXT . MODEL).  gptel takes these words out itself (they are its
+presets); an agent's prompt goes past gptel."
+  (let (model)
+    (dolist (tier familiar-models)
+      (let ((re (format "\\(?:^\\|[ \t]+\\)@%s\\b" (regexp-quote (symbol-name (car tier))))))
+        (when (string-match-p re prompt)
+          (setq model (cdr tier)
+                prompt (replace-regexp-in-string re "" prompt)))))
+    (cons (string-trim prompt) model)))
+
+(defun familiar-ask--agent-property (name &optional value)
+  "The conversation file's property NAME; with VALUE, set it.
+Kept in the file's property drawer, beside gptel's own."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (if value
+          (let ((inhibit-read-only t))
+            (org-entry-put (point-min) name value))
+        (org-entry-get (point-min) name)))))
+
+(defun familiar-ask--agent-headings ()
+  "How many prompt headings this conversation has, the empty last one too."
+  (how-many "^\\*\\* " (point-min) (point-max)))
+
+(defun familiar-ask--agent-ensure-session (model)
+  "This conversation's agent session, on MODEL (nil: as before, or the tier's).
+Returns (SESSION . FRESH): FRESH non-nil when the agent knows nothing of
+the conversation yet (a new one, or one whose earlier process can't be
+resumed), nil when it kept or resumed it."
+  (require 'familiar-agent)
+  (let* ((session familiar-ask--agent-session)
+         (live (and session (familiar-agent-live-p session)))
+         (model (or model
+                    (and live (familiar-agent-session-model session))
+                    (alist-get familiar-ask-tier familiar-models)))
+         (id (or (and session (familiar-agent-session-id session))
+                 (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION")))
+         (dir (or (and session (familiar-agent-session-directory session))
+                  (familiar-ask--agent-property "FAMILIAR_AGENT_DIRECTORY")
+                  (when-let* ((buf (plist-get familiar-ask--origin :buffer))
+                              ((buffer-live-p buf)))
+                    (buffer-local-value 'default-directory buf)))))
+    (if (and live (equal (format "%s" model)
+                         (format "%s" (familiar-agent-session-model session))))
+        (cons session nil)
+      ;; Another model, or no process: a new one, taking up the session the
+      ;; agent kept on disk when there is one.
+      (when live (familiar-agent-stop session))
+      (let ((buf (current-buffer)))
+        (setq familiar-ask--agent-session
+              (familiar-agent-start
+               :model model :directory dir :owner buf
+               :system (concat familiar-ask-system familiar-ask--agent-system-note)
+               :options (append (and id (list :resume id))
+                                (list :name (format "familiar-ask %s"
+                                                    (if buffer-file-name
+                                                        (file-name-base buffer-file-name)
+                                                      (buffer-name)))))))
+        (add-hook 'kill-buffer-hook #'familiar-ask--agent-stop nil t)
+        (cons familiar-ask--agent-session (not id))))))
+
+(defun familiar-ask--agent-stop ()
+  "End this conversation's agent process (the agent keeps the session)."
+  (when familiar-ask--agent-session
+    (ignore-errors (familiar-agent-stop familiar-ask--agent-session))
+    (setq familiar-ask--agent-session nil)))
+
+(defun familiar-ask--agent-unseen (turn-start fresh)
+  "What of this conversation before TURN-START the agent hasn't seen, or nil.
+FRESH: it has seen nothing.  Else what follows `familiar-ask--agent-seen',
+or, after Emacs restarted, the prompts after the count kept in the file."
+  (let ((from (cond (fresh (point-min))
+                    ((and familiar-ask--agent-seen (marker-position familiar-ask--agent-seen))
+                     (marker-position familiar-ask--agent-seen))
+                    (t (let ((seen (string-to-number
+                                    (or (familiar-ask--agent-property "FAMILIAR_AGENT_SEEN") "0"))))
+                         (save-excursion
+                           (goto-char (point-min))
+                           (if (re-search-forward "^\\*\\* " nil t (1+ seen))
+                               (line-beginning-position)
+                             turn-start)))))))
+    (when (< from turn-start)
+      (let ((text (save-restriction
+                    (narrow-to-region from turn-start)
+                    (familiar-ask--transcript))))
+        (unless (string-blank-p text) text)))))
+
+(defun familiar-ask--agent-insert (text &optional property)
+  "Insert TEXT at the end of the turn being written, as PROPERTY wrote it.
+PROPERTY is the value of the `gptel' text property: `response' (default),
+or `ignore' for what a later API turn shouldn't be sent."
+  (let ((end (plist-get familiar-ask--agent-turn :end))
+        (inhibit-read-only t))
+    (save-excursion
+      (goto-char end)
+      (insert (propertize text 'gptel (or property 'response) 'front-sticky '(gptel))))
+    (when familiar-ask-auto-scroll
+      (dolist (win (get-buffer-window-list (current-buffer) nil t))
+        (set-window-point win (marker-position end))))))
+
+(defun familiar-ask--agent-tool (event)
+  "Show the tool call EVENT in the turn being written, folded, like gptel's."
+  (let* ((input (plist-get event :input))
+         (args (mapconcat (lambda (pair)
+                            (format ":%s %s" (car pair)
+                                    (truncate-string-to-width (format "%S" (cdr pair)) 60 nil nil "…")))
+                          input " "))
+         (end (plist-get familiar-ask--agent-turn :end)))
+    (save-excursion
+      (goto-char end)
+      (unless (bolp) (familiar-ask--agent-insert "\n" 'ignore)))
+    (familiar-ask--agent-insert
+     (format "#+begin_tool (%s%s)\n" (plist-get event :name)
+             (if (string-empty-p args) "" (concat " " args)))
+     'ignore)
+    ;; The result goes here when it comes.
+    (let ((slot (copy-marker end)))
+      (familiar-ask--agent-insert "#+end_tool\n" 'ignore)
+      (plist-put familiar-ask--agent-turn :tools
+                 (cons (cons (plist-get event :id) slot)
+                       (plist-get familiar-ask--agent-turn :tools)))
+      (save-excursion
+        (goto-char slot)
+        (forward-line -1)
+        (ignore-errors (org-fold-hide-block-toggle t))))))
+
+(defun familiar-ask--agent-tool-result (event)
+  "Put the tool result EVENT into its call's block."
+  (when-let* ((slot (alist-get (plist-get event :id) (plist-get familiar-ask--agent-turn :tools)
+                               nil nil #'equal)))
+    (let ((inhibit-read-only t)
+          (text (org-escape-code-in-string
+                 (familiar-ask--cap (string-trim-right (or (plist-get event :text) ""))))))
+      (save-excursion
+        (goto-char slot)
+        (insert (propertize (concat (if (plist-get event :error) "(error) " "") text "\n")
+                            'gptel 'ignore 'front-sticky '(gptel)))))))
+
+(cl-defun familiar-ask--agent-finish (buf event)
+  "The agent's turn in BUF ended with EVENT (`done' or `error')."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      (let* ((turn familiar-ask--agent-turn)
+             (start (plist-get turn :start))
+             (end (plist-get turn :end))
+             (failed (eq (plist-get event :type) 'error))
+             (inhibit-read-only t))
+        (when (and failed (plist-get turn :resumed)
+                   (not (plist-get turn :retried)))
+          ;; The session it should take up is gone (its file was removed):
+          ;; once more, from the conversation as written here.
+          (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION" "")
+          (setq familiar-ask--agent-session nil
+                familiar-ask--agent-seen nil
+                familiar-ask--agent-turn nil)
+          (set-marker start nil)
+          (set-marker end nil)
+          (cl-return-from familiar-ask--agent-finish
+            (familiar-ask--agent-send buf (plist-get turn :prompt) (plist-get turn :model)
+                                      (plist-get turn :extra) t)))
+        (cond
+         (failed
+          (familiar-ask--agent-insert
+           (format "\n/The agent failed: %s/\n" (plist-get event :message)) 'ignore)
+          (message "✦ familiar: the agent failed: %s" (plist-get event :message)))
+         (t
+          (let* ((model (intern (or (plist-get event :model) "agent")))
+                 (tokens (plist-get event :tokens))
+                 (billed (eq (plist-get event :billing) 'api)))
+            (setq familiar-ask--last-model model
+                  familiar-ask--last-tokens tokens
+                  familiar-ask--last-cost
+                  (familiar--record model 'ask tokens (plist-get event :seconds)
+                                    (familiar--ledger-project) nil
+                                    (if billed 'agent-api 'agent)
+                                    (plist-get event :equivalent)))
+            (cl-incf familiar-ask--cost familiar-ask--last-cost)
+            (when (plist-get event :cancelled)
+              (familiar-ask--agent-insert "\n/(stopped)/\n" 'ignore)))))
+        (setq familiar-ask--agent-turn nil)
+        ;; gptel's own end of a response: its Markdown converter writes out
+        ;; what it held back and goes away, and this conversation is saved,
+        ;; put in the history, shown in the echo area (`familiar-ask--after-response').
+        (run-hook-with-args 'gptel-post-response-functions
+                            (marker-position start) (marker-position end))
+        ;; What the converter wrote out last is the agent's too.
+        (let ((pos (marker-position start)))
+          (while (< pos (marker-position end))
+            (let ((next (or (next-single-property-change pos 'gptel nil (marker-position end))
+                            (marker-position end))))
+              (unless (get-text-property pos 'gptel)
+                (add-text-properties pos next '(gptel response front-sticky (gptel))))
+              (setq pos next))))
+        ;; The next prompt's heading, as gptel leaves it.
+        (save-excursion
+          (goto-char (point-max))
+          (skip-chars-backward " \t\n")
+          (delete-region (point) (point-max))
+          (insert "\n\n** "))
+        (when-let* ((session familiar-ask--agent-session)
+                    (id (familiar-agent-session-id session)))
+          (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION" id)
+          (familiar-ask--agent-property "FAMILIAR_AGENT_DIRECTORY"
+                                        (familiar-agent-session-directory session))
+          (familiar-ask--agent-property "FAMILIAR_AGENT_SEEN"
+                                        ;; All but the empty heading just written.
+                                        (number-to-string (1- (familiar-ask--agent-headings)))))
+        (unless failed
+          (setq familiar-ask--agent-seen (copy-marker (point-max))))
+        (set-marker start nil)
+        (set-marker end nil)
+        (force-mode-line-update)))))
+
+(defun familiar-ask--agent-send (buf prompt &optional model extra retried)
+  "Have the agent answer the turn at the end of BUF.
+PROMPT is what the user asked (the turn's heading and text are in BUF
+already); EXTRA goes with it (the context block).  MODEL answers, nil: the
+conversation's.  RETRIED: a second try, after the session to resume was gone."
+  (require 'familiar-agent)
+  (unless (familiar-agent-available-p)
+    (user-error "No coding agent to ask (is Claude Code installed?); @api asks the API"))
+  (with-current-buffer buf
+    (when familiar-ask--agent-turn
+      (user-error "The agent is still answering; C-c C-k stops it"))
+    (pcase-let* ((turn-start (save-excursion
+                               (goto-char (point-max))
+                               (if (re-search-backward "^\\*\\* " nil t) (point) (point-max))))
+                 (`(,session . ,fresh) (familiar-ask--agent-ensure-session model))
+                 (unseen (familiar-ask--agent-unseen turn-start (or fresh retried)))
+                 (text (concat
+                        (when unseen
+                          (format "The conversation so far, which you are continuing \
+(what the assistant said may have come from another model):\n\n%s\n\n---\n\n" unseen))
+                        prompt
+                        (when extra (concat "\n\n" extra))))
+                 (inhibit-read-only t))
+      (setq familiar-ask--backend 'agent
+            familiar-ask--last-model (intern (format "%s" (familiar-agent-session-model session))))
+      (goto-char (point-max))
+      (skip-chars-backward " \t\n")
+      (delete-region (point) (point-max))
+      (insert "\n\n")
+      (let ((start (copy-marker (point)))
+            (end (copy-marker (point) t)))
+        (setq familiar-ask--agent-turn
+              (list :start start :end end :prompt prompt :model model :extra extra
+                    :resumed (and (not fresh) (not retried)
+                                  (plist-get (familiar-agent-session-options session) :resume))
+                    :retried retried
+                    :convert (if (and gptel-org-convert-response (derived-mode-p 'org-mode))
+                                 (gptel--stream-convert-markdown->org start)
+                               #'identity)))
+        (familiar-agent-prompt
+         session text
+         (lambda (event)
+           (when (buffer-live-p buf)
+             (with-current-buffer buf
+               (when familiar-ask--agent-turn
+                 (pcase (plist-get event :type)
+                   ('text (let ((org (funcall (plist-get familiar-ask--agent-turn :convert)
+                                              (plist-get event :text))))
+                            (unless (string-empty-p org)
+                              (familiar-ask--agent-insert org))))
+                   ('tool (familiar-ask--agent-tool event))
+                   ('tool-result (familiar-ask--agent-tool-result event))
+                   ('rate-limit (setq familiar-ask--agent-limit event)
+                                (force-mode-line-update))
+                   ((or 'done 'error) (familiar-ask--agent-finish buf event))))))))
+        (force-mode-line-update)
+        buf))))
+
+(declare-function familiar-agent-session-options "familiar-agent" (session))
+(declare-function gptel-abort "gptel" (buf))
+
+(defun familiar-ask-abort ()
+  "Stop the answer being written in this conversation, whoever writes it."
+  (interactive)
+  (if (and familiar-ask--agent-turn familiar-ask--agent-session)
+      (progn (familiar-agent-cancel familiar-ask--agent-session)
+             (message "✦ familiar: stopping the agent…"))
+    (gptel-abort (current-buffer))))
+
+(defun familiar-ask--limit-text ()
+  "The subscription's limits for the header line, or nil."
+  (when-let* ((limit familiar-ask--agent-limit)
+              (used (plist-get limit :utilization)))
+    (format "%d%% of the %s window%s"
+            (round (* 100 used))
+            (pcase (plist-get limit :window)
+              ("seven_day" "week's") ("five_hour" "5-hour") (w (or w "")))
+            (if (equal (plist-get limit :status) "allowed") ""
+              (format " (%s)" (plist-get limit :status))))))
 
 ;;;; @inline and @replace: the answer goes where you are
 
@@ -944,12 +1354,20 @@ holds text)."
                       (t (concat (funcall text from beg) (if newline "\n⟦here⟧\n" "⟦here⟧")
                                  (funcall text beg to)))))))))
 
-(defun familiar-ask--inline (prompt origin replace model)
+(defun familiar-ask--inline (prompt origin replace model &optional backend)
   "Write the answer to PROMPT into ORIGIN's buffer as it streams.
 Where: `familiar-ask--inline-place'; REPLACE puts it in place of the region.
-MODEL (BACKEND . MODEL) answers, else `familiar-ask-tier'.  One undo takes
-the whole of it back (and the replaced text with it)."
-  (let* ((buf (plist-get origin :buffer))
+MODEL (BACKEND . MODEL) answers, else `familiar-ask-tier'; BACKEND `agent':
+the coding agent writes it.  One undo takes the whole of it back (and the
+replaced text with it)."
+  (let* ((agent (eq backend 'agent))
+         (tier (and agent (familiar-ask--take-tier prompt)))
+         (prompt (if agent (car tier) prompt))
+         (model (if agent
+                    (when-let* ((name (familiar-ask--agent-model model (cdr tier))))
+                      (cons nil name))
+                  model))
+         (buf (plist-get origin :buffer))
          (place (familiar-ask--inline-place origin replace))
          (request (concat (familiar-ask--inline-excerpt origin place replace)
                           "\n\nWhat to write: " prompt))
@@ -972,7 +1390,7 @@ the whole of it back (and the replaced text with it)."
     (familiar-request
      request :task 'ask :system familiar-ask--inline-system :stream t
      :model (or (cdr model) (alist-get familiar-ask-tier familiar-models))
-     :backend (car model)
+     :backend (car model) :via (if agent 'agent 'api)
      :callback
      (lambda (response _info)
        (when (buffer-live-p buf)
@@ -1244,16 +1662,23 @@ MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
                            (t familiar-ask-follow-up)))
              (echo (memq 'echo keywords))
              (origin (or origin (familiar-ask--capture)))
-             (model (if spec (familiar-ask--resolve-model spec) model)))
+             (model (if spec (familiar-ask--resolve-model spec) model))
+             ;; A follow-up stays with whoever answered the conversation last.
+             (current (and follow (get-buffer familiar-ask--buffer-name)
+                           (buffer-local-value 'familiar-ask--backend
+                                               (get-buffer familiar-ask--buffer-name))))
+             (backend (familiar-ask--backend-for keywords model current)))
         (cond
+         ;; @model:agent-shell and the like: handed to a running agent's own
+         ;; window, which answers there.
          ((eq (car model) 'agent)
           (familiar-ask--hand-off prompt (cdr model) origin))
          ((or (memq 'inline keywords) (memq 'replace keywords))
-          (familiar-ask--inline prompt origin (memq 'replace keywords) model))
+          (familiar-ask--inline prompt origin (memq 'replace keywords) model backend))
          (t
           (familiar-ask--send
            (if echo (concat prompt "\n\n" familiar-ask--echo-instruction) prompt)
-           follow echo origin keywords model)))))))
+           follow echo origin keywords model backend)))))))
 
 (defun familiar-ask--show (buf win)
   "Display BUF, from WIN when it's still there, unless BUF is on screen.
@@ -1263,13 +1688,18 @@ From WIN: asked from the minibuffer, the minibuffer window is selected."
         (with-selected-window win (display-buffer buf))
       (display-buffer buf))))
 
-(defun familiar-ask--send (prompt follow echo origin &optional keywords model)
+(defun familiar-ask--send (prompt follow echo origin &optional keywords model backend)
   "Put PROMPT and ORIGIN's context into the conversation and send it.
 FOLLOW continues the running conversation; ECHO shows the answer in the
 echo area instead of the conversation's window.  KEYWORDS (symbols) may
 add tools for this turn (`familiar-ask-turn-tools-functions'); MODEL
-\(BACKEND . MODEL) answers it instead of the conversation's model."
-  (let* ((context (familiar-ask--context origin))
+\(BACKEND . MODEL) answers it instead of the conversation's model.
+BACKEND `agent': the coding agent answers (MODEL then (claude . NAME), or a
+tier named in PROMPT), else gptel."
+  (let* ((agent (eq backend 'agent))
+         (tier (and agent (familiar-ask--take-tier prompt)))
+         (prompt (if agent (car tier) prompt))
+         (context (familiar-ask--context origin))
          (buf (if (and follow (get-buffer familiar-ask--buffer-name))
                   (get-buffer familiar-ask--buffer-name)
                 (familiar-ask--new-buffer))))
@@ -1314,10 +1744,15 @@ add tools for this turn (`familiar-ask-turn-tools-functions'); MODEL
     (let ((extra (mapcan (lambda (f) (copy-sequence (funcall f keywords origin)))
                          familiar-ask-turn-tools-functions)))
       (with-current-buffer buf
-        ;; Per turn: an @server's tools ride along only when asked for.
-        (setq-local gptel-tools (append familiar-ask-tools extra))
-        (goto-char (point-max))
-        (familiar-ask--send-with-model model)))
+        (if agent
+            (familiar-ask--agent-send buf prompt
+                                      (familiar-ask--agent-model model (cdr tier))
+                                      context)
+          (setq familiar-ask--backend 'api)
+          ;; Per turn: an @server's tools ride along only when asked for.
+          (setq-local gptel-tools (append familiar-ask-tools extra))
+          (goto-char (point-max))
+          (familiar-ask--send-with-model model))))
     buf))
 
 (defun familiar-ask-pick-history ()

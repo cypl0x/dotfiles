@@ -1,0 +1,365 @@
+;;; familiar-agent.el --- Coding agents as a backend: sessions and events -*- lexical-binding: t; -*-
+;;
+;; Author: Wolfhard Prell <mail@wolfhard.dev>
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;;
+;; This file is part of familiar (see familiar.el), not of GNU Emacs.
+;;
+;;; Commentary:
+;;
+;; gptel answers over an HTTP API, billed per token.  A coding agent (Claude
+;; Code, or anything speaking ACP) answers from a subscription.  This file
+;; makes such an agent a backend familiar can ask the way it asks gptel:
+;;
+;;   session     one conversation with one agent process: its model, system
+;;               prompt, tools, working directory.  Follow-ups go to the same
+;;               session, so the agent keeps the conversation; its id resumes
+;;               it after Emacs restarts.
+;;   turn        one prompt and what comes back, as a stream of events
+;;   transport   how a session talks to its agent.  `claude': Claude Code's
+;;               headless mode (familiar-agent-claude.el).  Others register
+;;               with `cl-defmethod' on the four generics below.
+;;
+;; Events are plists, the same whatever the transport:
+;;
+;;   (:type init :session-id ID :model NAME :billing subscription|api)
+;;   (:type text :text STRING)             a piece of the answer
+;;   (:type thought :text STRING)          a piece of its reasoning
+;;   (:type tool :id ID :name NAME :input ALIST)
+;;   (:type tool-result :id ID :text STRING :error BOOL)
+;;   (:type rate-limit :status S :window W :utilization 0..1 :resets-at TIME)
+;;   (:type done :stop-reason S :text ANSWER :tokens (:input :output :cached)
+;;          :cost USD-billed :equivalent USD-at-API-prices :seconds N
+;;          :first-token N :model NAME)
+;;   (:type error :message STRING)         the turn failed; no done follows
+;;
+;; Every turn ends in exactly one `done' or `error'.
+;;
+;; Nothing here knows about Org, gptel or familiar-ask: `familiar-agent-request'
+;; has `gptel-request''s callback contract, which is all the rest needs.
+;;
+;; A session familiar starts is familiar's own.  It never writes into an
+;; agent-shell buffer or a Claude Code session you are working in.
+;;
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+
+(defgroup familiar-agent nil
+  "Coding agents as a familiar backend."
+  :group 'familiar
+  :prefix "familiar-agent-")
+
+(defcustom familiar-agent-transport 'claude
+  "How familiar reaches the agent: a transport's name.
+`claude': Claude Code's headless mode (familiar-agent-claude.el)."
+  :type 'symbol)
+
+(defcustom familiar-agent-cancel-grace 3.0
+  "Seconds a cancelled turn may take to end before its process is killed."
+  :type 'number)
+
+;;;; Sessions
+
+(cl-defstruct (familiar-agent-session (:constructor familiar-agent--make-session)
+                                      (:copier nil))
+  "One conversation with one agent process."
+  transport            ; symbol: which transport methods apply
+  id                   ; the agent's own session id, once it said so
+  process stderr       ; the process, and the buffer its stderr goes to
+  directory            ; where it runs
+  model effort system  ; as asked for (strings or nil: the agent's default)
+  options              ; plist for the transport (:tools :mcp-config :resume …)
+  (state 'idle)        ; idle | busy | dead
+  ready                ; non-nil once the agent announced itself
+  handler              ; the turn in flight: function of one event
+  queue                ; turns waiting: list of (TEXT . HANDLER)
+  (partial "")         ; an incomplete line read from the process
+  info                 ; plist the agent reported (:billing :model :version …)
+  rate-limit           ; the last rate-limit event
+  started first-token  ; `float-time' the turn began / its first text came
+  text                 ; chunks of the turn's answer, newest first
+  streamed             ; non-nil once a piece of the message being written came
+  cancelled            ; non-nil while a cancel is pending
+  owner)               ; who started it (a buffer, a symbol), for listings
+
+(defvar familiar-agent--sessions nil "Every session not yet dead.")
+
+(defun familiar-agent-sessions ()
+  "The live sessions, newest first."
+  (setq familiar-agent--sessions
+        (seq-filter #'familiar-agent-live-p familiar-agent--sessions)))
+
+(defun familiar-agent-live-p (session)
+  "Non-nil if SESSION can still take a prompt."
+  (and (familiar-agent-session-p session)
+       (not (eq (familiar-agent-session-state session) 'dead))))
+
+(defun familiar-agent-busy-p (session)
+  "Non-nil while SESSION answers a turn."
+  (eq (familiar-agent-session-state session) 'busy))
+
+;;;; What a transport implements
+
+(cl-defgeneric familiar-agent-transport-available-p (transport)
+  "Non-nil if TRANSPORT can run here (its program is installed)."
+  (ignore transport)
+  nil)
+
+(cl-defgeneric familiar-agent-transport-start (transport session)
+  "Start SESSION's process for TRANSPORT.  Signal an error if it can't."
+  (ignore session)
+  (error "familiar-agent: no transport named %s" transport))
+
+(cl-defgeneric familiar-agent-transport-send (transport session text)
+  "Give SESSION's agent the prompt TEXT.")
+
+(cl-defgeneric familiar-agent-transport-cancel (transport session)
+  "Ask SESSION's agent to stop the turn it is answering.")
+
+(cl-defgeneric familiar-agent-transport-stop (_transport session)
+  "End SESSION's process.  The default closes its input, then kills it."
+  (when-let* ((proc (familiar-agent-session-process session))
+              ((process-live-p proc)))
+    (ignore-errors (process-send-eof proc))
+    (run-at-time 2 nil (lambda () (when (process-live-p proc) (delete-process proc))))))
+
+(defun familiar-agent--load-transport (transport)
+  "Load the file that defines TRANSPORT, if there is one."
+  (require (intern (format "familiar-agent-%s" transport)) nil t))
+
+(defun familiar-agent-available-p (&optional transport)
+  "Non-nil if TRANSPORT (default `familiar-agent-transport') can run here."
+  (let ((transport (or transport familiar-agent-transport)))
+    (familiar-agent--load-transport transport)
+    (familiar-agent-transport-available-p transport)))
+
+;;;; Reading the agent: lines
+
+(defun familiar-agent--feed (session chunk line-function)
+  "Add CHUNK to what SESSION's process wrote; call LINE-FUNCTION per line.
+Output arrives cut anywhere; a line is acted on when its newline is here."
+  (let ((data (concat (familiar-agent-session-partial session) chunk))
+        (start 0) end)
+    (while (setq end (string-search "\n" data start))
+      (let ((line (substring data start end)))
+        (setq start (1+ end))
+        ;; Before the call: a handler may read more output (accept-process-output).
+        (setf (familiar-agent-session-partial session) (substring data start))
+        (unless (string-blank-p line)
+          (funcall line-function session line))
+        (setq data (familiar-agent-session-partial session) start 0)))
+    (setf (familiar-agent-session-partial session) (substring data start))))
+
+;;;; Events
+
+(defun familiar-agent--emit (session event)
+  "Deliver EVENT of SESSION's turn; `done' and `error' end the turn."
+  (let ((type (plist-get event :type))
+        (handler (familiar-agent-session-handler session)))
+    (pcase type
+      ('init (setf (familiar-agent-session-ready session) t)
+             (when-let* ((id (plist-get event :session-id)))
+               (setf (familiar-agent-session-id session) id))
+             (setf (familiar-agent-session-info session)
+                   (append (cl-loop for (k v) on event by #'cddr
+                                    unless (eq k :type) nconc (list k v))
+                           nil)))
+      ('rate-limit (setf (familiar-agent-session-rate-limit session) event))
+      ('text (unless (familiar-agent-session-first-token session)
+               (setf (familiar-agent-session-first-token session) (float-time)))
+             (push (plist-get event :text) (familiar-agent-session-text session))))
+    (when (memq type '(done error))
+      (let* ((started (familiar-agent-session-started session))
+             (first (familiar-agent-session-first-token session))
+             (now (float-time)))
+        (setq event (append event
+                            (list :text (familiar-agent--answer session)
+                                  :seconds (and started (- now started))
+                                  :first-token (and started first (- first started))
+                                  :cancelled (familiar-agent-session-cancelled session)))))
+      (setf (familiar-agent-session-handler session) nil
+            (familiar-agent-session-cancelled session) nil
+            (familiar-agent-session-text session) nil
+            (familiar-agent-session-started session) nil
+            (familiar-agent-session-first-token session) nil)
+      (unless (eq (familiar-agent-session-state session) 'dead)
+        (setf (familiar-agent-session-state session) 'idle)))
+    (unwind-protect
+        (when handler (funcall handler event))
+      (when (memq type '(done error))
+        (familiar-agent--next session)))))
+
+(defun familiar-agent--answer (session)
+  "The answer of SESSION's turn so far, as one string."
+  (apply #'concat (reverse (familiar-agent-session-text session))))
+
+(defun familiar-agent--next (session)
+  "Start SESSION's next waiting turn, or fail them all if it died."
+  (when-let* ((turn (pop (familiar-agent-session-queue session))))
+    (if (familiar-agent-live-p session)
+        (familiar-agent--begin session (car turn) (cdr turn))
+      (funcall (cdr turn) (list :type 'error :message "The agent's process ended"))
+      (familiar-agent--next session))))
+
+(defun familiar-agent--begin (session text handler)
+  "Send TEXT as SESSION's turn; its events go to HANDLER."
+  (setf (familiar-agent-session-handler session) handler
+        (familiar-agent-session-state session) 'busy
+        (familiar-agent-session-started session) (float-time)
+        (familiar-agent-session-first-token session) nil
+        (familiar-agent-session-text session) nil
+        (familiar-agent-session-cancelled session) nil)
+  (condition-case err
+      (familiar-agent-transport-send (familiar-agent-session-transport session) session text)
+    (error (familiar-agent--emit session (list :type 'error
+                                               :message (error-message-string err))))))
+
+(defun familiar-agent--died (session reason)
+  "SESSION's process ended, because of REASON (a string)."
+  (unless (eq (familiar-agent-session-state session) 'dead)
+    (let ((busy (familiar-agent-busy-p session)))
+      (setf (familiar-agent-session-state session) 'dead)
+      (setq familiar-agent--sessions (delq session familiar-agent--sessions))
+      (if busy
+          (familiar-agent--emit
+           session (if (familiar-agent-session-cancelled session)
+                       (list :type 'done :stop-reason "cancelled")
+                     (list :type 'error :message reason)))
+        (familiar-agent--next session)))
+    (when-let* ((buf (familiar-agent-session-stderr session))
+                ((buffer-live-p buf)))
+      (kill-buffer buf))))
+
+(defun familiar-agent--stderr-tail (session)
+  "The last lines SESSION's process wrote to stderr, or nil."
+  (when-let* ((buf (familiar-agent-session-stderr session))
+              ((buffer-live-p buf)))
+    (with-current-buffer buf
+      (let ((text (string-trim (buffer-substring-no-properties
+                                (max (point-min) (- (point-max) 600)) (point-max)))))
+        (unless (string-empty-p text) text)))))
+
+;;;; The interface
+
+;;;###autoload
+(cl-defun familiar-agent-start (&key transport directory model effort system options owner)
+  "Start an agent session and return it.
+TRANSPORT defaults to `familiar-agent-transport'; DIRECTORY is where the
+agent runs (default `default-directory', or home if that is gone); MODEL
+and EFFORT name the model and how hard it thinks (nil: the agent's own
+default); SYSTEM is its system prompt; OPTIONS a plist for the transport;
+OWNER whatever started it.  The process starts at once, so by the time a
+prompt is ready the agent usually is."
+  (let* ((transport (or transport familiar-agent-transport))
+         (directory (file-name-as-directory
+                     (expand-file-name
+                      (if (and directory (file-directory-p directory)) directory
+                        (if (file-directory-p default-directory) default-directory "~/")))))
+         (session (familiar-agent--make-session
+                   :transport transport :directory directory :model model
+                   :effort effort :system system :options options :owner owner)))
+    (familiar-agent--load-transport transport)
+    (unless (familiar-agent-transport-available-p transport)
+      (user-error "familiar-agent: the %s transport can't run here (is its program installed?)"
+                  transport))
+    (familiar-agent-transport-start transport session)
+    (push session familiar-agent--sessions)
+    session))
+
+(defun familiar-agent-prompt (session text handler)
+  "Ask SESSION TEXT; HANDLER gets the turn's events, one call each.
+A turn asked while another runs waits its turn."
+  (unless (familiar-agent-live-p session)
+    (error "familiar-agent: this session has ended"))
+  (if (familiar-agent-busy-p session)
+      (setf (familiar-agent-session-queue session)
+            (append (familiar-agent-session-queue session) (list (cons text handler))))
+    (familiar-agent--begin session text handler))
+  session)
+
+(defun familiar-agent-cancel (session)
+  "Stop the turn SESSION is answering; it ends with a `done' (cancelled).
+Turns waiting behind it are dropped."
+  (when (and (familiar-agent-live-p session) (familiar-agent-busy-p session))
+    (setf (familiar-agent-session-cancelled session) t
+          (familiar-agent-session-queue session) nil)
+    (ignore-errors
+      (familiar-agent-transport-cancel (familiar-agent-session-transport session) session))
+    (let ((handler (familiar-agent-session-handler session)))
+      (run-at-time familiar-agent-cancel-grace nil
+                   (lambda ()
+                     ;; Still the same turn: the agent didn't stop when asked.
+                     (when (and (familiar-agent-busy-p session)
+                                (eq handler (familiar-agent-session-handler session)))
+                       (when-let* ((proc (familiar-agent-session-process session)))
+                         (when (process-live-p proc) (delete-process proc)))
+                       (familiar-agent--died session "cancelled")))))))
+
+(defun familiar-agent-stop (session)
+  "End SESSION: no more turns; its process exits."
+  (when (familiar-agent-live-p session)
+    (let ((busy (familiar-agent-busy-p session)))
+      (when busy (setf (familiar-agent-session-cancelled session) t))
+      (familiar-agent-transport-stop (familiar-agent-session-transport session) session)
+      (unless busy
+        (setf (familiar-agent-session-state session) 'dead)
+        (setq familiar-agent--sessions (delq session familiar-agent--sessions))))))
+
+(defun familiar-agent-stop-all ()
+  "End every session familiar started."
+  (interactive)
+  (mapc #'familiar-agent-stop (familiar-agent-sessions)))
+
+;;;; One request, `gptel-request''s way
+
+;;;###autoload
+(cl-defun familiar-agent-request (prompt &key system model effort stream callback
+                                         directory options transport)
+  "Ask an agent PROMPT once, in a session of its own; return the session.
+CALLBACK is called like `gptel-request''s: with the answer and INFO; with
+STREAM, with each piece as it arrives and then t; with nil if it failed
+\(INFO's :status says why).  INFO has :tokens (:input :output :cached),
+:cost (billed: 0 on a subscription), :equivalent (the same at API prices),
+:model, :seconds, :first-token, :stop-reason and :backend (`agent').
+SYSTEM, MODEL, EFFORT, DIRECTORY, OPTIONS and TRANSPORT as for
+`familiar-agent-start'."
+  (let ((session (familiar-agent-start
+                  :transport transport :directory directory :model model :effort effort
+                  :system system :owner 'request
+                  ;; Asked once: nothing to resume, so nothing kept on disk.
+                  :options (append options (list :persist nil)))))
+    (familiar-agent-prompt
+     session prompt
+     (lambda (event)
+       (pcase (plist-get event :type)
+         ('text (when stream (funcall callback (plist-get event :text)
+                                      (list :backend 'agent))))
+         ('done
+          (let ((info (familiar-agent-event-info event)))
+            (familiar-agent-stop session)
+            (cond ((plist-get event :cancelled) (funcall callback nil (plist-put info :status "cancelled")))
+                  (stream (funcall callback t info))
+                  (t (funcall callback (plist-get event :text) info)))))
+         ('error
+          (familiar-agent-stop session)
+          (funcall callback nil (list :backend 'agent :status (plist-get event :message)))))))
+    session))
+
+(defun familiar-agent-event-info (event)
+  "A `gptel-request' INFO plist from a `done' EVENT."
+  (list :backend 'agent
+        :tokens (plist-get event :tokens)
+        :cost (plist-get event :cost)
+        :equivalent (plist-get event :equivalent)
+        :model (plist-get event :model)
+        :seconds (plist-get event :seconds)
+        :first-token (plist-get event :first-token)
+        :stop-reason (plist-get event :stop-reason)
+        :billing (plist-get event :billing)
+        :text (plist-get event :text)))
+
+(provide 'familiar-agent)
+
+;;; familiar-agent.el ends here

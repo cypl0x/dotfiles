@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","cwd":"/tmp/project","session_id":"aaaaaaaa-2222-3333-4444-555555555555","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.336"}
+{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0},"permission_denials":[]}

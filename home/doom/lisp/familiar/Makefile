@@ -14,7 +14,9 @@ EL := $(wildcard *.el)
 
 test:
 	$(EMACS) -Q --batch $(LOAD_PATH) -l test/familiar-test-helper.el \
-	  -l test/familiar-test.el -l test/familiar-ask-test.el -f ert-run-tests-batch-and-exit
+	  -l test/familiar-test.el -l test/familiar-ask-test.el \
+	  -l test/familiar-agent-test.el -l test/familiar-ask-agent-test.el \
+	  -f ert-run-tests-batch-and-exit
 
 compile:
 	$(EMACS) -Q --batch $(LOAD_PATH) -l test/familiar-test-helper.el \

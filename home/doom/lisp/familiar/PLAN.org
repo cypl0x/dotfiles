@@ -1,0 +1,170 @@
+#+title: familiar: the agent backend (subscription) — plan and tracking
+#+startup: show2levels
+#+todo: TODO(t) WIP(w) VERIFY(v) | DONE(d) DROPPED(x)
+
+Source of truth for the work on backlog item "Let familiar (gptel backend)
+use and/or spin up a Claude Code agent to use the subscription instead of
+the Anthropic API" (=~/vault/backlog.org=, ID
+8527994c-4ef7-430d-ae0c-1a587aeefd6b).  Kept here, next to the code, because
+this Claude Code session has no task-list tool; every state below is changed
+only with evidence (a test name, a benchmark number, a commit).
+
+States: TODO not started · WIP in progress · VERIFY written, not yet proven
+live · DONE proven (evidence named) · DROPPED with the reason.
+
+* The vision, as acceptance criteria
+
+1. Subscription instead of API billing, for everything familiar does.
+2. gptel workflow untouched; the agent is a second, pluggable backend,
+   switchable per turn (=@agent= / =@api=) and as a sticky default.
+3. The same =@= words on both: =@fast @smart @deep @echo @follow-up @new
+   @inline @replace @model @p:NAME @server @transient=.
+4. One conversation format, one history, one analytics; a conversation may
+   change backend between turns.
+5. The agent runs behind familiar's interface; no agent-shell buffer needed,
+   and never the user's own running agent-shell session.
+6. Discoverable: transient, keys, completion, embark, corfu, magit.
+7. Survives a daemon restart (sessions resume from disk).
+8. Standalone package (vanilla Emacs), Doom module optional; docs + Info.
+9. Proven: ERT without network, live end-to-end, benchmarks on record.
+
+* Decision record
+
+** D1 transport — DECIDED: Claude Code headless (stream-json) as the primary; ACP as the generic second
+Three candidates, measured (see Benchmarks):
+- A :: bridge to agent-shell (events of its shell buffer).  The prototype.
+- B :: own ACP client on acp.el driving =claude-agent-acp=.
+- C :: =claude -p --input-format stream-json --output-format stream-json=,
+  one long-lived process per conversation.
+Why C first: it is the only one that lets familiar replace the system prompt
+(=--system-prompt=), drop the built-in tools (=--tools ""=), pick the model and
+effort per conversation, attach exactly familiar's MCP server
+(=--mcp-config --strict-mcp-config=), resume by id (=--resume=), and it
+reports per-turn usage, API-equivalent cost and the subscription's rate-limit
+window.  It needs only the =claude= binary (any: nixpkgs, llm-agents, =nix
+run=), no adapter, no agent-shell.  ACP stays for every other agent (grok,
+codex, antigravity…): one transport interface, two implementations.
+A is dropped as a backend (it picked "any idle agent-shell", i.e. possibly
+the user's own session) and stays only as the old hand-off target.
+
+** D2 one turn pipeline, two backends
+=familiar-ask= parses the prompt once (keywords, model spec, context,
+sink).  A backend only has to turn (system, prompt, options) into a stream
+of events.  Sinks (conversation buffer, echo area, inline, callback) are
+shared.  Agent text is tagged with gptel's =gptel= text property so
+everything downstream (last turn, apply, export, echo, tables, saving
+bounds, a later gptel follow-up) works unchanged.
+
+** D3 cost model
+Ledger entries get the backend; subscription turns cost $0 against the
+budget and carry the API-equivalent cost the CLI reports, so analytics can
+say what the subscription saved.
+
+* Benchmarks (numbers, not adjectives)
+
+| Date       | What                               | Transport | Cold: first token | Total | Input tokens | Note                    |
+|------------+------------------------------------+-----------+-------------------+-------+--------------+-------------------------|
+| 2026-12-04 | "Reply with exactly: pong", haiku  | C (shell) | 1.59 s            | 1.63 s | 589          | init event at 0.73 s    |
+| 2026-12-04 | turn 1, process started 8 s before | C (Emacs) | 1.08 s            | 1.11 s | 598          | a started process saves ~0.5 s |
+| 2026-12-04 | turn 2, same process               | C (Emacs) | 0.89 s            | 0.90 s | 639          | conversation kept       |
+| 2026-12-04 | cancel mid-answer                  | C (Emacs) | -                 | 0.03 s after the cancel | - | session usable after |
+| 2026-12-04 | M-ß @agent @fast, real context     | C (Emacs) | -                 | 1.71 s | 1383         | then follow-up 0.95 s   |
+
+The agent announces itself (=init=) only once it has a prompt, so "ready"
+can't be awaited; a process started early still answers its first prompt
+faster (1.08 s against 1.59 s).
+
+Harness: =bench/familiar-agent-bench.el= (TODO P1.2), same prompt over A, B,
+C and gptel; cold and warm; first token, total, Emacs-side CPU.
+
+* Phases
+
+** P0 Ground work
+*** DONE Reread the backlog task and subtasks (2026-12-04)
+*** DONE claude-agent-acp 0.24.2 → 0.114.0 as a system package (nrs, version checked)
+*** DONE eshell/functions load error (config.el uses doom-user-dir)
+*** DONE Stale model pin in lisp/+agent.el removed (commit 22c3896)
+*** TODO home/doom/eshell/ symlink: one fix, not two (ask the user whose it is)
+*** DONE Committed in small steps: 24eda2d nix, 9192070 eshell, 22c3896 ai-code
+*** DONE ai-code moved to =SPC o l c=; Doom's llm prefix restored (the prototype had bound =SPC o l= itself, replacing the prefix); live in the daemon, checked with lookup-key
+*** TODO =SPC o $= (familiar-analytics) is bound nowhere in the running daemon, though the module binds it: find what wipes it
+
+** P1 Research and measurement
+*** DONE Headless CLI probe: event schema, timings, usage/cost/rate-limit fields
+*** DONE ACP adapter 0.114 protocol surface (source read; one CLI per session, started at session/new; system prompt and tools settable through _meta; no session/set_model, the model is a config option)
+*** DONE acp.el / agent-shell / gptel converter APIs (source read)
+*** TODO P1.2 Benchmark harness and the table above filled for A, B, C, gptel
+*** TODO P1.3 Package survey: ai-code, claude-code(.el), claude-code-ide, chatgpt-shell, claudia, greger, claude-code-context — what each does better than familiar, taken over or not, in a table
+
+** P2 Core: familiar-agent
+*** DONE P2.1 Event model and transport interface (=familiar-agent.el=) — familiar-agent-test.el
+Events: text, thought, tool (start/update/result), permission, usage,
+rate-limit, done, error.  Session object: id, transport, process, cwd,
+model, effort, state, queue.
+*** DONE P2.2 Transport C (=familiar-agent-claude.el=): process, line framing, parser, multi-turn stdin, cancel, resume, exit handling — 19 tests + bench/familiar-agent-live.el against the real CLI (LIVE OK 2026-12-04)
+*** TODO P2.3 Transport B (=familiar-agent-acp.el=): acp.el, any ACP agent
+*** TODO P2.4 Session pool: per conversation; prewarm; idle reaping; never a foreign session
+*** DONE P2.5 ERT: recorded stream fixtures replayed through a fake process; stream cut at every position gives the same events; mutation-checked (broken framing and a deaf cancel fail 5 tests)
+
+** P3 familiar-ask on the agent
+*** VERIFY P3.1 =@agent= / =@api=, sticky =familiar-ask-backend=, header line — tests green; the prompt ("Ask (model):") doesn't name the backend yet
+*** DONE P3.2 Conversation sink: same heading, context block, Markdown→Org, =gptel= property, tool blocks, save, history — familiar-ask-agent/a-turn, /markdown-becomes-org, /tool-calls-are-folded-blocks; live: bench/familiar-ask-live.el (ASK LIVE OK)
+*** VERIFY P3.3 =@fast/@smart/@deep= → agent models; =@model:subscription:NAME= — tests green; effort not settable yet
+*** DONE P3.4 =@echo= — familiar-ask-agent/echo
+*** DONE P3.5 =@inline= / =@replace= (one undo) — familiar-ask-agent/inline
+*** DONE P3.6 Follow-ups stay with whoever answered last — familiar-ask-agent/follow-ups-stay-with-the-agent; live follow-up kept the conversation
+*** DONE P3.7 Backend change inside a conversation, both ways — /taking-over-from-the-api, /api-turn-between-is-handed-over
+*** VERIFY P3.8 Resume a reopened conversation (session id in the Org file) — /resumes-a-reopened-conversation with the fake; resume itself proven live at the transport; not yet tried across a real daemon restart
+*** VERIFY P3.9 Abort (C-c C-k), failed turn, no agent installed — tests green; rate limit reached and "billed to an API key" not yet said in the buffer
+*** TODO P3.10 =@p:NAME= prompts and =@server= MCP words on the agent
+
+** P4 Emacs as the agent's tools
+*** TODO P4.1 familiar's tools over its MCP HTTP server, attached per conversation
+*** TODO P4.2 Confirmation policy (=familiar-ask-confirm-tools=) for agent tool calls
+*** TODO P4.3 Tool calls shown as folded =#+begin_tool= blocks, like gptel's
+
+** P5 One ledger, one history, one analytics
+*** DONE P5.1 Ledger: backend field, $0 billed, API-equivalent kept — asserted in /a-turn; live ledger shows 0.0 spent, equivalents kept
+*** WIP P5.2 Subscription window: in the conversation's header line (done); menu and reset time (todo)
+*** TODO P5.3 Analytics: per-backend split, "saved by subscription"
+*** TODO P5.4 Earlier conversations picker: both backends, agent-shell and Claude Code transcripts as sources
+
+** P6 Every familiar task on either backend
+*** VERIFY P6.1 =familiar-request= through =familiar-request-via= — /requests-via-the-agent; each task not yet tried live on the agent
+*** DONE P6.2 Per-task backend (=familiar-task-via=) — /requests-via-the-agent
+
+** P7 Interface
+*** TODO P7.1 Transient: backend, model, effort, permission mode, sessions, quota; in =@transient= and =SPC z=
+*** TODO P7.2 Keys and which-key (Doom =SPC o l= llm prefix)
+*** TODO P7.3 vertico / orderless: annotated, grouped pickers (models, sessions)
+*** TODO P7.4 embark: actions on sessions, turns, models
+*** TODO P7.5 corfu: async candidates appended as they arrive
+*** TODO P7.6 magit: commit message and more on the agent
+
+** P8 Package
+*** TODO P8.1 Standalone: headers, soft dependencies, autoloads, =make melpa= clean
+*** TODO P8.2 Doom module flags (=+agent=), nothing Doom-only in the package
+*** TODO P8.3 README, Doom-docs style module README
+*** TODO P8.4 Info manual (=familiar.texi= from Org)
+
+** P9 Proof
+*** DONE P9.1 159/159 ERT (120 before + 39 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
+*** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
+*** TODO P9.4 Reliability: process killed mid-turn, cancel, two conversations at once, daemon restart
+
+* Log
+- 2026-12-04 :: Plan written.  Found the first prototype (=familiar-agent.el=,
+  bridge A) wrong in three ways: may take over the user's agent-shell
+  session; writes no =gptel= property, so last-turn/apply/echo/export don't
+  see its answers; calls =familiar-history-record= with keywords it doesn't
+  have (hidden by =ignore-errors=), so nothing reached the history.
+  Rewriting on D1/D2.
+- 2026-12-04 :: Core, Claude transport and M-ß on the agent written, tested
+  and live-loaded into the daemon (new files linked into straight's build
+  directory by hand; =doom sync= will do the same).  Found on the way and
+  fixed: =make compile= was red (embark variables), tool results were
+  capped twice after a reload of familiar-ask.el.
+- 2026-12-04 :: Correction to an earlier statement: =claude-agent-acp= does
+  run the Claude Code CLI (its wrapper sets =CLAUDE_CODE_EXECUTABLE= to the
+  llm-agents =claude-code=); it is not independent of it.

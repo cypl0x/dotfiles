@@ -157,18 +157,29 @@ REST, in newer entries: SECONDS PROJECT STATUS (see `familiar--record')."
       (setq familiar--spent
             (apply #'+ 0 (mapcar (lambda (e) (nth 6 e)) (familiar--ledger))))))
 
-(defun familiar--record (model task tokens &optional seconds project status)
+(defun familiar--record (model task tokens &optional seconds project status backend equivalent)
   "Append a ledger entry for TASK on MODEL with TOKENS; return its cost.
 SECONDS the request took, PROJECT it was made in, STATUS (nil: answered,
-`error': failed) go at the entry's end, for familiar-analytics."
-  (let* ((cost (familiar-cost model tokens))
+`error': failed) go at the entry's end, for familiar-analytics.  BACKEND
+nil: answered over the API, priced from TOKENS.  `agent': answered by a
+coding agent on a subscription, which bills nothing; the entry then costs 0
+and keeps EQUIVALENT, what the API would have charged (priced from TOKENS
+if the agent didn't say), so the analytics can tell what was saved."
+  (let* ((priced (familiar-cost model tokens))
+         (cost (pcase backend
+                 ('nil priced)
+                 ('agent 0.0)
+                 ;; An agent that answered from an API key after all.
+                 (_ (or equivalent priced))))
          (before (familiar-spent))
-         (entry (list (format-time-string "%FT%T%z") model task
-                      (or (plist-get tokens :input) 0)
-                      (or (plist-get tokens :output) 0)
-                      (or (plist-get tokens :cached) 0)
-                      cost
-                      (and seconds (/ (round (* seconds 100)) 100.0)) project status)))
+         (entry (append
+                 (list (format-time-string "%FT%T%z") model task
+                       (or (plist-get tokens :input) 0)
+                       (or (plist-get tokens :output) 0)
+                       (or (plist-get tokens :cached) 0)
+                       cost
+                       (and seconds (/ (round (* seconds 100)) 100.0)) project status)
+                 (and backend (list backend (or equivalent priced))))))
     (make-directory (file-name-directory familiar-ledger-file) t)
     (let ((print-length nil) (print-level nil))
       (write-region (concat (prin1-to-string entry) "\n") nil
@@ -269,7 +280,63 @@ SECONDS the request took, PROJECT it was made in, STATUS (nil: answered,
 Changes made meanwhile go in familiar-footprint.el's ledger.")
 
 
-(cl-defun familiar-request (prompt &key task system escalate stream callback tools model backend silent)
+(defcustom familiar-request-via 'api
+  "Who answers familiar's requests: `api' (gptel, billed per token) or
+`agent' (a coding agent on your subscription, familiar-agent.el).
+`familiar-task-via' decides per task; a request that offers tools, or
+names a gptel backend, is always answered over the API."
+  :type '(choice (const :tag "The API, through gptel" api)
+                 (const :tag "A coding agent, on the subscription" agent)))
+
+(defcustom familiar-task-via nil
+  "Who answers which task, where it differs from `familiar-request-via'.
+An alist: ((commit . agent) (complete . api)) keeps completion on the API
+\(faster to its first word) while commit messages come from the subscription."
+  :type '(alist :key-type symbol
+                :value-type (choice (const api) (const agent))))
+
+(defun familiar-via (task)
+  "Who answers TASK: `api' or `agent'."
+  (or (alist-get task familiar-task-via) familiar-request-via))
+
+(declare-function familiar-agent-request "familiar-agent" (prompt &rest args))
+(declare-function familiar-agent-available-p "familiar-agent" (&optional transport))
+
+(defun familiar--request-agent (prompt model task system stream callback silent)
+  "Ask the agent PROMPT for TASK on MODEL; ledger and history as for the API.
+SYSTEM, STREAM, CALLBACK and SILENT as in `familiar-request'."
+  (let ((started (float-time))
+        (project (familiar--ledger-project))
+        (text (if (stringp prompt) prompt
+                ;; Turns, as `gptel-request' takes them: said by the user,
+                ;; the model, the user…  An agent takes one text.
+                (cl-loop for turn in prompt for i from 0
+                         concat (format "%s: %s\n\n" (if (cl-evenp i) "User" "Assistant") turn)))))
+    (familiar-agent-request
+     text :system system :model (and model (format "%s" model)) :stream stream
+     :callback
+     (lambda (response info)
+       (cond
+        ((null response)
+         (familiar--record model task nil (- (float-time) started) project 'error 'agent 0.0)
+         (unless silent
+           (funcall familiar-notify-function "familiar: request failed"
+                    (or (plist-get info :status) "no response"))))
+        ((or (eq response t) (not stream))
+         (let* ((answered (if-let* ((name (plist-get info :model))) (intern name) model))
+                (tokens (plist-get info :tokens))
+                (cost (familiar--record answered task tokens (plist-get info :seconds) project nil
+                                        (if (eq (plist-get info :billing) 'api) 'agent-api 'agent)
+                                        (plist-get info :equivalent))))
+           (plist-put info :model answered)
+           (when (and (not silent) (fboundp 'familiar-history-record))
+             (familiar-history-record
+              :prompt (familiar-history-prompt-text prompt)
+              :answer (if (stringp response) response (plist-get info :text))
+              :task task :model (format "%s (agent)" answered) :tokens tokens :cost cost)))))
+       (funcall callback response info)))))
+
+(cl-defun familiar-request (prompt &key task system escalate stream callback tools model backend silent via)
   "Send PROMPT for TASK with SYSTEM prompt; call CALLBACK like `gptel-request'.
 The model comes from TASK's tier (one higher when ESCALATE), unless MODEL
 \(on BACKEND) is given.  STREAM gets the answer in pieces as it arrives.
@@ -278,6 +345,8 @@ tools) are offered; when the model calls them, the streamed segment ends
 \(with t) with the calls in INFO's :tool-use and :stop-reason
 \"tool_use\", before gptel runs them and continues.  SILENT: a
 background request, priced but not kept in the history, failing quietly.
+VIA, `api' or `agent', says who answers; without it `familiar-via' does.
+An agent answers only what needs neither TOOLS nor a certain BACKEND.
 Returns the model used."
   (let* ((model (or model (familiar--model task escalate)))
          ;; The request runs curl here; a directory deleted since (a test
@@ -291,7 +360,12 @@ Returns the model used."
          (gptel-use-context nil)
          (started (float-time))
          (project (familiar--ledger-project)))
-    (gptel-request prompt
+    (if (and (eq (or via (familiar-via task)) 'agent)
+             (not tools) (not backend)
+             (require 'familiar-agent nil t)
+             (familiar-agent-available-p))
+        (familiar--request-agent prompt model task system stream callback silent)
+     (gptel-request prompt
       :system system
       :stream stream
       :callback
@@ -315,7 +389,7 @@ Returns the model used."
           (when (and (null response) (not silent))
             (funcall familiar-notify-function "familiar: request failed"
                      (or (plist-get info :status) "no response")))
-          (funcall callback response info))))
+          (funcall callback response info)))))
     model))
 
 

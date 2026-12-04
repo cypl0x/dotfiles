@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","cwd":"/tmp/project","session_id":"bbbbbbbb-2222-3333-4444-555555555555","tools":[],"mcp_servers":[],"model":"claude-sonnet-5-5","permissionMode":"default","apiKeySource":"none","claude_code_version":"2.1.336"}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_m","role":"assistant","content":[]}},"parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Use **bold** and `co"}},"parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"de`:\n\n```elisp\n(message \"hi\")\n```\n\nRun `M-x re"}},"parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"vert-buffer` for *Magit*"}},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"msg_m","role":"assistant","content":[{"type":"text","text":"(whole)"}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","num_turns":1,"total_cost_usd":0.02,"usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":40},"modelUsage":{"claude-sonnet-5-5":{"outputTokens":40}},"permission_denials":[]}

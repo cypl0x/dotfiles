@@ -7,6 +7,9 @@
 ;;; Code:
 
 (require 'cl-lib)
+(defvar embark-target-finders)
+(defvar embark-keymap-alist)
+(defvar embark-consult-search-map)
 (declare-function familiar-ask "familiar-ask" (prompt &optional fresh origin model))
 (declare-function familiar-ask-continue "familiar-ask" (prompt &optional origin))
 (declare-function familiar-history-replay "familiar-history" ())
