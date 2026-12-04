@@ -50,7 +50,21 @@
 
 (with-eval-after-load 'cape
   (when +completion-dict-files
-    (setq cape-dict-file +completion-dict-files)))
+    (setq cape-dict-file +completion-dict-files))
+  ;; Label cape-dabbrev completions as "buffer" (not the generic "Dabbrev")
+  ;; and cape-dict completions as "dictionary" in the corfu popup.
+  (advice-add 'cape-dabbrev :around
+              (defun +completion-dabbrev-kind-a (fn &rest args)
+                (let ((result (apply fn args)))
+                  (when (and result (listp result) (not (functionp result)))
+                    (setq result (append result (list :company-kind (lambda (_) 'variable)))))
+                  result)))
+  (advice-add 'cape-dict :around
+              (defun +completion-dict-kind-a (fn &rest args)
+                (let ((result (apply fn args)))
+                  (when (and result (listp result) (not (functionp result)))
+                    (setq result (append result (list :company-kind (lambda (_) 'text)))))
+                  result))))
 
 ;; ispell's own word completion in text modes (Emacs 30) found no word list
 ;; ("No plain word-list found", then Doom turned it off with an error, once
