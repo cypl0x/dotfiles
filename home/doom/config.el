@@ -650,6 +650,43 @@
 (load! "lisp/+asked")      ;; from your questions to the assistant: AI tidy, a tag out everywhere, save into the vault, key notation
 
 ;; ---------------------------------------------------------------------------
+;; E-Mail — mu4e + Fastmail
+;; ---------------------------------------------------------------------------
+
+(after! mu4e
+  (setq mu4e-get-mail-command "mbsync fastmail"
+        mu4e-update-interval 300             ; 5 min
+        mu4e-maildir "~/Mail/fastmail"
+        mu4e-sent-folder "/Sent"
+        mu4e-drafts-folder "/Drafts"
+        mu4e-trash-folder "/Trash"
+        mu4e-refile-folder "/Archive"
+        mu4e-compose-signature "Wolfhard"
+        mu4e-change-filenames-when-moving t   ; mbsync needs this
+        mu4e-headers-auto-update t)
+  (setq sendmail-program (executable-find "msmtp")
+        send-mail-function #'smtpmail-send-it
+        smtpmail-smtp-server "smtp.fastmail.com"
+        smtpmail-smtp-service 465
+        smtpmail-stream-type 'ssl
+        smtpmail-auth-credentials "~/.authinfo"
+        smtpmail-smtp-user "mail@wolfhard.net"))
+
+;; ---------------------------------------------------------------------------
+;; RSS — elfeed + Inoreader OPML
+;; ---------------------------------------------------------------------------
+
+(after! elfeed
+  ;; Load feeds from OPML file (Inoreader export)
+  (when (and (fboundp 'elfeed-load-opml)
+             (file-exists-p "~/Downloads/Inoreader Feeds 20260329.xml"))
+    (elfeed-load-opml "~/Downloads/Inoreader Feeds 20260329.xml"))
+  ;; Also load PocketCasts podcasts if available
+  (when (and (fboundp 'elfeed-load-opml)
+             (file-exists-p "~/Downloads/PocketCasts.opml"))
+    (elfeed-load-opml "~/Downloads/PocketCasts.opml")))
+
+;; ---------------------------------------------------------------------------
 ;; Keymap summary — top-level SPC bindings added by modules
 ;; ---------------------------------------------------------------------------
 ;;

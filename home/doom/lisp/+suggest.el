@@ -359,6 +359,58 @@ Showing one brought back: the one kept before it."
   (dolist (take '(minuet-accept-suggestion minuet-accept-suggestion-line minuet-accept-suggestion-word))
     (advice-add take :around #'+suggest--taking-a)))
 
+
+;;;; Minibuffer + ex-mode inline suggestions ──────────────────────────────────
+
+;; In the minibuffer (M-x, rename-buffer, eval-expression, ex-mode :),
+;; ghost text suggests the rest after a short idle.  The model sees what
+;; command opened the prompt, the current buffer name and mode, and the
+;; text typed so far.
+
+(defconst +suggest-minibuffer-prompt
+  "You complete a minibuffer prompt in Emacs, like inline suggestions in an \
+editor.  The user is typing a command argument; suggest the most likely \
+continuation.  You are told which command opened the prompt, the buffer name \
+and major mode.  Reply with only the text to insert, nothing else.
+
+Input markers:
+- `<contextAfterCursor>`: Context after cursor (usually empty)
+- `<cursorPosition>`: Current cursor location
+- `<contextBeforeCursor>`: Context before cursor (includes the prompt text)"
+  "System prompt for minibuffer inline suggestions.")
+
+(defvar +suggest-minibuffer-idle-delay 0.6
+  "Seconds idle in the minibuffer before showing a suggestion.")
+
+(defvar +suggest--minibuffer-timer nil)
+
+(defun +suggest-minibuffer-setup-h ()
+  "Enable inline suggestions in this minibuffer after a brief idle."
+  (when (and (require 'minuet nil t)
+             (not (minibufferp nil t))   ; not recursive
+             (boundp 'minuet-claude-options))
+    (let ((cmd (or current-minibuffer-command this-command))
+          (buf (and (minibuffer-selected-window)
+                    (window-buffer (minibuffer-selected-window))))
+          (mode (and (minibuffer-selected-window)
+                     (buffer-local-value 'major-mode
+                                         (window-buffer (minibuffer-selected-window))))))
+      (setq-local minuet-claude-options
+                  (plist-put
+                   (plist-put (copy-tree minuet-claude-options) :system
+                              (list :template 'minuet-default-system-template
+                                    :prompt (format "%s\n\nContext: command=%s buffer=%s mode=%s"
+                                                    +suggest-minibuffer-prompt
+                                                    cmd (and buf (buffer-name buf)) mode)
+                                    :guidelines ""
+                                    :n-completions-template 'minuet-default-n-completion-template))
+                   :api-key #'+suggest-api-key))
+      (setq-local minuet-context-window 2000)
+      (setq-local minuet-auto-suggestion-debounce-delay +suggest-minibuffer-idle-delay)
+      (minuet-auto-suggestion-mode 1))))
+
+(add-hook 'minibuffer-setup-hook #'+suggest-minibuffer-setup-h 80)
+
 ;; Code buffers too: M-n / M-p in insert state, also while one shows.
 (map! :after minuet :map minuet-active-mode-map "M-n" #'+suggest/next "M-p" #'+suggest/previous)
 (map! :map prog-mode-map :i "M-n" #'+suggest/next :i "M-p" #'+suggest/previous)

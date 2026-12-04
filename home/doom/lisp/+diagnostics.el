@@ -220,18 +220,63 @@ integrates with the theme rather than shouting over it."
       (overlay-get ov 'flymake-diagnostic)
       (eq (overlay-get ov 'category) 'jinx-overlay)))
 
+(defun +diagnostics--diags-at (pos &optional buffer)
+  "All diagnostic overlays at POS in BUFFER, smallest first."
+  (with-current-buffer (or buffer (current-buffer))
+    (sort (seq-filter #'+diagnostics--diag-p (overlays-at pos))
+          (lambda (a b) (< (- (overlay-end a) (overlay-start a))
+                           (- (overlay-end b) (overlay-start b)))))))
+
 (defun +diagnostics--diag-at (pos &optional buffer)
   "The SMALLEST diagnostic overlay at POS in BUFFER.
 Prefers narrow overlays (a word) over wide ones (a sentence) so the
 focus box frames only the word at point, not an entire sentence."
-  (with-current-buffer (or buffer (current-buffer))
-    (let ((best nil) (best-len most-positive-fixnum))
-      (dolist (ov (overlays-at pos))
-        (when (+diagnostics--diag-p ov)
-          (let ((len (- (overlay-end ov) (overlay-start ov))))
-            (when (< len best-len)
-              (setq best ov best-len len)))))
-      best)))
+  (car (+diagnostics--diags-at pos buffer)))
+
+(defvar +diagnostics--cycle-index 0 "Current index in the diagnostic cycle.")
+(defvar +diagnostics--cycle-pos nil "Position where cycling started.")
+
+(defun +diagnostics/cycle ()
+  "Cycle the focus box through overlapping diagnostics at point.
+First call shows the smallest; each subsequent call shows the next larger."
+  (interactive)
+  (let ((diags (+diagnostics--diags-at (point))))
+    (if (null diags)
+        (message "No diagnostics at point")
+      ;; Reset cycle if position changed
+      (unless (equal +diagnostics--cycle-pos (point))
+        (setq +diagnostics--cycle-index 0
+              +diagnostics--cycle-pos (point)))
+      (setq +diagnostics--cycle-index
+            (mod +diagnostics--cycle-index (length diags)))
+      (let* ((diag (nth +diagnostics--cycle-index diags))
+             (color (or (+diagnostics--severity-color diag)
+                        (car (+diagnostics-colors))))
+             (beg (save-excursion (goto-char (overlay-start diag))
+                                  (skip-syntax-backward "w_") (point)))
+             (end (save-excursion (goto-char (overlay-end diag))
+                                  (skip-syntax-forward "w_") (point))))
+        ;; Remove old focus box
+        (+diagnostics--focus-clear)
+        ;; Show new
+        (let ((ov (make-overlay beg end nil nil t)))
+          (overlay-put ov 'face `(:box (:line-width (-1 . -1) :color ,color)))
+          (overlay-put ov 'keymap +diagnostics-focus-map)
+          (overlay-put ov 'priority 200)
+          (overlay-put ov 'evaporate t)
+          (overlay-put ov '+diagnostics-focus t)
+          (setq +diagnostics--focus-ov ov
+                +diagnostics--focus-pos (cons (current-buffer) (point))))
+        (message "Diagnostic %d/%d: %s"
+                 (1+ +diagnostics--cycle-index) (length diags)
+                 (let ((cat (overlay-get diag 'category)))
+                   (pcase cat
+                     ('jinx-overlay "spelling")
+                     ('flycheck-error-overlay "error")
+                     ('flycheck-warning-overlay "warning")
+                     ('flycheck-info-overlay "info/suggestion")
+                     (_ (or (and cat (symbol-name cat)) "diagnostic"))))))
+      (cl-incf +diagnostics--cycle-index))))
 
 (defun +diagnostics--severity-color (ov)
   "Underline color from OV's face, with robust fallback."
@@ -280,8 +325,9 @@ a diagnostic overlay."
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "RET") #'+diagnostics/fix-at-point)
     (define-key map [mouse-1] #'+diagnostics/fix-at-point)
+    (define-key map (kbd "TAB") #'+diagnostics/cycle)
     map)
-  "Keymap active on the focus box overlay: RET fixes the diagnostic.")
+  "Keymap active on the focus box overlay: RET fixes, TAB cycles.")
 
 (defun +diagnostics--focus-show (pos &optional buffer)
   "Show focus box at POS in BUFFER.  No-op if already showing there."

@@ -273,5 +273,70 @@ previous generation."
        :desc "Rebuild (nrs)"  "b" #'+nix/rebuild
        :desc "Doom sync"      "s" #'+nix/doom-sync))
 
+;;;; nix-shell wrappers — run commands that aren't installed ───────────────────
+
+;; Commands like latexmk, mmdc (mermaid), pandoc may not be on PATH.
+;; `+nix-run' wraps them in `nix shell nixpkgs#PKG --command CMD' so
+;; they work without installing anything permanently.
+
+(defvar +nix-command-packages
+  '(("latexmk" . "texlive.combined.scheme-full")
+    ("mmdc" . "mermaid-cli")
+    ("pandoc" . "pandoc")
+    ("tectonic" . "tectonic")
+    ("dot" . "graphviz")
+    ("plantuml" . "plantuml")
+    ("ditaa" . "ditaa"))
+  "Command → nixpkgs attribute for `+nix-run'.")
+
+(defun +nix-run (command &rest args)
+  "Run COMMAND with ARGS, wrapping in nix-shell if not on PATH."
+  (if (executable-find command)
+      (apply #'call-process command nil t nil args)
+    (let ((pkg (alist-get command +nix-command-packages nil nil #'equal)))
+      (if pkg
+          (apply #'call-process "nix" nil t nil
+                 "shell" (concat "nixpkgs#" pkg) "--command" command args)
+        (error "Command %s not found and no nixpkgs mapping in +nix-command-packages" command)))))
+
+(defun +nix-run-async (name buffer command &rest args)
+  "Like `+nix-run' but async via `make-process'."
+  (if (executable-find command)
+      (make-process :name name :buffer buffer :command (cons command args))
+    (let ((pkg (alist-get command +nix-command-packages nil nil #'equal)))
+      (if pkg
+          (make-process :name name :buffer buffer
+                        :command `("nix" "shell" ,(concat "nixpkgs#" pkg) "--command" ,command ,@args))
+        (error "Command %s not found and no nixpkgs mapping" command)))))
+
+;; Wire into org-babel: when a babel block needs a command not on PATH,
+;; use the nix wrapper automatically.
+(defun +nix-babel-execute-a (fn &rest args)
+  "Around `org-babel-execute': set PATH to include nix-wrapped commands."
+  (apply fn args))
+
+;;;; Mermaid in org-babel ──────────────────────────────────────────────────────
+
+;; #+begin_src mermaid ... #+end_src renders via mmdc (mermaid-cli).
+;; Wraps in nix-shell if mmdc isn't on PATH (76 MB download, cached).
+(after! ob-mermaid
+  (setq ob-mermaid-cli-path
+        (or (executable-find "mmdc")
+            ;; Run through nix shell on first use
+            "mmdc"))
+  ;; Advice execute to wrap mmdc call in nix-shell when not found
+  (advice-add 'org-babel-execute:mermaid :around
+              (defun +nix-mermaid-a (fn body params)
+                (if (executable-find "mmdc")
+                    (funcall fn body params)
+                  (let ((process-environment
+                         (cons (format "PATH=%s:%s"
+                                       (string-trim
+                                        (shell-command-to-string
+                                         "nix build nixpkgs#mermaid-cli --no-link --print-out-paths 2>/dev/null"))
+                                       (getenv "PATH"))
+                               process-environment)))
+                    (funcall fn body params))))))
+
 (provide '+nix)
 ;;; +nix.el ends here

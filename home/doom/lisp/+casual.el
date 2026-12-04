@@ -17,6 +17,7 @@
   '((dired-mode          dired-mode-map          casual-dired-tmenu     casual-dired     dired)
     (ibuffer-mode        ibuffer-mode-map        casual-ibuffer-tmenu   casual-ibuffer   ibuffer)
     (Info-mode           Info-mode-map           casual-info-tmenu      casual-info      info)
+    (org-mode            org-mode-map            casual-org-tmenu       casual-org       org)
     (org-agenda-mode     org-agenda-mode-map     casual-agenda-tmenu    casual-agenda    org-agenda)
     (bookmark-bmenu-mode bookmark-bmenu-mode-map casual-bookmarks-tmenu casual-bookmarks bookmark)
     (help-mode           help-mode-map           casual-help-tmenu      casual-help      help-mode)

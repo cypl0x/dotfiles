@@ -454,6 +454,7 @@ entry; plain text becomes one), in the capture buffer to look over first."
   (interactive (and (use-region-p) (list (region-beginning) (region-end))))
   (if beg (+vault/ai-capture-region beg end) (+vault/ai-capture)))
 (map! :leader :desc "Capture into the vault (AI files it)" "n x" #'+vault/ai-capture-dwim)
+(map! :leader :desc "AI capture (vault)" "X" #'+vault/ai-capture-dwim)
 (map! :after org :map org-mode-map :localleader :desc "Capture (AI files it)" "C" #'+org/ai-capture)
 
 (provide '+org-ai-capture)
