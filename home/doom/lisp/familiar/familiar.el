@@ -832,14 +832,19 @@ message.")
     (when (zerop (apply #'process-file "git" nil t nil args))
       (buffer-string))))
 
+(defvar familiar-commit-diff-args '("--cached")
+  "What `git diff' is given to see what a commit message is about.
+What is staged; let-bound to (\"HEAD\") for a commit of everything changed.")
+
 ;;;###autoload
-(defun familiar-commit-message (&optional escalate)
+(defun familiar-commit-message (&optional escalate rationale)
   "Write the commit message for what is staged into this buffer.
 Meant for git-commit buffers (magit's COMMIT_EDITMSG).  With prefix arg
-ESCALATE, use the next model tier."
+ESCALATE, use the next model tier.  RATIONALE (a string) is why the change
+was made, in your words: what the diff can't show."
   (interactive "P")
-  (let ((diff (familiar--git "diff" "--cached" "--stat" "--patch" "--no-color"
-                             "--no-ext-diff"))
+  (let ((diff (apply #'familiar--git "diff" "--stat" "--patch" "--no-color"
+                     "--no-ext-diff" familiar-commit-diff-args))
         (style (familiar--git "log" "-n" (number-to-string familiar-commit-style-samples)
                               "--format=%s"))
         (buf (current-buffer)))
@@ -847,8 +852,13 @@ ESCALATE, use the next model tier."
       (user-error "Nothing staged"))
     (message "familiar: writing commit message…")
     (familiar-request
-     (format "Recent commit subjects (house style):\n%s\nStaged diff:\n%s"
-             (or style "") diff)
+     (format "Recent commit subjects (house style):\n%s\n%sStaged diff:\n%s"
+             (or style "")
+             (if rationale
+                 (format "Why the change was made, from its author (the message says so, \
+in the house style):\n%s\n\n" rationale)
+               "")
+             diff)
      :task 'commit :escalate escalate :system familiar--commit-system
      :callback (lambda (response _info)
                  (when (and (stringp response) (buffer-live-p buf))

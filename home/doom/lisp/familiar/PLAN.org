@@ -134,7 +134,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P5.4 Earlier conversations picker: both backends, agent-shell and Claude Code transcripts as sources
 
 ** P6 Every familiar task on either backend
-*** VERIFY P6.1 =familiar-request= through =familiar-request-via= — /requests-via-the-agent; each task not yet tried live on the agent
+*** DONE P6.1 =familiar-request= through =familiar-request-via= — /requests-via-the-agent; live: bench/familiar-tasks-live.el (TASKS LIVE OK 2026-12-04: commit message 1.5–2.3 s and a streamed explanation, both on the subscription, $0 spent, API-equivalent kept).  Tasks with tools (none yet) stay on the API
 *** DONE P6.2 Per-task backend (=familiar-task-via=) — /requests-via-the-agent
 
 ** P7 Interface
@@ -143,7 +143,8 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P7.3 vertico / orderless: annotated, grouped pickers (models, sessions)
 *** TODO P7.4 embark: actions on sessions, turns, models
 *** TODO P7.5 corfu: async candidates appended as they arrive
-*** TODO P7.6 magit: commit message and more on the agent (suffixes on magit-commit/-tag/-diff as gptel-magit places them; SURVEY 6, 7)
+*** DONE P7.6 magit (=familiar-magit-mode=): =c g= commit with the message written into the buffer that opens (nothing waits), =c G= after saying why, =d x= explain the commit at point / the diff shown / what is staged, =d v= review; =M-g=, =M-r= in commit buffers; on whoever =familiar-via= says — familiar-magit/* (5, against the installed Magit)
+*** TODO P7.6b magit: tag message; the message as a section of magit-status, cached by the staged diff (SURVEY 6, 7)
 *** TODO P7.7 Diff approval for the agent's edits: =familiar-diff-function= (old new on-accept on-reject), the tool call open until decided (SURVEY 1, 8)
 *** TODO P7.8 Tools: diagnostics with a baseline; notify_user (SURVEY 2, 15)
 *** TODO P7.9 Prompts typed while a turn runs are queued, shown, removable (SURVEY 3)
@@ -159,7 +160,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P8.4 Info manual (=familiar.texi= from Org)
 
 ** P9 Proof
-*** DONE P9.1 176/176 ERT (120 before + 56 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 181/181 ERT (120 before + 61 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** TODO P9.4 Reliability: process killed mid-turn, cancel, two conversations at once, daemon restart

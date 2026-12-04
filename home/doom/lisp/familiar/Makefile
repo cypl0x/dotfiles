@@ -17,6 +17,7 @@ test:
 	  -l test/familiar-test.el -l test/familiar-ask-test.el \
 	  -l test/familiar-agent-test.el -l test/familiar-ask-agent-test.el \
 	  -l test/familiar-agent-tools-test.el -l test/familiar-menu-test.el \
+	  -l test/familiar-magit-test.el \
 	  -f ert-run-tests-batch-and-exit
 
 compile:

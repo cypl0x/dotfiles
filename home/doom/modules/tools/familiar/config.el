@@ -10,7 +10,8 @@
 ;;   M-ß, SPC A ? / N / A      ask anything (familiar-ask) · fresh conversation · earlier ones
 ;;   SPC b R                   rename buffer; a name from its contents fills in (C-u: save too)
 ;;   SPC A H                   hand context at point to agent-shell / claude-code / clipboard
-;;   M-g, SPC m g              in a commit message buffer: write the message
+;;   M-g, SPC m g              in a commit message buffer: write the message (M-r, SPC m G: say why first)
+;;   c g / c G, d x / d v      in Magit: commit with the message written · explain · review
 ;;   X                         embark action on regions, defuns and identifiers
 ;;
 ;;; Code:
@@ -174,11 +175,17 @@
 (map! :after eshell :map eshell-mode-map :i "ß" #'+familiar/shell-question-mark)
 (map! :after shell :map shell-mode-map :i "ß" #'+familiar/shell-question-mark)
 
+;; In Magit's menus (familiar-magit.el): c g / c G commit with the message
+;; written, d x / d v explain and review; M-g / M-r in a commit message buffer.
+(autoload 'familiar-magit-mode "familiar-magit" nil t)
+(autoload 'familiar-commit-message-with-rationale "familiar-magit" nil t)
+(after! (:any magit git-commit)
+  (familiar-magit-mode 1))
 (after! git-commit
   (map! :map git-commit-mode-map
-        "M-g" #'familiar-commit-message
         :localleader
-        :desc "Write message (familiar)" "g" #'familiar-commit-message))
+        :desc "Write message (familiar)" "g" #'familiar-commit-message
+        :desc "… after saying why" "G" #'familiar-commit-message-with-rationale))
 
 (after! embark
   (map! :map (embark-region-map embark-defun-map embark-identifier-map)
