@@ -340,7 +340,13 @@ instead.  From the list@comma{} embark's @samp{f} forks the conversation at poin
 
 The model may call Emacs: @samp{describe}@comma{} @samp{apropos}@comma{} @samp{buffer_text}@comma{}
 @samp{list_buffers}@comma{} @samp{eval_elisp}@comma{} @samp{replace_in_buffer} (undoable)@comma{}
-@samp{insert_at_prompt}@comma{} @samp{set_minibuffer}.  @samp{familiar-ask-confirm-tools} says
+@samp{insert_at_prompt}@comma{} @samp{set_minibuffer}@comma{} @samp{diagnostics}@comma{} @samp{notify_user}.
+
+@samp{diagnostics} is what flymake or flycheck report for a buffer@comma{} checked
+again first.  Asked with a baseline it says what is new since the last full
+report and how many were resolved: what an edit broke@comma{} and what it fixed.
+@samp{notify_user} sends a line through @samp{familiar-notify-function} (a desktop
+notification)@comma{} for when something long is done.  @samp{familiar-ask-confirm-tools} says
 which calls wait for you: @samp{auto} (the default) asks before @samp{eval_elisp}
 and @samp{replace_in_buffer}; @samp{t} always; @samp{nil} never.
 

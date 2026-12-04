@@ -184,8 +184,10 @@ the question; the user won't restate it.  When a part is marked as what \
 that: explain the thing itself in general terms first, then how the \
 surrounding text uses it.  Your tools inspect Emacs and act \
 in it; use them instead of guessing.  Prefer the read-only ones (describe, \
-buffer_text, list_buffers, apropos): they run at once, while eval_elisp and \
-replace_in_buffer wait for the user to approve each call.
+buffer_text, list_buffers, apropos, diagnostics): they run at once, while \
+eval_elisp and replace_in_buffer wait for the user to approve each call.  \
+After you changed code, diagnostics with since=\"baseline\" tells what the \
+change broke.
 
 Decide from the wording.  A question (\"how do I\", \"what is\", \"explain\", \
 \"when to use\") gets an answer: suggest commands, key bindings or elisp, \
@@ -398,6 +400,114 @@ nil: only when the subscription itself warns or refuses."
                  (insert text)))))
     (format "Inserted into %s, not run" (buffer-name buf))))
 
+;; What the checkers say (the tool `diagnostics').
+
+(declare-function flymake-start "flymake" (&optional deferred force))
+(declare-function flymake-diagnostics "flymake" (&optional beg end))
+(declare-function flymake-running-backends "flymake" ())
+(declare-function flymake-reporting-backends "flymake" ())
+(declare-function flymake-diagnostic-beg "flymake" (diag))
+(declare-function flymake-diagnostic-type "flymake" (diag))
+(declare-function flymake-diagnostic-text "flymake" (diag))
+(declare-function flycheck-buffer "ext:flycheck" ())
+(declare-function flycheck-running-p "ext:flycheck" ())
+(declare-function flycheck-error-line "ext:flycheck" (err))
+(declare-function flycheck-error-level "ext:flycheck" (err))
+(declare-function flycheck-error-message "ext:flycheck" (err))
+(defvar flycheck-current-errors)
+
+(defvar-local familiar-ask--diagnostics-baseline nil
+  "This buffer's diagnostics as last reported in full: (SEVERITY . MESSAGE)s.")
+
+(defun familiar-ask--diagnostics (buf)
+  "BUF's diagnostics as (LINE SEVERITY MESSAGE) lists in line order.
+The symbol `none' when no checker is on there."
+  (with-current-buffer buf
+    (let ((flat (lambda (text) (replace-regexp-in-string "[\n\t ]+" " " (format "%s" text)))))
+      (cond
+       ((bound-and-true-p flymake-mode)
+        (sort (mapcar (lambda (d)
+                        (list (line-number-at-pos (flymake-diagnostic-beg d) t)
+                              (string-remove-prefix ":" (format "%s" (flymake-diagnostic-type d)))
+                              (funcall flat (flymake-diagnostic-text d))))
+                      (flymake-diagnostics))
+              (lambda (a b) (< (car a) (car b)))))
+       ((bound-and-true-p flycheck-mode)
+        (sort (mapcar (lambda (e)
+                        (list (or (flycheck-error-line e) 0)
+                              (format "%s" (flycheck-error-level e))
+                              (funcall flat (flycheck-error-message e))))
+                      flycheck-current-errors)
+              (lambda (a b) (< (car a) (car b)))))
+       (t 'none)))))
+
+(defun familiar-ask--diagnostics-checking-p (buf)
+  "Non-nil while a checker of BUF is still running."
+  (with-current-buffer buf
+    (cond ((bound-and-true-p flymake-mode)
+           ;; "Running" is flymake's word for on; done is having reported.
+           (seq-difference (flymake-running-backends) (flymake-reporting-backends)))
+          ((bound-and-true-p flycheck-mode) (flycheck-running-p)))))
+
+(defun familiar-ask--diagnostics-report (buf since)
+  "The `diagnostics' tool's answer for BUF; SINCE as the tool describes."
+  (let ((all (familiar-ask--diagnostics buf))
+        (line (lambda (d) (format "%d: %s: %s" (nth 0 d) (nth 1 d) (nth 2 d)))))
+    (cond
+     ((eq all 'none)
+      (format "No checker (flymake, flycheck) is on in %s" (buffer-name buf)))
+     ((and (equal since "baseline")
+           (local-variable-p 'familiar-ask--diagnostics-baseline buf))
+      ;; By severity and message: an edit moves the lines.
+      (let* ((before (copy-sequence (buffer-local-value 'familiar-ask--diagnostics-baseline buf)))
+             (new (seq-remove (lambda (d)
+                                (let ((key (cons (nth 1 d) (nth 2 d))))
+                                  (when (member key before)
+                                    (setq before (cl-remove key before :test #'equal :count 1))
+                                    t)))
+                              all)))
+        (format "%d new, %d resolved, %d in all%s"
+                (length new) (length before) (length all)
+                (if new (concat ":\n" (mapconcat line (seq-take new 200) "\n")) ""))))
+     (t
+      (with-current-buffer buf
+        (setq familiar-ask--diagnostics-baseline
+              (mapcar (lambda (d) (cons (nth 1 d) (nth 2 d))) all)))
+      (if all
+          (format "%d in %s%s:\n%s" (length all) (buffer-name buf)
+                  (if (equal since "baseline") " (no earlier report: this is the baseline)" "")
+                  (mapconcat line (seq-take all 200) "\n"))
+        (format "None in %s" (buffer-name buf)))))))
+
+(defun familiar-ask--tool-diagnostics (callback &optional buffer since)
+  "Check BUFFER again and call CALLBACK with its diagnostics.
+BUFFER is a name (default: the buffer asked from); SINCE as the tool
+`diagnostics' describes.  Waits for the checkers, five seconds at most."
+  (let ((buf (cond ((and (stringp buffer) (not (string-empty-p buffer)))
+                    (familiar-ask--get-buffer buffer))
+                   ((buffer-live-p (plist-get familiar-ask--origin :buffer))
+                    (plist-get familiar-ask--origin :buffer))
+                   (t (error "Which buffer?  Name one"))))
+        (tries 0)
+        timer)
+    (with-current-buffer buf
+      (ignore-errors
+        (cond ((bound-and-true-p flymake-mode) (flymake-start))
+              ((bound-and-true-p flycheck-mode) (flycheck-buffer)))))
+    (setq timer
+          (run-at-time
+           0.1 0.2
+           (lambda ()
+             (setq tries (1+ tries))
+             (when (or (> tries 25)
+                       (not (buffer-live-p buf))
+                       (not (familiar-ask--diagnostics-checking-p buf)))
+               (cancel-timer timer)
+               (funcall callback
+                        (if (buffer-live-p buf)
+                            (familiar-ask--diagnostics-report buf since)
+                          "The buffer is gone"))))))))
+
 (defvar familiar-ask-tools
   (list
    (gptel-make-tool
@@ -506,7 +616,25 @@ nil: only when the subscription itself warns or refuses."
                   (when-let* ((win (get-buffer-window mb t)))
                     (with-selected-window win
                       (when (bound-and-true-p vertico-mode) (vertico--exhibit))))
-                  (format "Minibuffer input is now %S" text)))))
+                  (format "Minibuffer input is now %S" text))))
+   (gptel-make-tool
+    :name "diagnostics" :category "familiar"
+    :description "What the editor's checkers (compilers, linters, language servers, through flymake or flycheck) report for a buffer, one per line as LINE: SEVERITY: MESSAGE. The buffer is checked again first. With since=\"baseline\": only what is new since your last call without it, and how many of those were resolved: call it once before editing and with since=\"baseline\" after, to see what your edit broke or fixed."
+    :args '((:name "buffer" :type string :optional t
+             :description "Buffer name (default: the buffer the user asked from)")
+            (:name "since" :type string :optional t
+             :description "\"baseline\": only the difference to the last full report"))
+    :function #'familiar-ask--tool-diagnostics
+    :async t :include t)
+   (gptel-make-tool
+    :name "notify_user" :category "familiar"
+    :description "Send the user a desktop notification: when something long is done, or you need them. One short line; the answer itself still goes in your reply."
+    :args '((:name "message" :type string :description "One short line"))
+    :function (lambda (message)
+                (funcall familiar-notify-function "familiar"
+                         (truncate-string-to-width
+                          (replace-regexp-in-string "[\n\t ]+" " " message) 200 nil nil "…"))
+                "Shown to the user")))
   "Tools `familiar-ask' offers the model.")
 
 ;; Every result goes through `familiar-ask--cap': `describe' on a mode once

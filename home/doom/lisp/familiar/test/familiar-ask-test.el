@@ -1909,3 +1909,89 @@ prompt turns and the callback)."
       (kill-buffer code)))
   (should-not (familiar-ask-tool-preview "buffer_text" '(:buffer "x")))
   (should (memq #'familiar-ask-tool-preview familiar-agent-tools-preview-functions)))
+
+;;;; The tools `diagnostics' and `notify_user'
+
+(defun test-familiar-ask--bad-lines (report-fn &rest _)
+  "A flymake backend for the tests: a line with BAD is an error, with HMM a warning.
+REPORT-FN is flymake's."
+  (let (diags)
+    (save-excursion
+      (goto-char (point-min))
+      (while (re-search-forward "\\(BAD\\|HMM\\) \\(.*\\)$" nil t)
+        (push (flymake-make-diagnostic (current-buffer) (match-beginning 0) (match-end 0)
+                                       (if (equal (match-string 1) "BAD") :error :warning)
+                                       (match-string 2))
+              diags)))
+    (funcall report-fn diags)))
+
+(defun test-familiar-ask--diagnostics (&rest args)
+  "The `diagnostics' tool called with ARGS, once it answered."
+  (let* ((tool (seq-find (lambda (tl) (equal (gptel-tool-name tl) "diagnostics"))
+                         familiar-ask-tools))
+         (answer 'waiting)
+         (deadline (+ (float-time) 8)))
+    (should (gptel-tool-async tool))
+    (apply (gptel-tool-function tool) (lambda (text) (setq answer text)) args)
+    (while (and (eq answer 'waiting) (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    answer))
+
+(ert-deftest familiar-ask-test-tool-diagnostics ()
+  "What the checkers report, and after an edit what is new and what resolved."
+  (skip-unless test-familiar-available)
+  (require 'flymake)
+  (with-temp-buffer
+    (rename-buffer "*familiar diagnostics test*" t)
+    (insert "fine\nBAD one thing\nfine\nHMM another\n")
+    (let ((name (buffer-name))
+          (familiar-ask--origin (list :buffer (current-buffer)))
+          (flymake-no-changes-timeout nil)
+          (flymake-start-on-flymake-mode nil))
+      (setq-local flymake-diagnostic-functions (list #'test-familiar-ask--bad-lines))
+      ;; No checker yet.
+      (should (string-match-p "No checker" (test-familiar-ask--diagnostics name)))
+      (flymake-mode 1)
+      ;; Without a name: the buffer asked from.  Checked first: nothing had run.
+      (let ((all (test-familiar-ask--diagnostics)))
+        (should (string-match-p "\\`2 in " all))
+        (should (string-match-p "^2: error: one thing$" all))
+        (should (string-match-p "^4: warning: another$" all)))
+      ;; An edit: a line above (the others move), one fixed, one new.
+      (goto-char (point-min))
+      (insert "a new first line\n")
+      (search-forward "BAD one thing")
+      (replace-match "now fine")
+      (goto-char (point-max))
+      (insert "BAD broke this\n")
+      (let ((diff (test-familiar-ask--diagnostics name "baseline")))
+        (should (string-match-p "\\`1 new, 1 resolved, 2 in all:" diff))
+        (should (string-match-p "^6: error: broke this$" diff))
+        (should-not (string-match-p "another" diff)))
+      ;; Asked in full again: that is the baseline now.
+      (should (string-match-p "\\`2 in " (test-familiar-ask--diagnostics name)))
+      (should (string-match-p "\\`0 new, 0 resolved, 2 in all\\'"
+                              (test-familiar-ask--diagnostics name "baseline")))
+      (flymake-mode -1)))
+  ;; since=baseline with nothing to compare with says so.
+  (with-temp-buffer
+    (rename-buffer "*familiar diagnostics test 2*" t)
+    (insert "BAD x\n")
+    (let ((flymake-no-changes-timeout nil) (flymake-start-on-flymake-mode nil))
+      (setq-local flymake-diagnostic-functions (list #'test-familiar-ask--bad-lines))
+      (flymake-mode 1)
+      (should (string-match-p "this is the baseline"
+                              (test-familiar-ask--diagnostics (buffer-name) "baseline")))
+      (flymake-mode -1)))
+  (should-error (let ((familiar-ask--origin nil)) (test-familiar-ask--diagnostics))))
+
+(ert-deftest familiar-ask-test-tool-notify-user ()
+  "The model's notification reaches `familiar-notify-function', in one line."
+  (skip-unless test-familiar-available)
+  (let* ((said nil)
+         (familiar-notify-function (lambda (title body) (push (cons title body) said)))
+         (tool (seq-find (lambda (tl) (equal (gptel-tool-name tl) "notify_user"))
+                         familiar-ask-tools)))
+    (should (equal (funcall (gptel-tool-function tool) "The build\n  is done") "Shown to the user"))
+    (should (equal said '(("familiar" . "The build is done"))))
+    (should-not (gptel-tool-confirm tool))))

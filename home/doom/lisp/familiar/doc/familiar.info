@@ -322,9 +322,16 @@ File: familiar.info,  Node: Tools,  Prev: Earlier conversations,  Up: Asking
 
 The model may call Emacs: ‘describe’, ‘apropos’, ‘buffer_text’,
 ‘list_buffers’, ‘eval_elisp’, ‘replace_in_buffer’ (undoable),
-‘insert_at_prompt’, ‘set_minibuffer’.  ‘familiar-ask-confirm-tools’ says
-which calls wait for you: ‘auto’ (the default) asks before ‘eval_elisp’
-and ‘replace_in_buffer’; ‘t’ always; ‘nil’ never.
+‘insert_at_prompt’, ‘set_minibuffer’, ‘diagnostics’, ‘notify_user’.
+
+   ‘diagnostics’ is what flymake or flycheck report for a buffer,
+checked again first.  Asked with a baseline it says what is new since
+the last full report and how many were resolved: what an edit broke, and
+what it fixed.  ‘notify_user’ sends a line through
+‘familiar-notify-function’ (a desktop notification), for when something
+long is done.  ‘familiar-ask-confirm-tools’ says which calls wait for
+you: ‘auto’ (the default) asks before ‘eval_elisp’ and
+‘replace_in_buffer’; ‘t’ always; ‘nil’ never.
 
    With ‘nil’, text the model reads (a web page, a mail) could steer it
 into running Lisp.  Keep ‘auto’ unless you know what it reads.
@@ -718,25 +725,25 @@ Node: An answer that waits to be read8958
 Node: What an answer took and how it is answered9650
 Node: Earlier conversations10410
 Node: Tools11525
-Node: The agent12491
-Node: What it is12824
-Node: Choosing who answers13690
-Node: Models and effort14335
-Node: Emacs' tools for the agent15017
-Node: Starting ahead15782
-Node: The subscription's limits16211
-Node: Billing16655
-Node: Running a particular Claude Code17337
-Node: Another agent over ACP17777
-Node: Tasks18241
-Node: Completion19224
-Node: Magit19954
-Node: The menu20830
-Node: Cost and analytics22401
-Node: History and prompts23150
-Node: Bridges23821
-Node: Writing a transport24694
-Node: Development26441
+Node: The agent12888
+Node: What it is13221
+Node: Choosing who answers14087
+Node: Models and effort14732
+Node: Emacs' tools for the agent15414
+Node: Starting ahead16179
+Node: The subscription's limits16608
+Node: Billing17052
+Node: Running a particular Claude Code17734
+Node: Another agent over ACP18174
+Node: Tasks18638
+Node: Completion19621
+Node: Magit20351
+Node: The menu21227
+Node: Cost and analytics22798
+Node: History and prompts23547
+Node: Bridges24218
+Node: Writing a transport25091
+Node: Development26838
 
 End Tag Table
 

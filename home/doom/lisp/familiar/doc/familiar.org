@@ -198,7 +198,13 @@ instead.  From the list, embark's =f= forks the conversation at point.
 
 The model may call Emacs: =describe=, =apropos=, =buffer_text=,
 =list_buffers=, =eval_elisp=, =replace_in_buffer= (undoable),
-=insert_at_prompt=, =set_minibuffer=.  =familiar-ask-confirm-tools= says
+=insert_at_prompt=, =set_minibuffer=, =diagnostics=, =notify_user=.
+
+=diagnostics= is what flymake or flycheck report for a buffer, checked
+again first.  Asked with a baseline it says what is new since the last full
+report and how many were resolved: what an edit broke, and what it fixed.
+=notify_user= sends a line through =familiar-notify-function= (a desktop
+notification), for when something long is done.  =familiar-ask-confirm-tools= says
 which calls wait for you: =auto= (the default) asks before =eval_elisp=
 and =replace_in_buffer=; =t= always; =nil= never.
 

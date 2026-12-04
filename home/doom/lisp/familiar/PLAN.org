@@ -158,7 +158,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P7.6 magit (=familiar-magit-mode=): =c g= commit with the message written into the buffer that opens (nothing waits), =c G= after saying why, =d x= explain the commit at point / the diff shown / what is staged, =d v= review; =M-g=, =M-r= in commit buffers; on whoever =familiar-via= says — familiar-magit/* (5, against the installed Magit)
 *** TODO P7.6b magit: tag message; the message as a section of magit-status, cached by the staged diff (SURVEY 6, 7)
 *** DONE P7.7 What the agent's tool call would do, shown beside the question: an edit as a diff against the buffer, code to evaluate whole and indented; =familiar-agent-tools-preview-functions= for others — familiar-agent-tools/preview-is-shown-and-put-away, familiar-ask-test-tool-preview (fcf9c70)
-*** TODO P7.8 Tools: diagnostics with a baseline; notify_user (SURVEY 2, 15)
+*** DONE P7.8 Tools =diagnostics= (flymake or flycheck, checked again first; since=baseline: new and resolved by severity and message, lines move) and =notify_user= — familiar-ask-test-tool-diagnostics (a fake flymake backend), -tool-notify-user
 *** DONE P7.9 Asked while the agent answers: waits, is asked next, in order; =familiar-ask-queue= (take out, ask first, clear); kept after C-c C-k.  Before, such a prompt was written into the middle of the answer and refused — 3 tests; live: bench/familiar-queue-live.el (41, 42, 43 in one process) (fa47325, 005b87f)
 *** DONE P7.10 =familiar-ask-attention-mode= (mode line: answering, answered out of sight), =familiar-ask-jump=, a notification for an answer that took =familiar-ask-notify-after= seconds — 2 tests (fa47325)
 *** DONE P7.11 Sessions: the conversations picker is the list (live ones marked, actions through embark); the menu ends all agent processes.  No separate tabulated list: nothing it would show that the picker doesn't
@@ -173,7 +173,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P8.4 Info manual: =doc/familiar.org= → =make info= → =doc/familiar.texi=, =doc/familiar.info= (kept in the repository); =M-x familiar-info=, from a checkout too.  Tests: every node reachable; every =familiar-= name in it exists (mutation-checked)
 
 ** P9 Proof
-*** DONE P9.1 210/210 ERT, =make compile= and =make melpa= clean for the whole package
+*** DONE P9.1 212/212 ERT, =make compile= and =make melpa= clean for the whole package
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8

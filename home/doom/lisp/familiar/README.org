@@ -105,7 +105,8 @@ All share one bearer token, kept in =familiar-mcp-http-token-file= (0600).
   or nearby text, an active minibuffer's input and candidates, a shell's
   prompt.  =familiar-ask-context-functions= adds more (e.g. a PDF selection).
 - Tools: describe, apropos, buffer_text, list_buffers, eval_elisp,
-  replace_in_buffer (undoable), insert_at_prompt, set_minibuffer;
+  replace_in_buffer (undoable), insert_at_prompt, set_minibuffer, diagnostics
+  (flymake/flycheck; with a baseline: what an edit broke), notify_user;
   =familiar-ask-confirm-tools= decides which ask first.
 - In the conversation: =RET= follows up, =C-c != / =C-c $= apply a suggestion,
   =C-c C-e= exports.
