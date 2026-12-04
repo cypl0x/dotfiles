@@ -625,16 +625,26 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                             avg-sys (/ avg-sys 4.0)))
               out)))
 
-    ;; 8. Hedge word analysis
+    ;; 8. Hedge word analysis — distinguish strategic from unintentional
     (let* ((with-hedges (seq-filter (lambda (turn)
                                       (let ((ling (+prompt-analytics--linguistic (+prompt-analytics-turn-prompt turn))))
                                         (and ling (> (plist-get ling :hedge-count) 2))))
                                     ask-turns)))
       (when (>= (length with-hedges) 3)
-        (push (list 'recommend "Many hedge words in prompts"
-                    (format "%d prompts use 3+ hedge words (maybe, perhaps, could, might, etc.). Hedging signals uncertainty — the model mirrors it with weaker, less decisive answers. State what you want directly."
-                            (length with-hedges)))
-              out)))
+        ;; Strategic hedging: short prompts with hedges that also have ? or
+        ;; exploratory framing ("what about", "could we", "would it be")
+        ;; are intentionally open-ended, not unclear.
+        (let* ((strategic (seq-filter
+                           (lambda (turn)
+                             (let ((text (downcase (+prompt-analytics-turn-prompt turn))))
+                               (or (string-match-p "\\?" text)
+                                   (string-match-p "\\bwhat about\\b\\|\\bcould we\\b\\|\\bwould it\\b\\|\\bwhat if\\b\\|\\bhow about\\b\\|\\bor\\b.*\\b\\?" text))))
+                           with-hedges))
+               (unintentional (- (length with-hedges) (length strategic))))
+          (push (list 'info "Hedge word usage"
+                      (format "%d prompts use 3+ hedge words. %d appear strategic (questions/exploration — inviting the model to expand beyond your initial idea) and %d may be unintentional uncertainty. Strategic hedging (\"maybe X?\" \"could we Y?\") is effective for creative/exploratory prompts; for execution-focused prompts, directness works better."
+                              (length with-hedges) (length strategic) unintentional))
+                out))))
 
     ;; 8b. Filler word analysis
     (let* ((with-fillers (seq-filter (lambda (turn)
@@ -856,7 +866,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                             (/ (apply #'+ hedges) (float (length hedges)))
                             (apply #'+ hedges)
                             (if (> (/ (apply #'+ hedges) (float (length hedges))) 1.5)
-                                "high — uncertain prompts get weaker answers"
+                                "high — strategic if exploratory, noisy if directive"
                               "normal")))
             (insert (format "  Filler words:     %.1f per prompt (total %d)  — %s\n"
                             (/ (apply #'+ fillers) (float (length fillers)))
