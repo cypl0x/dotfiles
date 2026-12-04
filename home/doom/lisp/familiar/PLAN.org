@@ -157,13 +157,14 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P7.5b Completion: accept by word/line, a panel of all candidates (SURVEY 14); a process started ahead for the next completion (saves the 0.6 s start)
 *** DONE P7.6 magit (=familiar-magit-mode=): =c g= commit with the message written into the buffer that opens (nothing waits), =c G= after saying why, =d x= explain the commit at point / the diff shown / what is staged, =d v= review; =M-g=, =M-r= in commit buffers; on whoever =familiar-via= says — familiar-magit/* (5, against the installed Magit)
 *** TODO P7.6b magit: tag message; the message as a section of magit-status, cached by the staged diff (SURVEY 6, 7)
-*** TODO P7.7 Diff approval for the agent's edits: =familiar-diff-function= (old new on-accept on-reject), the tool call open until decided (SURVEY 1, 8)
+*** DONE P7.7 What the agent's tool call would do, shown beside the question: an edit as a diff against the buffer, code to evaluate whole and indented; =familiar-agent-tools-preview-functions= for others — familiar-agent-tools/preview-is-shown-and-put-away, familiar-ask-test-tool-preview (fcf9c70)
 *** TODO P7.8 Tools: diagnostics with a baseline; notify_user (SURVEY 2, 15)
-*** TODO P7.9 Prompts typed while a turn runs are queued, shown, removable (SURVEY 3)
-*** TODO P7.10 Attention: a mode-line segment and a jump to the conversation that waits (SURVEY 4)
+*** DONE P7.9 Asked while the agent answers: waits, is asked next, in order; =familiar-ask-queue= (take out, ask first, clear); kept after C-c C-k.  Before, such a prompt was written into the middle of the answer and refused — 3 tests; live: bench/familiar-queue-live.el (41, 42, 43 in one process) (fa47325, 005b87f)
+*** DONE P7.10 =familiar-ask-attention-mode= (mode line: answering, answered out of sight), =familiar-ask-jump=, a notification for an answer that took =familiar-ask-notify-after= seconds — 2 tests (fa47325)
 *** DONE P7.11 Sessions: the conversations picker is the list (live ones marked, actions through embark); the menu ends all agent processes.  No separate tabulated list: nothing it would show that the picker doesn't
-*** TODO P7.12 Per-turn usage line; "inspect": the command line and stdin a turn would send (SURVEY 9)
-*** TODO P7.13 Fork a conversation; =ob-familiar= (SURVEY 12, 13)
+*** DONE P7.12 =familiar-ask-usage= (first word, time, tokens, cache, cost or worth), =familiar-ask-inspect= (process, command line, tools, queue); transport method =familiar-agent-transport-command= — 2 tests (fa47325)
+*** DONE P7.13 =familiar-ask-fork=: go on in a copy, the session forked (=--fork-session=), the original untouched; reopened conversations are the running one and stay with who answered (=FAMILIAR_BACKEND=) — 4 tests; live: bench/familiar-fork-live.el (dddba86)
+*** TODO P7.13b =ob-familiar= (SURVEY 13)
 
 ** P8 Package
 *** DONE P8.1 Standalone: =make melpa= clean (package-lint, checkdoc: 44 findings fixed, byte-compile).  The script had reported package-lint as clean whenever it found something (pipefail); fixed and mutation-checked; the =with-eval-after-load= of the embark and Magit integrations allowed by name.  Loaded in =emacs -Q= with gptel and transient only (no magit, embark, corfu, acp, mcp): every file loads, the menu is built, the agent is found, the manual opens (2026-12-04)
@@ -172,7 +173,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P8.4 Info manual: =doc/familiar.org= → =make info= → =doc/familiar.texi=, =doc/familiar.info= (kept in the repository); =M-x familiar-info=, from a checkout too.  Tests: every node reachable; every =familiar-= name in it exists (mutation-checked)
 
 ** P9 Proof
-*** DONE P9.1 197/197 ERT (120 before + 74 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 210/210 ERT, =make compile= and =make melpa= clean for the whole package
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8
