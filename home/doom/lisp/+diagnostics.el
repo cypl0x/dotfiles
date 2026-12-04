@@ -150,10 +150,12 @@ child frame under the line)."
              (append (cl-mapcar (lambda (x y) (+ (* alpha x) (* (- 1 alpha) y))) a b) '(2))))))
 
 (defun +diagnostics-colors ()
-  "The severity colors: (ERROR WARNING INFO), from the theme."
+  "The severity colors: (ERROR WARNING INFO SPELL), from the theme.
+Each derived from a distinct theme face so they auto-adapt."
   (list (+diagnostics--color 'error :foreground "#ff665c")
         (+diagnostics--color 'warning :foreground "#FCCE7B")
-        (+diagnostics--color 'font-lock-function-name-face :foreground "#51afef")))
+        (+diagnostics--color 'font-lock-function-name-face :foreground "#5cEfFF")
+        (+diagnostics--color 'font-lock-builtin-face :foreground "#C57BDB")))
 
 (defun +diagnostics--spec (color &optional severity)
   "Face spec for COLOR at SEVERITY (error, warning, info).
@@ -176,14 +178,13 @@ integrates with the theme rather than shouting over it."
 
 (defun +diagnostics-apply-look-h (&rest _)
   "Give every diagnostics face the look of `+diagnostics-style'."
-  (pcase-let ((`(,err ,warn ,info) (+diagnostics-colors)))
-    (let ((spell (+diagnostics--color 'font-lock-constant-face :foreground "#a9a1e1")))
-      (dolist (triple `((flycheck-error ,err error) (flycheck-warning ,warn warning) (flycheck-info ,info info)
-                        (flymake-error ,err error) (flymake-warning ,warn warning) (flymake-note ,info info)
-                        (jinx-misspelled ,spell warning)))
-        (when (facep (car triple))
-          (apply #'set-face-attribute (car triple) nil
-                 (+diagnostics--spec (cadr triple) (caddr triple))))))
+  (pcase-let ((`(,err ,warn ,info ,spell) (+diagnostics-colors)))
+    (dolist (triple `((flycheck-error ,err error) (flycheck-warning ,warn warning) (flycheck-info ,info info)
+                      (flymake-error ,err error) (flymake-warning ,warn warning) (flymake-note ,info info)
+                      (jinx-misspelled ,spell warning)))
+      (when (facep (car triple))
+        (apply #'set-face-attribute (car triple) nil
+               (+diagnostics--spec (cadr triple) (caddr triple)))))
     ;; The fringe marks in the same three colors, blended toward dim for subtlety.
     (let ((blend (pcase +diagnostics-style
                    ('subtle 0.7) (_ 1.0)))
@@ -240,12 +241,12 @@ focus box frames only the word at point, not an entire sentence."
                    (and (stringp fg)
                         (not (string-prefix-p "unspecified" fg))
                         fg))))))
-      ;; Fallback: determine from overlay category
+      ;; Fallback: determine from overlay category, all from theme
       (pcase (overlay-get ov 'category)
         ('flycheck-error-overlay (nth 0 (+diagnostics-colors)))
         ('flycheck-warning-overlay (nth 1 (+diagnostics-colors)))
         ('flycheck-info-overlay (nth 2 (+diagnostics-colors)))
-        ('jinx-overlay (nth 0 (+diagnostics-colors)))
+        ('jinx-overlay (nth 3 (+diagnostics-colors)))
         (_ (nth 1 (+diagnostics-colors))))))
 
 (defun +diagnostics--focus-show (pos &optional buffer)
