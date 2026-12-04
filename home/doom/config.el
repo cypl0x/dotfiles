@@ -171,6 +171,16 @@
   ;; Show word-granularity diffs in all hunks — spot tiny changes at a glance.
   (setq magit-diff-refine-hunk 'all))
 
+;; s/S stage in magit status again.  evil-snipe-mode-map binds s/S in normal
+;; state and shadows magit's normal-state bindings: `evil-snipe-disabled-modes'
+;; lists magit-mode, but that doesn't keep snipe out of magit-status-mode.
+;; Evil's buffer-local state map wins over minor-mode maps, so bind them there.
+(defun +magit-status-restore-s-h ()
+  "Bind s and S back to magit's staging commands in this buffer."
+  (evil-local-set-key 'normal (kbd "s") #'magit-stage-files)
+  (evil-local-set-key 'normal (kbd "S") #'magit-stage-modified))
+(add-hook 'magit-status-mode-hook #'+magit-status-restore-s-h)
+
 ;; ── Forge — GitHub / GitLab issue & PR management ─────────────────────────
 ;; Initial setup (once per machine):
 ;;   1. Add to ~/.authinfo.gpg:
