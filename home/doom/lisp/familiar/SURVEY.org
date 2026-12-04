@@ -1,0 +1,103 @@
+#+title: familiar: what other Emacs AI packages do (survey, 2026-12-04)
+#+startup: show2levels
+
+For PLAN.org P1.3.  What each package does better than or differently from
+familiar, and whether it is taken over.  How each claim was checked:
+[S] read in the installed source (=~/.config/emacs/.local/straight/repos/=),
+[R] from the package's README, [W] from one upstream source file, [U] not
+verified.  README-only claims may have command names wrong; see the last
+section before relying on one.
+
+* The packages
+
+| Package | Transport | What it does that familiar lacks | Take over? |
+|---------+-----------+----------------------------------+------------|
+| ai-code-interface.el [S] | Terminal (vterm/eat/ghostel) around ~15 CLIs; own HTTP MCP server, token in an env var | Session dashboard (backend, status, branch, dirty count, diffstat, last prompt; visit/kill/open diff). MCP tools: get_diagnostics with since="baseline", treesit_info, editor_state, visible_buffers, notify_user, get_last_error_backtrace. Magit: suffixes appended to magit-diff/blame/log, hunk annotations collected into a review | Partly: tools, dashboard columns, magit suffixes.  Not the terminal transport, nor its TDD/agile prompt templates |
+| agent-shell [S] | ACP over acp.el, comint buffer | Prompt queue while busy, experimental steering into a running turn. Diff UI (y accept, C-c C-c reject, n/p hunks). Fork, session strategy (new/latest/prompt/function), worktree create, sleep inhibition, usage line | Partly: queue, diff keys, session strategy, sleep inhibition.  Not the shell UI (the Org buffer is familiar's point) |
+| acp.el [S] | ACP client library | Traffic viewer (acp-traffic.el), replay fakes (acp-fakes.el) | Yes: the library for P2.3; a traffic buffer for stream-json too |
+| agent-shell-attention [S] | add-on | Mode-line "AS:n/m" pending/active, jump to the one waiting, dashboard | Yes, the idea |
+| agent-recall [S] | add-on | Index and ripgrep search over transcripts, resume from one, stats, consult source | Partly: for P5.4 |
+| ob-agent-shell [S] | Org Babel | =#+begin_src agent-shell= with :session :model :thought-level :timeout | Yes, cheap: ob-familiar |
+| claude-code.el [R] | Terminal | CLI hooks (Notification, Stop) calling back into Emacs. Fix error at point (flycheck/flymake). Quick answers without switching buffer, fork | Partly: hook events, fix-error-at-point |
+| monet [S] | WebSocket "IDE" protocol | Tools getCurrentSelection, openFile, openDiff, getDiagnostics, getOpenEditors, checkDocumentDirty, saveDocument; swappable diff tool (simple/ediff) with accept/quit callbacks | Use, don't copy (already configured); the diff-tool pattern is the one to reuse |
+| claude-code-ide.el [R][W] | Terminal + WebSocket IDE MCP | openDiff as ediff with a deferred answer (buffer B editable; FILE_SAVED + text, or DIFF_REJECTED). Tool maker shaped like gptel-make-tool; xref, treesit, imenu, project tools. Named instances per project | Partly: the deferred ediff approval |
+| claude-code-emacs [S] | vterm + own MCP server | Slash-command transient grouped by Project/Memory/Info/Account. Quick-send column. Tools openRevisionDiff, openCurrentChanges; LSP definitions/references/hover | Partly: "show me this diff" as an agent tool |
+| claudemacs [R] | Terminal | Per-CLI profiles (:switches, :env). Start/resume switches in a transient. Notifications with the final reply as text; sessions keyed to the Doom workspace | Partly: profiles, the reply in the notification |
+| emacs-claude-code [R] | vterm | Auto-answers to y/n prompts, buffer dashboard with state durations, periodic commands | No: terminal workarounds that headless mode doesn't need |
+| chatgpt-shell [S] | HTTP APIs | Compose buffer with n/p between turns, reply, retry, "more". Transient with :if predicates (one menu, adapts to region/shell). Block actions at point | Partly: context-sensitive transient, one-key reply verbs |
+| gptel [S] | HTTP APIs | Rewrite dispatch (accept/reject/diff/ediff/merge/iterate). Menu: regenerate, previous/next variant, "inspect query" dry run, steer. Context buffer; Org branching context | Mostly inherited.  Take: variants/regenerate and "inspect query" for agent turns |
+| gptel-agent [R][W] | gptel tool loop | Sub-agents as files with front matter. Per-tool previews (an edit shown as a diff in the confirmation). TodoWrite in the header line; skills | Yes: preview before confirm, todo in the header line, agent files |
+| aider.el [S] / aidermacs [R] | comint/vterm around aider | Snapshot files, ediff after each change. Explicit file set (add/drop, read-only). Sticky modes on 1-4; undo last change | Partly: snapshot-then-ediff, number keys for sticky modes |
+| eca-emacs [R] | JSON-RPC to an eca server | Per-turn usage line (model, time, tokens, tokens/s, cost). Approval verbs (accept all, accept and remember, reject next). Inline prompt in an overlay; MCP management tab | Partly: usage line, "accept and remember" |
+| minuet-ai.el [S] | HTTP APIs | Ghost text with debounce and throttle, accept by line/word, next/previous suggestion. No capf/corfu code in minuet.el | Partly: partial accept, cycling.  No model for corfu async |
+| copilot.el [S] | server process | Accept up to a char, next/previous, a panel of all candidates, quota | Partly: a panel of candidates with explanations |
+| gptel-magit [S] | gptel | M-g in git-commit-mode; "with rationale" variants; suffixes on magit-commit, magit-tag (annotated tag message), magit-diff (explain) | Yes, for P7.6 |
+| magit-gptcommit [R] | llm package | Message generated when you stage, shown as a section of magit-status; quick commit; cache; large diffs truncated in proportion | Partly: status section, quick commit, cache by diff hash |
+| mcp.el [S] | MCP client | mcp-hub: start/stop/restart servers, logs, tools/resources | Already used; a menu entry opening it suffices |
+| greger.el [R] | Anthropic API via curl | The chat as an editable text file with tool sections; allow-list of shell commands in the file | No: the Org buffer is this already |
+
+No surveyed package drives Claude Code over stream-json (all use a terminal
+emulator, the IDE WebSocket protocol, or ACP), and none appends completion
+candidates to an open corfu popup.  One web search is weak evidence for the
+first; the second rests on reading cape.el and minuet.el.
+
+* Worth adopting, ranked
+
+1. Diff approval with a pluggable diff tool (monet.el =monet-diff-tool=,
+   claude-code-ide's openDiff, agent-shell-diff.el).  A
+   =familiar-diff-function= taking (old new on-accept on-reject); the MCP
+   tool call stays open until decided and returns the edited text.
+2. Diagnostics baseline tool (ai-code-mcp-server.el, =get_diagnostics= with
+   =since="baseline"=): only what is new since the agent started editing.
+3. Prompt queue and steering while a turn runs (agent-shell-prompt-queue.el,
+   gptel's steer suffix).  The session object has the queue; missing is the
+   interface.  Whether stream-json takes a user message mid-turn: [U].
+4. Attention indicator and jump (agent-shell-attention.el,
+   ai-code-session-attention.el): a mode-line segment, a command cycling the
+   conversations that wait for you.
+5. Session dashboard (ai-code-session.el): tabulated list of live sessions
+   and saved conversations, with the subscription window; embark actions.
+6. Magit suffixes (gptel-magit.el, ai-code-git.el): generate, generate with
+   rationale, tag message, explain diff — through =familiar-request=, so
+   on the subscription.
+7. Commit message as a magit-status section, cached by the staged diff's
+   hash (magit-gptcommit).  On the subscription this costs nothing.
+8. Tool-call previews before confirmation (gptel-agent's preview alist;
+   eca's "accept and remember"): =replace_in_buffer= shown as a diff, and
+   "always in this conversation" as an answer.
+9. Per-turn usage line and "inspect query" (eca, agent-shell-usage.el,
+   gptel-menu): what the turn took; a dry run showing the exact command
+   line and stdin the transport would send.
+10. CLI hook events into Emacs (claude-code.el): for sessions with Claude
+    Code's own tools on.  Hooks under =-p= and =--permission-prompt-tool=: [U].
+11. Context-sensitive transient built from shared groups, infix toggles,
+    number keys for sticky choices (chatgpt-shell-transient.el, ai-code.el,
+    aidermacs).
+12. Fork a conversation; a session strategy for follow-ups (agent-shell).
+    =--fork-session=: [U].
+13. Org Babel block (ob-agent-shell) and prompt files with front matter
+    (gptel-agent): =ob-familiar= with :backend :model :session :p.
+14. Completion: accept by word/line, cycle, a panel of candidates (minuet,
+    copilot).  For corfu keep familiar-complete's way: run
+    =completion-at-point= again with the grown list while point stays.
+15. Keep the machine awake during a turn (agent-shell, Emacs 31's
+    system-sleep); notify with the answer's first line when the
+    conversation isn't visible (claudemacs).
+
+Not worth taking: everything that handles a terminal emulator (flicker,
+reflow, sending Escape or Shift-Tab, auto-answering y/n) — stream-json makes
+it unnecessary; ai-code's prompt-suffix harness and TDD/agile templates
+(familiar-prompts and Fabric cover that); greger's file format.
+
+* Not verified
+
+- README only, source not read: claude-code.el, claude-code-ide.el (but its
+  handlers file), claudemacs, emacs-claude-code, aidermacs, eca-emacs,
+  magit-gptcommit, greger, gptel-agent's README.
+- The transient layouts of claude-code.el and claude-code-ide.el.
+- claude-code-emacs' TypeScript server: only four diff tool names seen.
+- Claude Code behaviour assumed above and not tried: =--fork-session=,
+  =--permission-prompt-tool=, hooks under =-p=, a user message mid-turn.
+- Not searched: "claudia", "claude-code-context".  Installed but not read:
+  ollama-buddy, gptel-quick, ob-gptel, elisp-dev-mcp, org-mcp,
+  copilot-chat.el; codex-cli.el by its commentary only.

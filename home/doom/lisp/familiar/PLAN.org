@@ -94,7 +94,8 @@ C and gptel; cold and warm; first token, total, Emacs-side CPU.
 *** DONE ACP adapter 0.114 protocol surface (source read; one CLI per session, started at session/new; system prompt and tools settable through _meta; no session/set_model, the model is a config option)
 *** DONE acp.el / agent-shell / gptel converter APIs (source read)
 *** TODO P1.2 Benchmark harness and the table above filled for A, B, C, gptel
-*** TODO P1.3 Package survey: ai-code, claude-code(.el), claude-code-ide, chatgpt-shell, claudia, greger, claude-code-context — what each does better than familiar, taken over or not, in a table
+*** DONE P1.3 Package survey: 23 packages, what each does better than familiar, taken over or not — SURVEY.org (by a research agent; each claim marked as read in source, from a README, or unverified; "claudia" and "claude-code-context" not searched)
+What it adds to this plan: P7.7–P7.13 below.
 
 ** P2 Core: familiar-agent
 *** DONE P2.1 Event model and transport interface (=familiar-agent.el=) — familiar-agent-test.el
@@ -129,7 +130,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 ** P5 One ledger, one history, one analytics
 *** DONE P5.1 Ledger: backend field, $0 billed, API-equivalent kept — asserted in /a-turn; live ledger shows 0.0 spent, equivalents kept
 *** WIP P5.2 Subscription window: in the conversation's header line, with the reset time once it presses (done); menu (todo, with P7.1)
-*** TODO P5.3 Analytics: per-backend split, "saved by subscription"
+*** DONE P5.3 Analytics: who answered (API, subscription, agent on an API key), what the subscription's answers were worth at API prices; cache savings no longer counted on answers that cost nothing; CSV with backend and API-equivalent — familiar-analytics/who-answered; rendered from a copy of the real ledger (2089 requests) without error
 *** TODO P5.4 Earlier conversations picker: both backends, agent-shell and Claude Code transcripts as sources
 
 ** P6 Every familiar task on either backend
@@ -142,7 +143,14 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P7.3 vertico / orderless: annotated, grouped pickers (models, sessions)
 *** TODO P7.4 embark: actions on sessions, turns, models
 *** TODO P7.5 corfu: async candidates appended as they arrive
-*** TODO P7.6 magit: commit message and more on the agent
+*** TODO P7.6 magit: commit message and more on the agent (suffixes on magit-commit/-tag/-diff as gptel-magit places them; SURVEY 6, 7)
+*** TODO P7.7 Diff approval for the agent's edits: =familiar-diff-function= (old new on-accept on-reject), the tool call open until decided (SURVEY 1, 8)
+*** TODO P7.8 Tools: diagnostics with a baseline; notify_user (SURVEY 2, 15)
+*** TODO P7.9 Prompts typed while a turn runs are queued, shown, removable (SURVEY 3)
+*** TODO P7.10 Attention: a mode-line segment and a jump to the conversation that waits (SURVEY 4)
+*** TODO P7.11 Sessions list: live agent sessions and saved conversations, with actions (SURVEY 5; with P5.4 and P7.4)
+*** TODO P7.12 Per-turn usage line; "inspect": the command line and stdin a turn would send (SURVEY 9)
+*** TODO P7.13 Fork a conversation; =ob-familiar= (SURVEY 12, 13)
 
 ** P8 Package
 *** TODO P8.1 Standalone: headers, soft dependencies, autoloads, =make melpa= clean
@@ -151,7 +159,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P8.4 Info manual (=familiar.texi= from Org)
 
 ** P9 Proof
-*** DONE P9.1 172/172 ERT (120 before + 52 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 173/173 ERT (120 before + 53 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** TODO P9.4 Reliability: process killed mid-turn, cancel, two conversations at once, daemon restart

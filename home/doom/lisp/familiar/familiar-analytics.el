@@ -71,7 +71,11 @@ are how they work, not a waste."
 
 (cl-defstruct (familiar-analytics--req (:constructor familiar-analytics--req-make)
                                        (:copier nil))
-  time model task in out cached cost seconds project status)
+  time model task in out cached cost seconds project status
+  ;; Who answered: `api' (gptel), `agent' (the coding agent, on the
+  ;; subscription: cost 0) or `agent-api' (the agent, billed to an API key).
+  ;; EQUIVALENT: what an agent's answer would have cost over the API.
+  backend equivalent)
 
 (defun familiar-analytics--requests (&optional since)
   "Ledger entries as structs, oldest first; only from SINCE (a time) on."
@@ -83,8 +87,39 @@ are how they work, not a waste."
                  :time time :model (nth 1 e) :task (nth 2 e) :in (or (nth 3 e) 0)
                  :out (or (nth 4 e) 0) :cached (or (nth 5 e) 0) :cost (or (nth 6 e) 0.0)
                  ;; Newer entries only (older ones end at the cost).
-                 :seconds (nth 7 e) :project (nth 8 e) :status (nth 9 e))
+                 :seconds (nth 7 e) :project (nth 8 e) :status (nth 9 e)
+                 :backend (or (nth 10 e) 'api) :equivalent (nth 11 e))
                 out))))
+    (nreverse out)))
+
+(defun familiar-analytics--subscription-p (r)
+  "Non-nil if request R was answered on the subscription."
+  (eq (familiar-analytics--req-backend r) 'agent))
+
+(defun familiar-analytics--worth (r)
+  "USD request R would have cost over the API: what it did cost, or for an
+answer on the subscription what the agent reported (else the price list)."
+  (if (familiar-analytics--subscription-p r)
+      (or (familiar-analytics--req-equivalent r)
+          (ignore-errors
+            (familiar-cost (familiar-analytics--req-model r)
+                           (list :input (familiar-analytics--req-in r)
+                                 :output (familiar-analytics--req-out r)
+                                 :cached (familiar-analytics--req-cached r))))
+          0.0)
+    (familiar-analytics--req-cost r)))
+
+(defun familiar-analytics--backends (reqs)
+  "Who answered REQS: alist (BACKEND :requests N :spent USD :worth USD), in
+the order api, agent, agent-api; only those that answered."
+  (let (out)
+    (dolist (backend '(api agent agent-api))
+      (when-let* ((mine (seq-filter (lambda (r) (eq (familiar-analytics--req-backend r) backend))
+                                    reqs)))
+        (push (list backend :requests (length mine)
+                    :spent (familiar-analytics--sum #'familiar-analytics--req-cost mine)
+                    :worth (familiar-analytics--sum #'familiar-analytics--worth mine))
+              out)))
     (nreverse out)))
 
 (defun familiar-analytics--sum (fn reqs)
@@ -438,7 +473,10 @@ DAYS is an alist (DAY . REQS)."
 That is their cost with cached input billed in full, less what they cost."
   (familiar-analytics--sum
    (lambda (r)
-     (if (zerop (familiar-analytics--req-cached r)) 0
+     ;; Not the subscription's answers: they cost nothing either way.
+     (if (or (zerop (familiar-analytics--req-cached r))
+             (familiar-analytics--subscription-p r))
+         0
        (or (ignore-errors
              (- (familiar-cost (familiar-analytics--req-model r)
                                (list :input (+ (familiar-analytics--req-in r) (familiar-analytics--req-cached r))
@@ -693,6 +731,19 @@ Only requests that recorded their time count."
                           (propertize (familiar-analytics--usd saved) 'face 'success)
                           (familiar-analytics--tokens cached)
                           (if before (propertize "  ·  ▲▼ against the period before" 'face 'shadow) ""))))
+        (let* ((backends (familiar-analytics--backends reqs))
+               (agent (cdr (assq 'agent backends)))
+               (keyed (cdr (assq 'agent-api backends))))
+          (when agent
+            (insert (format "  The subscription answered %d of %d requests (%.0f%%): %s at API prices, not billed\n"
+                            (plist-get agent :requests) (plist-get figs :requests)
+                            (familiar-analytics--pct (plist-get agent :requests) (plist-get figs :requests))
+                            (propertize (familiar-analytics--usd (plist-get agent :worth)) 'face 'success))))
+          (when keyed
+            (insert (format "  %s: %d of the agent's answers were billed to an API key (%s)\n"
+                            (propertize "Not on the subscription" 'face 'warning)
+                            (plist-get keyed :requests)
+                            (familiar-analytics--usd (plist-get keyed :spent))))))
         (when (plist-get figs :left)
           (insert (format "  Budget: %s of %s used (%.1f%%), %s left; last week %s a day%s\n"
                           (familiar-analytics--usd (plist-get figs :spent-all)) (familiar-analytics--usd familiar-budget)
@@ -787,15 +838,16 @@ Only requests that recorded their time count."
   "Write every request in the ledger to FILE as CSV."
   (interactive (list (read-file-name "CSV file: " nil nil nil "familiar-requests.csv")))
   (with-temp-file file
-    (insert "time,model,task,input,output,cached,usd,seconds,project,status\n")
+    (insert "time,model,task,input,output,cached,usd,seconds,project,status,backend,api_equivalent_usd\n")
     (dolist (r (familiar-analytics--requests))
-      (insert (format "%s,%s,%s,%d,%d,%d,%.7f,%s,%s,%s\n"
+      (insert (format "%s,%s,%s,%d,%d,%d,%.7f,%s,%s,%s,%s,%.7f\n"
                       (format-time-string "%FT%T%z" (familiar-analytics--req-time r))
                       (familiar-analytics--req-model r) (familiar-analytics--req-task r)
                       (familiar-analytics--req-in r) (familiar-analytics--req-out r)
                       (familiar-analytics--req-cached r) (familiar-analytics--req-cost r)
                       (or (familiar-analytics--req-seconds r) "") (or (familiar-analytics--req-project r) "")
-                      (if (eq (familiar-analytics--req-status r) 'error) "error" "ok")))))
+                      (if (eq (familiar-analytics--req-status r) 'error) "error" "ok")
+                      (familiar-analytics--req-backend r) (familiar-analytics--worth r)))))
   (message "Wrote %s" (abbreviate-file-name file)))
 
 (defvar-keymap familiar-analytics-mode-map

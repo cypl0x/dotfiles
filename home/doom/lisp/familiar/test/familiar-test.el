@@ -465,6 +465,54 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
           (should (= (length (familiar-analytics--days reqs)) 1)))
       (delete-file familiar-ledger-file))))
 
+(ert-deftest familiar-analytics/who-answered ()
+  "Answers on the subscription: counted, worth their API price, spent nothing."
+  (skip-unless test-familiar-available)
+  (require 'familiar-analytics)
+  (let* ((now (format-time-string "%FT%T%z"))
+         (familiar-ledger-file
+          (test-familiar--ledger-lines
+           `((,now claude-haiku-5-5 commit 1000 100 1000 0.002)
+             (,now claude-haiku-5-5 ask 500 50 2000 0.0 1.5 nil nil agent 0.004)
+             (,now claude-haiku-5-5 ask 500 50 0 0.0 1.5 nil nil agent 0.001)
+             (,now claude-haiku-5-5 ask 500 50 0 0.003 1.5 nil nil agent-api 0.003))))
+         (familiar-budget 1.0)
+         (csv (make-temp-file "familiar-csv")))
+    (unwind-protect
+        (let* ((reqs (familiar-analytics--requests))
+               (backends (familiar-analytics--backends reqs)))
+          (should (equal (mapcar #'car backends) '(api agent agent-api)))
+          (should (= (plist-get (cdr (assq 'agent backends)) :requests) 2))
+          (should (= (plist-get (cdr (assq 'agent backends)) :spent) 0.0))
+          (should (< (abs (- (plist-get (cdr (assq 'agent backends)) :worth) 0.005)) 1e-9))
+          (should (< (abs (- (plist-get (cdr (assq 'agent-api backends)) :spent) 0.003)) 1e-9))
+          ;; Older entries have no backend: the API's.
+          (should (eq (familiar-analytics--req-backend (car reqs)) 'api))
+          ;; The budget counts what was billed.
+          (should (< (abs (- (plist-get (familiar-analytics--figures reqs reqs) :spent) 0.005)) 1e-9))
+          ;; The cache saved nothing on answers that cost nothing.
+          (should (= (familiar-analytics--saved (seq-filter #'familiar-analytics--subscription-p reqs))
+                     0))
+          ;; On the page, and in the CSV.
+          (cl-letf (((symbol-function 'pop-to-buffer) (lambda (b &rest _) (set-buffer b)))
+                    ((symbol-function 'familiar-analytics--svg-p) (lambda () nil)))
+            (save-current-buffer (familiar-analytics))
+            (with-current-buffer "*familiar analytics*"
+              (should (string-match-p
+                       "The subscription answered 2 of 4 requests (50%): \\$0\\.00500 at API prices, not billed"
+                       (buffer-string)))
+              (should (string-match-p "1 of the agent's answers were billed to an API key"
+                                      (buffer-string)))
+              (kill-buffer)))
+          (familiar-analytics-csv csv)
+          (with-temp-buffer
+            (insert-file-contents csv)
+            (should (string-match-p ",status,backend,api_equivalent_usd$" (buffer-string)))
+            (should (string-match-p ",ok,agent,0\\.0040000$" (buffer-string)))
+            (should (string-match-p ",ok,api,0\\.0020000$" (buffer-string)))))
+      (delete-file csv)
+      (delete-file familiar-ledger-file))))
+
 (ert-deftest familiar-analytics/recommends-the-fast-tier-for-short-answers ()
   "A task answering in a few tokens on the smart tier gets a recommendation with its saving."
   (skip-unless test-familiar-available)
