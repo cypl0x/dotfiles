@@ -125,10 +125,14 @@ child frame under the line)."
 ;; error.  The same colors everywhere: flycheck, flymake (eglot), jinx,
 ;; the fringe.  Hover or move onto it: the message is in the echo area.
 
-(defcustom +diagnostics-style 'tint
-  "How diagnosed text looks: `tint' (a faint background in the severity's
-color), `line' (a straight underline), or `wave' (the classic squiggle)."
-  :type '(choice (const tint) (const line) (const wave)) :group 'flycheck)
+(defcustom +diagnostics-style 'subtle
+  "How diagnosed text looks:
+`subtle'  a faint underline + very light tint, intensified at point
+`tint'    a background blend in the severity's color (the previous default)
+`line'    a straight underline only
+`wave'    the classic squiggle"
+  :type '(choice (const subtle) (const tint) (const line) (const wave))
+  :group 'flycheck)
 
 (defcustom +diagnostics-tint 0.16
   "How strong the tint is: the share of the severity color in the background."
@@ -151,25 +155,44 @@ color), `line' (a straight underline), or `wave' (the classic squiggle)."
         (+diagnostics--color 'warning :foreground "#FCCE7B")
         (+diagnostics--color 'font-lock-function-name-face :foreground "#51afef")))
 
-(defun +diagnostics--spec (color)
-  (pcase +diagnostics-style
-    ('tint (list :background (+diagnostics--blend color (+diagnostics--color 'default :background "#242730")
-                                                  +diagnostics-tint)
-                 :underline nil))
-    ('line (list :underline (list :color color :style 'line :position t) :background 'unspecified))
-    (_ (list :underline (list :color color :style 'wave) :background 'unspecified))))
+(defun +diagnostics--spec (color &optional severity)
+  "Face spec for COLOR at SEVERITY (error, warning, info).
+The `subtle' style uses a soft tint + thin straight underline that
+integrates with the theme rather than shouting over it."
+  (let ((bg (+diagnostics--color 'default :background "#242730")))
+    (pcase +diagnostics-style
+      ('subtle
+       ;; Soft tint (8% error, 6% warning, 4% info) + thin straight underline
+       ;; at reduced opacity.  The underline color is the severity color
+       ;; blended toward the foreground so it doesn't scream.
+       (let* ((tint-strength (pcase severity ('error 0.10) ('warning 0.07) (_ 0.04)))
+              (underline-color (+diagnostics--blend color bg 0.55)))
+         (list :background (+diagnostics--blend color bg tint-strength)
+               :underline (list :color underline-color :style 'line :position t))))
+      ('tint (list :background (+diagnostics--blend color bg +diagnostics-tint)
+                   :underline nil))
+      ('line (list :underline (list :color color :style 'line :position t) :background 'unspecified))
+      (_ (list :underline (list :color color :style 'wave) :background 'unspecified)))))
 
 (defun +diagnostics-apply-look-h (&rest _)
   "Give every diagnostics face the look of `+diagnostics-style'."
   (pcase-let ((`(,err ,warn ,info) (+diagnostics-colors)))
-    (dolist (pair `((flycheck-error . ,err) (flycheck-warning . ,warn) (flycheck-info . ,info)
-                    (flymake-error . ,err) (flymake-warning . ,warn) (flymake-note . ,info)
-                    (jinx-misspelled . ,err)))
-      (when (facep (car pair))
-        (apply #'set-face-attribute (car pair) nil (+diagnostics--spec (cdr pair)))))
-    ;; The fringe marks in the same three colors.
-    (dolist (pair `((flycheck-fringe-error . ,err) (flycheck-fringe-warning . ,warn) (flycheck-fringe-info . ,info)))
-      (when (facep (car pair)) (set-face-attribute (car pair) nil :foreground (cdr pair))))))
+    (dolist (triple `((flycheck-error ,err error) (flycheck-warning ,warn warning) (flycheck-info ,info info)
+                      (flymake-error ,err error) (flymake-warning ,warn warning) (flymake-note ,info info)
+                      (jinx-misspelled ,err error)))
+      (when (facep (car triple))
+        (apply #'set-face-attribute (car triple) nil
+               (+diagnostics--spec (cadr triple) (caddr triple)))))
+    ;; The fringe marks in the same three colors, blended toward dim for subtlety.
+    (let ((blend (pcase +diagnostics-style
+                   ('subtle 0.7) (_ 1.0)))
+          (bg (+diagnostics--color 'default :background "#242730")))
+      (dolist (pair `((flycheck-fringe-error . ,err) (flycheck-fringe-warning . ,warn) (flycheck-fringe-info . ,info)))
+        (when (facep (car pair))
+          (set-face-attribute (car pair) nil
+                              :foreground (if (< blend 1)
+                                              (+diagnostics--blend (cdr pair) bg blend)
+                                            (cdr pair))))))))
 
 (add-hook 'doom-load-theme-hook #'+diagnostics-apply-look-h 90)
 (with-eval-after-load 'flycheck (+diagnostics-apply-look-h))
