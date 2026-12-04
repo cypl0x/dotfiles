@@ -658,6 +658,19 @@ elements containing secrets; the kill ring also loses huge entries."
   (advice-add 'doom-modeline-vcs-icon :filter-args #'+perf-modeline-icon-a))
 
 
+;;;; Org inline images: cap width so the scaled surface is cached
+
+;; Inline screenshots (1900×1016 PNGs) in a 915 px window cost 70.1%
+;; self-time in redisplay_internal (11 k samples / 20 s, 2026-12-04):
+;; the C display engine scales and composites the full-resolution image
+;; on every scroll step.  With :width in the image spec, Emacs caches
+;; the scaled surface; without it, the full image is re-scaled each
+;; time.  (N) uses #+ATTR :width when set, else N pixels.
+
+(defvar org-image-actual-width)
+(setq org-image-actual-width '(800))
+
+
 ;;;; agent-shell heartbeat: 2 Hz, not 10
 
 ;; The heartbeat timer (default 10 beats/s) animates the busy indicator
