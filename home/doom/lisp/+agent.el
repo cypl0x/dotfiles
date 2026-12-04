@@ -8,6 +8,9 @@
 ;;;; Permission auto-allow ───────────────────────────────────────────────────
 
 (after! agent-shell
+  ;; No default model here: claude-agent-acp (0.114, a system package from
+  ;; llm-agents.nix) knows the current ones, so the session starts on the
+  ;; model Claude Code's own settings name.
   (setq agent-shell-permission-responder-function
         #'agent-shell-permission-allow-always)
   ;; agent-shell derives from comint-mode → evil insert state.  In insert
@@ -260,6 +263,21 @@ A started shell lives until you kill its buffer."
 (use-package! ob-agent-shell
   :after (:all org agent-shell))
 
+;;;; ai-code — unified AI backend interface (evaluation) ─────────────────────
+
+(use-package! ai-code
+  :defer t
+  :commands (ai-code-menu ai-code-cli-start ai-code-cli-send-command
+             ai-code-cli-switch-to-buffer ai-code-set-backend)
+  :config
+  ;; Claude Code as default backend (uses subscription, not API credits).
+  (ai-code-set-backend 'claude-code)
+  ;; Agent-shell is also available: (ai-code-set-backend 'agent-shell)
+  ;; Narrower menu for split windows.
+  ;; (setq ai-code-menu-layout 'two-columns)
+  ;; Auto-revert so AI file changes appear immediately.
+  (setq ai-code-auto-test-type 'ask-me))
+
 ;;;; powerthesaurus ──────────────────────────────────────────────────────────
 
 (use-package! powerthesaurus
@@ -271,8 +289,11 @@ A started shell lives until you kill its buffer."
 
 ;;;; Keybindings ─────────────────────────────────────────────────────────────
 
+;; SPC o l is Doom's own llm prefix (:tools llm: a e f l L s m r o O): ai-code
+;; goes into it, not over it.
 (map! :leader
-      :desc "AI agent menu"    "A" #'+agent/transient)
+      :desc "AI agent menu"    "A" #'+agent/transient
+      :desc "AI code menu"     "o l c" #'ai-code-menu)
 
 (provide '+agent)
 ;;; +agent.el ends here

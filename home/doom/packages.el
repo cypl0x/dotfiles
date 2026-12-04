@@ -64,6 +64,7 @@
 (package! agent-shell-math-renderer) ;; LaTeX math rendering in agent-shell
 (package! ob-agent-shell)            ;; Org-babel backend for agent-shell
 (package! aider)             ;; aider.el — CLI pair-programming, drives `aider` on PATH
+(package! ai-code)           ;; Unified interface for AI coding backends (Codex, Claude Code, etc.)
 
 ;; MCP (Model Context Protocol) tooling
 ;; mcp and mcp-server-lib: in modules/tools/familiar/packages.el (familiar uses them).
