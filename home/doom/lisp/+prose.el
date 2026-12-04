@@ -392,7 +392,26 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
     (decode-coding-region start (point-max) 'utf-8)
     (xml-parse-region start (point-max)))
 
-  (advice-add #'leo--parse-xml :override #'+prose--leo-parse-xml-a))
+  (advice-add #'leo--parse-xml :override #'+prose--leo-parse-xml-a)
+
+  ;; Dabbrev + dictionary completions in the leo search prompt: the upstream
+  ;; `read-string' gives no completion at all.  This wraps it so the
+  ;; minibuffer has cape-dabbrev and cape-dict capfs while typing the word.
+  (defun +prose-leo-read-with-completion-a (fn &optional prefix default-input)
+    "Around `leo-translate-word': add completion to the search prompt."
+    (cl-letf* ((orig-read-string (symbol-function 'read-string))
+               ((symbol-function 'read-string)
+                (lambda (prompt &optional initial history default inherit)
+                  (minibuffer-with-setup-hook
+                      (lambda ()
+                        (setq-local completion-at-point-functions
+                                    (append (when (fboundp 'cape-dabbrev) (list #'cape-dabbrev))
+                                            (when (fboundp 'cape-dict) (list #'cape-dict))
+                                            completion-at-point-functions))
+                        (when (bound-and-true-p corfu-mode) (corfu-mode 1)))
+                    (funcall orig-read-string prompt initial history default inherit)))))
+      (funcall fn prefix default-input)))
+  (advice-add 'leo-translate-word :around #'+prose-leo-read-with-completion-a))
 
 ;;;; org-reading-mode — Distraction-free reading ─────────────────────────────
 
