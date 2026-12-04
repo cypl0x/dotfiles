@@ -85,17 +85,18 @@ duplicates, then SEQUENCE2's that are new."
 
 ;;;; Fewer, not shorter, garbage collections
 
-;; One collection here takes ~0.18 s whatever the threshold; its cost grows
-;; with the live heap (26 MB strings, 3.6 M vector slots on 2026-10-30).
-;; gcmh raises the threshold to 64 MB only while a command runs; between
-;; commands it stays at Emacs's 800 KB, where timers, process output and
-;; idle work allocate.  That session logged 4,560 collections in 94 minutes,
-;; 773 s of GC, ~14% of wall time; at 64 MB that count would have meant
-;; ~290 GB allocated, at 800 KB ~3.6 GB, so they ran at the low threshold.
-;; 16 MB makes those up to 20x rarer for at most 16 MB more garbage.
+;; One collection takes ~0.35 s (2026-12-04; 30 MB strings, 4.4 M vector
+;; slots, 218 MB live heap), proportional to live data, not garbage.  gcmh
+;; collects at idle after `gcmh-auto-idle-delay-factor' × last-GC-time
+;; (factor 10 → 3.5 s), so every thinking pause freezes for 0.35 s.
+;; Bigger thresholds = fewer collections: 256 MB during commands (was 64),
+;; 128 MB at idle (was 16).  Peak RSS rises by ~300 MB; each GC is no
+;; slower (mark phase walks only the fixed live set).
 (defvar gcmh-low-cons-threshold)
+(defvar gcmh-high-cons-threshold)
 (with-eval-after-load 'gcmh
-  (setq gcmh-low-cons-threshold (* 16 1024 1024)))
+  (setq gcmh-low-cons-threshold  (* 128 1024 1024)
+        gcmh-high-cons-threshold (* 256 1024 1024)))
 
 
 ;;;; Freeze recorder: the next long freeze diagnoses itself

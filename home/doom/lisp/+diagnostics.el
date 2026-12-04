@@ -188,6 +188,7 @@ color), `line' (a straight underline), or `wave' (the classic squiggle)."
   :group (quote flycheck))
 
 (defvar-local +diagnostics--calm-region nil "(BEG . END) where suggestions show now.")
+(defvar-local +diagnostics--calm-point nil "Point at the last paragraph check.")
 (defvar +diagnostics-calm-mode)
 
 (defun +diagnostics--paragraph ()
@@ -200,7 +201,9 @@ color), `line' (a straight underline), or `wave' (the classic squiggle)."
 
 (defun +diagnostics-calm-update (&rest _)
   "Show suggestions in the paragraph at point, calm them elsewhere."
-  (when +diagnostics-calm-mode
+  (when (and +diagnostics-calm-mode
+             (not (eql (point) +diagnostics--calm-point)))
+    (setq +diagnostics--calm-point (point))
     (let ((here (+diagnostics--paragraph)))
       (unless (equal here +diagnostics--calm-region)
         (setq +diagnostics--calm-region here)
