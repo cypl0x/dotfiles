@@ -1,5 +1,7 @@
 ;;; familiar-ask-embark.el --- Embark actions for familiar-ask -*- lexical-binding: t; -*-
 ;;
+;;; Commentary:
+;;
 ;; C-; in a familiar conversation buffer acts on code spans, src blocks,
 ;; @keywords, and @p:NAME prompt library entries.  In history search
 ;; (consult-grep), + replays a past prompt.
@@ -79,7 +81,7 @@
   (familiar-ask-continue (format "Tell me more about %s" thing)))
 
 (defun familiar-embark-describe (name)
-  "Describe NAME with helpful or describe-function."
+  "Describe NAME with helpful or `describe-function'."
   (interactive "s")
   (let ((sym (intern-soft name)))
     (cond ((and sym (fboundp 'helpful-symbol)) (helpful-symbol sym))
@@ -139,19 +141,17 @@
         (when (looking-at "\\s-+") (replace-match " "))))))
 
 (defun familiar-embark-keyword-describe (kw)
-  "Explain what KW does."
+  "Explain what KW does, from `familiar-ask-keywords'."
   (interactive "s")
-  (message "%s"
-           (pcase (replace-regexp-in-string ":.*" "" kw)
-             ("@follow-up" "Continue the conversation (re-send context, cache-friendly)")
-             ("@echo"      "Show the answer in the echo area, not a buffer")
-             ("@fast"      "Use the fast/cheap model (Haiku)")
-             ("@smart"     "Use the smart model (Sonnet)")
-             ("@deep"      "Use the deep model (Opus)")
-             ("@model"     "Use a specific model (e.g. @model:claude-opus-4-6)")
-             ("@inline"    "Insert the answer at point in the current buffer")
-             ("@p"         "Use a prompt from the prompt library")
-             (_ (format "Unknown keyword: %s" kw)))))
+  (let ((word (replace-regexp-in-string "\\`@\\|:.*" "" kw)))
+    (message "%s"
+             (or (cdr (assoc word (familiar-ask--all-keywords)))
+                 (pcase word
+                   ("fast" "the fast tier answers")
+                   ("smart" "the smart tier answers")
+                   ("deep" "the deep tier answers")
+                   ("p" "a saved prompt, or one of Fabric's patterns"))
+                 (format "Unknown keyword: %s" kw)))))
 
 (defvar-keymap familiar-embark-keyword-map
   :doc "Actions on @keyword in a familiar prompt."
@@ -176,6 +176,7 @@
 
 ;;;; Group 4: Earlier conversations (`familiar-ask-sessions') ──────────────────
 
+(declare-function familiar-ask--all-keywords "familiar-ask" ())
 (declare-function familiar-ask-open-conversation "familiar-ask" (candidate))
 (declare-function familiar-ask-delete-conversation "familiar-ask" (candidate))
 (declare-function familiar-ask-end-conversation-agent "familiar-ask" (candidate))

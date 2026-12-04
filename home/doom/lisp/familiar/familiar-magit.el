@@ -38,7 +38,7 @@
 (declare-function magit-toplevel "ext:magit-git" (&optional directory))
 
 (defgroup familiar-magit nil
-  "familiar in Magit's menus."
+  "Familiar in Magit's menus."
   :group 'familiar
   :prefix "familiar-magit-")
 
@@ -127,7 +127,7 @@ else the unstaged changes."
 
 ;;;###autoload
 (defun familiar-magit-explain (&optional escalate)
-  "Explain the commit at point, the diff shown, or the changes not committed.
+  "Explain the commit at point, the diff shown, or what is not committed.
 With prefix arg ESCALATE, use the next model tier."
   (interactive "P")
   (pcase-let ((`(,title . ,diff) (familiar-magit--diff)))
@@ -185,7 +185,7 @@ With prefix arg ESCALATE, use the next model tier."
 
 ;;;###autoload
 (define-minor-mode familiar-magit-mode
-  "familiar in Magit's commit and diff menus, and in commit message buffers.
+  "Familiar in Magit's commit and diff menus, and in commit message buffers.
 \\<git-commit-mode-map>See the commentary of familiar-magit.el for the keys."
   :global t :group 'familiar-magit
   (cond

@@ -146,6 +146,19 @@
                       (agent-shell-insert :text text :submit t
                                           :shell-buffer (+agent-shell-buffer))))))
 
+;; +agent: the coding agent answers by default, on the subscription.
+;; Completion stays on the API unless you said otherwise: its first
+;; candidate comes sooner from there.
+(when (modulep! +agent)
+  (after! familiar
+    (setq familiar-request-via 'agent)
+    (unless (assq 'complete familiar-task-via)
+      (push '(complete . api) familiar-task-via)))
+  (after! familiar-ask
+    (setq familiar-ask-backend 'agent)))
+
+(autoload 'familiar-info "familiar" nil t)
+
 (set-popup-rule! "^\\*familiar\\*$" :size 0.35 :select nil :quit t :ttl nil
   :parameters '((no-other-window . nil)))  ; an answer to read: SPC w w reaches it
 (set-popup-rule! "^\\*familiar spend\\*$" :size 0.4 :select t :quit t)

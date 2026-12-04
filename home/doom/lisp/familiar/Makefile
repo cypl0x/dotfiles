@@ -3,6 +3,7 @@
 #   make compile  byte-compile, warnings are errors (the .elc are removed:
 #                 this directory is on a live load-path, stale ones would win)
 #   make melpa    what MELPA's review asks: package-lint, checkdoc, compile
+#   make info     the manual (doc/familiar.org → .texi → .info)
 # Dependencies (gptel; mcp-server-lib for familiar-mcp) come from -L dirs in
 # LOAD_PATH, FAMILIAR_LOAD_PATH, or a Doom build (test/familiar-test-helper.el).
 
@@ -10,7 +11,7 @@ EMACS ?= emacs
 LOAD_PATH ?=
 EL := $(wildcard *.el)
 
-.PHONY: test compile melpa clean
+.PHONY: test compile melpa info clean
 
 test:
 	$(EMACS) -Q --batch $(LOAD_PATH) -l test/familiar-test-helper.el \
@@ -30,3 +31,14 @@ melpa:
 
 clean:
 	rm -f *.elc
+
+# The manual: doc/familiar.org → doc/familiar.texi → doc/familiar.info.
+# Both are kept in the repository, so installing needs neither Org nor makeinfo.
+info: doc/familiar.info
+
+doc/familiar.texi: doc/familiar.org
+	$(EMACS) -Q --batch $< --eval "(require 'ox-texinfo)" \
+	  -f org-texinfo-export-to-texinfo
+
+doc/familiar.info: doc/familiar.texi
+	makeinfo --no-split -o $@ $<

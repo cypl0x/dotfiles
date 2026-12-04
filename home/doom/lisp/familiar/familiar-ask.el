@@ -96,7 +96,7 @@ for that conversation; a follow-up stays with whoever answered last."
 (defcustom familiar-ask-agent-tools t
   "Whether the agent of a conversation gets Emacs' tools, as the API's model does.
 `familiar-ask-tools' and a turn's own (an @server's), served to it over MCP
-(familiar-agent-tools.el); `familiar-ask-confirm-tools' says which calls
+\(familiar-agent-tools.el); `familiar-ask-confirm-tools' says which calls
 wait for you.  nil: it answers from the context alone."
   :type 'boolean :group 'familiar)
 
@@ -496,8 +496,8 @@ nil: only when the subscription itself warns or refuses."
 ;; Every result goes through `familiar-ask--cap': `describe' on a mode once
 ;; returned its whole keymap, hundreds of lines of tokens.
 (defvar familiar-ask--capped-tools nil
-  "Tools whose results are capped already: loading this file again (a live
-reload) must not wrap them a second time.")
+  "Tools whose results are capped already.
+Loading this file again (a live reload) must not wrap them a second time.")
 
 (dolist (tool familiar-ask-tools)
   (unless (memq tool familiar-ask--capped-tools)
@@ -744,7 +744,7 @@ gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
   "Align the Org tables of the latest answer.
 Models write them unaligned (or as Markdown, which gptel converts row by
 row); aligned they read as tables.  The rows stay part of the answer
-(text property `gptel'), which `familiar-ask--last-turn' finds it by."
+\(text property `gptel'), which `familiar-ask--last-turn' finds it by."
   (when-let* ((bounds (familiar-ask--last-answer-bounds)))
     (save-excursion
       (goto-char (car bounds))
@@ -765,8 +765,8 @@ row); aligned they read as tables.  The rows stay part of the answer
               'face 'shadow))
 
 (defun familiar-ask--echo-answer ()
-  "Show the latest answer in the echo area, as Org displays it, after who
-wrote it (familiar and the model), so it isn't taken for Emacs's own."
+  "Show the latest answer in the echo area, as Org displays it.
+After who wrote it (familiar and the model), so it isn't taken for Emacs's own."
   (when-let* ((bounds (familiar-ask--last-answer-bounds)))
     (font-lock-ensure (car bounds) (cdr bounds))
     (let ((text (familiar-ask--answer-text bounds))
@@ -1061,8 +1061,9 @@ agent takes as it is."
     (cons prompt nil)))
 
 (defun familiar-ask--effort (&optional session)
-  "How hard the agent thinks this turn: its @effort, else as SESSION does,
-else `familiar-ask-agent-effort'.  A string, or nil for the agent's default."
+  "How hard the agent thinks this turn.
+Its @effort, else as SESSION does, else `familiar-ask-agent-effort'.
+A string, or nil for the agent's default."
   (when-let* ((effort (or familiar-ask--turn-effort
                           (and session (familiar-agent-session-effort session))
                           (familiar-ask--agent-property "FAMILIAR_AGENT_EFFORT")
@@ -1116,7 +1117,7 @@ A plist: :session, :offer (its tools), :cell (see
 `familiar-ask--agent-offer-for'), :timer (ends it when it isn't asked).")
 
 (defun familiar-ask--agent-directory (origin)
-  "Where the agent of a conversation asked from ORIGIN runs."
+  "The directory for the agent of a conversation asked from ORIGIN."
   (file-name-as-directory
    (expand-file-name
     (or (when-let* ((buf (plist-get origin :buffer))
@@ -1168,7 +1169,7 @@ OFFER's tools (nil: none), for OWNER, called NAME among the agent's sessions."
       (familiar-agent-tools-withdraw (plist-get spare :offer)))))
 
 (defun familiar-ask--agent-spare-fits-p (model effort dir)
-  "Non-nil if the process started ahead runs MODEL with EFFORT in DIR, idle."
+  "Non-nil if the process started ahead is idle, on MODEL with EFFORT in DIR."
   (when-let* ((session (plist-get familiar-ask--agent-spare :session)))
     (and (familiar-agent-live-p session)
          (not (familiar-agent-busy-p session))
@@ -1284,7 +1285,7 @@ resumed), nil when it kept or resumed it."
           (cons familiar-ask--agent-session (not id)))))))
 
 (defun familiar-ask--agent-stop ()
-  "End this conversation's agent process (the agent keeps the session)."
+  "End this conversation's agent process (the session stays with the agent)."
   (when familiar-ask--agent-session
     (ignore-errors (familiar-agent-stop familiar-ask--agent-session))
     (setq familiar-ask--agent-session nil))
@@ -1518,22 +1519,24 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
     (gptel-abort (current-buffer))))
 
 (defun familiar-ask--limit-pressing-p (limit)
-  "Non-nil when LIMIT (a `rate-limit' event) is worth a word: the
-subscription warns or refuses, or `familiar-ask-agent-limit-warning' is reached."
+  "Non-nil when LIMIT (a `rate-limit' event) is worth a word.
+The subscription warns or refuses, or `familiar-ask-agent-limit-warning' is
+reached."
   (or (not (member (plist-get limit :status) '(nil "allowed")))
       (and familiar-ask-agent-limit-warning
            (numberp (plist-get limit :utilization))
            (>= (plist-get limit :utilization) familiar-ask-agent-limit-warning))))
 
 (defun familiar-ask--limit-resets (limit)
-  "When LIMIT's window starts anew, as text, or nil."
+  "When LIMIT's window begins anew, as text, or nil."
   (when-let* ((at (plist-get limit :resets-at))
               ((numberp at)))
     (format-time-string (if (< (- at (float-time)) (* 20 3600)) "%R" "%a %R") at)))
 
 (defun familiar-ask--limit-text (&optional limit)
-  "The subscription's limits (LIMIT, else this conversation's last) for
-the header line, or nil.  With the time the window starts anew once it presses."
+  "The subscription's limits for the header line, or nil.
+LIMIT's, else this conversation's last.  With the time the window starts
+anew once it presses."
   (when-let* ((limit (or limit familiar-ask--agent-limit))
               (used (plist-get limit :utilization)))
     (concat
@@ -1551,8 +1554,9 @@ the header line, or nil.  With the time the window starts anew once it presses."
        (format ", anew %s" resets)))))
 
 (defun familiar-ask--agent-limit (event)
-  "The agent reported EVENT about the subscription's limits: keep it for
-the header line, and say so the first time it presses (and when it worsens)."
+  "The agent reported EVENT about the subscription's limits.
+Keep it for the header line, and say so the first time it presses (and when
+it worsens)."
   (let ((before familiar-ask--agent-limit))
     (setq familiar-ask--agent-limit event)
     (when (and (familiar-ask--limit-pressing-p event)
@@ -1835,7 +1839,7 @@ Kept, @replace with a region active would overwrite it unasked."
   "An @NAME or @NAME:ARG in a prompt; group 1 the whole, 2 the name.")
 
 (defun familiar-ask--modifiers (prompt)
-  "The @modifiers PROMPT holds that stay for the next one, in order, as strings."
+  "The @modifiers in PROMPT that stay for the next one, in order, as strings."
   (let ((names (seq-difference (familiar-ask--modifier-names) familiar-ask-modifiers-not-remembered))
         (start 0) found)
     (while (string-match familiar-ask--modifier-re prompt start)
@@ -1899,7 +1903,8 @@ remembered @model doesn't come back then (it would win over MODEL)."
 
 (defun familiar-ask--prefix-model (arg)
   "Who answers, from the prefix ARG of \\[familiar-ask]: (BACKEND . MODEL) or nil.
-1, 2, 3 (M-1 …): the fast, smart, deep tier; C-u C-u: pick any model or agent."
+1, 2, 3 (M-1 …): the fast, smart, deep tier; a double prefix argument: pick
+any model or agent."
   (pcase arg
     ('(16) (familiar-ask--resolve-model t))
     ((and (pred integerp) n (guard (<= 1 n 3)))
@@ -1911,9 +1916,10 @@ remembered @model doesn't come back then (it would win over MODEL)."
   "Ask PROMPT about where you are.
 FRESH t starts a fresh conversation, `follow-up' continues the running
 one, nil does what `familiar-ask-follow-up' says; @new and @follow-up in
-PROMPT win over it.  Interactively C-u does the opposite of the default,
-M-1, M-2, M-3 ask the fast, smart or deep model, C-u C-u asks which model
-or agent answers.  @echo answers in the echo area, without a window.
+PROMPT win over it.  Interactively a prefix argument does the opposite of
+the default, M-1, M-2, M-3 ask the fast, smart or deep model, a double
+prefix argument asks which model or agent answers.  @echo answers in the
+echo area, without a window.
 ORIGIN is where it was asked from (`familiar-ask--capture'); from Lisp it
 defaults to here and now.  It used to fall back to the last interactive
 ask's, which could be another buffer minutes ago.  MODEL, (BACKEND .
@@ -2237,7 +2243,7 @@ coding agent answered in it (its session id), :model the model last set,
         info))))
 
 (defun familiar-ask--conversation-live (file)
-  "What goes on with the conversation in FILE right now, as text, or nil."
+  "The state of the conversation in FILE right now, as text, or nil."
   (when-let* ((buf (find-buffer-visiting file)))
     (with-current-buffer buf
       (cond (familiar-ask--agent-turn "answering")
@@ -2394,8 +2400,12 @@ embark: delete it, end its agent, copy its file's name."
          (org-export-as 'md nil nil nil '(:with-toc nil :section-numbers nil)))))
     (message "Conversation copied as %s" format)))
 
-;; Embark integration: actions on code spans, @keywords, history.
-(load (expand-file-name "familiar-ask-embark" (file-name-directory load-file-name)) nil t)
+;; Embark integration: actions on code spans, @keywords, history.  Looked
+;; for next to the real file: a build directory of links may not have it yet,
+;; and asking must not fail for want of it.
+(load (expand-file-name "familiar-ask-embark"
+                        (file-name-directory (file-truename load-file-name)))
+      t t)
 
 (provide 'familiar-ask)
 ;;; familiar-ask.el ends here

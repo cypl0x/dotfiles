@@ -281,8 +281,9 @@ Changes made meanwhile go in familiar-footprint.el's ledger.")
 
 
 (defcustom familiar-request-via 'api
-  "Who answers familiar's requests: `api' (gptel, billed per token) or
-`agent' (a coding agent on your subscription, familiar-agent.el).
+  "Who answers familiar's requests.
+`api' (gptel, billed per token) or `agent' (a coding agent on your
+subscription, familiar-agent.el).
 `familiar-task-via' decides per task; a request that offers tools, or
 names a gptel backend, is always answered over the API."
   :type '(choice (const :tag "The API, through gptel" api)
@@ -877,6 +878,24 @@ in the house style):\n%s\n\n" rationale)
                        (goto-char (point-min))
                        (insert (string-trim (familiar--unfence response)) "\n"))
                      (message "familiar: message written")))))))
+
+;;;; The manual
+
+(defun familiar--info-file ()
+  "The manual next to this library (doc/familiar.info), or nil.
+A package manager installs it where Info finds it; this is for a checkout
+on the `load-path', whose files may be links into it."
+  (when-let* ((library (locate-library "familiar"))
+              (dir (file-name-directory (file-truename library))))
+    (seq-find #'file-readable-p
+              (list (expand-file-name "doc/familiar.info" dir)
+                    (expand-file-name "familiar.info" dir)))))
+
+;;;###autoload
+(defun familiar-info ()
+  "Read familiar's manual in Info."
+  (interactive)
+  (info (or (familiar--info-file) "(familiar)")))
 
 (provide 'familiar)
 ;;; familiar.el ends here

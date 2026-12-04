@@ -97,8 +97,9 @@ are how they work, not a waste."
   (eq (familiar-analytics--req-backend r) 'agent))
 
 (defun familiar-analytics--worth (r)
-  "USD request R would have cost over the API: what it did cost, or for an
-answer on the subscription what the agent reported (else the price list)."
+  "USD request R would have cost over the API.
+What it did cost, or for an answer on the subscription what the agent
+reported (else the price list)."
   (if (familiar-analytics--subscription-p r)
       (or (familiar-analytics--req-equivalent r)
           (ignore-errors
@@ -110,8 +111,8 @@ answer on the subscription what the agent reported (else the price list)."
     (familiar-analytics--req-cost r)))
 
 (defun familiar-analytics--backends (reqs)
-  "Who answered REQS: alist (BACKEND :requests N :spent USD :worth USD), in
-the order api, agent, agent-api; only those that answered."
+  "Who answered REQS: alist (BACKEND :requests N :spent USD :worth USD).
+In the order api, agent, agent-api; only those that answered."
   (let (out)
     (dolist (backend '(api agent agent-api))
       (when-let* ((mine (seq-filter (lambda (r) (eq (familiar-analytics--req-backend r) backend))

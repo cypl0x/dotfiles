@@ -646,3 +646,40 @@ a refusal is an MCP error, not a hang."
     (should (equal (plist-get (plist-get reply :error) :message) "User rejected sampling request"))
     ;; Never: not even offered.
     (should-not (plist-member (plist-get (plist-get run :record) :clientCaps) :sampling))))
+
+;;;; The manual
+
+(ert-deftest familiar-test-info-file ()
+  "The manual is found next to the library, and every menu entry leads somewhere."
+  (let ((file (familiar--info-file)))
+    (should (and file (file-readable-p file)))
+    (save-window-excursion
+      (familiar-info)
+      (should (equal Info-current-node "Top"))
+      (dolist (node '("Overview" "Installation" "Asking" "The agent" "Tasks"
+                      "Completion" "Magit" "The menu" "Cost and analytics"
+                      "Bridges" "Writing a transport"))
+        (Info-goto-node node)
+        (should (equal Info-current-node node))))))
+
+(ert-deftest familiar-test-manual-names-exist ()
+  "Every familiar- name the manual mentions is a function, variable or feature."
+  (require 'familiar-ask) (require 'familiar-agent) (require 'familiar-agent-claude)
+  (require 'familiar-agent-acp) (require 'familiar-agent-tools)
+  (require 'familiar-menu) (require 'familiar-magit) (require 'familiar-complete)
+  (require 'familiar-analytics) (require 'familiar-history) (require 'familiar-prompts)
+  (require 'familiar-rate) (require 'familiar-footprint) (require 'familiar-mcp-http)
+  (let ((org (expand-file-name
+              "doc/familiar.org"
+              (file-name-directory (file-truename (locate-library "familiar")))))
+        missing)
+    (with-temp-buffer
+      (insert-file-contents org)
+      (while (re-search-forward "=\\(familiar-[a-z0-9-]+\\)=" nil t)
+        (let ((name (intern (match-string 1))))
+          (unless (or (fboundp name) (boundp name) (featurep name)
+                      (locate-library (symbol-name name))
+                      (get name 'transient--layout)
+                      (memq name '(familiar-acp)))
+            (cl-pushnew name missing)))))
+    (should-not missing)))

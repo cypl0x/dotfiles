@@ -285,7 +285,7 @@ tool calls are complete only here."
     (setf (familiar-agent-session-streamed session) nil)))
 
 (defun familiar-agent-claude--tool-results (session message)
-  "Act on MESSAGE, which carries the results of SESSION's tool calls."
+  "Act on MESSAGE, which carries the results of the tools SESSION called."
   (let ((content (alist-get 'content message)))
     (when (consp content)
       (dolist (block content)

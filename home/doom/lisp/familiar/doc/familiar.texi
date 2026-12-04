@@ -1,0 +1,653 @@
+\input texinfo    @c -*- texinfo -*-
+@c %**start of header
+@setfilename familiar.info
+@settitle familiar
+@documentencoding UTF-8
+@documentlanguage en
+@set MAINTAINER Wolfhard Prell
+@c %**end of header
+
+@dircategory Emacs
+@direntry
+* familiar: (familiar). Language models and coding agents where you work.
+@end direntry
+
+@finalout
+@titlepage
+@title familiar
+@subtitle An AI familiar woven into Emacs
+@author Wolfhard Prell
+@end titlepage
+
+@contents
+
+@ifnottex
+@node Top
+@top familiar
+
+This manual is for familiar@comma{} an Emacs package that puts language models
+and coding agents where you already work.  The source of this manual is
+@samp{doc/familiar.org}; @samp{make info} turns it into @samp{doc/familiar.texi} and
+@samp{doc/familiar.info}.  @samp{M-x familiar-info} opens it.
+
+@end ifnottex
+
+@menu
+* Overview::
+* Installation::
+* Asking::
+* The agent::
+* Tasks::
+* Completion::
+* Magit::
+* The menu::
+* Cost and analytics::
+* History and prompts::
+* Bridges::
+* Writing a transport::
+* Development::
+
+@detailmenu
+--- The Detailed Node Listing ---
+
+Installation
+
+* Vanilla Emacs::
+* Doom Emacs::
+
+Asking
+
+* What goes along::
+* Words in the prompt::
+* The conversation::
+* Earlier conversations::
+* Tools::
+
+The agent
+
+* What it is::
+* Choosing who answers::
+* Models and effort::
+* Emacs' tools for the agent::
+* Starting ahead::
+* The subscription's limits::
+* Billing::
+* Running a particular Claude Code::
+* Another agent over ACP::
+
+@end detailmenu
+@end menu
+
+@node Overview
+@chapter Overview
+
+A familiar is the spirit on your shoulder.  This one answers from two
+places:
+
+@table @asis
+@item the API
+an HTTP API reached through @uref{https://github.com/karthink/gptel, gptel}@comma{} billed per token;
+@item the agent
+a coding agent (Claude Code@comma{} or any agent speaking the
+Agent Client Protocol) answering from your subscription.
+@end table
+
+Whoever answers@comma{} what you do is the same: the same prompt@comma{} the same @samp{@@}
+words@comma{} the same Org conversation@comma{} the same tools@comma{} one history@comma{} one set of
+figures.  You choose who answers once (an option)@comma{} per conversation (a
+word in the prompt)@comma{} or per task.
+
+What it does:
+
+@itemize
+@item
+Ask anything from anywhere@comma{} the minibuffer included (@samp{familiar-ask}).
+The context of where you are goes along.  The conversation is an Org
+buffer; the model can act on Emacs through tools.
+@item
+Tasks at point: explain@comma{} fix (as a conflict you accept or reject)@comma{}
+review a diff@comma{} write a commit message@comma{} name a buffer.
+@item
+Completions at point@comma{} ranked@comma{} each with its reason@comma{} joining the popup as
+they arrive (@samp{familiar-complete}).
+@item
+In Magit's menus: commit with the message written@comma{} explain a commit@comma{}
+review what is staged (@samp{familiar-magit-mode}).
+@item
+One menu for all of it (@samp{familiar-menu}).
+@item
+Every request priced and kept: spend@comma{} budget@comma{} analytics per backend.
+@item
+Bridges the other way: Emacs as an MCP server@comma{} an OpenAI-compatible
+endpoint@comma{} an ACP agent@comma{} an A2A agent.
+@end itemize
+
+@node Installation
+@chapter Installation
+
+Emacs 29.1 or later@comma{} gptel 0.9.9 or later@comma{} transient 0.9.2 or later.
+
+Optional@comma{} each used only when present:
+
+@multitable {aaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Package
+@tab Gives
+@item Claude Code
+@tab the agent@comma{} on your subscription (the @samp{claude} program)
+@item acp
+@tab any ACP agent as the agent (@samp{familiar-agent-acp})
+@item mcp-server-lib
+@tab Emacs' code knowledge as MCP tools for agents
+@item mcp
+@tab MCP servers' tools in a conversation@comma{} per turn
+@item magit
+@tab familiar in Magit's menus
+@item embark
+@tab actions on conversations@comma{} regions@comma{} identifiers
+@item corfu
+@tab completions that join the open popup
+@end multitable
+
+@menu
+* Vanilla Emacs::
+* Doom Emacs::
+@end menu
+
+@node Vanilla Emacs
+@section Vanilla Emacs
+
+@lisp
+(use-package familiar
+  :load-path "path/to/familiar"
+  :bind (("M-ß" . familiar-ask)           ; any free key
+         ("C-c z" . familiar-menu)
+         ("C-S-SPC" . familiar-complete))
+  :config
+  (setq familiar-budget 10.0)             ; USD@comma{} for the alerts
+  (familiar-magit-mode 1))
+@end lisp
+
+The commands are autoloaded.  Keys are yours to choose: the package binds
+none globally.
+
+The API needs a key where gptel reads it (@samp{~/.authinfo}: @samp{machine
+api.anthropic.com password …}).  The agent needs none: it uses the login
+of the @samp{claude} program (run @samp{claude} once in a terminal and log in).
+
+@node Doom Emacs
+@section Doom Emacs
+
+The module @samp{:tools familiar} (@samp{modules/tools/familiar/} of the author's
+configuration) installs the package and binds it: @samp{SPC z} the menu@comma{} @samp{M-ß}
+ask@comma{} @samp{C-S-SPC} complete@comma{} @samp{SPC o $} analytics@comma{} Magit's menus@comma{} popup rules.
+Enable it in @samp{init.el} and run @samp{doom sync}.  See the module's @samp{README.org}.
+
+@node Asking
+@chapter Asking
+
+@samp{M-x familiar-ask} reads a prompt in the minibuffer and answers in the
+conversation buffer@comma{} @samp{*familiar-ask*}.  It works from anywhere@comma{} an active
+minibuffer included.
+
+@menu
+* What goes along::
+* Words in the prompt::
+* The conversation::
+* Earlier conversations::
+* Tools::
+@end menu
+
+@node What goes along
+@section What goes along
+
+The buffer@comma{} its modes@comma{} point@comma{} the region or the text near point@comma{} an active
+minibuffer's input and candidates@comma{} a shell's prompt.
+@samp{familiar-ask-context-functions} adds more; a function there returns a
+plist (@samp{:title}@comma{} @samp{:text}@comma{} optionally @samp{:lang} and @samp{:primary}).
+
+@node Words in the prompt
+@section Words in the prompt
+
+A word starting with @samp{@@} anywhere in the prompt says how to answer.  It is
+taken out before the prompt is sent.  The prompt completes them.
+
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Word
+@tab Meaning
+@item @samp{@@follow-up}
+@tab continue the running conversation
+@item @samp{@@new}
+@tab start a fresh conversation
+@item @samp{@@echo}
+@tab a short answer in the echo area@comma{} no window
+@item @samp{@@fast} @samp{@@smart} @samp{@@deep}
+@tab the tier that answers
+@item @samp{@@model} @samp{@@model:NAME}
+@tab who answers: any gptel model@comma{} a model of the agent
+@item @samp{@@agent}
+@tab the coding agent answers@comma{} on your subscription
+@item @samp{@@api}
+@tab the API answers@comma{} billed per token
+@item @samp{@@effort:LEVEL}
+@tab how hard the agent thinks: low@comma{} medium@comma{} high@comma{} xhigh@comma{} max
+@item @samp{@@inline}
+@tab write the answer into the buffer@comma{} at point or after the region
+@item @samp{@@replace}
+@tab write the answer in place of the region
+@item @samp{@@transient}
+@tab choose all of this in a menu before sending
+@item @samp{@@p:NAME}
+@tab a saved prompt@comma{} or one of Fabric's patterns; several compose
+@item @samp{@@SERVER}
+@tab an MCP server's tools@comma{} for this turn
+@end multitable
+
+A follow-up stays with whoever answered last; @samp{@@agent} or @samp{@@api} in a
+follow-up moves the conversation over@comma{} and the one taking over is given
+what was said so far.
+
+@node The conversation
+@section The conversation
+
+An Org buffer.  It is saved under @samp{familiar-ask-directory}@comma{} one file a
+conversation.
+
+@multitable {aaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Key
+@tab Command
+@item @samp{RET}
+@tab at the end: follow up
+@item @samp{C-c C-c}
+@tab send the follow-up
+@item @samp{C-c C-k}
+@tab stop the answer being written
+@item @samp{C-c !}
+@tab apply a suggestion (one of the answer's code blocks)
+@item @samp{C-c $}
+@tab apply the first
+@item @samp{C-c C-e}
+@tab export
+@item @samp{C-c C-w}
+@tab show the conversation in a regular window
+@end multitable
+
+In the prompt: @samp{C-c '} edits it in a buffer of its own (many lines)@comma{}
+@samp{C-r} picks an earlier prompt@comma{} @samp{C-SPC} completes.
+
+@node Earlier conversations
+@section Earlier conversations
+
+@samp{M-x familiar-ask-sessions} lists them: title@comma{} who answered@comma{} when@comma{} how
+many turns@comma{} whether an agent process still runs for it.  They are grouped
+by day.  With embark@comma{} a conversation is a target of its own: open@comma{} delete@comma{}
+end its agent process@comma{} copy its file name.
+
+A conversation the agent answered keeps the agent's session id in the
+file.  Following it up after Emacs was restarted resumes that session.
+
+@node Tools
+@section Tools
+
+The model may call Emacs: @samp{describe}@comma{} @samp{apropos}@comma{} @samp{buffer_text}@comma{}
+@samp{list_buffers}@comma{} @samp{eval_elisp}@comma{} @samp{replace_in_buffer} (undoable)@comma{}
+@samp{insert_at_prompt}@comma{} @samp{set_minibuffer}.  @samp{familiar-ask-confirm-tools} says
+which calls wait for you: @samp{auto} (the default) asks before @samp{eval_elisp}
+and @samp{replace_in_buffer}; @samp{t} always; @samp{nil} never.
+
+With @samp{nil}@comma{} text the model reads (a web page@comma{} a mail) could steer it into
+running Lisp.  Keep @samp{auto} unless you know what it reads.
+
+@node The agent
+@chapter The agent
+
+@menu
+* What it is::
+* Choosing who answers::
+* Models and effort::
+* Emacs' tools for the agent::
+* Starting ahead::
+* The subscription's limits::
+* Billing::
+* Running a particular Claude Code::
+* Another agent over ACP::
+@end menu
+
+@node What it is
+@section What it is
+
+A coding agent runs as a process of its own.  familiar starts one per
+conversation and talks to it over a transport:
+
+@table @asis
+@item @samp{claude}
+Claude Code's headless mode (@samp{claude -p} with stream-json in
+both directions).  The default@comma{} and the faster one: its first word comes
+after about 1.6 s from a cold start@comma{} 0.9 s when the process is up.
+@item @samp{acp}
+the Agent Client Protocol@comma{} through @samp{acp.el}.  For any agent
+that speaks it (@samp{claude-agent-acp}@comma{} @samp{codex-acp}@comma{} @samp{gemini --acp}@comma{} …).
+About 3 s cold@comma{} 1.5 s when up.
+@end table
+
+@samp{familiar-agent-transport} names the one used.
+
+A session familiar starts is familiar's own.  It never writes into an
+agent-shell buffer or a Claude Code session you are working in.
+
+@node Choosing who answers
+@section Choosing who answers
+
+@table @asis
+@item @samp{familiar-ask-backend}
+who answers @samp{familiar-ask} when the prompt
+doesn't say: @samp{api} or @samp{agent}.
+@item @samp{familiar-request-via}
+who does the tasks (explain@comma{} fix@comma{} review@comma{}
+commit message@comma{} completion): @samp{api} or @samp{agent}.
+@item @samp{familiar-task-via}
+per task where it differs@comma{} an alist:
+@samp{((commit . agent) (complete . api))}.
+@end table
+
+A request that offers gptel tools of its own@comma{} or names a gptel backend@comma{} is
+always answered over the API@.
+
+@node Models and effort
+@section Models and effort
+
+The tiers of @samp{familiar-models} hold for both.  @samp{@@model:NAME} also takes
+the agent's own names (@samp{familiar-ask-agent-models}: fable@comma{} opus@comma{} sonnet@comma{}
+haiku).
+
+@samp{familiar-ask-agent-effort} is how hard the agent thinks in a
+conversation (@samp{nil}: its own default); @samp{@@effort:LEVEL} says it for one
+conversation.  @samp{familiar-task-effort} says it per task; completions@comma{}
+names and commit messages default to @samp{low}@comma{} which brought a completion's
+first candidate from 6.7 s to about 2.5 s.
+
+@node Emacs' tools for the agent
+@section Emacs' tools for the agent
+
+With @samp{familiar-ask-agent-tools} (the default)@comma{} the agent of a conversation
+gets the same tools the API's model gets.  They are served to it over MCP
+by familiar's HTTP server: one endpoint per conversation@comma{} on 127.0.0.1
+only@comma{} with a bearer token handed over in a file only you can read.
+@samp{familiar-ask-confirm-tools} holds for them as for the API@.
+
+The agent's own tools (reading files@comma{} running commands@comma{} the web) are off
+in a conversation.  @samp{familiar-ask-agent-builtin-tools} turns some on@comma{} by
+the names Claude Code has for them: @samp{("WebSearch" "WebFetch")}.
+
+@node Starting ahead
+@section Starting ahead
+
+With @samp{familiar-ask-agent-prewarm} (the default)@comma{} the agent's process is
+started when the prompt opens@comma{} if the agent is to answer.  Nothing is sent
+before you ask.  A process started and not asked ends after
+@samp{familiar-ask-agent-prewarm-idle} seconds.
+
+@node The subscription's limits
+@section The subscription's limits
+
+The agent reports how much of the subscription's window is used.  familiar
+says so in the conversation's header line once
+@samp{familiar-ask-agent-limit-warning} of it is used (0.8: 80%)@comma{} and when the
+subscription itself warns or refuses@comma{} with the time the window resets.
+
+@node Billing
+@section Billing
+
+Claude Code bills the API instead of the subscription when an API key is
+in its environment.  familiar removes those variables
+(@samp{familiar-agent-claude-unset-environment}) from the process it starts.
+If a session is billed all the same@comma{} the header line says so.
+
+@samp{familiar-agent-claude-setting-sources} says which of Claude Code's
+settings a session loads.  The default@comma{} the empty string@comma{} loads none:
+your hooks@comma{} plugins and @samp{CLAUDE.md} files stay out of familiar's
+questions@comma{} and their tokens out of each turn.
+
+@node Running a particular Claude Code
+@section Running a particular Claude Code
+
+@samp{familiar-agent-claude-command} is the program and the arguments that come
+first.  For the newest build without installing it:
+
+@lisp
+(setq familiar-agent-claude-command
+      '("nix" "run" "github:sadjow/claude-code-nix" "--"))
+@end lisp
+
+@node Another agent over ACP
+@section Another agent over ACP
+
+@lisp
+(require 'familiar-agent-acp)
+(setq familiar-agent-transport 'acp
+      familiar-agent-acp-command '("codex-acp"))
+@end lisp
+
+@samp{familiar-agent-acp-environment} adds environment variables;
+@samp{familiar-agent-acp-model-option} names the agent's configuration option
+that sets its model.
+
+@node Tasks
+@chapter Tasks
+
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Command
+@tab What
+@item @samp{familiar-explain}
+@tab explain the region@comma{} defun or symbol
+@item @samp{familiar-explain-diagnostic}
+@tab explain the diagnostic at point
+@item @samp{familiar-explain-compilation-error}
+@tab explain the build error at point
+@item @samp{familiar-fix}
+@tab a fix@comma{} as a conflict to accept or reject (smerge)
+@item @samp{familiar-review}
+@tab review the diff
+@item @samp{familiar-commit-message}
+@tab write the commit message@comma{} in the repository's style
+@item @samp{familiar-rename-buffer}
+@tab a name from the buffer's contents
+@item @samp{familiar-handoff}
+@tab hand the context at point to an agent you work with
+@end multitable
+
+Each task has a tier (@samp{familiar-task-tiers}); a prefix argument uses the
+next one up.
+
+@node Completion
+@chapter Completion
+
+@samp{M-x familiar-complete} asks the fast model what could go at point: the
+rest of the word being typed@comma{} or what comes next.  The candidates show in
+the completion popup in the order of fit@comma{} each with a line on why it fits
+(in corfu's documentation window).
+
+The answer is read as it is written.  The popup opens with the first
+candidate and the others join it as they arrive.  Typing on narrows what
+is shown.  Nothing is sent until you ask; what arrives after you moved
+away is dropped.
+
+@samp{familiar-complete-count} is how many to ask for@comma{}
+@samp{familiar-complete-excerpt} how much text around point goes along.
+
+@node Magit
+@chapter Magit
+
+@samp{M-x familiar-magit-mode} adds to Magit's menus:
+
+@multitable {aaaaa} {aaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Keys
+@tab Where
+@tab What
+@item @samp{c g}
+@tab the commit menu
+@tab commit; familiar writes the message
+@item @samp{c G}
+@tab the commit menu
+@tab the same@comma{} after you said why
+@item @samp{d x}
+@tab the diff menu
+@tab explain the commit at point@comma{} the diff shown@comma{} or what is staged
+@item @samp{d v}
+@tab the diff menu
+@tab review what is staged
+@item @samp{M-g}
+@tab a commit message
+@tab write the message
+@item @samp{M-r}
+@tab a commit message
+@tab write it after you said why
+@end multitable
+
+The commit buffer opens at once@comma{} as for a plain commit@comma{} and the message
+arrives in it.  @samp{familiar-magit-commit-keys} changes the two keys of
+commit message buffers.  Without Magit only those two are bound.
+
+@node The menu
+@chapter The menu
+
+@samp{M-x familiar-menu} has every command@comma{} and the choices that decide how it
+answers.  Its heading shows what was spent against the budget@comma{} who
+answers@comma{} how much of the subscription's window is used and how many agent
+processes run.
+
+The entries under @emph{Answered by} keep the menu open: set several@comma{} then
+ask.
+
+@multitable {aaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Key
+@tab Choice
+@item @samp{B}
+@tab who answers @samp{familiar-ask}: the API or the agent
+@item @samp{1} @samp{2} @samp{3}
+@tab the tier: fast@comma{} smart@comma{} deep
+@item @samp{f}
+@tab the agent's effort
+@item @samp{O}
+@tab Emacs' tools for the agent@comma{} on or off
+@item @samp{V}
+@tab who does the tasks
+@item @samp{K}
+@tab end the agent's processes (conversations stay)
+@end multitable
+
+Choices made in the menu hold for the session.  The entries under
+@emph{Settings} open customize for the ones to keep.
+
+The groups are separate (@samp{transient-define-group})@comma{} so a menu of your own
+can include them: @samp{familiar-menu-ask-group}@comma{} @samp{familiar-menu-code-group}@comma{}
+@samp{familiar-menu-by-group}@comma{} @samp{familiar-menu-back-group}@comma{}
+@samp{familiar-menu-sessions-group}@comma{} @samp{familiar-menu-bridges-group}@comma{}
+@samp{familiar-menu-settings-group}.
+
+@node Cost and analytics
+@chapter Cost and analytics
+
+Every request is priced and appended to @samp{familiar-ledger-file}.
+@samp{familiar-spend} shows it; alerts come at @samp{familiar-budget-alerts} of
+@samp{familiar-budget}.  @samp{familiar-mode-line-mode} shows the spend in the mode
+line.
+
+@samp{M-x familiar-analytics} shows spend over time@comma{} per task and per model@comma{}
+speed@comma{} and recommendations.  Requests are told apart by backend:
+
+@table @asis
+@item api
+billed per token;
+@item agent
+on the subscription: nothing billed.  What the same tokens
+would have cost at API prices is shown as their worth;
+@item agent-api
+an agent session that was billed to an API key.
+@end table
+
+@node History and prompts
+@chapter History and prompts
+
+@samp{familiar-history} keeps every turn in one Org file@comma{} searchable;
+@samp{familiar-history-replay} sends one again.
+
+@samp{familiar-prompts-insert} inserts a saved prompt; @samp{@@p:NAME} in a prompt
+uses one.  Several compose like pipes: the answer of one is the input of
+the next.  @samp{familiar-prompts-update} fetches Fabric's patterns.
+
+@samp{familiar-rate-prompts} reviews your prompts.  @samp{familiar-footprint} lists
+what the model changed in your buffers@comma{} apart from your own edits@comma{} and
+takes a change back.
+
+@node Bridges
+@chapter Bridges
+
+For other programs to reach Emacs:
+
+@multitable {aaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem File
+@tab What
+@item @samp{familiar-mcp}
+@tab Emacs' code knowledge (xref@comma{} imenu) as MCP tools
+@item @samp{familiar-mcp-http}
+@tab that server over Streamable HTTP@comma{} inside Emacs
+@item @samp{familiar-openai}
+@tab an OpenAI-compatible endpoint (@samp{/v1/chat/completions})
+@item @samp{familiar-atuin}
+@tab the server behind Atuin's AI
+@item @samp{familiar-acp}
+@tab familiar as an ACP agent other editors launch
+@item @samp{familiar-a2a}
+@tab an A2A agent@comma{} and a client
+@end multitable
+
+@samp{familiar-mcp-http-start} serves on 127.0.0.1:39391@comma{} or on a free port
+when that one is taken.  All share one bearer token@comma{} kept in
+@samp{familiar-mcp-http-token-file} (mode 0600).
+
+@node Writing a transport
+@chapter Writing a transport
+
+A transport is four methods on a symbol (@samp{familiar-agent.el}):
+
+@lisp
+(cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
+(cl-defmethod familiar-agent-transport-start ((_ (eql 'mine)) session) …)
+(cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
+(cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
+(cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
+@end lisp
+
+It reports what happens as events@comma{} plists that are the same whatever the
+transport:
+
+@example
+(:type init :session-id ID :model NAME :billing subscription|api)
+(:type text :text STRING)
+(:type thought :text STRING)
+(:type tool :id ID :name NAME :input ALIST)
+(:type tool-result :id ID :text STRING :error BOOL)
+(:type rate-limit :status S :window W :utilization 0..1 :resets-at TIME)
+(:type done :stop-reason S :text ANSWER :tokens (:input :output :cached)
+       :cost USD :equivalent USD :seconds N :first-token N :model NAME)
+(:type error :message STRING)
+@end example
+
+Every turn ends in exactly one @samp{done} or @samp{error}.
+@samp{familiar-agent-request} has the callback contract of @samp{gptel-request};
+nothing above it knows which transport answered.
+
+@node Development
+@chapter Development
+
+@example
+make test      # ERT@comma{} no network: gptel and the agent are faked
+make compile   # byte-compile@comma{} warnings are errors
+make melpa     # package-lint@comma{} checkdoc@comma{} byte-compile
+make info      # this manual
+@end example
+
+Tests that ask a real agent are in @samp{bench/}; they run in a batch Emacs@comma{}
+each with a session of its own.
+
+@bye

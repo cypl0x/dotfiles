@@ -2,44 +2,118 @@
 #+subtitle: An AI familiar in your buffers
 #+created:  November 05, 2026
 
-* Description
-[[file:../../../lisp/familiar/familiar.el][familiar]] puts a language model (through gptel) where you already work:
-commit messages in the repository's style, explanations of code and
-diagnostics, fixes as smerge conflicts to accept or reject, a conversation
-(=M-ß=) that can act on Emacs, MCP servers as tools, Claude Code sessions to
-write to, analytics of what it all costs.  This module installs it and wires
-it into Doom.
+* Description :unfold:
+[[file:../../../lisp/familiar/familiar.el][familiar]] puts a language model where you already work: commit messages in
+the repository's style, explanations of code and diagnostics, fixes as smerge
+conflicts to accept or reject, a conversation (=M-ß=) that can act on Emacs,
+completions that explain themselves, MCP servers as tools, Claude Code
+sessions to write to, analytics of what it all costs.
+
+It answers from two places, and you choose which: an API through gptel
+(billed per token), or a coding agent on your subscription (Claude Code, or
+any agent speaking ACP).  The prompt, the =@= words, the conversation, the
+tools and the figures are the same for both.
+
+This module installs the package and wires it into Doom.
 
 - The package lives in =lisp/familiar/= of this config, MELPA-ready (headers,
-  package-lint, byte-compile clean).  It is built without byte-compiling, so
-  a saved file is live after =load-file=.
-- Doom glue: popups, =SPC A= (the menu), =M-ß=, =SPC o $= (analytics), =X= on
-  embark targets, =M-g= in commit messages, the spend in the mode line, the
-  MCP bridge and the ACP server an Emacs daemon starts.
+  package-lint, checkdoc, byte-compile clean).  It is built without
+  byte-compiling, so a saved file is live after =load-file=.
+- Doom glue: popups, =SPC z= (the menu), =M-ß=, =C-S-SPC=, =SPC o $=
+  (analytics), Magit's menus, =X= on embark targets, =M-g= in commit
+  messages, the spend in the mode line, the MCP bridge and the ACP server an
+  Emacs daemon starts.
+- Nothing here is needed outside Doom: the package binds no keys of its own
+  and runs in a plain Emacs (see its [[file:../../../lisp/familiar/README.org][README]]).
+
+** Maintainers
+/This module has no dedicated maintainers./
 
 ** Module flags
-/This module has no flags./
+- +agent ::
+  The coding agent answers by default, on your subscription: =M-ß=
+  (=familiar-ask-backend=) and the tasks (=familiar-request-via=).
+  Completion stays on the API unless =familiar-task-via= says otherwise: its
+  first candidate comes sooner from there.  Without this flag the API
+  answers, and =@agent= in a prompt or =B= in the menu asks the agent.
 
 ** Packages
 - familiar (local: =lisp/familiar/=)
 - [[doom-package:mcp]] (MCP servers as tools, their sampling requests)
 - [[doom-package:mcp-server-lib]] (the bridge agents use)
 
+Used when present: [[doom-package:magit]], [[doom-package:embark]], [[doom-package:corfu]], [[doom-package:acp]] (other
+agents than Claude Code).
+
+** Hacks
+- =SPC o $= is bound on ~doom-after-modules-config-hook~: =:config default=
+  replaces the keymap behind =SPC o= after this module is loaded.
+- =RET= in a conversation is bound in evil's insert state too; evil's own
+  =RET= won over the mode's map.
+
 * Installation
-Enable =familiar= under =:tools= in =init.el=, run =doom sync=.  A Claude key
-in =~/.authinfo= (=machine api.anthropic.com password …=), as gptel reads it.
+Enable =familiar= under =:tools= in =init.el=, run =doom sync=.
+
+- The API: a Claude key in =~/.authinfo= (=machine api.anthropic.com password
+  …=), as gptel reads it.
+- The agent: the =claude= program, logged in once in a terminal.  No key; the
+  package keeps API keys out of the agent's environment, so its answers come
+  from the subscription.
 
 * Usage
-| Key            | What                                                    |
-|----------------+---------------------------------------------------------|
-| =SPC z=        | the menu: everything familiar does, and its settings    |
-| =M-ß=          | ask anything; =@name= offers an MCP server's tools      |
-| =SPC A=        | the agent menu: explain, fix, commit, spend, sessions   |
-| =SPC A w=      | write to a running Claude Code session                  |
-| =SPC o $=      | analytics: spend, plots, speed, recommendations         |
-| =C-c p= in M-ß | insert a saved prompt                                   |
+The manual: =M-x familiar-info=.
+
+| Key                | What                                                        |
+|--------------------+-------------------------------------------------------------|
+| =SPC z=            | the menu: everything familiar does, and who answers         |
+| =M-ß=              | ask anything; =@agent=, =@api=, =@effort:LEVEL=, =@SERVER=… |
+| =C-M-ß=            | the same, in a prompt of many lines                         |
+| =C-S-SPC=          | completions at point, ranked, each explained                |
+| =SPC A=            | the agent menu: explain, fix, commit, spend, sessions       |
+| =SPC A w=          | write to a running Claude Code session                      |
+| =SPC o $=          | analytics: spend per backend, plots, speed, recommendations |
+| =SPC b R=          | rename the buffer; a name from its contents is offered      |
+| =c g=, =c G=       | in Magit's commit menu: commit, the message written (=G=: after you said why) |
+| =d x=, =d v=       | in Magit's diff menu: explain, review                       |
+| =M-g=, =M-r=       | in a commit message: write it (=M-r=: after you said why); also =SPC m g=, =SPC m G= |
+| =X=                | embark: explain the region, defun or identifier             |
+| =ß=                | at an empty eshell or shell prompt: ask                     |
+| =C-c p= in M-ß     | insert a saved prompt                                       |
+| =SPC m m=          | in a conversation: out of the side window                   |
+
+In the menu, the entries under /Answered by/ stay open: =B= the API or the
+agent, =1= =2= =3= the tier, =f= the agent's effort, =O= Emacs' tools for
+the agent, =V= who does the tasks, =K= end the agent's processes.
 
 * Configuration
-=familiar-budget=, =familiar-models= (the tiers), =familiar-task-tiers=,
-=familiar-mcp-sampling= (=ask=, =always=, =never=); see =M-x customize-group
-RET familiar=.
+#+begin_src emacs-lisp
+(after! familiar
+  (setq familiar-budget 10.0
+        ;; Commit messages and reviews from the subscription, the rest
+        ;; from the API:
+        familiar-task-via '((commit . agent) (review . agent))))
+(after! familiar-ask
+  (setq familiar-ask-agent-effort 'medium
+        ;; Let the agent look things up itself:
+        familiar-ask-agent-builtin-tools '("WebSearch" "WebFetch")))
+#+end_src
+
+=familiar-models= (the tiers), =familiar-task-tiers=,
+=familiar-ask-confirm-tools= (which tool calls wait for you),
+=familiar-agent-claude-command= (which Claude Code runs),
+=familiar-agent-transport= (=claude= or =acp=), =familiar-mcp-sampling=
+(=ask=, =always=, =never=); see =M-x customize-group RET familiar=.
+
+* Troubleshooting
+- The agent's answers are billed :: the conversation's header line says so.
+  An API key reached the agent: see =familiar-agent-claude-unset-environment=.
+- "No coding agent to ask" :: =claude= isn't on Emacs' =exec-path=; set
+  =familiar-agent-claude-command=.
+- Agent processes left running :: =SPC z K= ends them; the conversations stay
+  and resume when followed up.
+
+* Appendix
+** Commands
+- =familiar-menu=, =familiar-ask=, =familiar-ask-sessions=,
+  =familiar-complete=, =familiar-analytics=, =familiar-spend=,
+  =familiar-magit-mode=, =familiar-info=

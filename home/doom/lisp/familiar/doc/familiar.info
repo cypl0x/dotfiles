@@ -1,0 +1,663 @@
+This is familiar.info, produced by makeinfo version 7.2 from
+familiar.texi.
+
+INFO-DIR-SECTION Emacs
+START-INFO-DIR-ENTRY
+* familiar: (familiar). Language models and coding agents where you work.
+END-INFO-DIR-ENTRY
+
+
+File: familiar.info,  Node: Top,  Next: Overview,  Up: (dir)
+
+familiar
+********
+
+This manual is for familiar, an Emacs package that puts language models
+and coding agents where you already work.  The source of this manual is
+‘doc/familiar.org’; ‘make info’ turns it into ‘doc/familiar.texi’ and
+‘doc/familiar.info’.  ‘M-x familiar-info’ opens it.
+
+* Menu:
+
+* Overview::
+* Installation::
+* Asking::
+* The agent::
+* Tasks::
+* Completion::
+* Magit::
+* The menu::
+* Cost and analytics::
+* History and prompts::
+* Bridges::
+* Writing a transport::
+* Development::
+
+-- The Detailed Node Listing --
+
+Installation
+
+* Vanilla Emacs::
+* Doom Emacs::
+
+Asking
+
+* What goes along::
+* Words in the prompt::
+* The conversation::
+* Earlier conversations::
+* Tools::
+
+The agent
+
+* What it is::
+* Choosing who answers::
+* Models and effort::
+* Emacs' tools for the agent::
+* Starting ahead::
+* The subscription's limits::
+* Billing::
+* Running a particular Claude Code::
+* Another agent over ACP::
+
+
+File: familiar.info,  Node: Overview,  Next: Installation,  Prev: Top,  Up: Top
+
+1 Overview
+**********
+
+A familiar is the spirit on your shoulder.  This one answers from two
+places:
+
+the API
+     an HTTP API reached through gptel
+     (https://github.com/karthink/gptel), billed per token;
+the agent
+     a coding agent (Claude Code, or any agent speaking the Agent Client
+     Protocol) answering from your subscription.
+
+   Whoever answers, what you do is the same: the same prompt, the same
+‘@’ words, the same Org conversation, the same tools, one history, one
+set of figures.  You choose who answers once (an option), per
+conversation (a word in the prompt), or per task.
+
+   What it does:
+
+   • Ask anything from anywhere, the minibuffer included
+     (‘familiar-ask’).  The context of where you are goes along.  The
+     conversation is an Org buffer; the model can act on Emacs through
+     tools.
+   • Tasks at point: explain, fix (as a conflict you accept or reject),
+     review a diff, write a commit message, name a buffer.
+   • Completions at point, ranked, each with its reason, joining the
+     popup as they arrive (‘familiar-complete’).
+   • In Magit's menus: commit with the message written, explain a
+     commit, review what is staged (‘familiar-magit-mode’).
+   • One menu for all of it (‘familiar-menu’).
+   • Every request priced and kept: spend, budget, analytics per
+     backend.
+   • Bridges the other way: Emacs as an MCP server, an OpenAI-compatible
+     endpoint, an ACP agent, an A2A agent.
+
+
+File: familiar.info,  Node: Installation,  Next: Asking,  Prev: Overview,  Up: Top
+
+2 Installation
+**************
+
+Emacs 29.1 or later, gptel 0.9.9 or later, transient 0.9.2 or later.
+
+   Optional, each used only when present:
+
+Package          Gives
+--------------------------------------------------------------------------
+Claude Code      the agent, on your subscription (the ‘claude’ program)
+acp              any ACP agent as the agent (‘familiar-agent-acp’)
+mcp-server-lib   Emacs' code knowledge as MCP tools for agents
+mcp              MCP servers' tools in a conversation, per turn
+magit            familiar in Magit's menus
+embark           actions on conversations, regions, identifiers
+corfu            completions that join the open popup
+
+* Menu:
+
+* Vanilla Emacs::
+* Doom Emacs::
+
+
+File: familiar.info,  Node: Vanilla Emacs,  Next: Doom Emacs,  Up: Installation
+
+2.1 Vanilla Emacs
+=================
+
+     (use-package familiar
+       :load-path "path/to/familiar"
+       :bind (("M-ß" . familiar-ask)           ; any free key
+              ("C-c z" . familiar-menu)
+              ("C-S-SPC" . familiar-complete))
+       :config
+       (setq familiar-budget 10.0)             ; USD, for the alerts
+       (familiar-magit-mode 1))
+
+   The commands are autoloaded.  Keys are yours to choose: the package
+binds none globally.
+
+   The API needs a key where gptel reads it (‘~/.authinfo’: ‘machine
+api.anthropic.com password …’).  The agent needs none: it uses the login
+of the ‘claude’ program (run ‘claude’ once in a terminal and log in).
+
+
+File: familiar.info,  Node: Doom Emacs,  Prev: Vanilla Emacs,  Up: Installation
+
+2.2 Doom Emacs
+==============
+
+The module ‘:tools familiar’ (‘modules/tools/familiar/’ of the author's
+configuration) installs the package and binds it: ‘SPC z’ the menu,
+‘M-ß’ ask, ‘C-S-SPC’ complete, ‘SPC o $’ analytics, Magit's menus, popup
+rules.  Enable it in ‘init.el’ and run ‘doom sync’.  See the module's
+‘README.org’.
+
+
+File: familiar.info,  Node: Asking,  Next: The agent,  Prev: Installation,  Up: Top
+
+3 Asking
+********
+
+‘M-x familiar-ask’ reads a prompt in the minibuffer and answers in the
+conversation buffer, ‘*familiar-ask*’.  It works from anywhere, an
+active minibuffer included.
+
+* Menu:
+
+* What goes along::
+* Words in the prompt::
+* The conversation::
+* Earlier conversations::
+* Tools::
+
+
+File: familiar.info,  Node: What goes along,  Next: Words in the prompt,  Up: Asking
+
+3.1 What goes along
+===================
+
+The buffer, its modes, point, the region or the text near point, an
+active minibuffer's input and candidates, a shell's prompt.
+‘familiar-ask-context-functions’ adds more; a function there returns a
+plist (‘:title’, ‘:text’, optionally ‘:lang’ and ‘:primary’).
+
+
+File: familiar.info,  Node: Words in the prompt,  Next: The conversation,  Prev: What goes along,  Up: Asking
+
+3.2 Words in the prompt
+=======================
+
+A word starting with ‘@’ anywhere in the prompt says how to answer.  It
+is taken out before the prompt is sent.  The prompt completes them.
+
+Word                       Meaning
+--------------------------------------------------------------------------------------------
+‘@follow-up’               continue the running conversation
+‘@new’                     start a fresh conversation
+‘@echo’                    a short answer in the echo area, no window
+‘@fast’ ‘@smart’ ‘@deep’   the tier that answers
+‘@model’ ‘@model:NAME’     who answers: any gptel model, a model of the agent
+‘@agent’                   the coding agent answers, on your subscription
+‘@api’                     the API answers, billed per token
+‘@effort:LEVEL’            how hard the agent thinks: low, medium, high, xhigh, max
+‘@inline’                  write the answer into the buffer, at point or after the region
+‘@replace’                 write the answer in place of the region
+‘@transient’               choose all of this in a menu before sending
+‘@p:NAME’                  a saved prompt, or one of Fabric's patterns; several compose
+‘@SERVER’                  an MCP server's tools, for this turn
+
+   A follow-up stays with whoever answered last; ‘@agent’ or ‘@api’ in a
+follow-up moves the conversation over, and the one taking over is given
+what was said so far.
+
+
+File: familiar.info,  Node: The conversation,  Next: Earlier conversations,  Prev: Words in the prompt,  Up: Asking
+
+3.3 The conversation
+====================
+
+An Org buffer.  It is saved under ‘familiar-ask-directory’, one file a
+conversation.
+
+Key         Command
+-------------------------------------------------------------------
+‘RET’       at the end: follow up
+‘C-c C-c’   send the follow-up
+‘C-c C-k’   stop the answer being written
+‘C-c !’     apply a suggestion (one of the answer's code blocks)
+‘C-c $’     apply the first
+‘C-c C-e’   export
+‘C-c C-w’   show the conversation in a regular window
+
+   In the prompt: ‘C-c '’ edits it in a buffer of its own (many lines),
+‘C-r’ picks an earlier prompt, ‘C-SPC’ completes.
+
+
+File: familiar.info,  Node: Earlier conversations,  Next: Tools,  Prev: The conversation,  Up: Asking
+
+3.4 Earlier conversations
+=========================
+
+‘M-x familiar-ask-sessions’ lists them: title, who answered, when, how
+many turns, whether an agent process still runs for it.  They are
+grouped by day.  With embark, a conversation is a target of its own:
+open, delete, end its agent process, copy its file name.
+
+   A conversation the agent answered keeps the agent's session id in the
+file.  Following it up after Emacs was restarted resumes that session.
+
+
+File: familiar.info,  Node: Tools,  Prev: Earlier conversations,  Up: Asking
+
+3.5 Tools
+=========
+
+The model may call Emacs: ‘describe’, ‘apropos’, ‘buffer_text’,
+‘list_buffers’, ‘eval_elisp’, ‘replace_in_buffer’ (undoable),
+‘insert_at_prompt’, ‘set_minibuffer’.  ‘familiar-ask-confirm-tools’ says
+which calls wait for you: ‘auto’ (the default) asks before ‘eval_elisp’
+and ‘replace_in_buffer’; ‘t’ always; ‘nil’ never.
+
+   With ‘nil’, text the model reads (a web page, a mail) could steer it
+into running Lisp.  Keep ‘auto’ unless you know what it reads.
+
+
+File: familiar.info,  Node: The agent,  Next: Tasks,  Prev: Asking,  Up: Top
+
+4 The agent
+***********
+
+* Menu:
+
+* What it is::
+* Choosing who answers::
+* Models and effort::
+* Emacs' tools for the agent::
+* Starting ahead::
+* The subscription's limits::
+* Billing::
+* Running a particular Claude Code::
+* Another agent over ACP::
+
+
+File: familiar.info,  Node: What it is,  Next: Choosing who answers,  Up: The agent
+
+4.1 What it is
+==============
+
+A coding agent runs as a process of its own.  familiar starts one per
+conversation and talks to it over a transport:
+
+‘claude’
+     Claude Code's headless mode (‘claude -p’ with stream-json in both
+     directions).  The default, and the faster one: its first word comes
+     after about 1.6 s from a cold start, 0.9 s when the process is up.
+‘acp’
+     the Agent Client Protocol, through ‘acp.el’.  For any agent that
+     speaks it (‘claude-agent-acp’, ‘codex-acp’, ‘gemini --acp’, …).
+     About 3 s cold, 1.5 s when up.
+
+   ‘familiar-agent-transport’ names the one used.
+
+   A session familiar starts is familiar's own.  It never writes into an
+agent-shell buffer or a Claude Code session you are working in.
+
+
+File: familiar.info,  Node: Choosing who answers,  Next: Models and effort,  Prev: What it is,  Up: The agent
+
+4.2 Choosing who answers
+========================
+
+‘familiar-ask-backend’
+     who answers ‘familiar-ask’ when the prompt doesn't say: ‘api’ or
+     ‘agent’.
+‘familiar-request-via’
+     who does the tasks (explain, fix, review, commit message,
+     completion): ‘api’ or ‘agent’.
+‘familiar-task-via’
+     per task where it differs, an alist: ‘((commit . agent) (complete .
+     api))’.
+
+   A request that offers gptel tools of its own, or names a gptel
+backend, is always answered over the API.
+
+
+File: familiar.info,  Node: Models and effort,  Next: Emacs' tools for the agent,  Prev: Choosing who answers,  Up: The agent
+
+4.3 Models and effort
+=====================
+
+The tiers of ‘familiar-models’ hold for both.  ‘@model:NAME’ also takes
+the agent's own names (‘familiar-ask-agent-models’: fable, opus, sonnet,
+haiku).
+
+   ‘familiar-ask-agent-effort’ is how hard the agent thinks in a
+conversation (‘nil’: its own default); ‘@effort:LEVEL’ says it for one
+conversation.  ‘familiar-task-effort’ says it per task; completions,
+names and commit messages default to ‘low’, which brought a completion's
+first candidate from 6.7 s to about 2.5 s.
+
+
+File: familiar.info,  Node: Emacs' tools for the agent,  Next: Starting ahead,  Prev: Models and effort,  Up: The agent
+
+4.4 Emacs' tools for the agent
+==============================
+
+With ‘familiar-ask-agent-tools’ (the default), the agent of a
+conversation gets the same tools the API's model gets.  They are served
+to it over MCP by familiar's HTTP server: one endpoint per conversation,
+on 127.0.0.1 only, with a bearer token handed over in a file only you
+can read.  ‘familiar-ask-confirm-tools’ holds for them as for the API.
+
+   The agent's own tools (reading files, running commands, the web) are
+off in a conversation.  ‘familiar-ask-agent-builtin-tools’ turns some
+on, by the names Claude Code has for them: ‘("WebSearch" "WebFetch")’.
+
+
+File: familiar.info,  Node: Starting ahead,  Next: The subscription's limits,  Prev: Emacs' tools for the agent,  Up: The agent
+
+4.5 Starting ahead
+==================
+
+With ‘familiar-ask-agent-prewarm’ (the default), the agent's process is
+started when the prompt opens, if the agent is to answer.  Nothing is
+sent before you ask.  A process started and not asked ends after
+‘familiar-ask-agent-prewarm-idle’ seconds.
+
+
+File: familiar.info,  Node: The subscription's limits,  Next: Billing,  Prev: Starting ahead,  Up: The agent
+
+4.6 The subscription's limits
+=============================
+
+The agent reports how much of the subscription's window is used.
+familiar says so in the conversation's header line once
+‘familiar-ask-agent-limit-warning’ of it is used (0.8: 80%), and when
+the subscription itself warns or refuses, with the time the window
+resets.
+
+
+File: familiar.info,  Node: Billing,  Next: Running a particular Claude Code,  Prev: The subscription's limits,  Up: The agent
+
+4.7 Billing
+===========
+
+Claude Code bills the API instead of the subscription when an API key is
+in its environment.  familiar removes those variables
+(‘familiar-agent-claude-unset-environment’) from the process it starts.
+If a session is billed all the same, the header line says so.
+
+   ‘familiar-agent-claude-setting-sources’ says which of Claude Code's
+settings a session loads.  The default, the empty string, loads none:
+your hooks, plugins and ‘CLAUDE.md’ files stay out of familiar's
+questions, and their tokens out of each turn.
+
+
+File: familiar.info,  Node: Running a particular Claude Code,  Next: Another agent over ACP,  Prev: Billing,  Up: The agent
+
+4.8 Running a particular Claude Code
+====================================
+
+‘familiar-agent-claude-command’ is the program and the arguments that
+come first.  For the newest build without installing it:
+
+     (setq familiar-agent-claude-command
+           '("nix" "run" "github:sadjow/claude-code-nix" "--"))
+
+
+File: familiar.info,  Node: Another agent over ACP,  Prev: Running a particular Claude Code,  Up: The agent
+
+4.9 Another agent over ACP
+==========================
+
+     (require 'familiar-agent-acp)
+     (setq familiar-agent-transport 'acp
+           familiar-agent-acp-command '("codex-acp"))
+
+   ‘familiar-agent-acp-environment’ adds environment variables;
+‘familiar-agent-acp-model-option’ names the agent's configuration option
+that sets its model.
+
+
+File: familiar.info,  Node: Tasks,  Next: Completion,  Prev: The agent,  Up: Top
+
+5 Tasks
+*******
+
+Command                                What
+---------------------------------------------------------------------------------------------
+‘familiar-explain’                     explain the region, defun or symbol
+‘familiar-explain-diagnostic’          explain the diagnostic at point
+‘familiar-explain-compilation-error’   explain the build error at point
+‘familiar-fix’                         a fix, as a conflict to accept or reject (smerge)
+‘familiar-review’                      review the diff
+‘familiar-commit-message’              write the commit message, in the repository's style
+‘familiar-rename-buffer’               a name from the buffer's contents
+‘familiar-handoff’                     hand the context at point to an agent you work with
+
+   Each task has a tier (‘familiar-task-tiers’); a prefix argument uses
+the next one up.
+
+
+File: familiar.info,  Node: Completion,  Next: Magit,  Prev: Tasks,  Up: Top
+
+6 Completion
+************
+
+‘M-x familiar-complete’ asks the fast model what could go at point: the
+rest of the word being typed, or what comes next.  The candidates show
+in the completion popup in the order of fit, each with a line on why it
+fits (in corfu's documentation window).
+
+   The answer is read as it is written.  The popup opens with the first
+candidate and the others join it as they arrive.  Typing on narrows what
+is shown.  Nothing is sent until you ask; what arrives after you moved
+away is dropped.
+
+   ‘familiar-complete-count’ is how many to ask for,
+‘familiar-complete-excerpt’ how much text around point goes along.
+
+
+File: familiar.info,  Node: Magit,  Next: The menu,  Prev: Completion,  Up: Top
+
+7 Magit
+*******
+
+‘M-x familiar-magit-mode’ adds to Magit's menus:
+
+Keys    Where              What
+--------------------------------------------------------------------------------------------
+‘c g’   the commit menu    commit; familiar writes the message
+‘c G’   the commit menu    the same, after you said why
+‘d x’   the diff menu      explain the commit at point, the diff shown, or what is staged
+‘d v’   the diff menu      review what is staged
+‘M-g’   a commit message   write the message
+‘M-r’   a commit message   write it after you said why
+
+   The commit buffer opens at once, as for a plain commit, and the
+message arrives in it.  ‘familiar-magit-commit-keys’ changes the two
+keys of commit message buffers.  Without Magit only those two are bound.
+
+
+File: familiar.info,  Node: The menu,  Next: Cost and analytics,  Prev: Magit,  Up: Top
+
+8 The menu
+**********
+
+‘M-x familiar-menu’ has every command, and the choices that decide how
+it answers.  Its heading shows what was spent against the budget, who
+answers, how much of the subscription's window is used and how many
+agent processes run.
+
+   The entries under _Answered by_ keep the menu open: set several, then
+ask.
+
+Key           Choice
+-----------------------------------------------------------------
+‘B’           who answers ‘familiar-ask’: the API or the agent
+‘1’ ‘2’ ‘3’   the tier: fast, smart, deep
+‘f’           the agent's effort
+‘O’           Emacs' tools for the agent, on or off
+‘V’           who does the tasks
+‘K’           end the agent's processes (conversations stay)
+
+   Choices made in the menu hold for the session.  The entries under
+_Settings_ open customize for the ones to keep.
+
+   The groups are separate (‘transient-define-group’), so a menu of your
+own can include them: ‘familiar-menu-ask-group’,
+‘familiar-menu-code-group’, ‘familiar-menu-by-group’,
+‘familiar-menu-back-group’, ‘familiar-menu-sessions-group’,
+‘familiar-menu-bridges-group’, ‘familiar-menu-settings-group’.
+
+
+File: familiar.info,  Node: Cost and analytics,  Next: History and prompts,  Prev: The menu,  Up: Top
+
+9 Cost and analytics
+********************
+
+Every request is priced and appended to ‘familiar-ledger-file’.
+‘familiar-spend’ shows it; alerts come at ‘familiar-budget-alerts’ of
+‘familiar-budget’.  ‘familiar-mode-line-mode’ shows the spend in the
+mode line.
+
+   ‘M-x familiar-analytics’ shows spend over time, per task and per
+model, speed, and recommendations.  Requests are told apart by backend:
+
+api
+     billed per token;
+agent
+     on the subscription: nothing billed.  What the same tokens would
+     have cost at API prices is shown as their worth;
+agent-api
+     an agent session that was billed to an API key.
+
+
+File: familiar.info,  Node: History and prompts,  Next: Bridges,  Prev: Cost and analytics,  Up: Top
+
+10 History and prompts
+**********************
+
+‘familiar-history’ keeps every turn in one Org file, searchable;
+‘familiar-history-replay’ sends one again.
+
+   ‘familiar-prompts-insert’ inserts a saved prompt; ‘@p:NAME’ in a
+prompt uses one.  Several compose like pipes: the answer of one is the
+input of the next.  ‘familiar-prompts-update’ fetches Fabric's patterns.
+
+   ‘familiar-rate-prompts’ reviews your prompts.  ‘familiar-footprint’
+lists what the model changed in your buffers, apart from your own edits,
+and takes a change back.
+
+
+File: familiar.info,  Node: Bridges,  Next: Writing a transport,  Prev: History and prompts,  Up: Top
+
+11 Bridges
+**********
+
+For other programs to reach Emacs:
+
+File                  What
+-------------------------------------------------------------------------------
+‘familiar-mcp’        Emacs' code knowledge (xref, imenu) as MCP tools
+‘familiar-mcp-http’   that server over Streamable HTTP, inside Emacs
+‘familiar-openai’     an OpenAI-compatible endpoint (‘/v1/chat/completions’)
+‘familiar-atuin’      the server behind Atuin's AI
+‘familiar-acp’        familiar as an ACP agent other editors launch
+‘familiar-a2a’        an A2A agent, and a client
+
+   ‘familiar-mcp-http-start’ serves on 127.0.0.1:39391, or on a free
+port when that one is taken.  All share one bearer token, kept in
+‘familiar-mcp-http-token-file’ (mode 0600).
+
+
+File: familiar.info,  Node: Writing a transport,  Next: Development,  Prev: Bridges,  Up: Top
+
+12 Writing a transport
+**********************
+
+A transport is four methods on a symbol (‘familiar-agent.el’):
+
+     (cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
+     (cl-defmethod familiar-agent-transport-start ((_ (eql 'mine)) session) …)
+     (cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
+     (cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
+     (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
+
+   It reports what happens as events, plists that are the same whatever
+the transport:
+
+     (:type init :session-id ID :model NAME :billing subscription|api)
+     (:type text :text STRING)
+     (:type thought :text STRING)
+     (:type tool :id ID :name NAME :input ALIST)
+     (:type tool-result :id ID :text STRING :error BOOL)
+     (:type rate-limit :status S :window W :utilization 0..1 :resets-at TIME)
+     (:type done :stop-reason S :text ANSWER :tokens (:input :output :cached)
+            :cost USD :equivalent USD :seconds N :first-token N :model NAME)
+     (:type error :message STRING)
+
+   Every turn ends in exactly one ‘done’ or ‘error’.
+‘familiar-agent-request’ has the callback contract of ‘gptel-request’;
+nothing above it knows which transport answered.
+
+
+File: familiar.info,  Node: Development,  Prev: Writing a transport,  Up: Top
+
+13 Development
+**************
+
+     make test      # ERT, no network: gptel and the agent are faked
+     make compile   # byte-compile, warnings are errors
+     make melpa     # package-lint, checkdoc, byte-compile
+     make info      # this manual
+
+   Tests that ask a real agent are in ‘bench/’; they run in a batch
+Emacs, each with a session of its own.
+
+
+Tag Table:
+Node: Top215
+Node: Overview1218
+Node: Installation2778
+Node: Vanilla Emacs3585
+Node: Doom Emacs4360
+Node: Asking4809
+Node: What goes along5201
+Node: Words in the prompt5612
+Node: The conversation7199
+Node: Earlier conversations7976
+Node: Tools8547
+Node: The agent9170
+Node: What it is9503
+Node: Choosing who answers10369
+Node: Models and effort11014
+Node: Emacs' tools for the agent11696
+Node: Starting ahead12461
+Node: The subscription's limits12890
+Node: Billing13334
+Node: Running a particular Claude Code14016
+Node: Another agent over ACP14456
+Node: Tasks14920
+Node: Completion15903
+Node: Magit16633
+Node: The menu17509
+Node: Cost and analytics18795
+Node: History and prompts19544
+Node: Bridges20215
+Node: Writing a transport21088
+Node: Development22499
+
+End Tag Table
+
+
+Local Variables:
+coding: utf-8
+Info-documentlanguage: en
+End:

@@ -68,7 +68,7 @@
                             (format "%s" (alist-get tier familiar-models))))
 
 (defun familiar-menu--agent-p ()
-  "Non-nil if M-ß is answered by the agent unless the prompt says otherwise."
+  "Non-nil if M-ß is answered by the agent unless the prompt asks otherwise."
   (eq (bound-and-true-p familiar-ask-backend) 'agent))
 
 (defun familiar-menu--subscription ()
@@ -158,8 +158,8 @@
   (setq familiar-ask-agent-tools (not familiar-ask-agent-tools)))
 
 (defun familiar-menu-stop-agents ()
-  "End every agent process.  Their conversations stay and are resumed when
-you follow one up."
+  "End every agent process.
+Their conversations stay and are resumed when you follow one up."
   (interactive)
   (require 'familiar-agent)
   (let ((n (length (familiar-agent-sessions))))
@@ -169,7 +169,7 @@ you follow one up."
 ;;;; Settings
 
 (defun familiar-menu-set-budget (usd)
-  "Set familiar's budget to USD dollars (this session; customize keeps it)."
+  "Set familiar's budget to USD dollars (this session; save it with customize)."
   (interactive (list (read-number "Budget in USD: " familiar-budget)))
   (customize-set-variable 'familiar-budget usd)
   (message "familiar: budget $%.2f (M-x customize-save-variable familiar-budget keeps it)" usd))

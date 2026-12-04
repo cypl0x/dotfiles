@@ -1,11 +1,18 @@
 #+title: familiar — an AI familiar woven into Emacs
 
-A familiar is the spirit on your shoulder.  This one speaks to language
-models through [[https://github.com/karthink/gptel][gptel]], but lives where you already work instead of in a
-chat window, and speaks the protocols other tools use to reach Emacs.
+A familiar is the spirit on your shoulder.  This one lives where you already
+work instead of in a chat window, and answers from two places: an API through
+[[https://github.com/karthink/gptel][gptel]] (billed per token), or a coding agent on your subscription (Claude
+Code, or any agent speaking ACP).  Whoever answers, the prompt, the =@= words,
+the Org conversation, the tools, the history and the figures are the same.
+It also speaks the protocols other tools use to reach Emacs.
 
-Emacs 29.1+, gptel 0.9.9+.  Optional: [[https://github.com/laurynas-biveinis/mcp-server-lib.el][mcp-server-lib]] (=familiar-mcp=,
-=familiar-mcp-http=), [[https://github.com/lizqwerscott/mcp.el][mcp.el]] (=familiar-mcp-client=).
+Emacs 29.1+, gptel 0.9.9+, transient 0.9.2+.  Optional: Claude Code (the
+agent), [[https://github.com/xenodium/acp.el][acp.el]] (other agents, =familiar-agent-acp=), [[https://github.com/laurynas-biveinis/mcp-server-lib.el][mcp-server-lib]]
+(=familiar-mcp=, =familiar-mcp-http=), [[https://github.com/lizqwerscott/mcp.el][mcp.el]] (=familiar-mcp-client=), magit,
+embark, corfu.
+
+The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
 
 * Pieces
 
@@ -13,6 +20,13 @@ Emacs 29.1+, gptel 0.9.9+.  Optional: [[https://github.com/laurynas-biveinis/mcp
 |--------------------------+----------------------------------------------------------------------|
 | =familiar.el=            | tasks (explain, fix as smerge, review, commit message, rename buffer, handoff), model tiers, ledger and budget |
 | =familiar-ask.el=        | ask anything from anywhere (minibuffer included): context, Emacs tools, Org conversations |
+| =familiar-agent.el=      | coding agents as a backend: sessions, turns, events, transports     |
+| =familiar-agent-claude.el= | transport: Claude Code's headless mode (stream-json), on the subscription |
+| =familiar-agent-acp.el=  | transport: any ACP agent, through acp.el                             |
+| =familiar-agent-tools.el= | Emacs' tools for the agent, over MCP: one endpoint a conversation   |
+| =familiar-menu.el=       | =familiar-menu=: every command and who answers, in one transient     |
+| =familiar-magit.el=      | in Magit's menus: commit with the message written, explain, review   |
+| =familiar-analytics.el=  | spend, speed and recommendations, per backend                        |
 | =familiar-history.el=    | every turn in one Org history, searchable with agent transcripts    |
 | =familiar-mcp.el=        | Emacs' code knowledge (xref, imenu) as MCP tools for agents          |
 | =familiar-mcp-http.el=   | that MCP server over Streamable HTTP, inside Emacs                   |
@@ -33,14 +47,39 @@ Emacs 29.1+, gptel 0.9.9+.  Optional: [[https://github.com/laurynas-biveinis/mcp
   :load-path "path/to/familiar"
   :commands (familiar-explain familiar-fix familiar-review familiar-commit-message
              familiar-ask familiar-ask-new familiar-ask-continue familiar-history)
-  :bind (("M-ß" . familiar-ask))          ; any free key
+  :bind (("M-ß" . familiar-ask)           ; any free key
+         ("C-c z" . familiar-menu)        ; everything, and who answers
+         ("C-S-SPC" . familiar-complete))
   :config
-  (setq familiar-budget 10.0))            ; USD, for the alerts
+  (setq familiar-budget 10.0)             ; USD, for the alerts
+  (familiar-magit-mode 1))                ; c g, d x … in Magit's menus
 #+end_src
 
-Keys are yours to choose; the commands are autoloaded.  The author's Doom
-glue (bindings, popup rules, servers started at idle) is =+familiar.el= in
-the config this lives in.
+Keys are yours to choose; the commands are autoloaded.  For Doom there is a
+module, =:tools familiar= (=modules/tools/familiar/= of the config this lives
+in): bindings, popup rules, servers started at idle.
+
+* The agent, on your subscription
+
+Log in once with =claude= in a terminal; no API key is needed (and familiar
+keeps one out of the agent's environment, so it isn't billed).
+
+#+begin_src emacs-lisp
+(setq familiar-ask-backend 'agent          ; M-ß is answered by the agent
+      familiar-task-via '((commit . agent) ; and so are commit messages
+                          (review . agent)))
+#+end_src
+
+Or per conversation: =@agent= in a prompt, =@api= to go back; a follow-up
+stays with whoever answered.  =@effort:low= … =@effort:max= says how hard it
+thinks.  The agent gets the same Emacs tools the API's model gets, served
+over MCP on 127.0.0.1 with a token in a file only you can read.  Its process
+is started when the prompt opens (first word after about 0.9 s instead of
+1.6 s) and resumed by session id after Emacs restarts.  The header line
+tells when the subscription's window fills.
+
+Another agent, over ACP: =(setq familiar-agent-transport 'acp
+familiar-agent-acp-command '("codex-acp"))=.
 
 Servers, when wanted:
 
@@ -57,7 +96,8 @@ All share one bearer token, kept in =familiar-mcp-http-token-file= (0600).
 - Fresh conversation by default; =@follow-up= continues, =@new= forces fresh,
   =@echo= answers in the echo area, =@fast= =@smart= =@deep= pick the tier,
   =@model= / =@model:NAME= picks who answers (any gptel model, or a running
-  agent such as agent-shell), =@SERVER= adds an MCP server's tools for that turn.
+  agent such as agent-shell), =@agent= / =@api= the backend, =@effort:LEVEL=
+  the agent's effort, =@SERVER= adds an MCP server's tools for that turn.
   =@inline= writes the answer into the buffer (at point, after the region),
   =@replace= in place of the region; one undo takes it back.  =@transient=
   opens a transient after RET to choose all that before sending.
@@ -69,23 +109,30 @@ All share one bearer token, kept in =familiar-mcp-http-token-file= (0600).
   =familiar-ask-confirm-tools= decides which ask first.
 - In the conversation: =RET= follows up, =C-c != / =C-c $= apply a suggestion,
   =C-c C-e= exports.
+- =familiar-ask-sessions=: earlier conversations, annotated (who answered,
+  when, turns, a running agent) and grouped by day; an embark target.
 
 * Cost
 
 Every request is priced (gptel's model table, else =familiar-model-prices=)
 and appended to =familiar-ledger-file=; =familiar-spend= shows it, alerts at
-=familiar-budget-alerts= of =familiar-budget=.
+=familiar-budget-alerts= of =familiar-budget=.  =familiar-analytics= tells
+the backends apart: what the API billed, and what the subscription's answers
+would have cost at API prices.
 
 * Development
 
 #+begin_src sh
-make test      # ERT, no network: gptel-request is faked
+make test      # ERT, no network: gptel and the agent are faked
 make compile   # byte-compile, warnings are errors
+make melpa     # package-lint, checkdoc, byte-compile
+make info      # the manual: doc/familiar.org → .texi → .info
 #+end_src
 
 Dependencies come from =LOAD_PATH= (=-L dir= flags), =FAMILIAR_LOAD_PATH=,
 or a Doom build next to the config (=test/familiar-test-helper.el=).
-Plans: [[file:ROADMAP.org][ROADMAP.org]].
+Tests that ask a real agent are in =bench/= (batch Emacs, sessions of their
+own).  Plans: [[file:ROADMAP.org][ROADMAP.org]], [[file:PLAN.org][PLAN.org]]; other packages looked at: [[file:SURVEY.org][SURVEY.org]].
 
 * License
 

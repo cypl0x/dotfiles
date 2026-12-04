@@ -189,7 +189,7 @@ A failure ends the session, saying it could not WHAT."
       (familiar-agent-acp--ready session))))
 
 (defun familiar-agent-acp--ready (session)
-  "SESSION's agent takes prompts now: say so, send the one that waited."
+  "SESSION's agent is ready for a prompt: say so, send the one that waited."
   (familiar-agent--emit
    session (list :type 'init :session-id (familiar-agent-session-id session)
                  :model (and (familiar-agent-session-model session)
@@ -298,7 +298,7 @@ A failure ends the session, saying it could not WHAT."
           (t permit))))
 
 (defun familiar-agent-acp--agent-request (session request)
-  "Answer REQUEST, which SESSION's agent makes of its client.
+  "Answer REQUEST, asked by SESSION's agent of its client.
 Permission to run a tool: as the session's :permit says, once.  Anything
 else familiar doesn't offer; acp.el answers that for us."
   (when (equal (map-elt request 'method) "session/request_permission")

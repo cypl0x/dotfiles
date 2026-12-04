@@ -87,8 +87,8 @@
 (defvar familiar-agent--sessions nil "Every session not yet dead.")
 
 (defvar familiar-agent-rate-limit nil
-  "The subscription's limits as an agent last reported them: a `rate-limit'
-event, with :heard, the time it came.  nil until one did.")
+  "The subscription's limits as an agent last reported them.
+A `rate-limit' event, with :heard, the time it came.  nil until one did.")
 
 (defun familiar-agent-sessions ()
   "The live sessions, newest first."
@@ -101,8 +101,8 @@ event, with :heard, the time it came.  nil until one did.")
        (not (eq (familiar-agent-session-state session) 'dead))))
 
 (defun familiar-agent-adopt (session owner)
-  "Make OWNER the one SESSION belongs to (it was started ahead, for whoever
-would ask)."
+  "Make OWNER the one SESSION belongs to.
+It was started ahead, for whoever would ask."
   (setf (familiar-agent-session-owner session) owner)
   session)
 
@@ -120,23 +120,24 @@ would ask)."
 (cl-defgeneric familiar-agent-transport-start (transport session)
   "Start SESSION's process for TRANSPORT.  Signal an error if it can't."
   (ignore session)
-  (error "familiar-agent: no transport named %s" transport))
+  (error "No transport named %s" transport))
 
 (cl-defgeneric familiar-agent-transport-send (transport session text)
-  "Give SESSION's agent the prompt TEXT.")
+  "Give SESSION's agent the prompt TEXT, over TRANSPORT.")
 
 (cl-defgeneric familiar-agent-transport-cancel (transport session)
-  "Ask SESSION's agent to stop the turn it is answering.")
+  "Ask SESSION's agent, over TRANSPORT, to stop the turn it is answering.")
 
 (cl-defgeneric familiar-agent-transport-stop (_transport session)
-  "End SESSION's process.  The default closes its input, then kills it."
+  "End SESSION's process.
+The default closes its input, then kills it."
   (when-let* ((proc (familiar-agent-session-process session))
               ((process-live-p proc)))
     (ignore-errors (process-send-eof proc))
     (run-at-time 2 nil (lambda () (when (process-live-p proc) (delete-process proc))))))
 
 (defun familiar-agent--load-transport (transport)
-  "Load the file that defines TRANSPORT, if there is one."
+  "Load the file TRANSPORT is defined in, if there is one."
   (require (intern (format "familiar-agent-%s" transport)) nil t))
 
 (defun familiar-agent-available-p (&optional transport)
@@ -274,7 +275,7 @@ prompt is ready the agent usually is."
                    :effort effort :system system :options options :owner owner)))
     (familiar-agent--load-transport transport)
     (unless (familiar-agent-transport-available-p transport)
-      (user-error "familiar-agent: the %s transport can't run here (is its program installed?)"
+      (user-error "The %s transport can't run here (is its program installed?)"
                   transport))
     (familiar-agent-transport-start transport session)
     (push session familiar-agent--sessions)
@@ -284,7 +285,7 @@ prompt is ready the agent usually is."
   "Ask SESSION TEXT; HANDLER gets the turn's events, one call each.
 A turn asked while another runs waits its turn."
   (unless (familiar-agent-live-p session)
-    (error "familiar-agent: this session has ended"))
+    (error "This agent session has ended"))
   (if (familiar-agent-busy-p session)
       (setf (familiar-agent-session-queue session)
             (append (familiar-agent-session-queue session) (list (cons text handler))))
@@ -310,7 +311,7 @@ Turns waiting behind it are dropped."
                        (familiar-agent--died session "cancelled")))))))
 
 (defun familiar-agent-stop (session)
-  "End SESSION: no more turns; its process exits."
+  "End SESSION: nothing more is asked of it; its process exits."
   (when (familiar-agent-live-p session)
     (let ((busy (familiar-agent-busy-p session)))
       (when busy (setf (familiar-agent-session-cancelled session) t))

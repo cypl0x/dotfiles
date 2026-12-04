@@ -52,8 +52,8 @@
 :tools is a list of gptel tools, or a function returning one.")
 
 (defvar familiar-agent-tools-confirm-function #'familiar-agent-tools-confirm
-  "Asks whether the agent may run a tool: called with NAME, ARGUMENTS (a
-plist) and a function to call with t or nil.")
+  "Asks whether the agent may run a tool.
+Called with NAME, ARGUMENTS (a plist) and a function to call with t or nil.")
 
 ;;;; Offers
 
@@ -99,7 +99,7 @@ of tools made with :confirm.  Returns the offer."
     (if (functionp tools) (funcall tools) tools)))
 
 (defun familiar-agent-tools-names (offer)
-  "The names of OFFER's tools, as the agent calls them."
+  "The names of OFFER's tools, as the agent knows them."
   (mapcar (lambda (tool) (format "mcp__%s__%s" familiar-agent-tools-server-name
                                  (gptel-tool-name tool)))
           (familiar-agent-tools--list offer)))
@@ -122,7 +122,7 @@ Readable by you alone: it holds the server's token."
     file))
 
 (defun familiar-agent-tools-display-name (name)
-  "NAME of a tool as the agent says it, without the server's prefix."
+  "NAME of a tool as the agent has it, without the server's prefix."
   (string-remove-prefix (format "mcp__%s__" familiar-agent-tools-server-name) name))
 
 ;;;; Tools as MCP describes them
@@ -231,7 +231,8 @@ With t or nil.  Not while a minibuffer is open: the question waits."
         (json-serialize (list :jsonrpc "2.0" :id id :result result))))
 
 (defun familiar-agent-tools--error (id code message)
-  "A JSON-RPC error answer to request ID, as an HTTP response."
+  "A JSON-RPC error answer to request ID, as an HTTP response.
+CODE and MESSAGE are the error's."
   (list 200 '(("Content-Type" . "application/json"))
         (json-serialize (list :jsonrpc "2.0" :id (or id :null)
                               :error (list :code code :message message)))))

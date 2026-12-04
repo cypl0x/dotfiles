@@ -1858,3 +1858,17 @@ prompt turns and the callback)."
 
 (provide 'familiar-ask-test)
 ;;; familiar-ask-test.el ends here
+
+(ert-deftest familiar-ask-test-embark-keyword-describe ()
+  "A keyword is described by what the keyword table says, the new ones too."
+  (cl-letf* ((said nil)
+             ((symbol-function 'message)
+              (lambda (fmt &rest args) (setq said (apply #'format fmt args)))))
+    (familiar-embark-keyword-describe "@agent")
+    (should (string-match-p "subscription" said))
+    (familiar-embark-keyword-describe "@effort:high")
+    (should (string-match-p "how hard" said))
+    (familiar-embark-keyword-describe "@deep")
+    (should (string-match-p "deep tier" said))
+    (familiar-embark-keyword-describe "@nonsense")
+    (should (string-match-p "Unknown keyword: @nonsense" said))))

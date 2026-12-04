@@ -15,13 +15,20 @@ helper="$here/test/familiar-test-helper.el"
 status=0
 
 echo "== package-lint"
-if ! "$emacs" -Q --batch -l "$helper" --eval "(add-to-list 'load-path \"$work\")" \
+# Allowed: `with-eval-after-load' where familiar hooks into a package it
+# doesn't require (embark's target finders and keymaps, Magit's menus when
+# `familiar-magit-mode' is on).  There is no other way to be there once the
+# other package loads, and requiring them would make them dependencies.
+allowed='^(\./)?(familiar-ask-embark|familiar-magit)\.el:[0-9]+:[0-9]+: warning: `with-eval-after-load'
+found=$("$emacs" -Q --batch -l "$helper" --eval "(add-to-list 'load-path \"$work\")" \
   --eval "(progn (require 'package-lint) (setq package-lint-main-file \"familiar.el\"))" \
   -f package-lint-batch-and-exit ./*.el 2>&1 |
-  grep -v "is not installable" | grep -E "(error|warning):"; then
-  echo "clean"
-else
+  grep -v "is not installable" | grep -E "(error|warning):" | grep -vE "$allowed" || true)
+if [ -n "$found" ]; then
+  echo "$found"
   status=1
+else
+  echo "clean"
 fi
 
 echo "== checkdoc"
