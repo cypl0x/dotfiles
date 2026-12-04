@@ -303,28 +303,57 @@ function), and KEYS: (KEY COMMAND) pairs."
     ("g" "NixOS generations" +desktop/generations) ("s" "systemd units" +systemd/units)
     ("j" "journal" +journal) ("k" "processes" proced)]
    ["Desktop"
-    ("h" "Hyprland windows" +hyprland/windows) ("t" "Tailscale" +tailscale/peers)]])
+    ("h" "Hyprland windows" +hyprland/windows) ("t" "Tailscale" +tailscale/peers)
+    ("m" "mobile data (datapass)" +datapass/dashboard)]])
 
 (map! :leader :desc "System" "o y" #'+desktop-menu)
 
 
 ;;;; datapass — mobile data usage in the modeline ─────────────────────────────
 
-(defvar +datapass--cache nil "(REMAINING% . REMAINING-GB) or nil.")
+(defvar +datapass--cache nil "Full JSON alist from last `datapass' fetch.")
 (defvar +datapass--timer nil)
 (defvar +datapass--last-remaining nil "Previous remaining GB, for jump detection.")
+(defvar +datapass--net-baseline nil "(TIME RX TX) at the start of this Emacs session.")
+
+(defvar +datapass-history-file
+  (expand-file-name "datapass-history.eld" (or (bound-and-true-p doom-cache-dir) user-emacs-directory))
+  "Append-only history: one (TIMESTAMP . JSON-ALIST) per line.")
+
+(defvar +datapass-net-interface "wlp2s0"
+  "Network interface to read rx/tx bytes from /sys/class/net/.")
 
 (defun +datapass--parse (output)
-  "Parse `datapass' JSON OUTPUT → (PERCENT-USED . REMAINING-GB) or nil."
+  "Parse `datapass' JSON OUTPUT → alist or nil."
   (condition-case nil
-      (let ((json (json-parse-string output :object-type 'alist)))
-        (let-alist json
-          (when (and .percentage .remaining_gb)
-            (cons .percentage .remaining_gb))))
+      (json-parse-string output :object-type 'alist)
     (error nil)))
 
+(defun +datapass--save (data)
+  "Append DATA (alist) with timestamp to history."
+  (let ((entry (cons (format-time-string "%FT%T") data))
+        (print-length nil) (print-level nil))
+    (make-directory (file-name-directory +datapass-history-file) t)
+    (with-temp-buffer
+      (prin1 entry (current-buffer))
+      (insert "\n")
+      (write-region nil nil +datapass-history-file 'append 'silent))))
+
+(defun +datapass--history ()
+  "Read history → list of (TIMESTAMP . ALIST), newest first."
+  (when (file-readable-p +datapass-history-file)
+    (nreverse
+     (with-temp-buffer
+       (insert-file-contents +datapass-history-file)
+       (let (out)
+         (goto-char (point-min))
+         (condition-case nil
+             (while t (push (read (current-buffer)) out))
+           (end-of-file nil))
+         out)))))
+
 (defun +datapass--refresh ()
-  "Fetch data usage asynchronously and update the modeline cache."
+  "Fetch data usage asynchronously and update cache + history."
   (when (executable-find "datapass")
     (let ((buf (generate-new-buffer " *datapass*")))
       (set-process-sentinel
@@ -333,30 +362,34 @@ function), and KEYS: (KEY COMMAND) pairs."
          (when (eq (process-status proc) 'exit)
            (let ((output (with-current-buffer (process-buffer proc) (buffer-string))))
              (kill-buffer (process-buffer proc))
-             (when-let* ((parsed (+datapass--parse output)))
-               ;; Warn on large jump (>2 GB since last check)
-               (when (and +datapass--last-remaining
-                          (> (- +datapass--last-remaining (cdr parsed)) 2.0))
-                 (require '+notify nil t)
-                 (when (fboundp '+notify)
-                   (+notify "Data usage jump"
-                            (format "%.1f GB consumed since last check (%.1f GB remaining)"
-                                    (- +datapass--last-remaining (cdr parsed)) (cdr parsed))
-                            :urgency 'critical)))
-               (setq +datapass--last-remaining (cdr parsed)
-                     +datapass--cache parsed)
-               (force-mode-line-update t)))))))))
+             (when-let* ((data (+datapass--parse output)))
+               (let-alist data
+                 (when (and .percentage .remaining_gb)
+                   ;; Warn on large jump (>2 GB since last check)
+                   (when (and +datapass--last-remaining
+                              (> (- +datapass--last-remaining .remaining_gb) 2.0))
+                     (require '+notify nil t)
+                     (when (fboundp '+notify)
+                       (+notify "Data usage jump"
+                                (format "%.1f GB consumed since last check (%.1f GB remaining)"
+                                        (- +datapass--last-remaining .remaining_gb) .remaining_gb)
+                                :urgency 'critical)))
+                   (setq +datapass--last-remaining .remaining_gb
+                         +datapass--cache data)
+                   (+datapass--save data)
+                   (force-mode-line-update t)))))))))))
 
 (defun +datapass-modeline ()
   "Modeline segment: remaining mobile data."
   (when +datapass--cache
-    (let* ((pct (car +datapass--cache))
-           (rem (cdr +datapass--cache))
-           (face (cond ((> pct 90) 'error)
-                       ((> pct 75) 'warning)
-                       (t 'success))))
-      (propertize (format " %.0fGB" rem) 'face face
-                  'help-echo (format "Mobile data: %.1f%% used, %.1f GB remaining" pct rem)))))
+    (let-alist +datapass--cache
+      (when .remaining_gb
+        (let ((face (cond ((> .percentage 90) 'error)
+                          ((> .percentage 75) 'warning)
+                          (t 'success))))
+          (propertize (format " %.0fGB" .remaining_gb) 'face face
+                      'help-echo (format "Mobile data: %.1f%% used, %.1f GB remaining"
+                                         .percentage .remaining_gb)))))))
 
 ;;;###autoload
 (defun +datapass/show ()
@@ -366,9 +399,247 @@ function), and KEYS: (KEY COMMAND) pairs."
   (run-at-time 2 nil
     (lambda ()
       (if +datapass--cache
-          (message "Mobile data: %.1f%% used, %.1f GB remaining"
-                   (car +datapass--cache) (cdr +datapass--cache))
+          (let-alist +datapass--cache
+            (message "Mobile data: %.1f%% used, %.1f GB remaining (%s, valid until %s)"
+                     .percentage .remaining_gb .plan_name .valid_until))
         (message "datapass: no data yet")))))
+
+;;;; Network interface stats ──────────────────────────────────────────────────
+
+(defun +datapass--net-bytes ()
+  "Current (RX . TX) bytes from the network interface, or nil."
+  (let ((dir (format "/sys/class/net/%s/statistics" +datapass-net-interface)))
+    (when (file-directory-p dir)
+      (cons (string-to-number
+             (with-temp-buffer (insert-file-contents (expand-file-name "rx_bytes" dir))
+                               (string-trim (buffer-string))))
+            (string-to-number
+             (with-temp-buffer (insert-file-contents (expand-file-name "tx_bytes" dir))
+                               (string-trim (buffer-string))))))))
+
+(defun +datapass--human-bytes (bytes)
+  "Format BYTES as human-readable string."
+  (cond ((>= bytes (* 1024 1024 1024)) (format "%.1f GB" (/ bytes (* 1024.0 1024 1024))))
+        ((>= bytes (* 1024 1024))      (format "%.1f MB" (/ bytes (* 1024.0 1024))))
+        ((>= bytes 1024)               (format "%.1f KB" (/ bytes 1024.0)))
+        (t                             (format "%d B" bytes))))
+
+(unless +datapass--net-baseline
+  (when-let* ((b (+datapass--net-bytes)))
+    (setq +datapass--net-baseline (list (float-time) (car b) (cdr b)))))
+
+;;;; Sparklines and bars ──────────────────────────────────────────────────────
+
+(defun +datapass--spark (values)
+  "Sparkline string from VALUES (numbers)."
+  (let ((mx (apply #'max 1e-9 values)))
+    (mapconcat (lambda (v) (string (aref "▁▂▃▄▅▆▇█" (min 7 (floor (* 7.99 (/ (float v) mx)))))))
+               values "")))
+
+(defun +datapass--bar (fraction width &optional face)
+  "Bar of FRACTION (0–1) of WIDTH columns."
+  (let* ((eighths (round (* 8 width (max 0 (min 1 fraction)))))
+         (full (/ eighths 8)) (part (% eighths 8)))
+    (propertize (concat (make-string full ?█)
+                        (if (> part 0) (string (aref " ▏▎▍▌▋▊▉" part)) "")
+                        (make-string (max 0 (- width full (if (> part 0) 1 0))) ?\s))
+                'face (or face 'success))))
+
+;;;; The dashboard ────────────────────────────────────────────────────────────
+
+(defvar +datapass-svg-p (and (display-graphic-p) (image-type-available-p 'svg))
+  "Whether SVG charts can be rendered.")
+
+(defun +datapass--chart-width ()
+  "Width for SVG charts, based on window."
+  (min 720 (max 400 (* 7 (- (window-width) 4)))))
+
+(defun +datapass--palette ()
+  "Theme-aware colors."
+  (let ((dark (eq (frame-parameter nil 'background-mode) 'dark)))
+    (list :bg (if dark "#1e1e2e" "#fafafa")
+          :fg (if dark "#cdd6f4" "#333")
+          :a (if dark "#89b4fa" "#1e66f5")
+          :b (if dark "#a6e3a1" "#40a02b")
+          :c (if dark "#f38ba8" "#d20f39")
+          :d (if dark "#fab387" "#fe640b")
+          :dim (if dark "#585b70" "#9ca0b0")
+          :grid (if dark "#313244" "#e6e9ef"))))
+
+(defun +datapass--insert-svg (svg alt)
+  "Insert SVG image with ALT text fallback."
+  (insert-image (svg-image svg :ascent 'center) alt)
+  (insert "\n"))
+
+(defun +datapass--usage-chart (history)
+  "SVG chart: data remaining over time from HISTORY."
+  (when (and +datapass-svg-p (>= (length history) 2))
+    (let* ((p (+datapass--palette))
+           (w (+datapass--chart-width)) (h 180) (left 50) (bottom 24) (top 20)
+           (entries (seq-take (reverse history) 60))
+           (vals (mapcar (lambda (e) (or (alist-get 'remaining_gb (cdr e)) 0)) entries))
+           (total (or (alist-get 'total_gb (cdar history)) 80))
+           (plot-h (- h top bottom))
+           (n (length vals))
+           (bw (/ (float (- w left 10)) (max 1 n)))
+           (svg (svg-create w h)))
+      (svg-rectangle svg 0 0 w h :fill (plist-get p :bg))
+      ;; Grid lines
+      (dolist (frac '(0.25 0.5 0.75))
+        (let ((y (- h bottom (* plot-h frac))))
+          (svg-line svg left y (- w 5) y :stroke (plist-get p :grid) :stroke-dasharray "2,4")
+          (svg-text svg (format "%.0f" (* total frac)) :x 2 :y (+ y 4)
+                    :fill (plist-get p :dim) :font-size 10)))
+      ;; Area + line
+      (let ((points (cl-loop for v in vals for i from 0
+                             collect (cons (+ left (* (+ i 0.5) bw))
+                                           (- h bottom (* plot-h (/ v total)))))))
+        (svg-polygon svg (append (list (cons left (- h bottom)))
+                                 points
+                                 (list (cons (+ left (* n bw)) (- h bottom))))
+                     :fill (plist-get p :a) :fill-opacity 0.2)
+        (svg-polyline svg points :fill "none" :stroke (plist-get p :a) :stroke-width 2))
+      ;; Labels
+      (svg-text svg "GB remaining" :x 2 :y 14 :fill (plist-get p :dim) :font-size 11)
+      (svg-text svg (format "%.0fGB" total) :x 2 :y (+ top 4) :fill (plist-get p :dim) :font-size 10)
+      (svg-text svg (car (car entries)) :x left :y (- h 4) :fill (plist-get p :dim) :font-size 10)
+      (svg-text svg (car (car (last entries))) :x (- w 100) :y (- h 4) :fill (plist-get p :dim) :font-size 10)
+      (+datapass--insert-svg svg "[data remaining over time]"))))
+
+(defun +datapass--consumption-chart (history)
+  "SVG chart: GB consumed between consecutive readings."
+  (when (and +datapass-svg-p (>= (length history) 3))
+    (let* ((p (+datapass--palette))
+           (w (+datapass--chart-width)) (h 140) (left 50) (bottom 24) (top 20)
+           (entries (seq-take (reverse history) 60))
+           (deltas (cl-loop for (a b) on entries while b
+                            collect (let ((ra (or (alist-get 'remaining_gb (cdr a)) 0))
+                                         (rb (or (alist-get 'remaining_gb (cdr b)) 0)))
+                                      (max 0 (- ra rb)))))
+           (n (length deltas))
+           (mx (apply #'max 0.1 deltas))
+           (bw (/ (float (- w left 10)) (max 1 n)))
+           (plot-h (- h top bottom))
+           (svg (svg-create w h)))
+      (svg-rectangle svg 0 0 w h :fill (plist-get p :bg))
+      (cl-loop for d in deltas for i from 0
+               do (let ((bh (* plot-h (/ d mx))))
+                    (svg-rectangle svg (+ left (* i bw) 1) (- h bottom bh) (max 1 (- bw 2)) bh
+                                   :fill (if (> d 2) (plist-get p :c) (plist-get p :b))
+                                   :fill-opacity 0.8)))
+      (svg-text svg "GB consumed per reading (red > 2GB)" :x 2 :y 14 :fill (plist-get p :dim) :font-size 11)
+      (svg-text svg (format "max %.1f" mx) :x 2 :y (+ top 4) :fill (plist-get p :dim) :font-size 10)
+      (+datapass--insert-svg svg "[consumption per reading]"))))
+
+;;;###autoload
+(defun +datapass/dashboard ()
+  "Full data usage dashboard: plan, charts, projections, network stats."
+  (interactive)
+  (+datapass--refresh)
+  (run-at-time 2 nil #'+datapass--render-dashboard))
+
+(defun +datapass--render-dashboard ()
+  "Render the datapass dashboard buffer."
+  (let* ((data +datapass--cache)
+         (history (+datapass--history))
+         (net (+datapass--net-bytes))
+         (baseline +datapass--net-baseline))
+    (with-current-buffer (get-buffer-create "*datapass*")
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        ;; ═══ Plan overview ═══
+        (insert (propertize "═══ Mobile Data ═══\n" 'face '(:weight bold :height 1.3)))
+        (if data
+            (let-alist data
+              (insert (format "  Plan:       %s\n" (or .plan_name "?")))
+              (insert (format "  Valid:      %s\n" (or .valid_until "?")))
+              (insert (format "  Used:       %.1f / %.1f GB  (%.1f%%)\n" .used_gb .total_gb .percentage))
+              (insert (format "  Remaining:  %.1f GB\n" .remaining_gb))
+              (insert "  ")
+              (insert (+datapass--bar (/ .percentage 100.0) 40
+                                      (cond ((> .percentage 90) 'error)
+                                            ((> .percentage 75) 'warning)
+                                            (t 'success))))
+              (insert (format " %.0f%%\n" .percentage))
+              (when (not .is_unlimited)
+                ;; Projections
+                (let* ((entries (reverse history))
+                       (first-entry (car entries))
+                       (last-entry (car (last entries))))
+                  (when (and first-entry last-entry (> (length entries) 1))
+                    (let* ((t0 (car first-entry))
+                           (t1 (car last-entry))
+                           (r0 (or (alist-get 'remaining_gb (cdr first-entry)) 0))
+                           (r1 .remaining_gb)
+                           (days-elapsed (max 0.01 (/ (float-time
+                                                        (time-subtract (date-to-time (concat t1 "+00:00"))
+                                                                       (date-to-time (concat t0 "+00:00"))))
+                                                       86400.0)))
+                           (daily-rate (/ (- r0 r1) days-elapsed))
+                           (days-left (if (> daily-rate 0.01) (/ r1 daily-rate) 999)))
+                      (insert "\n")
+                      (insert (propertize "── Projections ──\n" 'face '(:weight bold)))
+                      (insert (format "  Daily avg:  %.2f GB/day  (%.0f MB/hour)\n"
+                                      daily-rate (* 1000 (/ daily-rate 24.0))))
+                      (insert (format "  Days left:  ~%.0f days  (%s)\n"
+                                      days-left
+                                      (format-time-string "%F"
+                                                          (time-add nil (* days-left 86400)))))
+                      (insert (format "  Tracking:   %d readings over %.0f days\n"
+                                      (length entries) days-elapsed)))))))
+          (insert "  No data yet. Waiting for datapass...\n"))
+
+        ;; ═══ Network interface ═══
+        (insert "\n" (propertize "═══ Network Interface ═══\n" 'face '(:weight bold :height 1.3)))
+        (if net
+            (let* ((rx (car net)) (tx (cdr net)))
+              (insert (format "  Interface:  %s\n" +datapass-net-interface))
+              (insert (format "  Total RX:   %s  (since boot)\n" (+datapass--human-bytes rx)))
+              (insert (format "  Total TX:   %s  (since boot)\n" (+datapass--human-bytes tx)))
+              (insert (format "  Total:      %s\n" (+datapass--human-bytes (+ rx tx))))
+              (when baseline
+                (let ((dt (max 1 (- (float-time) (car baseline))))
+                      (drx (- rx (nth 1 baseline)))
+                      (dtx (- tx (nth 2 baseline))))
+                  (insert (format "  Session RX: %s  (this Emacs, %.0f min)\n"
+                                  (+datapass--human-bytes drx) (/ dt 60.0)))
+                  (insert (format "  Session TX: %s\n" (+datapass--human-bytes dtx)))
+                  (insert (format "  Rate:       %s/s ↓  %s/s ↑\n"
+                                  (+datapass--human-bytes (round (/ drx dt)))
+                                  (+datapass--human-bytes (round (/ dtx dt))))))))
+          (insert (format "  Interface %s not found\n" +datapass-net-interface)))
+
+        ;; ═══ Charts ═══
+        (when (>= (length history) 2)
+          (insert "\n" (propertize "═══ Usage Over Time ═══\n" 'face '(:weight bold :height 1.3)))
+          (+datapass--usage-chart history)
+          (insert "\n" (propertize "═══ Consumption Per Reading ═══\n" 'face '(:weight bold :height 1.3)))
+          (+datapass--consumption-chart history))
+
+        ;; ═══ History sparkline ═══
+        (when (>= (length history) 3)
+          (let ((vals (mapcar (lambda (e) (or (alist-get 'remaining_gb (cdr e)) 0))
+                              (seq-take (reverse history) 40))))
+            (insert "\n" (propertize "── Recent readings ──\n" 'face '(:weight bold)))
+            (insert "  Remaining: " (+datapass--spark vals)
+                    (format "  (%.1f → %.1f GB, %d readings)\n"
+                            (car vals) (car (last vals)) (length vals)))))
+
+        ;; ═══ History table ═══
+        (when history
+          (insert "\n" (propertize "── Last 10 readings ──\n" 'face '(:weight bold)))
+          (insert "  Timestamp            Used GB   Rem. GB   %Used\n")
+          (insert "  ───────────────────  ────────  ────────  ─────\n")
+          (dolist (entry (seq-take history 10))
+            (let-alist (cdr entry)
+              (insert (format "  %-19s  %7.2f   %7.2f   %5.1f%%\n"
+                              (car entry) (or .used_gb 0) (or .remaining_gb 0) (or .percentage 0)))))))
+      (goto-char (point-min))
+      (special-mode)
+      (setq buffer-read-only t)
+      (local-set-key "g" (lambda () (interactive) (+datapass/dashboard)))
+      (local-set-key "q" #'quit-window))
+    (pop-to-buffer "*datapass*")))
 
 ;; Refresh every 30 min; first fetch after 5 s.
 (when (executable-find "datapass")
