@@ -663,7 +663,14 @@
         mu4e-refile-folder "/Archive"
         mu4e-compose-signature "Wolfhard"
         mu4e-change-filenames-when-moving t   ; mbsync needs this
-        mu4e-headers-auto-update t)
+        mu4e-headers-auto-update t
+        ;; All addresses on this Fastmail account (aliases share one mailbox)
+        mu4e-personal-addresses '("mail@wolfhard.net"
+                                  "wolfhard@fastmail.com"
+                                  "mail@wolfhard.dev"
+                                  "mail@wolfhard.tech")
+        ;; Default compose address
+        mu4e-compose-reply-to-address "mail@wolfhard.net")
   (setq sendmail-program (executable-find "msmtp")
         send-mail-function #'smtpmail-send-it
         smtpmail-smtp-server "smtp.fastmail.com"
