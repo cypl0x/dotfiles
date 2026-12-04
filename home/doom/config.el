@@ -23,7 +23,13 @@
 ;; for word-motions, paste, etc.  `customize-set-variable' triggers
 ;; evil's :set function which adds the hook even after evil has loaded.
 (customize-set-variable 'evil-want-minibuffer t)
-(add-hook 'minibuffer-setup-hook #'evil-insert-state)
+;; evil-initialize (depth 0) calls evil-initialize-state without setting
+;; evil-default-state when evil-local-mode is already t (minibuf reused).
+;; Set it before evil-initialize runs (depth -10).
+(add-hook 'minibuffer-setup-hook
+          (defun +evil-minibuffer-insert-h ()
+            (setq-local evil-default-state 'insert))
+          -10)
 
 ;; First-class mouse support: right-click context menus everywhere.
 (context-menu-mode 1)
