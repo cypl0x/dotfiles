@@ -697,8 +697,12 @@ elements containing secrets; the kill ring also loses huge entries."
   ;; the timer interval and the :beats-per-second the state stores (which
   ;; agent-shell-heartbeat-start reads when recreating the timer on each turn).
   ;; The heartbeat is an alist; setcdr its :beats-per-second cell directly.
+  ;; agent-shell.el requires this file before its `defvar-local' of
+  ;; `agent-shell--state', so on first load the variable is void: read it
+  ;; only in buffers that hold it locally.
   (dolist (buf (buffer-list))
-    (when-let* ((state (buffer-local-value 'agent-shell--state buf))
+    (when-let* (((local-variable-p 'agent-shell--state buf))
+                (state (buffer-local-value 'agent-shell--state buf))
                 (hb (cdr (assq :heartbeat state)))
                 (bps-cell (assq :beats-per-second hb)))
       (setcdr bps-cell +perf-heartbeat-beats-per-second)
