@@ -97,7 +97,7 @@ Not in it: A (dropped, D1), B (not written yet, P2.3), gptel over the API
 *** TODO home/doom/eshell/ symlink: one fix, not two (ask the user whose it is)
 *** DONE Committed in small steps: 24eda2d nix, 9192070 eshell, 22c3896 ai-code
 *** DONE ai-code moved to =SPC o l c=; Doom's llm prefix restored (the prototype had bound =SPC o l= itself, replacing the prefix); live in the daemon, checked with lookup-key
-*** VERIFY =SPC o $= (familiar-analytics) was bound nowhere in the running daemon: the module bound it before Doom's own bindings made =SPC o= a new keymap (in the daemon =SPC o= is =doom-leader-open-map=).  Now bound on =doom-after-modules-config-hook=; bound by hand in the running daemon; to be confirmed after the next restart
+*** DONE =SPC o $= (familiar-analytics): bound after a fresh start (throwaway daemon, 2026-12-05), with Doom's llm prefix intact (17 keys under =SPC o l=) and the module's wiring in place (Magit's menus, corfu's map, embark, the mode line's note)
 
 ** P1 Research and measurement
 *** DONE Headless CLI probe: event schema, timings, usage/cost/rate-limit fields
@@ -175,7 +175,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 ** P9 Proof
 *** DONE P9.1 223/223 ERT, =make compile= and =make melpa= clean for the whole package
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
-*** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
+*** DONE P9.3 The key path in a real Doom session: a throwaway daemon (=--daemon=claude-test=, no frame, the user's untouched) started from the committed config; M-ß, the prompt typed with =@agent=, RET through =execute-kbd-macro=: the agent answered, the conversation was saved, header and mode line said so; =familiar-menu= rendered all its groups.  Not done: keys sent by the window system, and screenshots (a frame of the user's session would be needed)
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8
 
 * Log
