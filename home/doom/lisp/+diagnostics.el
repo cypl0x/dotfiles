@@ -261,13 +261,20 @@ focus box frames only the word at point, not an entire sentence."
       (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
         (delete-overlay +diagnostics--focus-ov))
       (setq +diagnostics--focus-ov nil +diagnostics--focus-pos nil)
-      ;; Show new
+      ;; Show new — snap to word boundaries so the box frames whole words
       (when-let* ((diag (+diagnostics--diag-at pos buf))
                   (beg (overlay-start diag))
                   (end (overlay-end diag)))
         (let* ((color (or (+diagnostics--severity-color diag)
                           (car (+diagnostics-colors))))
-               (ov (make-overlay beg end buf nil t)))
+               ;; Extend to word boundaries (some overlays start/end mid-word)
+               (snap-beg (with-current-buffer buf
+                           (save-excursion (goto-char beg)
+                                           (skip-syntax-backward "w_") (point))))
+               (snap-end (with-current-buffer buf
+                           (save-excursion (goto-char end)
+                                           (skip-syntax-forward "w_") (point))))
+               (ov (make-overlay snap-beg snap-end buf nil t)))
           (overlay-put ov 'face `(:box (:line-width (-1 . -1) :color ,color)))
           (overlay-put ov 'priority 200)
           (overlay-put ov 'evaporate t)
