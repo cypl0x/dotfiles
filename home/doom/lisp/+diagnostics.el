@@ -217,7 +217,7 @@ integrates with the theme rather than shouting over it."
                     (overlay-get ov 'flycheck-error)
                     (overlay-get ov 'flymake-overlay)
                     (overlay-get ov 'flymake-diagnostic)
-                    (overlay-get ov 'jinx)))
+                    (eq (overlay-get ov 'category) 'jinx-overlay)))
               (overlays-at pos))))
 
 (defun +diagnostics--severity-color (ov)
