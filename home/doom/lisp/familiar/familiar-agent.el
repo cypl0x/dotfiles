@@ -128,6 +128,15 @@ It was started ahead, for whoever would ask."
 (cl-defgeneric familiar-agent-transport-cancel (transport session)
   "Ask SESSION's agent, over TRANSPORT, to stop the turn it is answering.")
 
+(cl-defgeneric familiar-agent-transport-command (transport session)
+  "The command line of SESSION's agent over TRANSPORT: a list of strings."
+  (ignore transport session)
+  nil)
+
+(defun familiar-agent-session-command (session)
+  "The command line SESSION's agent is run with, a list of strings, or nil."
+  (familiar-agent-transport-command (familiar-agent-session-transport session) session))
+
 (cl-defgeneric familiar-agent-transport-stop (_transport session)
   "End SESSION's process.
 The default closes its input, then kills it."

@@ -35,6 +35,7 @@
 (defvar familiar-mcp-sampling)
 (defvar familiar-mcp-sampling-mode)
 (defvar familiar-agent-rate-limit)
+(defvar familiar-ask--queue)
 (declare-function familiar-agent-sessions "familiar-agent" ())
 (declare-function familiar-agent-stop-all "familiar-agent" ())
 (declare-function familiar-agent-available-p "familiar-agent" (&optional transport))
@@ -45,7 +46,9 @@
 ;; `load-path'.
 (pcase-dolist (`(,file . ,commands)
                '(("familiar-ask" familiar-ask familiar-ask-continue familiar-ask-new
-                  familiar-ask-sessions familiar-ask-raise familiar-ask-compose familiar-ask-export)
+                  familiar-ask-sessions familiar-ask-raise familiar-ask-compose familiar-ask-export
+                  familiar-ask-jump familiar-ask-queue familiar-ask-usage familiar-ask-inspect
+                  familiar-ask-abort familiar-ask-attention-mode)
                  ("familiar-prompts" familiar-prompts-insert familiar-prompts-update)
                  ("familiar-complete" familiar-complete)
                  ("familiar-peers" familiar-peers familiar-peers-send
@@ -249,6 +252,29 @@ Their conversations stay and are resumed when you follow one up."
     :description (lambda () (format "End the agent's processes (%d)" (familiar-menu--processes)))
     :inapt-if (lambda () (zerop (familiar-menu--processes))))])
 
+(defun familiar-menu--conversation ()
+  "The running conversation's buffer, or nil."
+  (and (boundp 'familiar-ask--buffer-name)
+       (get-buffer (symbol-value 'familiar-ask--buffer-name))))
+
+(defun familiar-menu--queued ()
+  "The number of prompts waiting to be asked in the running conversation."
+  (if-let* ((buf (familiar-menu--conversation)))
+      (length (buffer-local-value 'familiar-ask--queue buf))
+    0))
+
+(transient-define-group familiar-menu-conversation-group
+  ["The conversation"
+   ("J" "Go to the one that waits" familiar-ask-jump)
+   ("q" familiar-ask-queue
+    :description (lambda () (format "Asked next (%d)" (familiar-menu--queued)))
+    :inapt-if (lambda () (zerop (familiar-menu--queued))))
+   ("U" "What the last answer took" familiar-ask-usage
+    :inapt-if-not familiar-menu--conversation)
+   ("D" "How it is answered" familiar-ask-inspect
+    :inapt-if-not familiar-menu--conversation)
+   ("n" "Answers in the mode line" familiar-ask-attention-mode :transient t)])
+
 (transient-define-group familiar-menu-sessions-group
   ["Claude Code sessions"
    ("w" "Write to a session" familiar-peers-send)
@@ -293,7 +319,8 @@ Their conversations stay and are resumed when you follow one up."
   [:description familiar-menu--status
    familiar-menu-ask-group
    familiar-menu-code-group
-   familiar-menu-by-group]
+   familiar-menu-by-group
+   familiar-menu-conversation-group]
   [familiar-menu-back-group
    familiar-menu-sessions-group
    familiar-menu-bridges-group

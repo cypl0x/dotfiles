@@ -124,6 +124,10 @@ system prompt goes after Claude Code's own instead of replacing it),
        (list "--name" name))
      familiar-agent-claude-extra-args)))
 
+(cl-defmethod familiar-agent-transport-command ((_transport (eql 'claude)) session)
+  "The `claude' call of SESSION."
+  (cons (car familiar-agent-claude-command) (familiar-agent-claude--args session)))
+
 (defun familiar-agent-claude--environment ()
   "`process-environment' without `familiar-agent-claude-unset-environment'."
   (seq-remove (lambda (entry)

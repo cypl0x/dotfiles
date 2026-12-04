@@ -31,6 +31,9 @@
 (autoload 'familiar-ask-new "familiar-ask" nil t)
 (autoload 'familiar-ask-continue "familiar-ask" nil t)
 (autoload 'familiar-ask-compose "familiar-ask" nil t)
+(dolist (cmd '(familiar-ask-jump familiar-ask-queue familiar-ask-usage familiar-ask-inspect
+               familiar-ask-attention-mode))
+  (autoload cmd "familiar-ask" nil t))
 (autoload 'familiar-rate-prompts "familiar-rate" nil t)
 (autoload 'familiar-prompts-insert "familiar-prompts" nil t)
 (autoload 'familiar-prompts-update "familiar-prompts" nil t)
@@ -74,8 +77,19 @@
   ;; Doom popups skip other-window; this one is a conversation: SPC w w reaches it.
   :parameters '((no-other-window . nil)))
 (set-popup-rule! "^\\*familiar-ask prompt\\*$" :size 0.3 :select t :quit nil)
-;; SPC m m in a conversation: out of the side window into a regular one.
-(map! :after familiar-ask :map familiar-ask-mode-map :localleader "m" #'familiar-ask-raise)
+;; SPC m m in a conversation: out of the side window into a regular one;
+;; q what was asked while the agent answers, u what the last answer took,
+;; i how the conversation is answered.
+(map! :after familiar-ask :map familiar-ask-mode-map
+      :localleader
+      "m" #'familiar-ask-raise
+      :desc "Asked next" "q" #'familiar-ask-queue
+      :desc "What the answer took" "u" #'familiar-ask-usage
+      :desc "How it is answered" "i" #'familiar-ask-inspect)
+;; The mode line says when a conversation is answered out of sight;
+;; SPC z J goes there.
+(after! familiar-ask (familiar-ask-attention-mode 1))
+(set-popup-rule! "^\\*familiar inspect\\*$" :size 0.3 :select t :quit t)
 
 ;; The prompt completes words too (+completion.el), as you type: corfu turns
 ;; itself on only in minibuffers that already have their own capfs, which

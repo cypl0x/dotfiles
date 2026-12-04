@@ -143,6 +143,39 @@ conversation.
 In the prompt: =C-c '= edits it in a buffer of its own (many lines),
 =C-r= picks an earlier prompt, =C-SPC= completes.
 
+** While the agent answers
+
+A follow-up asked while the agent is still answering is not lost and does
+not interrupt: it waits, and is asked when the answer is complete.  Several
+are asked in the order given.  The header line says how many wait.
+
+=M-x familiar-ask-queue= shows them; one can be taken out, or asked before
+the others.  With a prefix argument all are taken out.  After you stopped an
+answer (=C-c C-k=) they wait until you ask one from there: what was asked
+next may no longer hold.
+
+** An answer that waits to be read
+
+=M-x familiar-ask-attention-mode= says in the mode line when a conversation
+is being answered, and when it was answered while no window showed it.
+=M-x familiar-ask-jump= (or a click there) goes to it.  An answer counts as
+read once a window showed its conversation.
+
+An answer of the agent that took =familiar-ask-notify-after= seconds (30)
+and isn't in view is also announced through =familiar-notify-function= (a
+desktop notification).
+
+** What an answer took, and how it is answered
+
+=M-x familiar-ask-usage= says what the last answer took: the model, the
+time to its first word, the whole time, tokens in (and how many of them
+from the cache) and out, and what it cost, or what it would have cost at API
+prices when it came from the subscription.
+
+=M-x familiar-ask-inspect= shows how the conversation is answered: by whom,
+the agent's process and its state, model and effort, directory, session id,
+the command line it is run with, the tools it has, what waits to be asked.
+
 ** Earlier conversations
 
 =M-x familiar-ask-sessions= lists them: title, who answered, when, how
@@ -334,12 +367,17 @@ ask.
 | =V=         | who does the tasks                                      |
 | =K=         | end the agent's processes (conversations stay)          |
 
+Under /The conversation/: =J= goes to the conversation that waits, =q=
+shows what is asked next, =U= what the last answer took, =D= how it is
+answered, =n= turns the mode line's note on or off.
+
 Choices made in the menu hold for the session.  The entries under
 /Settings/ open customize for the ones to keep.
 
 The groups are separate (=transient-define-group=), so a menu of your own
 can include them: =familiar-menu-ask-group=, =familiar-menu-code-group=,
-=familiar-menu-by-group=, =familiar-menu-back-group=,
+=familiar-menu-by-group=, =familiar-menu-conversation-group=,
+=familiar-menu-back-group=,
 =familiar-menu-sessions-group=, =familiar-menu-bridges-group=,
 =familiar-menu-settings-group=.
 
@@ -390,7 +428,7 @@ when that one is taken.  All share one bearer token, kept in
 
 * Writing a transport
 
-A transport is four methods on a symbol (=familiar-agent.el=):
+A transport is a handful of methods on a symbol (=familiar-agent.el=):
 
 #+begin_src emacs-lisp
 (cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
@@ -398,7 +436,10 @@ A transport is four methods on a symbol (=familiar-agent.el=):
 (cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
 (cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
+(cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
 #+end_src
+
+The last is optional: the command line, for =familiar-ask-inspect=.
 
 It reports what happens as events, plists that are the same whatever the
 transport:

@@ -109,6 +109,11 @@ All share one bearer token, kept in =familiar-mcp-http-token-file= (0600).
   =familiar-ask-confirm-tools= decides which ask first.
 - In the conversation: =RET= follows up, =C-c != / =C-c $= apply a suggestion,
   =C-c C-e= exports.
+- Asked while the agent still answers: it waits and is asked next
+  (=familiar-ask-queue=).  =familiar-ask-attention-mode= says in the mode
+  line when an answer waits to be read, =familiar-ask-jump= goes there;
+  =familiar-ask-usage= and =familiar-ask-inspect= say what an answer took and
+  how the conversation is answered (process, command line, tools).
 - =familiar-ask-sessions=: earlier conversations, annotated (who answered,
   when, turns, a running agent) and grouped by day; an embark target.
 

@@ -241,6 +241,20 @@ the agent with its next prompt.")
 (defvar-local familiar-ask--agent-limit nil
   "The subscription's limits as last reported: a `rate-limit' event.")
 
+(defvar-local familiar-ask--queue nil
+  "Prompts asked while the agent was answering, oldest first.
+Each is the list of arguments `familiar-ask--send' was called with.")
+
+(defvar-local familiar-ask--last-usage nil
+  "What the agent's last answer took, a plist.
+:model :seconds :first-token :tokens :cost :equivalent :billing.")
+
+(defvar-local familiar-ask--unseen nil
+  "Non-nil when an answer came here while no window showed the conversation.")
+
+(defvar familiar-ask--watched nil
+  "Conversations that answer, or hold an answer not seen yet (buffers).")
+
 (defvar-local familiar-ask--agent-billed nil
   "Non-nil once this conversation said its agent is billed to an API key.")
 
@@ -614,10 +628,14 @@ win over this mode's map;
   "Model of the last answer, prompt count, cost and start of this conversation."
   (format " ✦ familiar-ask  ·  %s%s  ·  %s  ·  %s%s"
           (or familiar-ask--last-model gptel-model)
-          (cond (familiar-ask--agent-turn "  ·  agent, answering…")
-                ((eq familiar-ask--backend 'agent)
-                 (if familiar-ask--agent-billed "  ·  agent, billed to an API key" "  ·  agent"))
-                (t ""))
+          (concat
+           (cond (familiar-ask--agent-turn "  ·  agent, answering…")
+                 ((eq familiar-ask--backend 'agent)
+                  (if familiar-ask--agent-billed "  ·  agent, billed to an API key" "  ·  agent"))
+                 (t ""))
+           (if familiar-ask--queue
+               (format "  ·  %d asked next" (length familiar-ask--queue))
+             ""))
           (let ((n (how-many "^\\*\\* ." (point-min) (point-max))))
             (format "%d prompt%s" n (if (= n 1) "" "s")))
           ;; On the subscription nothing is spent: how much of it is used.
@@ -709,6 +727,11 @@ gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
                              (let ((save-silently t) (inhibit-message t)) (save-buffer))
                              (when (fboundp 'familiar-history-record)
                                (familiar-ask--history))
+                             (unless (or familiar-ask--echo
+                                         (get-buffer-window buf 'visible))
+                               (setq familiar-ask--unseen t)
+                               (cl-pushnew buf familiar-ask--watched)
+                               (force-mode-line-update t))
                              (when familiar-ask--echo
                                (setq familiar-ask--echo nil)
                                (familiar-ask--echo-answer))))))))
@@ -1406,6 +1429,13 @@ or `ignore' for what a later API turn shouldn't be sent."
                                     (if billed 'agent-api 'agent)
                                     (plist-get event :equivalent)))
             (cl-incf familiar-ask--cost familiar-ask--last-cost)
+            (setq familiar-ask--last-usage
+                  (list :model model :tokens tokens :billing (plist-get event :billing)
+                        :seconds (plist-get event :seconds)
+                        :first-token (plist-get event :first-token)
+                        :cost (plist-get event :cost)
+                        :equivalent (plist-get event :equivalent)))
+            (familiar-ask--notify-answered buf turn event)
             (when (and billed (not familiar-ask--agent-billed))
               ;; Not what one expects of "the subscription": said once,
               ;; and kept in the header line (not in the answer: that is
@@ -1448,7 +1478,17 @@ or `ignore' for what a later API turn shouldn't be sent."
           (setq familiar-ask--agent-seen (copy-marker (point-max))))
         (set-marker start nil)
         (set-marker end nil)
-        (force-mode-line-update)))))
+        (force-mode-line-update)
+        (when familiar-ask--queue
+          (if (or failed (plist-get event :cancelled))
+              ;; Stopped or failed: what was asked next may not hold any
+              ;; more.  It waits until you say (`familiar-ask-queue').
+              (unless failed
+                (message "✦ familiar: stopped; %d asked next still wait%s (M-x familiar-ask-queue)"
+                         (length familiar-ask--queue)
+                         (if (cdr familiar-ask--queue) "" "s")))
+            ;; After this answer is saved (a timer set above).
+            (run-at-time 0 nil #'familiar-ask--queue-next buf)))))))
 
 (defun familiar-ask--agent-send (buf prompt &optional model extra retried)
   "Have the agent answer the turn at the end of BUF.
@@ -1475,6 +1515,7 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
                  (inhibit-read-only t))
       (setq familiar-ask--backend 'agent
             familiar-ask--last-model (intern (format "%s" (familiar-agent-session-model session))))
+      (cl-pushnew buf familiar-ask--watched)
       (goto-char (point-max))
       (skip-chars-backward " \t\n")
       (delete-region (point) (point-max))
@@ -1567,6 +1608,295 @@ it worsens)."
                (or (familiar-ask--limit-text event) (plist-get event :status))
                (if (plist-get event :overage) " — extra usage is being billed" "")))
     (force-mode-line-update)))
+
+;;;; Asked while the agent answers: the queue
+
+(defun familiar-ask--enqueue (buf args)
+  "Keep ARGS, a call of `familiar-ask--send', until BUF's agent has answered."
+  (with-current-buffer buf
+    (setq familiar-ask--queue (append familiar-ask--queue (list args)))
+    (force-mode-line-update)
+    (message "✦ familiar: asked when the agent has answered (%d waiting; M-x familiar-ask-queue)"
+             (length familiar-ask--queue)))
+  buf)
+
+(defun familiar-ask--queue-next (buf)
+  "Ask the oldest prompt waiting in BUF, if its agent is free.
+Only while BUF is the running conversation: a follow-up goes to that one."
+  (when (buffer-live-p buf)
+    (with-current-buffer buf
+      (when (and familiar-ask--queue
+                 (not familiar-ask--agent-turn)
+                 (eq buf (get-buffer familiar-ask--buffer-name)))
+        (let ((args (pop familiar-ask--queue)))
+          (force-mode-line-update)
+          (apply #'familiar-ask--send-now args))))))
+
+(defun familiar-ask--conversation-buffer ()
+  "The conversation meant: this buffer if it is one, else the running one."
+  (cond ((bound-and-true-p familiar-ask-mode) (current-buffer))
+        ((get-buffer familiar-ask--buffer-name))
+        (t (user-error "No conversation yet"))))
+
+(defun familiar-ask-queue (&optional clear)
+  "Show what waits to be asked of the agent; take one out, or ask it next.
+They were asked while the agent was answering, and are asked in turn when it
+is done.  After you stopped an answer they wait until you ask one from here.
+With a prefix argument CLEAR, take all of them out."
+  (interactive "P")
+  (with-current-buffer (familiar-ask--conversation-buffer)
+    (cond
+     ((null familiar-ask--queue)
+      (message "✦ familiar: nothing waits to be asked"))
+     (clear
+      (let ((n (length familiar-ask--queue)))
+        (setq familiar-ask--queue nil)
+        (force-mode-line-update)
+        (message "✦ familiar: %d taken out" n)))
+     (t
+      (let* ((buf (current-buffer))
+             (table (seq-map-indexed
+                     (lambda (args i)
+                       (cons (format "%d. %s" (1+ i)
+                                     (truncate-string-to-width
+                                      (car (split-string (car args) "\n")) 70 nil nil "…"))
+                             args))
+                     familiar-ask--queue))
+             (pick (completing-read
+                    "Asked next: "
+                    (lambda (string pred action)
+                      (if (eq action 'metadata)
+                          '(metadata (category . familiar-queued-prompt)
+                                     (display-sort-function . identity)
+                                     (cycle-sort-function . identity))
+                        (complete-with-action action table string pred)))
+                    nil t))
+             (args (cdr (assoc pick table)))
+             (choice (car (read-multiple-choice
+                           pick '((?r "remove" "Take it out: it isn't asked")
+                                  (?f "first" "Ask it before the others (now, if the agent is free)")
+                                  (?k "keep" "Leave it where it is"))))))
+        (pcase choice
+          (?r (setq familiar-ask--queue (delq args familiar-ask--queue))
+              (message "✦ familiar: taken out"))
+          (?f (setq familiar-ask--queue (cons args (delq args familiar-ask--queue)))
+              (unless familiar-ask--agent-turn
+                (familiar-ask--queue-next buf))))
+        (force-mode-line-update))))))
+
+;;;; What an answer took; what the agent is run with
+
+(defun familiar-ask--count (n)
+  "N tokens, short: 950, 12.3k."
+  (cond ((not (numberp n)) "?")
+        ((< n 1000) (format "%d" n))
+        (t (format "%.1fk" (/ n 1000.0)))))
+
+(defun familiar-ask--usage-text (usage)
+  "USAGE (see `familiar-ask--last-usage') in a line."
+  (let ((tokens (plist-get usage :tokens)))
+    (string-join
+     (delq nil
+           (list (format "%s" (plist-get usage :model))
+                 (when-let* ((first (plist-get usage :first-token)))
+                   (format "first word after %.1f s" first))
+                 (when-let* ((seconds (plist-get usage :seconds)))
+                   (format "%.1f s" seconds))
+                 (when tokens
+                   (format "%s in%s, %s out"
+                           (familiar-ask--count (plist-get tokens :input))
+                           (if-let* ((cached (plist-get tokens :cached))
+                                     ((numberp cached)) ((> cached 0)))
+                               (format " (%s from the cache)" (familiar-ask--count cached))
+                             "")
+                           (familiar-ask--count (plist-get tokens :output))))
+                 (if (eq (plist-get usage :billing) 'api)
+                     (when-let* ((cost (plist-get usage :cost)))
+                       (format "$%.4f billed to an API key" cost))
+                   (when-let* ((worth (plist-get usage :equivalent)))
+                     (format "on the subscription (worth $%.4f at API prices)" worth)))))
+     "  ·  ")))
+
+(defun familiar-ask-usage ()
+  "Say what the last answer of this conversation took: time, tokens, cost."
+  (interactive)
+  (with-current-buffer (familiar-ask--conversation-buffer)
+    (message "✦ %s"
+             (cond ((and (eq familiar-ask--backend 'agent) familiar-ask--last-usage)
+                    (familiar-ask--usage-text familiar-ask--last-usage))
+                   (familiar-ask--last-model
+                    (familiar-ask--usage-text
+                     (list :model familiar-ask--last-model :tokens familiar-ask--last-tokens
+                           :billing 'api :cost familiar-ask--last-cost)))
+                   (t "no answer yet")))))
+
+(declare-function familiar-agent-session-command "familiar-agent" (session))
+(declare-function familiar-agent-session-state "familiar-agent" (session))
+(declare-function familiar-agent-session-transport "familiar-agent" (session))
+(declare-function familiar-agent-session-info "familiar-agent" (session))
+
+(defun familiar-ask--inspect-lines ()
+  "The lines of `familiar-ask-inspect' for this conversation: (LABEL . TEXT)s."
+  (let* ((session (and familiar-ask--agent-session
+                       (familiar-agent-live-p familiar-ask--agent-session)
+                       familiar-ask--agent-session))
+         (id (or (and session (familiar-agent-session-id session))
+                 (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION"))))
+    (delq
+     nil
+     (list
+      (cons "Conversation" (if buffer-file-name (abbreviate-file-name buffer-file-name)
+                             (buffer-name)))
+      (cons "Answered by"
+            (format "%s, %s"
+                    (if (eq familiar-ask--backend 'agent) "the agent" "the API")
+                    (or familiar-ask--last-model gptel-model)))
+      (when session
+        (cons "Agent process"
+              (format "%s, %s%s" (familiar-agent-session-transport session)
+                      (familiar-agent-session-state session)
+                      (pcase (plist-get (familiar-agent-session-info session) :billing)
+                        ('api ", billed to an API key")
+                        ('subscription ", on the subscription")
+                        (_ "")))))
+      (when session
+        (cons "Model, effort"
+              (format "%s, %s" (or (familiar-agent-session-model session) "the agent's default")
+                      (or (familiar-agent-session-effort session) "the agent's default"))))
+      (when session
+        (cons "Directory" (abbreviate-file-name
+                           (or (familiar-agent-session-directory session) ""))))
+      (when (and id (not (string-empty-p id)))
+        (cons "Session" (format "%s%s" id
+                                (if session "" " (no process; the next turn resumes it)"))))
+      (unless (or session (and id (not (string-empty-p id))))
+        (cons "Agent process"
+              (format "none; a turn by the agent starts one: %s, in %s"
+                      (alist-get familiar-ask-tier familiar-models)
+                      (abbreviate-file-name
+                       (familiar-ask--agent-directory familiar-ask--origin)))))
+      (when session
+        (cons "Emacs' tools"
+              (if-let* ((names (plist-get (familiar-agent-session-options session) :emacs-tools)))
+                  (mapconcat #'familiar-agent-tools-display-name names " ")
+                "none")))
+      (when session
+        (cons "Its own tools"
+              (if-let* ((tools (plist-get (familiar-agent-session-options session) :tools)))
+                  (format "%s" tools)
+                "none")))
+      (when session
+        (cons "Run as"
+              (mapconcat
+               (lambda (arg)
+                 ;; The system prompt is long, and known.
+                 (let ((arg (replace-regexp-in-string "\n" " " arg)))
+                   (shell-quote-argument
+                    (if (> (length arg) 120)
+                        (truncate-string-to-width arg 60 nil nil "…")
+                      arg))))
+               (familiar-agent-session-command session) " ")))
+      (when familiar-ask--queue
+        (cons "Asked next"
+              (mapconcat (lambda (args) (car (split-string (car args) "\n")))
+                         familiar-ask--queue " | ")))
+      (when (and (eq familiar-ask--backend 'agent) familiar-ask--last-usage)
+        (cons "Last answer" (familiar-ask--usage-text familiar-ask--last-usage)))
+      (when-let* ((limit (familiar-ask--limit-text)))
+        (cons "Subscription" limit))))))
+
+(defun familiar-ask-inspect ()
+  "Show how this conversation is answered.
+Who answers, the agent's process and what it is run with, its tools, what
+waits to be asked, what the last answer took."
+  (interactive)
+  (let ((lines (with-current-buffer (familiar-ask--conversation-buffer)
+                 (familiar-ask--inspect-lines))))
+    (with-help-window "*familiar inspect*"
+      (pcase-dolist (`(,label . ,text) lines)
+        (princ (format "%-15s %s\n" (concat label ":") text))))))
+
+;;;; An answer that waits to be read
+
+(defcustom familiar-ask-notify-after 30
+  "Notify when the agent's answer took this many seconds and isn't in view.
+Through `familiar-notify-function'.  nil: never."
+  :type '(choice (const :tag "Never" nil) number) :group 'familiar)
+
+(defun familiar-ask--notify-answered (buf turn event)
+  "Notify that the agent answered TURN in BUF with EVENT, if that is wanted.
+See `familiar-ask-notify-after'."
+  (when (and familiar-ask-notify-after
+             (not (plist-get event :cancelled))
+             (numberp (plist-get event :seconds))
+             (>= (plist-get event :seconds) familiar-ask-notify-after)
+             (not (and (get-buffer-window buf 'visible)
+                       (eq (frame-focus-state) t))))
+    (funcall familiar-notify-function "familiar: the agent has answered"
+             (truncate-string-to-width
+              (car (split-string (or (plist-get turn :prompt) "") "\n")) 80 nil nil "…"))))
+
+(defun familiar-ask--waiting ()
+  "The conversations to look at, as (ANSWERING . UNSEEN), lists of buffers.
+One seen in a window since counts as read."
+  (let (answering unseen)
+    (setq familiar-ask--watched
+          (seq-filter
+           (lambda (buf)
+             (when (buffer-live-p buf)
+               (with-current-buffer buf
+                 (when (and familiar-ask--unseen (get-buffer-window buf 'visible))
+                   (setq familiar-ask--unseen nil))
+                 (when familiar-ask--agent-turn (push buf answering))
+                 (when familiar-ask--unseen (push buf unseen))
+                 (or familiar-ask--agent-turn familiar-ask--unseen))))
+           familiar-ask--watched))
+    (cons answering unseen)))
+
+(defun familiar-ask-jump ()
+  "Go to the conversation that waits for you.
+One with an answer you haven't seen; else one being answered; else the
+running one."
+  (interactive)
+  (pcase-let ((`(,answering . ,unseen) (familiar-ask--waiting)))
+    (let ((buf (or (car unseen) (car answering)
+                   (get-buffer familiar-ask--buffer-name)
+                   (user-error "No conversation yet"))))
+      (pop-to-buffer buf)
+      (setq familiar-ask--unseen nil)
+      (force-mode-line-update t))))
+
+(defvar familiar-ask--mode-line-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [mode-line mouse-1] #'familiar-ask-jump)
+    map)
+  "Keymap of the mode line's note that a conversation waits.")
+
+(defun familiar-ask--mode-line ()
+  "The mode line's note: an answer waits to be read, or is being written."
+  (pcase-let ((`(,answering . ,unseen) (familiar-ask--waiting)))
+    (when (or answering unseen)
+      (propertize
+       (concat " ✦"
+               (when unseen
+                 (if (cdr unseen) (format "%d answered" (length unseen)) "answered"))
+               (when (and unseen answering) ", ")
+               (when answering "answering…"))
+       'face (if unseen 'success 'shadow)
+       'help-echo "familiar: mouse-1 goes to the conversation (M-x familiar-ask-jump)"
+       'local-map familiar-ask--mode-line-map))))
+
+(defconst familiar-ask--mode-line-construct '(:eval (familiar-ask--mode-line)))
+
+;;;###autoload
+(define-minor-mode familiar-ask-attention-mode
+  "Say in the mode line when a conversation is answered, or being answered.
+An answer counts as read once a window showed its conversation."
+  :global t :group 'familiar
+  (if familiar-ask-attention-mode
+      (add-to-list 'global-mode-string familiar-ask--mode-line-construct t)
+    (setq global-mode-string
+          (delete familiar-ask--mode-line-construct global-mode-string))))
 
 ;;;; @inline and @replace: the answer goes where you are
 
@@ -1993,6 +2323,16 @@ add tools for this turn (`familiar-ask-turn-tools-functions'); MODEL
 \(BACKEND . MODEL) answers it instead of the conversation's model.
 BACKEND `agent': the coding agent answers (MODEL then (claude . NAME), or a
 tier named in PROMPT), else gptel."
+  (if-let* ((running (and follow (get-buffer familiar-ask--buffer-name)))
+            ((buffer-local-value 'familiar-ask--agent-turn running)))
+      ;; The agent is still writing there: this is asked when it is done.
+      (familiar-ask--enqueue
+       running (list prompt follow echo origin keywords model backend))
+    (familiar-ask--send-now prompt follow echo origin keywords model backend)))
+
+(defun familiar-ask--send-now (prompt follow echo origin &optional keywords model backend)
+  "Ask now, as `familiar-ask--send' describes.
+PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
   (let* ((agent (eq backend 'agent))
          (tier (and agent (familiar-ask--take-tier prompt)))
          (prompt (if agent (car tier) prompt))

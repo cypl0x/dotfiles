@@ -80,10 +80,14 @@ The manual: =M-x familiar-info=.
 | =ß=                | at an empty eshell or shell prompt: ask                     |
 | =C-c p= in M-ß     | insert a saved prompt                                       |
 | =SPC m m=          | in a conversation: out of the side window                   |
+| =SPC m q=          | in a conversation: what was asked while the agent answers   |
+| =SPC m u=, =SPC m i= | what the last answer took; how the conversation is answered |
 
 In the menu, the entries under /Answered by/ stay open: =B= the API or the
 agent, =1= =2= =3= the tier, =f= the agent's effort, =O= Emacs' tools for
-the agent, =V= who does the tasks, =K= end the agent's processes.
+the agent, =V= who does the tasks, =K= end the agent's processes.  Under
+/The conversation/: =J= goes to the one that waits (the mode line says when
+one does), =q= what is asked next, =U= and =D= usage and inspection.
 
 * Configuration
 #+begin_src emacs-lisp

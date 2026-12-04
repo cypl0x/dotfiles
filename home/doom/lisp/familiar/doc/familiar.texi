@@ -60,6 +60,9 @@ Asking
 * What goes along::
 * Words in the prompt::
 * The conversation::
+* While the agent answers::
+* An answer that waits to be read::
+* What an answer took@comma{} and how it is answered: What an answer took and how it is answered. 
 * Earlier conversations::
 * Tools::
 
@@ -193,6 +196,9 @@ minibuffer included.
 * What goes along::
 * Words in the prompt::
 * The conversation::
+* While the agent answers::
+* An answer that waits to be read::
+* What an answer took@comma{} and how it is answered: What an answer took and how it is answered. 
 * Earlier conversations::
 * Tools::
 @end menu
@@ -273,6 +279,42 @@ conversation.
 
 In the prompt: @samp{C-c '} edits it in a buffer of its own (many lines)@comma{}
 @samp{C-r} picks an earlier prompt@comma{} @samp{C-SPC} completes.
+
+@node While the agent answers
+@section While the agent answers
+
+A follow-up asked while the agent is still answering is not lost and does
+not interrupt: it waits@comma{} and is asked when the answer is complete.  Several
+are asked in the order given.  The header line says how many wait.
+
+@samp{M-x familiar-ask-queue} shows them; one can be taken out@comma{} or asked before
+the others.  With a prefix argument all are taken out.  After you stopped an
+answer (@samp{C-c C-k}) they wait until you ask one from there: what was asked
+next may no longer hold.
+
+@node An answer that waits to be read
+@section An answer that waits to be read
+
+@samp{M-x familiar-ask-attention-mode} says in the mode line when a conversation
+is being answered@comma{} and when it was answered while no window showed it.
+@samp{M-x familiar-ask-jump} (or a click there) goes to it.  An answer counts as
+read once a window showed its conversation.
+
+An answer of the agent that took @samp{familiar-ask-notify-after} seconds (30)
+and isn't in view is also announced through @samp{familiar-notify-function} (a
+desktop notification).
+
+@node What an answer took and how it is answered
+@section What an answer took@comma{} and how it is answered
+
+@samp{M-x familiar-ask-usage} says what the last answer took: the model@comma{} the
+time to its first word@comma{} the whole time@comma{} tokens in (and how many of them
+from the cache) and out@comma{} and what it cost@comma{} or what it would have cost at API
+prices when it came from the subscription.
+
+@samp{M-x familiar-ask-inspect} shows how the conversation is answered: by whom@comma{}
+the agent's process and its state@comma{} model and effort@comma{} directory@comma{} session id@comma{}
+the command line it is run with@comma{} the tools it has@comma{} what waits to be asked.
 
 @node Earlier conversations
 @section Earlier conversations
@@ -535,12 +577,17 @@ ask.
 @tab end the agent's processes (conversations stay)
 @end multitable
 
+Under @emph{The conversation}: @samp{J} goes to the conversation that waits@comma{} @samp{q}
+shows what is asked next@comma{} @samp{U} what the last answer took@comma{} @samp{D} how it is
+answered@comma{} @samp{n} turns the mode line's note on or off.
+
 Choices made in the menu hold for the session.  The entries under
 @emph{Settings} open customize for the ones to keep.
 
 The groups are separate (@samp{transient-define-group})@comma{} so a menu of your own
 can include them: @samp{familiar-menu-ask-group}@comma{} @samp{familiar-menu-code-group}@comma{}
-@samp{familiar-menu-by-group}@comma{} @samp{familiar-menu-back-group}@comma{}
+@samp{familiar-menu-by-group}@comma{} @samp{familiar-menu-conversation-group}@comma{}
+@samp{familiar-menu-back-group}@comma{}
 @samp{familiar-menu-sessions-group}@comma{} @samp{familiar-menu-bridges-group}@comma{}
 @samp{familiar-menu-settings-group}.
 
@@ -608,7 +655,7 @@ when that one is taken.  All share one bearer token@comma{} kept in
 @node Writing a transport
 @chapter Writing a transport
 
-A transport is four methods on a symbol (@samp{familiar-agent.el}):
+A transport is a handful of methods on a symbol (@samp{familiar-agent.el}):
 
 @lisp
 (cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
@@ -616,7 +663,10 @@ A transport is four methods on a symbol (@samp{familiar-agent.el}):
 (cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
 (cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
+(cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
 @end lisp
+
+The last is optional: the command line@comma{} for @samp{familiar-ask-inspect}.
 
 It reports what happens as events@comma{} plists that are the same whatever the
 transport:

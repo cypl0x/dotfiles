@@ -45,6 +45,9 @@ Asking
 * What goes along::
 * Words in the prompt::
 * The conversation::
+* While the agent answers::
+* An answer that waits to be read::
+* What an answer took, and how it is answered: What an answer took and how it is answered.
 * Earlier conversations::
 * Tools::
 
@@ -173,6 +176,9 @@ active minibuffer included.
 * What goes along::
 * Words in the prompt::
 * The conversation::
+* While the agent answers::
+* An answer that waits to be read::
+* What an answer took, and how it is answered: What an answer took and how it is answered.
 * Earlier conversations::
 * Tools::
 
@@ -217,7 +223,7 @@ follow-up moves the conversation over, and the one taking over is given
 what was said so far.
 
 
-File: familiar.info,  Node: The conversation,  Next: Earlier conversations,  Prev: Words in the prompt,  Up: Asking
+File: familiar.info,  Node: The conversation,  Next: While the agent answers,  Prev: Words in the prompt,  Up: Asking
 
 3.3 The conversation
 ====================
@@ -239,9 +245,56 @@ Key         Command
 ‘C-r’ picks an earlier prompt, ‘C-SPC’ completes.
 
 
-File: familiar.info,  Node: Earlier conversations,  Next: Tools,  Prev: The conversation,  Up: Asking
+File: familiar.info,  Node: While the agent answers,  Next: An answer that waits to be read,  Prev: The conversation,  Up: Asking
 
-3.4 Earlier conversations
+3.4 While the agent answers
+===========================
+
+A follow-up asked while the agent is still answering is not lost and
+does not interrupt: it waits, and is asked when the answer is complete.
+Several are asked in the order given.  The header line says how many
+wait.
+
+   ‘M-x familiar-ask-queue’ shows them; one can be taken out, or asked
+before the others.  With a prefix argument all are taken out.  After you
+stopped an answer (‘C-c C-k’) they wait until you ask one from there:
+what was asked next may no longer hold.
+
+
+File: familiar.info,  Node: An answer that waits to be read,  Next: What an answer took and how it is answered,  Prev: While the agent answers,  Up: Asking
+
+3.5 An answer that waits to be read
+===================================
+
+‘M-x familiar-ask-attention-mode’ says in the mode line when a
+conversation is being answered, and when it was answered while no window
+showed it.  ‘M-x familiar-ask-jump’ (or a click there) goes to it.  An
+answer counts as read once a window showed its conversation.
+
+   An answer of the agent that took ‘familiar-ask-notify-after’ seconds
+(30) and isn't in view is also announced through
+‘familiar-notify-function’ (a desktop notification).
+
+
+File: familiar.info,  Node: What an answer took and how it is answered,  Next: Earlier conversations,  Prev: An answer that waits to be read,  Up: Asking
+
+3.6 What an answer took, and how it is answered
+===============================================
+
+‘M-x familiar-ask-usage’ says what the last answer took: the model, the
+time to its first word, the whole time, tokens in (and how many of them
+from the cache) and out, and what it cost, or what it would have cost at
+API prices when it came from the subscription.
+
+   ‘M-x familiar-ask-inspect’ shows how the conversation is answered: by
+whom, the agent's process and its state, model and effort, directory,
+session id, the command line it is run with, the tools it has, what
+waits to be asked.
+
+
+File: familiar.info,  Node: Earlier conversations,  Next: Tools,  Prev: What an answer took and how it is answered,  Up: Asking
+
+3.7 Earlier conversations
 =========================
 
 ‘M-x familiar-ask-sessions’ lists them: title, who answered, when, how
@@ -255,7 +308,7 @@ file.  Following it up after Emacs was restarted resumes that session.
 
 File: familiar.info,  Node: Tools,  Prev: Earlier conversations,  Up: Asking
 
-3.5 Tools
+3.8 Tools
 =========
 
 The model may call Emacs: ‘describe’, ‘apropos’, ‘buffer_text’,
@@ -507,14 +560,19 @@ Key           Choice
 ‘V’           who does the tasks
 ‘K’           end the agent's processes (conversations stay)
 
+   Under _The conversation_: ‘J’ goes to the conversation that waits,
+‘q’ shows what is asked next, ‘U’ what the last answer took, ‘D’ how it
+is answered, ‘n’ turns the mode line's note on or off.
+
    Choices made in the menu hold for the session.  The entries under
 _Settings_ open customize for the ones to keep.
 
    The groups are separate (‘transient-define-group’), so a menu of your
 own can include them: ‘familiar-menu-ask-group’,
 ‘familiar-menu-code-group’, ‘familiar-menu-by-group’,
-‘familiar-menu-back-group’, ‘familiar-menu-sessions-group’,
-‘familiar-menu-bridges-group’, ‘familiar-menu-settings-group’.
+‘familiar-menu-conversation-group’, ‘familiar-menu-back-group’,
+‘familiar-menu-sessions-group’, ‘familiar-menu-bridges-group’,
+‘familiar-menu-settings-group’.
 
 
 File: familiar.info,  Node: Cost and analytics,  Next: History and prompts,  Prev: The menu,  Up: Top
@@ -582,13 +640,16 @@ File: familiar.info,  Node: Writing a transport,  Next: Development,  Prev: Brid
 12 Writing a transport
 **********************
 
-A transport is four methods on a symbol (‘familiar-agent.el’):
+A transport is a handful of methods on a symbol (‘familiar-agent.el’):
 
      (cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
      (cl-defmethod familiar-agent-transport-start ((_ (eql 'mine)) session) …)
      (cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
      (cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
      (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
+     (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
+
+   The last is optional: the command line, for ‘familiar-ask-inspect’.
 
    It reports what happens as events, plists that are the same whatever
 the transport:
@@ -624,35 +685,38 @@ Emacs, each with a session of its own.
 
 Tag Table:
 Node: Top215
-Node: Overview1218
-Node: Installation2778
-Node: Vanilla Emacs3585
-Node: Doom Emacs4360
-Node: Asking4809
-Node: What goes along5201
-Node: Words in the prompt5612
-Node: The conversation7199
-Node: Earlier conversations7976
-Node: Tools8547
-Node: The agent9170
-Node: What it is9503
-Node: Choosing who answers10369
-Node: Models and effort11014
-Node: Emacs' tools for the agent11696
-Node: Starting ahead12461
-Node: The subscription's limits12890
-Node: Billing13334
-Node: Running a particular Claude Code14016
-Node: Another agent over ACP14456
-Node: Tasks14920
-Node: Completion15903
-Node: Magit16633
-Node: The menu17509
-Node: Cost and analytics18795
-Node: History and prompts19544
-Node: Bridges20215
-Node: Writing a transport21088
-Node: Development22499
+Node: Overview1373
+Node: Installation2933
+Node: Vanilla Emacs3740
+Node: Doom Emacs4515
+Node: Asking4964
+Node: What goes along5511
+Node: Words in the prompt5922
+Node: The conversation7509
+Node: While the agent answers8288
+Node: An answer that waits to be read8958
+Node: What an answer took and how it is answered9650
+Node: Earlier conversations10408
+Node: Tools11005
+Node: The agent11628
+Node: What it is11961
+Node: Choosing who answers12827
+Node: Models and effort13472
+Node: Emacs' tools for the agent14154
+Node: Starting ahead14919
+Node: The subscription's limits15348
+Node: Billing15792
+Node: Running a particular Claude Code16474
+Node: Another agent over ACP16914
+Node: Tasks17378
+Node: Completion18361
+Node: Magit19091
+Node: The menu19967
+Node: Cost and analytics21511
+Node: History and prompts22260
+Node: Bridges22931
+Node: Writing a transport23804
+Node: Development25382
 
 End Tag Table
 

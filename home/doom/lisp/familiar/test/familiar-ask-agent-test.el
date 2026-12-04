@@ -1023,5 +1023,178 @@ The tool server listens on a free port, with a token of its own."
             (should-not test-ask-agent--api))
         (delete-directory root t)))))
 
+
+;;;; Asked while the agent answers; what waits to be read; what a turn took
+
+(defun test-ask-agent--until-hanging ()
+  "Wait until the fake agent, hanging, has written half its answer."
+  (let ((deadline (+ (float-time) 5)))
+    (while (and (not (buffer-local-value 'familiar-ask--agent-limit (test-ask-agent--conversation)))
+                (< (float-time) deadline))
+      (accept-process-output nil 0.02))))
+
+(ert-deftest familiar-ask-agent/asked-meanwhile-is-asked-next ()
+  "A follow-up asked while the agent answers waits, untouched, and is asked then."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "first @agent")
+    ;; No output was read yet: the agent is still answering.
+    (familiar-ask "second @follow-up")
+    (familiar-ask "third @follow-up")
+    (with-current-buffer (test-ask-agent--conversation)
+      (should familiar-ask--agent-turn)
+      (should (= (length familiar-ask--queue) 2))
+      (should (string-match-p "2 asked next" (familiar-ask--header-line)))
+      ;; Nothing of them is in the conversation yet.
+      (should (= (how-many "^\\*\\* ." (point-min) (point-max)) 1))
+      (should-not (string-match-p "second" (buffer-string))))
+    (test-ask-agent--wait
+     (lambda () (and (= (length (test-ask-agent--prompts stdin)) 3)
+                     (null (buffer-local-value 'familiar-ask--queue
+                                               (test-ask-agent--conversation))))))
+    (let ((prompts (test-ask-agent--prompts stdin)))
+      (should (string-prefix-p "second" (nth 1 prompts)))
+      (should (string-prefix-p "third" (nth 2 prompts))))
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (= (how-many "^pong$" (point-min) (point-max)) 3))
+      ;; In the order asked, each under its own heading.
+      (should (string-match-p "\\*\\* first\\(?:.\\|\n\\)*pong\\(?:.\\|\n\\)*\\*\\* second\\(?:.\\|\n\\)*pong\\(?:.\\|\n\\)*\\*\\* third\\(?:.\\|\n\\)*pong"
+                              (buffer-string)))
+      (should-not (string-match-p "asked next" (familiar-ask--header-line)))
+      (should (= (length (familiar-agent-sessions)) 1)))))
+
+(ert-deftest familiar-ask-agent/stopping-keeps-what-waits ()
+  "After C-c C-k what was asked next isn't sent; `familiar-ask-queue' asks or removes it."
+  (test-ask-agent--with "claude-pong.jsonl" "hang"
+    (familiar-ask "first @agent")
+    (test-ask-agent--until-hanging)
+    (familiar-ask "second @follow-up")
+    (familiar-ask "third @follow-up")
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (= (length familiar-ask--queue) 2))
+      (familiar-ask-abort))
+    (test-ask-agent--wait)
+    (accept-process-output nil 0.2)
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (= (length familiar-ask--queue) 2))
+      (should (= (length (test-ask-agent--prompts stdin)) 1))
+      ;; Take the second out.
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt table &rest _) (car (all-completions "1. " table))))
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?r "remove"))))
+        (familiar-ask-queue))
+      (should (= (length familiar-ask--queue) 1))
+      (should (equal (car (car familiar-ask--queue)) "third"))
+      ;; Ask the third now.
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt table &rest _) (car (all-completions "1. " table))))
+                ((symbol-function 'read-multiple-choice) (lambda (&rest _) '(?f "first"))))
+        (familiar-ask-queue))
+      (should-not familiar-ask--queue)
+      (should familiar-ask--agent-turn))
+    (let ((deadline (+ (float-time) 5)))
+      (while (and (< (length (test-ask-agent--prompts stdin)) 2) (< (float-time) deadline))
+        (accept-process-output nil 0.02)))
+    (should (string-prefix-p "third" (nth 1 (test-ask-agent--prompts stdin))))
+    (with-current-buffer (test-ask-agent--conversation)
+      (familiar-ask-abort))
+    (test-ask-agent--wait)))
+
+(ert-deftest familiar-ask-agent/queue-cleared ()
+  "With a prefix argument everything that waits is taken out."
+  (test-ask-agent--with "claude-pong.jsonl" "hang"
+    (familiar-ask "first @agent")
+    (test-ask-agent--until-hanging)
+    (familiar-ask "second @follow-up")
+    (with-current-buffer (test-ask-agent--conversation)
+      (familiar-ask-queue t)
+      (should-not familiar-ask--queue)
+      (familiar-ask-abort))
+    (test-ask-agent--wait)
+    (should (= (length (test-ask-agent--prompts stdin)) 1))))
+
+(ert-deftest familiar-ask-agent/usage-of-the-last-answer ()
+  "What an answer took is kept and said in a line."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "what @agent")
+    (test-ask-agent--wait)
+    (with-current-buffer (test-ask-agent--conversation)
+      (should (plist-get familiar-ask--last-usage :tokens))
+      (should (numberp (plist-get familiar-ask--last-usage :seconds)))
+      (let ((text (familiar-ask--usage-text familiar-ask--last-usage)))
+        (should (string-match-p " in" text))
+        (should (string-match-p " out" text))
+        (should (string-match-p "on the subscription" text)))))
+  (should (equal (familiar-ask--usage-text
+                  '(:model sonnet :seconds 3.44 :first-token 0.92 :billing subscription
+                    :tokens (:input 12345 :output 230 :cached 11000) :equivalent 0.0123))
+                 "sonnet  ·  first word after 0.9 s  ·  3.4 s  ·  12.3k in (11.0k from the cache), 230 out  ·  on the subscription (worth $0.0123 at API prices)"))
+  (should (string-match-p "\\$0\\.5000 billed to an API key"
+                          (familiar-ask--usage-text '(:model opus :billing api :cost 0.5)))))
+
+(ert-deftest familiar-ask-agent/inspect ()
+  "How a conversation is answered: the process, what it is run with, its tools."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "what @agent")
+    (test-ask-agent--wait)
+    (with-current-buffer (test-ask-agent--conversation)
+      (let ((lines (familiar-ask--inspect-lines)))
+        (should (string-match-p "the agent" (cdr (assoc "Answered by" lines))))
+        (should (string-match-p "claude, idle" (cdr (assoc "Agent process" lines))))
+        (should (string-match-p "fake-claude\\.sh.*--output-format stream-json"
+                                (cdr (assoc "Run as" lines))))
+        (should (equal (cdr (assoc "Emacs' tools" lines)) "none"))
+        (should (assoc "Session" lines))
+        (should (assoc "Last answer" lines)))
+      ;; Its process gone: the session is said to be resumed.
+      (familiar-ask--agent-stop)
+      (let ((lines (familiar-ask--inspect-lines)))
+        (should-not (assoc "Run as" lines))
+        (should (string-match-p "resumes it" (cdr (assoc "Session" lines))))))
+    (save-window-excursion
+      (with-current-buffer (test-ask-agent--conversation) (familiar-ask-inspect))
+      (with-current-buffer "*familiar inspect*"
+        (should (string-match-p "^Conversation:" (buffer-string)))))))
+
+(ert-deftest familiar-ask-agent/an-answer-waits-to-be-read ()
+  "The mode line says a conversation is answering, then answered, until it is seen."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-ask--watched nil))
+      (should-not (familiar-ask--mode-line))
+      (familiar-ask "what @agent")
+      (should (string-match-p "answering…" (familiar-ask--mode-line)))
+      (test-ask-agent--wait)
+      ;; No window showed it (display-buffer does nothing here).
+      (should (buffer-local-value 'familiar-ask--unseen (test-ask-agent--conversation)))
+      (should (string-match-p "✦answered" (familiar-ask--mode-line)))
+      (save-window-excursion
+        (cl-letf (((symbol-function 'pop-to-buffer) #'set-buffer))
+          (familiar-ask-jump))
+        (should (eq (current-buffer) (test-ask-agent--conversation))))
+      (should-not (buffer-local-value 'familiar-ask--unseen (test-ask-agent--conversation)))
+      (should-not (familiar-ask--mode-line))
+      (should-not familiar-ask--watched)
+      ;; An @echo answer was read where it was shown.
+      (familiar-ask "again @agent @echo")
+      (test-ask-agent--wait)
+      (should-not (buffer-local-value 'familiar-ask--unseen (test-ask-agent--conversation))))))
+
+(ert-deftest familiar-ask-agent/notified-of-a-long-answer ()
+  "An answer that took long and isn't in view is announced; a quick one isn't."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let* ((said nil)
+           (familiar-notify-function (lambda (title body) (push (cons title body) said)))
+           (familiar-ask-notify-after 0))
+      (familiar-ask "what is this @agent")
+      (test-ask-agent--wait)
+      (should (equal said '(("familiar: the agent has answered" . "what is this"))))
+      (setq said nil)
+      (let ((familiar-ask-notify-after 3600))
+        (familiar-ask "and this @agent")
+        (test-ask-agent--wait)
+        (should-not said))
+      (let ((familiar-ask-notify-after nil))
+        (familiar-ask "and that @agent")
+        (test-ask-agent--wait)
+        (should-not said)))))
 (provide 'familiar-ask-agent-test)
 ;;; familiar-ask-agent-test.el ends here

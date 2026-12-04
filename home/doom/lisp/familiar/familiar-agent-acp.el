@@ -62,6 +62,10 @@
 A session started with a model sets it (session/set_config_option)."
   :type 'string :group 'familiar-agent)
 
+(cl-defmethod familiar-agent-transport-command ((_transport (eql 'acp)) _session)
+  "The ACP agent's command."
+  familiar-agent-acp-command)
+
 (defvar familiar-agent-acp-client-function #'acp-make-client
   "Makes the ACP client; called as `acp-make-client' is.  For tests.")
 
