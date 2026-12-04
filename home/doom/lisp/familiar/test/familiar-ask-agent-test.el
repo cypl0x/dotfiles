@@ -23,6 +23,7 @@
   (require 'familiar-ask)
   (require 'familiar-agent)
   (require 'familiar-agent-claude)
+  (require 'familiar-prompts)
   (require 'familiar-history))
 
 (defconst test-ask-agent--fixtures
@@ -54,6 +55,7 @@ conversations go to temporary places."
             (familiar-ask-backend 'api)
             (familiar-ask-agent-tools nil)
             (familiar-ask-agent-builtin-tools nil)
+            (familiar-ask-agent-effort nil)
             (familiar-ask-follow-up nil)
             (familiar-notify-function #'ignore)
             (test-ask-agent--api nil)
@@ -617,6 +619,176 @@ The tool server listens on a free port, with a token of its own."
       (should-not (test-ask-agent--arg args "--allowedTools"))
       (should (string-search (string-trim familiar-ask--agent-system-note)
                              (test-ask-agent--file args))))))
+
+(ert-deftest familiar-ask-agent/turn-tools-reach-the-agent ()
+  "A word that brings tools for a turn (an @server) brings them to the agent."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (test-ask-agent--with-tools (list (test-ask-agent--tool "look"))
+      (let ((familiar-ask-keyword-functions (list (lambda () '(("srv" . "a server")))))
+            (familiar-ask-turn-tools-functions
+             (list (lambda (keywords _origin)
+                     (and (memq 'srv keywords) (list (test-ask-agent--tool "remote")))))))
+        (familiar-ask "what is this @agent @srv")
+        (test-ask-agent--wait)
+        (should (equal (test-ask-agent--arg args "--allowedTools")
+                       "mcp__emacs__look,mcp__emacs__remote"))
+        (should-not (string-match-p "@srv" (car (test-ask-agent--prompts stdin))))
+        ;; Asked again without the word: without its tools.
+        (familiar-ask "and now @follow-up")
+        (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+        (should (equal (test-ask-agent--arg args "--allowedTools") "mcp__emacs__look"))))))
+
+;;;; How hard it thinks
+
+(ert-deftest familiar-ask-agent/effort ()
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (should (equal (familiar-ask--take-effort "think @effort:high about it")
+                   '("think about it" . "high")))
+    (should (equal (familiar-ask--take-effort "plain") '("plain" . nil)))
+    (should-error (familiar-ask "q @agent @effort:enormous") :type 'user-error)
+    (should-error (familiar-ask "q @agent @effort") :type 'user-error)
+    ;; Unsaid: the agent's own default, no argument.
+    (familiar-ask "first @agent")
+    (test-ask-agent--wait)
+    (should-not (test-ask-agent--arg args "--effort"))
+    (let ((session (buffer-local-value 'familiar-ask--agent-session (test-ask-agent--conversation))))
+      ;; Said in a follow-up: a process that thinks so, the conversation resumed.
+      (familiar-ask "second @follow-up @effort:high")
+      (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+      (should (equal (test-ask-agent--arg args "--effort") "high"))
+      (should (equal (test-ask-agent--arg args "--resume") "88e2827b-bf73-423b-a4aa-d9d9af47c284"))
+      (should (string-prefix-p "second\n\n#+begin_context" (nth 1 (test-ask-agent--prompts stdin))))
+      (with-current-buffer (test-ask-agent--conversation)
+        (should-not (string-match-p "@effort" (buffer-string)))
+        (should (equal (familiar-ask--agent-property "FAMILIAR_AGENT_EFFORT") "high"))
+        (should-not (eq session familiar-ask--agent-session))
+        ;; It stays so: typed without the word, the same process.
+        (setq session familiar-ask--agent-session)
+        (goto-char (point-max))
+        (insert "third")
+        (familiar-ask-send-follow-up))
+      (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 3)))
+      (with-current-buffer (test-ask-agent--conversation)
+        (should (eq session familiar-ask--agent-session))
+        ;; Typed with the word: taken out, obeyed.
+        (goto-char (point-max))
+        (insert "fourth @effort:low")
+        (familiar-ask-send-follow-up))
+      (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 4)))
+      (should (equal (test-ask-agent--arg args "--effort") "low"))
+      (should (equal (nth 3 (test-ask-agent--prompts stdin)) "fourth")))))
+
+(ert-deftest familiar-ask-agent/effort-by-default-and-over-the-api ()
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-ask-agent-effort 'medium))
+      (familiar-ask "first @agent")
+      (test-ask-agent--wait)
+      (should (equal (test-ask-agent--arg args "--effort") "medium")))
+    ;; Over the API the word is taken out, and nothing else changes.
+    (familiar-ask "what is this @api @effort:high" t)
+    (should (= (length test-ask-agent--api) 1))
+    (with-current-buffer (car test-ask-agent--api)
+      (should-not (string-match-p "@effort\\|:high" (buffer-string))))))
+
+;;;; What it costs, what is left
+
+(ert-deftest familiar-ask-agent/subscription-limits ()
+  (skip-unless test-familiar-available)
+  (let* ((familiar-ask-agent-limit-warning 0.8)
+         (soon (+ (float-time) 3600))
+         (calm (list :type 'rate-limit :status "allowed" :window "seven_day"
+                     :utilization 0.41 :resets-at soon))
+         (near (list :type 'rate-limit :status "allowed" :window "five_hour"
+                     :utilization 0.85 :resets-at soon))
+         (warned (list :type 'rate-limit :status "allowed_warning" :window "five_hour"
+                       :utilization 0.97 :resets-at soon))
+         (out (list :type 'rate-limit :status "rejected" :window "five_hour"
+                    :utilization 1.0 :resets-at soon :overage t))
+         said)
+    (should-not (familiar-ask--limit-pressing-p calm))
+    (should (familiar-ask--limit-pressing-p near))
+    (should (familiar-ask--limit-pressing-p out))
+    (let ((familiar-ask-agent-limit-warning nil))
+      (should-not (familiar-ask--limit-pressing-p near))
+      (should (familiar-ask--limit-pressing-p warned)))
+    (should (equal (familiar-ask--limit-text calm) "41% of the week's window"))
+    (should (equal (familiar-ask--limit-text near)
+                   (format "85%% of the 5-hour window, anew %s" (format-time-string "%R" soon))))
+    (should (string-prefix-p "97% of the 5-hour window, nearly used up, anew "
+                             (familiar-ask--limit-text warned)))
+    (should (string-prefix-p "100% of the 5-hour window, used up, anew "
+                             (familiar-ask--limit-text out)))
+    ;; A window that ends days from now: the day too.
+    (should (string-match-p "anew [[:alpha:]]+\\.? [0-9:]+\\'"
+                            (familiar-ask--limit-text
+                             (plist-put (copy-sequence near) :resets-at (+ (float-time) (* 72 3600))))))
+    ;; Said once when it starts pressing, again when it worsens; not each turn.
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'message)
+                 (lambda (fmt &rest xs) (when fmt (push (apply #'format fmt xs) said)))))
+        (familiar-ask--agent-limit calm)
+        (should-not said)
+        (familiar-ask--agent-limit near)
+        (should (= (length said) 1))
+        (familiar-ask--agent-limit (copy-sequence near))
+        (should (= (length said) 1))
+        (familiar-ask--agent-limit warned)
+        (should (= (length said) 2))
+        (familiar-ask--agent-limit out)
+        (should (= (length said) 3))
+        (should (string-match-p "used up.*extra usage is being billed" (car said))))
+      (should (eq familiar-ask--agent-limit out)))))
+
+(ert-deftest familiar-ask-agent/billed-to-an-api-key-says-so ()
+  "An agent that found an API key isn't on the subscription: said, and counted."
+  (test-ask-agent--with "claude-billed.jsonl" nil
+    (familiar-ask "first @agent")
+    (test-ask-agent--wait)
+    (familiar-ask "second @follow-up")
+    (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+    (with-current-buffer (test-ask-agent--conversation)
+      ;; In the header line; the answer stays the model's text.
+      (should familiar-ask--agent-billed)
+      (should (string-match-p "agent, billed to an API key  ·  2 prompts  ·  \\$0\\.000[0-9]"
+                              (familiar-ask--header-line)))
+      (should (equal (familiar-ask--answer-text (familiar-ask--last-answer-bounds)) "pong"))
+      (should (> familiar-ask--cost 0)))
+    (let ((entry (car (test-ask-agent--ledger))))
+      (should (eq (nth 10 entry) 'agent-api))
+      (should (> (nth 6 entry) 0)))))
+
+;;;; Library prompts
+
+(ert-deftest familiar-ask-agent/library-prompts ()
+  "@p:NAME on the agent: the steps before the last one run there too."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let* ((root (make-temp-file "familiar-prompts" t))
+           (familiar-prompts-directory (expand-file-name "mine" root))
+           (familiar-prompts-fabric-directory (expand-file-name "fabric" root))
+           (familiar-prompts--cache nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'gptel-request)
+                     (lambda (&rest _) (error "Asked the API"))))
+            (make-directory familiar-prompts-directory t)
+            (with-temp-file (expand-file-name "shorten.md" familiar-prompts-directory)
+              (insert "Shorten this: {{input}}"))
+            (with-temp-file (expand-file-name "polish.md" familiar-prompts-directory)
+              (insert "Polish this: {{input}}"))
+            ;; One: its instructions around what was asked.
+            (familiar-ask "some words @agent @p:polish")
+            (test-ask-agent--wait)
+            (let ((prompts (test-ask-agent--prompts stdin)))
+              (should (= (length prompts) 1))
+              (should (string-match-p "Polish this: some words" (car prompts)))
+              (should-not (string-match-p "@agent\\|@p:" (car prompts))))
+            ;; Two: the first runs on the agent as well, the second on its answer.
+            (familiar-ask "other words @agent @p:shorten @p:polish" t)
+            (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 3)))
+            (let ((prompts (test-ask-agent--prompts stdin)))
+              (should (string-match-p "Shorten this: other words" (nth 1 prompts)))
+              (should (string-match-p "Polish this: pong" (nth 2 prompts))))
+            (should-not test-ask-agent--api))
+        (delete-directory root t)))))
 
 (provide 'familiar-ask-agent-test)
 ;;; familiar-ask-agent-test.el ends here

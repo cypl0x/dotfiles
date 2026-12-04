@@ -146,20 +146,21 @@ TEXT is quoted as Org quotes code (a line starting with * stays text)."
   (format "%s\n#+begin_src markdown\n%s\n#+end_src"
           heading (org-escape-code-in-string (string-trim text))))
 
-(defun familiar-prompts--run-chain (names input origin finish)
+(defun familiar-prompts--run-chain (names input origin finish &optional via)
   "Run NAMES (prompt names) on INPUT, each on the one before's output.
-Call FINISH with the last output.  ORIGIN is where it was asked from."
+Call FINISH with the last output.  ORIGIN is where it was asked from; VIA
+\(`agent' or `api') who runs them, nil: as `familiar-via' says for asking."
   (if (null names)
       (funcall finish input)
     (let ((p (familiar-prompts--get (car names))))
       (message "familiar: %s…" (car names))
       (familiar-request
        (familiar-prompts--fill (plist-get p :text) input)
-       :task 'ask
+       :task 'ask :via via
        :callback
        (lambda (response _info)
          (when (stringp response)
-           (familiar-prompts--run-chain (cdr names) response origin finish)))))))
+           (familiar-prompts--run-chain (cdr names) response origin finish via)))))))
 
 (defun familiar-prompts--ask-a (fn prompt &rest args)
   "Around `familiar-ask' (FN): apply the prompt of each @p:NAME in PROMPT.
@@ -185,7 +186,12 @@ answers in the conversation."
             (familiar-prompts--run-chain
              (butlast names)
              (concat text "\n\n" (familiar-ask--context origin))
-             origin send)
+             origin send
+             ;; The steps before the last run where the last one answers.
+             (let ((words (cdr (familiar-ask--keywords text))))
+               (cond ((memq 'agent words) 'agent)
+                     ((memq 'api words) 'api)
+                     ((eq familiar-ask-backend 'agent) 'agent))))
           (funcall send text))))))
 
 (advice-add 'familiar-ask :around #'familiar-prompts--ask-a)

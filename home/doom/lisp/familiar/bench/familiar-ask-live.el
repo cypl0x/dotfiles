@@ -48,8 +48,17 @@
             (goto-char 8)
             (familiar-ask "Is there a bug in this function? One sentence. Then a fenced elisp block with the fix. @agent @fast")
             (familiar-ask-live--wait name)
-            (familiar-ask "Name the function you just fixed, one word, in `code` markup. @follow-up")
+            ;; Another effort: another process, which must take the session up.
+            (familiar-ask "Name the function you just fixed, one word, in `code` markup. @follow-up @effort:low")
             (familiar-ask-live--wait name)
+            (with-current-buffer name
+              (let ((session familiar-ask--agent-session))
+                (princ (format "effort: %s  tools offered: %d\n"
+                               (familiar-agent-session-effort session)
+                               (length (plist-get (familiar-agent-session-options session)
+                                                  :emacs-tools))))
+                (unless (equal (familiar-agent-session-effort session) "low")
+                  (error "@effort didn't reach the agent"))))
             (with-current-buffer name
               (princ (replace-regexp-in-string
                       "^#\\+begin_context\\(?:.\\|\n\\)*?#\\+end_context" "[context]"

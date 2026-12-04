@@ -302,9 +302,11 @@ An alist: ((commit . agent) (complete . api)) keeps completion on the API
 (declare-function familiar-agent-request "familiar-agent" (prompt &rest args))
 (declare-function familiar-agent-available-p "familiar-agent" (&optional transport))
 
-(defun familiar--request-agent (prompt model task system stream callback silent)
+(defun familiar--request-agent (prompt model task system stream callback silent
+                                       &optional effort)
   "Ask the agent PROMPT for TASK on MODEL; ledger and history as for the API.
-SYSTEM, STREAM, CALLBACK and SILENT as in `familiar-request'."
+SYSTEM, STREAM, CALLBACK and SILENT as in `familiar-request'; EFFORT is
+how hard it thinks (nil: as it does by default)."
   (let ((started (float-time))
         (project (familiar--ledger-project))
         (text (if (stringp prompt) prompt
@@ -314,6 +316,7 @@ SYSTEM, STREAM, CALLBACK and SILENT as in `familiar-request'."
                          concat (format "%s: %s\n\n" (if (cl-evenp i) "User" "Assistant") turn)))))
     (familiar-agent-request
      text :system system :model (and model (format "%s" model)) :stream stream
+     :effort effort
      :callback
      (lambda (response info)
        (cond
@@ -336,7 +339,7 @@ SYSTEM, STREAM, CALLBACK and SILENT as in `familiar-request'."
               :task task :model (format "%s (agent)" answered) :tokens tokens :cost cost)))))
        (funcall callback response info)))))
 
-(cl-defun familiar-request (prompt &key task system escalate stream callback tools model backend silent via)
+(cl-defun familiar-request (prompt &key task system escalate stream callback tools model backend silent via effort)
   "Send PROMPT for TASK with SYSTEM prompt; call CALLBACK like `gptel-request'.
 The model comes from TASK's tier (one higher when ESCALATE), unless MODEL
 \(on BACKEND) is given.  STREAM gets the answer in pieces as it arrives.
@@ -346,6 +349,7 @@ tools) are offered; when the model calls them, the streamed segment ends
 \"tool_use\", before gptel runs them and continues.  SILENT: a
 background request, priced but not kept in the history, failing quietly.
 VIA, `api' or `agent', says who answers; without it `familiar-via' does.
+EFFORT (low, medium, high, xhigh, max) is how hard an agent thinks.
 An agent answers only what needs neither TOOLS nor a certain BACKEND.
 Returns the model used."
   (let* ((model (or model (familiar--model task escalate)))
@@ -364,7 +368,7 @@ Returns the model used."
              (not tools) (not backend)
              (require 'familiar-agent nil t)
              (familiar-agent-available-p))
-        (familiar--request-agent prompt model task system stream callback silent)
+        (familiar--request-agent prompt model task system stream callback silent effort)
      (gptel-request prompt
       :system system
       :stream stream

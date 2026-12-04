@@ -107,16 +107,16 @@ model, effort, state, queue.
 *** DONE P2.5 ERT: recorded stream fixtures replayed through a fake process; stream cut at every position gives the same events; mutation-checked (broken framing and a deaf cancel fail 5 tests)
 
 ** P3 familiar-ask on the agent
-*** VERIFY P3.1 =@agent= / =@api=, sticky =familiar-ask-backend=, header line — tests green; the prompt ("Ask (model):") doesn't name the backend yet
+*** DONE P3.1 =@agent= / =@api=, sticky =familiar-ask-backend=, header line; the prompt says "Ask (MODEL, agent):" when the agent is the default — /backend-for, /default-backend-and-api-word, live header
 *** DONE P3.2 Conversation sink: same heading, context block, Markdown→Org, =gptel= property, tool blocks, save, history — familiar-ask-agent/a-turn, /markdown-becomes-org, /tool-calls-are-folded-blocks; live: bench/familiar-ask-live.el (ASK LIVE OK)
-*** VERIFY P3.3 =@fast/@smart/@deep= → agent models; =@model:subscription:NAME= — tests green; effort not settable yet
+*** DONE P3.3 =@fast/@smart/@deep= → agent models; =@model:subscription:NAME=; =@effort:LEVEL= and =familiar-ask-agent-effort= (kept with the conversation) — /tier-word-…, /model-word-…, /effort, /effort-by-default-and-over-the-api; live: an =@effort:low= follow-up restarted the process and kept the conversation
 *** DONE P3.4 =@echo= — familiar-ask-agent/echo
 *** DONE P3.5 =@inline= / =@replace= (one undo) — familiar-ask-agent/inline
 *** DONE P3.6 Follow-ups stay with whoever answered last — familiar-ask-agent/follow-ups-stay-with-the-agent; live follow-up kept the conversation
 *** DONE P3.7 Backend change inside a conversation, both ways — /taking-over-from-the-api, /api-turn-between-is-handed-over
 *** VERIFY P3.8 Resume a reopened conversation (session id in the Org file) — /resumes-a-reopened-conversation with the fake; resume itself proven live at the transport; not yet tried across a real daemon restart
-*** VERIFY P3.9 Abort (C-c C-k), failed turn, no agent installed — tests green; rate limit reached and "billed to an API key" not yet said in the buffer
-*** TODO P3.10 =@p:NAME= prompts and =@server= MCP words on the agent
+*** DONE P3.9 Abort (C-c C-k), failed turn, no agent installed; the subscription's window said when it presses (80%, warning, used up; with the time it starts anew); an agent billed to an API key says so in the header line — /abort, /a-failed-turn-says-so, /no-agent-installed, /subscription-limits, /billed-to-an-api-key-says-so
+*** DONE P3.10 =@p:NAME= prompts (a chain's earlier steps run on the agent too) and a turn's own tools (=@server=) on the agent — /library-prompts, /turn-tools-reach-the-agent.  Not tried live against a real MCP server of a project
 
 ** P4 Emacs as the agent's tools
 *** DONE P4.1 The conversation's gptel tools over familiar's HTTP server, one MCP endpoint per conversation (=familiar-agent-tools.el=) — familiar-agent-tools/* (5), familiar-ask-agent/emacs-tools-are-offered, /no-tools-when-switched-off; live: bench/familiar-agent-tools-live.el (TOOLS LIVE OK 2026-12-04: the real CLI called two tools, arguments and results both ways, on the subscription)
@@ -128,7 +128,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 
 ** P5 One ledger, one history, one analytics
 *** DONE P5.1 Ledger: backend field, $0 billed, API-equivalent kept — asserted in /a-turn; live ledger shows 0.0 spent, equivalents kept
-*** WIP P5.2 Subscription window: in the conversation's header line (done); menu and reset time (todo)
+*** WIP P5.2 Subscription window: in the conversation's header line, with the reset time once it presses (done); menu (todo, with P7.1)
 *** TODO P5.3 Analytics: per-backend split, "saved by subscription"
 *** TODO P5.4 Earlier conversations picker: both backends, agent-shell and Claude Code transcripts as sources
 
@@ -151,7 +151,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P8.4 Info manual (=familiar.texi= from Org)
 
 ** P9 Proof
-*** DONE P9.1 166/166 ERT (120 before + 46 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 172/172 ERT (120 before + 52 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** TODO P9.4 Reliability: process killed mid-turn, cancel, two conversations at once, daemon restart

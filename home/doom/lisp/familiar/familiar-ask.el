@@ -111,6 +111,19 @@ nil: none; what it does, it does through Emacs' tools."
   "Model names the agent knows besides `familiar-models', for @model:NAME."
   :type '(repeat string) :group 'familiar)
 
+(defcustom familiar-ask-agent-effort nil
+  "How hard the agent thinks, unless a prompt says @effort:LEVEL.
+nil: as the agent does by default."
+  :type '(choice (const :tag "The agent's default" nil)
+                 (const low) (const medium) (const high) (const xhigh) (const max))
+  :group 'familiar)
+
+(defconst familiar-ask--efforts '("low" "medium" "high" "xhigh" "max")
+  "The LEVELs of @effort:LEVEL.")
+
+(defvar familiar-ask--turn-effort nil
+  "The @effort of the turn being sent (a string), or nil.")
+
 (defvar familiar-ask-keywords
   '(("follow-up" . "continue the running conversation")
     ("new" . "start a fresh conversation")
@@ -118,6 +131,7 @@ nil: none; what it does, it does through Emacs' tools."
     ("model" . "pick who answers: any gptel model, or a running agent (@model:NAME)")
     ("agent" . "answered by the coding agent, on your subscription")
     ("api" . "answered over the API (gptel), billed per token")
+    ("effort" . "how hard the agent thinks (@effort:low … @effort:max)")
     ("inline" . "write the answer into the buffer, at point or after the region")
     ("replace" . "write the answer in place of the region")
     ("transient" . "choose where, which conversation and who answers before sending"))
@@ -226,6 +240,15 @@ the agent with its next prompt.")
 
 (defvar-local familiar-ask--agent-limit nil
   "The subscription's limits as last reported: a `rate-limit' event.")
+
+(defvar-local familiar-ask--agent-billed nil
+  "Non-nil once this conversation said its agent is billed to an API key.")
+
+(defcustom familiar-ask-agent-limit-warning 0.8
+  "Say so when this much of a subscription window is used (0.8: 80%).
+nil: only when the subscription itself warns or refuses."
+  :type '(choice (const :tag "Only the subscription's own warnings" nil) number)
+  :group 'familiar)
 
 ;;;; Context
 
@@ -543,7 +566,9 @@ An @model in it picks who answers, as in the M-ß prompt."
     (let* ((start (save-excursion (re-search-backward "^\\*\\* " nil t) (+ (point) 3)))
            (typed (string-trim (buffer-substring-no-properties start (point-max))))
            ;; @agent / @api in the follow-up change who answers from here on.
-           (words (familiar-ask--keywords typed))
+           (effort (familiar-ask--take-effort typed))
+           (familiar-ask--turn-effort (cdr effort))
+           (words (familiar-ask--keywords (car effort)))
            (backend (familiar-ask--backend-for (cdr words) model familiar-ask--backend)))
       (cond ((eq (car model) 'agent)
              (familiar-ask--hand-off typed (cdr model) familiar-ask--origin))
@@ -553,7 +578,7 @@ An @model in it picks who answers, as in the M-ß prompt."
                                          (familiar-ask--agent-model model tier))))
             (t
              ;; gptel sends the buffer: the words it doesn't know come out.
-             (when (cdr words)
+             (when (or (cdr words) (cdr effort))
                (delete-region start (point-max))
                (insert (car words)))
              (setq familiar-ask--backend 'api)
@@ -590,7 +615,8 @@ win over this mode's map;
   (format " ✦ familiar-ask  ·  %s%s  ·  %s  ·  %s%s"
           (or familiar-ask--last-model gptel-model)
           (cond (familiar-ask--agent-turn "  ·  agent, answering…")
-                ((eq familiar-ask--backend 'agent) "  ·  agent")
+                ((eq familiar-ask--backend 'agent)
+                 (if familiar-ask--agent-billed "  ·  agent, billed to an API key" "  ·  agent"))
                 (t ""))
           (let ((n (how-many "^\\*\\* ." (point-min) (point-max))))
             (format "%d prompt%s" n (if (= n 1) "" "s")))
@@ -982,6 +1008,7 @@ colon: a model name (the current backend's first) or an agent."
 (declare-function familiar-agent-session-id "familiar-agent" (session))
 (declare-function familiar-agent-session-model "familiar-agent" (session))
 (declare-function familiar-agent-session-directory "familiar-agent" (session))
+(declare-function familiar-agent-session-effort "familiar-agent" (session))
 (declare-function gptel--stream-convert-markdown->org "gptel-org" (start-marker))
 (declare-function familiar-agent-tools-offer "familiar-agent-tools" (tools &rest args))
 (declare-function familiar-agent-tools-withdraw "familiar-agent-tools" (offer))
@@ -1019,6 +1046,27 @@ agent takes as it is."
   (cond ((null model) tier)
         ((eq (car-safe model) 'agent) tier)
         (t (cdr model))))
+
+(defun familiar-ask--take-effort (prompt)
+  "PROMPT without its @effort:LEVEL, and the level: (TEXT . LEVEL)."
+  (if (string-match "\\(?:^\\|[ \t]+\\)@effort\\(?::\\(\\S-+\\)\\)?\\(?:[ \t]+\\|$\\)" prompt)
+      (let ((level (match-string 1 prompt)))
+        (unless (member level familiar-ask--efforts)
+          (user-error "@effort:%s — one of %s" (or level "")
+                      (string-join familiar-ask--efforts ", ")))
+        (cons (string-trim (replace-match " " t t prompt)) level))
+    (cons prompt nil)))
+
+(defun familiar-ask--effort (&optional session)
+  "How hard the agent thinks this turn: its @effort, else as SESSION does,
+else `familiar-ask-agent-effort'.  A string, or nil for the agent's default."
+  (when-let* ((effort (or familiar-ask--turn-effort
+                          (and session (familiar-agent-session-effort session))
+                          (familiar-ask--agent-property "FAMILIAR_AGENT_EFFORT")
+                          familiar-ask-agent-effort))
+              (effort (format "%s" effort))
+              ((not (string-empty-p effort))))
+    effort))
 
 (defun familiar-ask--take-tier (prompt)
   "PROMPT without its @fast, @smart or @deep, and that tier's model.
@@ -1059,6 +1107,7 @@ resumed), nil when it kept or resumed it."
          (model (or model
                     (and live (familiar-agent-session-model session))
                     (alist-get familiar-ask-tier familiar-models)))
+         (effort (familiar-ask--effort (and live session)))
          (id (or (and session (familiar-agent-session-id session))
                  (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION")))
          (dir (or (and session (familiar-agent-session-directory session))
@@ -1079,16 +1128,17 @@ resumed), nil when it kept or resumed it."
            (names (and offer (familiar-agent-tools-names offer))))
       (if (and live
                (equal (format "%s" model) (format "%s" (familiar-agent-session-model session)))
+               (equal effort (familiar-agent-session-effort session))
                ;; It learned its tools when it started: other ones (an
                ;; @server's this turn), another process.
                (equal names (plist-get (familiar-agent-session-options session) :emacs-tools)))
           (cons session nil)
-        ;; Another model, other tools, or no process: a new one, taking up
+        ;; Another model or effort, other tools, or no process: a new one, taking up
         ;; the session the agent kept on disk when there is one.
         (when live (familiar-agent-stop session))
         (setq familiar-ask--agent-session
               (familiar-agent-start
-               :model model :directory dir :owner buf
+               :model model :effort effort :directory dir :owner buf
                :system (if names familiar-ask-system
                          (concat familiar-ask-system familiar-ask--agent-system-note))
                :options (append
@@ -1226,6 +1276,12 @@ or `ignore' for what a later API turn shouldn't be sent."
                                     (if billed 'agent-api 'agent)
                                     (plist-get event :equivalent)))
             (cl-incf familiar-ask--cost familiar-ask--last-cost)
+            (when (and billed (not familiar-ask--agent-billed))
+              ;; Not what one expects of "the subscription": said once,
+              ;; and kept in the header line (not in the answer: that is
+              ;; the model's text, to everything that reads it).
+              (setq familiar-ask--agent-billed t)
+              (message "✦ familiar: this agent's answers are billed to an API key, not the subscription"))
             (when (plist-get event :cancelled)
               (familiar-ask--agent-insert "\n/(stopped)/\n" 'ignore)))))
         (setq familiar-ask--agent-turn nil)
@@ -1253,6 +1309,8 @@ or `ignore' for what a later API turn shouldn't be sent."
           (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION" id)
           (familiar-ask--agent-property "FAMILIAR_AGENT_DIRECTORY"
                                         (familiar-agent-session-directory session))
+          (when-let* ((effort (familiar-agent-session-effort session)))
+            (familiar-ask--agent-property "FAMILIAR_AGENT_EFFORT" effort))
           (familiar-ask--agent-property "FAMILIAR_AGENT_SEEN"
                                         ;; All but the empty heading just written.
                                         (number-to-string (1- (familiar-ask--agent-headings)))))
@@ -1314,8 +1372,7 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
                               (familiar-ask--agent-insert org))))
                    ('tool (familiar-ask--agent-tool event))
                    ('tool-result (familiar-ask--agent-tool-result event))
-                   ('rate-limit (setq familiar-ask--agent-limit event)
-                                (force-mode-line-update))
+                   ('rate-limit (familiar-ask--agent-limit event))
                    ((or 'done 'error) (familiar-ask--agent-finish buf event))))))))
         (force-mode-line-update)
         buf))))
@@ -1331,16 +1388,52 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
              (message "✦ familiar: stopping the agent…"))
     (gptel-abort (current-buffer))))
 
-(defun familiar-ask--limit-text ()
-  "The subscription's limits for the header line, or nil."
-  (when-let* ((limit familiar-ask--agent-limit)
+(defun familiar-ask--limit-pressing-p (limit)
+  "Non-nil when LIMIT (a `rate-limit' event) is worth a word: the
+subscription warns or refuses, or `familiar-ask-agent-limit-warning' is reached."
+  (or (not (member (plist-get limit :status) '(nil "allowed")))
+      (and familiar-ask-agent-limit-warning
+           (numberp (plist-get limit :utilization))
+           (>= (plist-get limit :utilization) familiar-ask-agent-limit-warning))))
+
+(defun familiar-ask--limit-resets (limit)
+  "When LIMIT's window starts anew, as text, or nil."
+  (when-let* ((at (plist-get limit :resets-at))
+              ((numberp at)))
+    (format-time-string (if (< (- at (float-time)) (* 20 3600)) "%R" "%a %R") at)))
+
+(defun familiar-ask--limit-text (&optional limit)
+  "The subscription's limits (LIMIT, else this conversation's last) for
+the header line, or nil.  With the time the window starts anew once it presses."
+  (when-let* ((limit (or limit familiar-ask--agent-limit))
               (used (plist-get limit :utilization)))
-    (format "%d%% of the %s window%s"
-            (round (* 100 used))
-            (pcase (plist-get limit :window)
-              ("seven_day" "week's") ("five_hour" "5-hour") (w (or w "")))
-            (if (equal (plist-get limit :status) "allowed") ""
-              (format " (%s)" (plist-get limit :status))))))
+    (concat
+     (format "%d%% of the %s window"
+             (round (* 100 used))
+             (pcase (plist-get limit :window)
+               ("seven_day" "week's") ("five_hour" "5-hour") (w (or w ""))))
+     (pcase (plist-get limit :status)
+       ((or 'nil "allowed") "")
+       ("allowed_warning" ", nearly used up")
+       ("rejected" ", used up")
+       (status (format " (%s)" status)))
+     (when-let* (((familiar-ask--limit-pressing-p limit))
+                 (resets (familiar-ask--limit-resets limit)))
+       (format ", anew %s" resets)))))
+
+(defun familiar-ask--agent-limit (event)
+  "The agent reported EVENT about the subscription's limits: keep it for
+the header line, and say so the first time it presses (and when it worsens)."
+  (let ((before familiar-ask--agent-limit))
+    (setq familiar-ask--agent-limit event)
+    (when (and (familiar-ask--limit-pressing-p event)
+               (or (null before)
+                   (not (familiar-ask--limit-pressing-p before))
+                   (not (equal (plist-get before :status) (plist-get event :status)))))
+      (message "✦ familiar: the subscription: %s%s"
+               (or (familiar-ask--limit-text event) (plist-get event :status))
+               (if (plist-get event :overage) " — extra usage is being billed" "")))
+    (force-mode-line-update)))
 
 ;;;; @inline and @replace: the answer goes where you are
 
@@ -1438,6 +1531,9 @@ replaced text with it)."
      request :task 'ask :system familiar-ask--inline-system :stream t
      :model (or (cdr model) (alist-get familiar-ask-tier familiar-models))
      :backend (car model) :via (if agent 'agent 'api)
+     :effort (and agent (or familiar-ask--turn-effort
+                            (and familiar-ask-agent-effort
+                                 (format "%s" familiar-ask-agent-effort))))
      :callback
      (lambda (response _info)
        (when (buffer-live-p buf)
@@ -1644,7 +1740,10 @@ remembered @model doesn't come back then (it would win over MODEL)."
         (add-hook 'after-change-functions #'familiar-ask--highlight-modifiers nil t)
         (familiar-ask--highlight-modifiers)
         (run-hooks 'familiar-ask-prompt-setup-hook))
-    (prog1 (read-string (format "Ask (%s): " (or model (alist-get familiar-ask-tier familiar-models)))
+    (prog1 (read-string (format "Ask (%s%s): "
+                                (or model (alist-get familiar-ask-tier familiar-models))
+                                ;; Who answers when the prompt doesn't say.
+                                (if (eq familiar-ask-backend 'agent) ", agent" ""))
                         (prog1 (or familiar-ask--draft
                                    (when-let* (((and familiar-ask-remember-modifiers))
                                                (kept (if model
@@ -1689,7 +1788,10 @@ MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
            (and (equal current-prefix-arg '(4)) (if familiar-ask-follow-up t 'follow-up))
            origin model)))
   (pcase-let* ((`(,prompt . ,spec) (familiar-ask--model-spec prompt))
-               (`(,prompt . ,keywords) (familiar-ask--keywords prompt)))
+               (`(,prompt . ,effort) (familiar-ask--take-effort prompt))
+               (familiar-ask--turn-effort (or effort familiar-ask--turn-effort))
+               (`(,prompt . ,keywords) (familiar-ask--keywords prompt))
+               (keywords (remq 'effort keywords)))
     (when (string-blank-p prompt) (user-error "Empty prompt"))
     ;; @model:NAME and a tier preset (@fast/@smart/@deep) clash: the preset
     ;; overrides the model gptel-side.  Error early instead of silently wrong.
@@ -1715,6 +1817,8 @@ MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
                            (buffer-local-value 'familiar-ask--backend
                                                (get-buffer familiar-ask--buffer-name))))
              (backend (familiar-ask--backend-for keywords model current)))
+        (when (and effort (not (eq backend 'agent)))
+          (message "✦ familiar: @effort is the agent's; over the API the model thinks as set up"))
         (cond
          ;; @model:agent-shell and the like: handed to a running agent's own
          ;; window, which answers there.
