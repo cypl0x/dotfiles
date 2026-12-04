@@ -201,96 +201,119 @@ integrates with the theme rather than shouting over it."
 
 ;;;; Focus: box the diagnostic at point or under the mouse ────────────────────
 
-;; When the cursor or mouse hovers a diagnostic, a thin box in the
-;; severity's color frames the finding.  Move away → box gone.  Works
-;; for flycheck, flymake, jinx, and anything using flycheck-overlay or
-;; flymake-overlay properties.
+;; A thin padded box in the severity's color frames whichever diagnostic
+;; the cursor sits on or the mouse hovers.  Move away → box gone.  Every
+;; diagnostic is treated the same (flycheck, flymake, jinx, well-formed);
+;; they differ only in their severity color.
 
-(defvar +diagnostics--focus-ov nil "The current focus overlay (global, not buffer-local).")
+(defvar +diagnostics--focus-ov nil "The current focus box overlay.")
+(defvar +diagnostics--focus-pos nil "(BUFFER . POS) of the current focus, to avoid flicker.")
 
 (defun +diagnostics--diag-at (pos &optional buffer)
-  "The first diagnostic overlay at POS in BUFFER (or current)."
+  "The first diagnostic overlay at POS in BUFFER."
   (with-current-buffer (or buffer (current-buffer))
     (seq-find (lambda (ov)
                 (or (overlay-get ov 'flycheck-overlay)
+                    (overlay-get ov 'flycheck-error)
                     (overlay-get ov 'flymake-overlay)
-                    (overlay-get ov 'jinx)
-                    ;; well-formed overlays use flycheck
-                    (overlay-get ov 'flycheck-error)))
+                    (overlay-get ov 'flymake-diagnostic)
+                    (overlay-get ov 'jinx)))
               (overlays-at pos))))
 
 (defun +diagnostics--severity-color (ov)
-  "The underline or foreground color from diagnostic OV's face."
+  "Underline color from OV's face, falling back to error color."
   (when-let* ((face (overlay-get ov 'face)))
     (let ((ul (ignore-errors (face-attribute face :underline nil t))))
       (cond ((and (listp ul) (plist-get ul :color)) (plist-get ul :color))
-            ((ignore-errors (face-attribute face :foreground nil t)))
-            (t nil)))))
+            (t (ignore-errors (face-attribute face :foreground nil t)))))))
 
-(defun +diagnostics--focus-at (pos &optional buffer)
-  "Show or move the focus box to the diagnostic at POS in BUFFER."
-  ;; Remove previous
+(defun +diagnostics--focus-show (pos &optional buffer)
+  "Show focus box at POS in BUFFER.  No-op if already showing there."
+  (let ((buf (or buffer (current-buffer))))
+    ;; Skip if same position (avoids flicker from repeated calls)
+    (when (or (not +diagnostics--focus-ov)
+              (not (overlay-buffer +diagnostics--focus-ov))
+              (not (equal +diagnostics--focus-pos (cons buf pos))))
+      ;; Remove old
+      (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
+        (delete-overlay +diagnostics--focus-ov))
+      (setq +diagnostics--focus-ov nil +diagnostics--focus-pos nil)
+      ;; Show new
+      (when-let* ((diag (+diagnostics--diag-at pos buf))
+                  (beg (overlay-start diag))
+                  (end (overlay-end diag)))
+        (let* ((color (or (+diagnostics--severity-color diag)
+                          (car (+diagnostics-colors))))
+               (ov (make-overlay beg end buf nil t)))
+          (overlay-put ov 'face `(:box (:line-width (-1 . -1) :color ,color)))
+          (overlay-put ov 'priority 200)
+          (overlay-put ov 'evaporate t)
+          (overlay-put ov '+diagnostics-focus t)
+          (setq +diagnostics--focus-ov ov
+                +diagnostics--focus-pos (cons buf pos)))))))
+
+(defun +diagnostics--focus-clear ()
+  "Remove the focus box."
   (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
     (delete-overlay +diagnostics--focus-ov))
-  (setq +diagnostics--focus-ov nil)
-  ;; Add new
-  (when-let* ((diag (+diagnostics--diag-at pos buffer))
-              (beg (overlay-start diag))
-              (end (overlay-end diag)))
-    (let* ((color (or (+diagnostics--severity-color diag)
-                      (car (+diagnostics-colors))))
-           (ov (make-overlay beg end (or buffer (current-buffer)))))
-      ;; Muted color (same as underline) + padding via negative line-width.
-      (overlay-put ov 'face `(:box (:line-width (-1 . -1) :color ,color)))
-      (overlay-put ov 'priority 200)
-      (overlay-put ov '+diagnostics-focus t)
-      (setq +diagnostics--focus-ov ov))))
+  (setq +diagnostics--focus-ov nil +diagnostics--focus-pos nil))
+
+(defvar +diagnostics--cursor-on-diag nil "Non-nil when cursor is on a diagnostic.")
 
 (defun +diagnostics--focus-cursor-h ()
-  "Focus the diagnostic at point (post-command-hook)."
-  (+diagnostics--focus-at (point)))
-
-(defun +diagnostics--focus-mouse-h (_event)
-  "Focus the diagnostic under the mouse (track-mouse idle)."
-  (let* ((pos (mouse-position))
-         (frame (car pos))
-         (win (window-at (cadr pos) (cddr pos) frame)))
-    (when win
-      (let* ((coords (coordinates-in-window-p (cons (cadr pos) (cddr pos)) win))
-             (buf-pos (and coords (with-selected-window win
-                                    (save-excursion
-                                      (goto-char (window-start))
-                                      (ignore-errors
-                                        (posn-point (posn-at-x-y (car coords) (cdr coords) win))))))))
-        (if buf-pos
-            (+diagnostics--focus-at buf-pos (window-buffer win))
-          ;; Mouse not on text — clear focus
-          (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
-            (delete-overlay +diagnostics--focus-ov)
-            (setq +diagnostics--focus-ov nil)))))))
+  "Focus box at point."
+  (if (+diagnostics--diag-at (point))
+      (progn (setq +diagnostics--cursor-on-diag t)
+             (+diagnostics--focus-show (point)))
+    (setq +diagnostics--cursor-on-diag nil)
+    (+diagnostics--focus-clear)))
 
 (defvar +diagnostics--mouse-timer nil)
+(defvar +diagnostics--mouse-last nil "Last mouse buffer-position to avoid redundant work.")
+
+(defun +diagnostics--focus-mouse-tick ()
+  "Poll mouse position and show/hide focus box."
+  (when +diagnostics-focus-mode
+    (let* ((mpos (mouse-position))
+           (frame (car mpos))
+           (mx (cadr mpos))
+           (my (cddr mpos)))
+      (when (and frame mx my)
+        (let ((win (window-at mx my frame)))
+          (if (not win)
+              (unless (equal +diagnostics--mouse-last 'none)
+                (setq +diagnostics--mouse-last 'none))
+            (let* ((buf (window-buffer win))
+                   (buf-pos (ignore-errors
+                              (with-selected-window win
+                                (posn-point (posn-at-x-y
+                                             (- mx (window-left-column win))
+                                             (- my (window-top-line win))
+                                             win))))))
+              (when (and buf-pos (not (equal +diagnostics--mouse-last (cons buf buf-pos))))
+                (setq +diagnostics--mouse-last (cons buf buf-pos))
+                (if (+diagnostics--diag-at buf-pos buf)
+                    (+diagnostics--focus-show buf-pos buf)
+                  ;; Mouse not on diagnostic — keep box if cursor is on one
+                  (unless +diagnostics--cursor-on-diag
+                    (+diagnostics--focus-clear)))))))))))
 
 (define-minor-mode +diagnostics-focus-mode
   "Box the diagnostic at point and under the mouse."
   :global t
   (if +diagnostics-focus-mode
       (progn
-        ;; Global + ensure it lands in buffer-local copies too (Doom makes
-        ;; post-command-hook buffer-local in some modes).
         (add-hook 'post-command-hook #'+diagnostics--focus-cursor-h)
-        ;; Mouse: poll position with idle timer (lighter than track-mouse)
+        ;; Mouse: poll every 200ms (not idle-timer — that only fires once per idle)
         (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
         (setq +diagnostics--mouse-timer
-              (run-with-idle-timer 0.15 t #'+diagnostics--focus-mouse-h nil)))
+              (run-with-timer 0.5 0.2 #'+diagnostics--focus-mouse-tick)))
     (remove-hook 'post-command-hook #'+diagnostics--focus-cursor-h)
     (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
     (setq +diagnostics--mouse-timer nil)
-    (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
-      (delete-overlay +diagnostics--focus-ov))))
+    (+diagnostics--focus-clear)))
 
-;; Ensure the hook is in buffer-local copies (Doom makes post-command-hook
-;; buffer-local in some modes, so a global add-hook doesn't reach them).
+;; Ensure the cursor hook lands in buffer-local post-command-hook copies.
 (defun +diagnostics--ensure-focus-h ()
   (when (and +diagnostics-focus-mode
              (local-variable-p 'post-command-hook)
