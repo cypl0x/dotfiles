@@ -237,10 +237,17 @@ integrates with the theme rather than shouting over it."
   (when-let* ((diag (+diagnostics--diag-at pos buffer))
               (beg (overlay-start diag))
               (end (overlay-end diag)))
-    (let* ((color (or (+diagnostics--severity-color diag)
-                      (car (+diagnostics-colors))))
-           (ov (make-overlay beg end (or buffer (current-buffer)))))
-      (overlay-put ov 'face `(:box (:line-width (-1 . -1) :color ,color)))
+    ;; Full-strength severity color for the box so it's clearly visible
+    ;; on top of the subtle background tint.
+    (pcase-let* ((`(,err ,warn ,info) (+diagnostics-colors))
+                 (full-color (pcase (overlay-get diag 'category)
+                               ('flycheck-error-overlay err)
+                               ('flycheck-warning-overlay warn)
+                               ('flycheck-info-overlay info)
+                               (_ (or (+diagnostics--severity-color diag) err))))
+                 (ov (make-overlay beg end (or buffer (current-buffer)))))
+      ;; Negative line-width = inset (doesn't shift text). 2px all around.
+      (overlay-put ov 'face `(:box (:line-width (-2 . -2) :color ,full-color)))
       (overlay-put ov 'priority 200)
       (overlay-put ov '+diagnostics-focus t)
       (setq +diagnostics--focus-ov ov))))
