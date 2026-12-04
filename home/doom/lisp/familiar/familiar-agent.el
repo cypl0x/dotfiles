@@ -128,6 +128,13 @@ It was started ahead, for whoever would ask."
 (cl-defgeneric familiar-agent-transport-cancel (transport session)
   "Ask SESSION's agent, over TRANSPORT, to stop the turn it is answering.")
 
+(cl-defgeneric familiar-agent-transport-forks-p (transport)
+  "Non-nil if TRANSPORT can fork a session.
+That is: resume one (the option :resume) as a session of its own (:fork),
+leaving the one resumed as it is."
+  (ignore transport)
+  nil)
+
 (cl-defgeneric familiar-agent-transport-command (transport session)
   "The command line of SESSION's agent over TRANSPORT: a list of strings."
   (ignore transport session)

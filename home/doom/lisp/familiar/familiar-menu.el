@@ -48,7 +48,7 @@
                '(("familiar-ask" familiar-ask familiar-ask-continue familiar-ask-new
                   familiar-ask-sessions familiar-ask-raise familiar-ask-compose familiar-ask-export
                   familiar-ask-jump familiar-ask-queue familiar-ask-usage familiar-ask-inspect
-                  familiar-ask-abort familiar-ask-attention-mode)
+                  familiar-ask-abort familiar-ask-attention-mode familiar-ask-fork)
                  ("familiar-prompts" familiar-prompts-insert familiar-prompts-update)
                  ("familiar-complete" familiar-complete)
                  ("familiar-peers" familiar-peers familiar-peers-send
@@ -272,6 +272,8 @@ Their conversations stay and are resumed when you follow one up."
    ("U" "What the last answer took" familiar-ask-usage
     :inapt-if-not familiar-menu--conversation)
    ("D" "How it is answered" familiar-ask-inspect
+    :inapt-if-not familiar-menu--conversation)
+   ("g" "Go on in a copy (fork)" familiar-ask-fork
     :inapt-if-not familiar-menu--conversation)
    ("n" "Answers in the mode line" familiar-ask-attention-mode :transient t)])
 

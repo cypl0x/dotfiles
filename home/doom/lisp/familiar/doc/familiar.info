@@ -304,6 +304,15 @@ open, delete, end its agent process, copy its file name.
 
    A conversation the agent answered keeps the agent's session id in the
 file.  Following it up after Emacs was restarted resumes that session.
+A reopened conversation is the running one again: a follow-up asked from
+anywhere goes to it, and stays with whoever answered it last.
+
+   ‘M-x familiar-ask-fork’ goes on with a conversation in a copy,
+leaving the original as it is: to try another direction.  The copy's
+agent knows what was said (Claude Code forks the session; nothing is
+sent again) and what is asked there stays there.  An agent that can't
+fork is handed what was said instead.  From the list, embark's ‘f’ forks
+the conversation at point.
 
 
 File: familiar.info,  Node: Tools,  Prev: Earlier conversations,  Up: Asking
@@ -569,7 +578,8 @@ Key           Choice
 
    Under _The conversation_: ‘J’ goes to the conversation that waits,
 ‘q’ shows what is asked next, ‘U’ what the last answer took, ‘D’ how it
-is answered, ‘n’ turns the mode line's note on or off.
+is answered, ‘g’ goes on in a copy, ‘n’ turns the mode line's note on or
+off.
 
    Choices made in the menu hold for the session.  The entries under
 _Settings_ open customize for the ones to keep.
@@ -657,6 +667,9 @@ A transport is a handful of methods on a symbol (‘familiar-agent.el’):
      (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
 
    The last is optional: the command line, for ‘familiar-ask-inspect’.
+So is ‘familiar-agent-transport-forks-p’: non-nil if the session option
+‘:fork’ (with ‘:resume’) starts a session of its own that begins as the
+one resumed.
 
    It reports what happens as events, plists that are the same whatever
 the transport:
@@ -704,26 +717,26 @@ Node: While the agent answers8288
 Node: An answer that waits to be read8958
 Node: What an answer took and how it is answered9650
 Node: Earlier conversations10410
-Node: Tools11007
-Node: The agent11973
-Node: What it is12306
-Node: Choosing who answers13172
-Node: Models and effort13817
-Node: Emacs' tools for the agent14499
-Node: Starting ahead15264
-Node: The subscription's limits15693
-Node: Billing16137
-Node: Running a particular Claude Code16819
-Node: Another agent over ACP17259
-Node: Tasks17723
-Node: Completion18706
-Node: Magit19436
-Node: The menu20312
-Node: Cost and analytics21856
-Node: History and prompts22605
-Node: Bridges23276
-Node: Writing a transport24149
-Node: Development25727
+Node: Tools11525
+Node: The agent12491
+Node: What it is12824
+Node: Choosing who answers13690
+Node: Models and effort14335
+Node: Emacs' tools for the agent15017
+Node: Starting ahead15782
+Node: The subscription's limits16211
+Node: Billing16655
+Node: Running a particular Claude Code17337
+Node: Another agent over ACP17777
+Node: Tasks18241
+Node: Completion19224
+Node: Magit19954
+Node: The menu20830
+Node: Cost and analytics22401
+Node: History and prompts23150
+Node: Bridges23821
+Node: Writing a transport24694
+Node: Development26441
 
 End Tag Table
 

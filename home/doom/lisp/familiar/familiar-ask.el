@@ -686,6 +686,9 @@ win over this mode's map;
                 gptel-prompt-prefix-alist '((org-mode . "** "))
                 gptel-response-prefix-alist '((org-mode . "")))
     (familiar-ask-mode 1)
+    ;; Reopened: a follow-up stays with whoever answered last.
+    (unless familiar-ask--backend
+      (setq familiar-ask--backend (familiar-ask--kept-backend)))
     (add-hook 'gptel-post-response-functions #'familiar-ask--after-response nil t)
     ;; Follow the answer as it streams, if wanted.
     (when familiar-ask-auto-scroll
@@ -726,6 +729,12 @@ gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
                          (when (buffer-live-p buf)
                            (with-current-buffer buf
                              (familiar-ask--align-tables)
+                             ;; Who answered, for when it is reopened.
+                             (when-let* ((backend familiar-ask--backend)
+                                         (name (symbol-name backend))
+                                         ((not (equal name (familiar-ask--agent-property
+                                                            "FAMILIAR_BACKEND")))))
+                               (familiar-ask--agent-property "FAMILIAR_BACKEND" name))
                              (let ((save-silently t) (inhibit-message t)) (save-buffer))
                              (when (fboundp 'familiar-history-record)
                                (familiar-ask--history))
@@ -1121,6 +1130,22 @@ Kept in the file's property drawer, beside gptel's own."
             (org-entry-put (point-min) name value))
         (org-entry-get (point-min) name)))))
 
+(defun familiar-ask--agent-kept-id ()
+  "The agent's session id kept in this conversation's file, or nil."
+  (let ((id (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION")))
+    (and id (not (string-empty-p id)) id)))
+
+(defun familiar-ask--kept-backend ()
+  "Return who answered this conversation last, from its file: a symbol, or nil."
+  (pcase (familiar-ask--agent-property "FAMILIAR_BACKEND")
+    ("agent" 'agent)
+    ("api" 'api)
+    ;; A file from before that was kept: the agent, if it has seen it all.
+    (_ (when-let* (((familiar-ask--agent-kept-id))
+                   (seen (familiar-ask--agent-property "FAMILIAR_AGENT_SEEN")))
+         (and (>= (string-to-number seen) (max 1 (1- (familiar-ask--agent-headings))))
+              'agent)))))
+
 (defun familiar-ask--agent-headings ()
   "How many prompt headings this conversation has, the empty last one too."
   (how-many "^\\*\\* " (point-min) (point-max)))
@@ -1167,10 +1192,11 @@ yet (a process started ahead): then `familiar-ask-tools' are named.  nil when
             familiar-ask-tools))
         :confirm familiar-ask-confirm-tools)))
 
-(defun familiar-ask--agent-start (model effort dir id offer owner name)
+(defun familiar-ask--agent-start (model effort dir id offer owner name &optional fork)
   "Start an agent process for a conversation and return its session.
 On MODEL with EFFORT, in DIR, resuming the session ID if non-nil, with
-OFFER's tools (nil: none), for OWNER, called NAME among the agent's sessions."
+OFFER's tools (nil: none), for OWNER, called NAME among the agent's sessions.
+FORK: as a session of its own that starts as ID's."
   (let ((names (and offer (familiar-agent-tools-names offer))))
     (familiar-agent-start
      :model model :effort effort :directory dir :owner owner
@@ -1178,6 +1204,7 @@ OFFER's tools (nil: none), for OWNER, called NAME among the agent's sessions."
                (concat familiar-ask-system familiar-ask--agent-system-note))
      :options (append
                (and id (list :resume id))
+               (and id fork (list :fork t))
                (and names (list :mcp-config (familiar-agent-tools-config offer)
                                 :emacs-tools names))
                (list :tools familiar-ask-agent-builtin-tools
@@ -1277,7 +1304,12 @@ resumed), nil when it kept or resumed it."
                     (alist-get familiar-ask-tier familiar-models)))
          (effort (familiar-ask--effort (and live session)))
          (id (or (and session (familiar-agent-session-id session))
-                 (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION")))
+                 (familiar-ask--agent-kept-id)))
+         ;; A copy of a conversation (`familiar-ask-fork'), not asked yet:
+         ;; its session starts as the original's and goes its own way.
+         (fork (and id
+                    (not (and session (familiar-agent-session-id session)))
+                    (equal (familiar-ask--agent-property "FAMILIAR_AGENT_FORK") "t")))
          (dir (or (and session (familiar-agent-session-directory session))
                   (familiar-ask--agent-property "FAMILIAR_AGENT_DIRECTORY")
                   (familiar-ask--agent-directory familiar-ask--origin)))
@@ -1306,7 +1338,8 @@ resumed), nil when it kept or resumed it."
                 (familiar-ask--agent-start
                  model effort dir id offer buf
                  (format "familiar-ask %s"
-                         (if buffer-file-name (file-name-base buffer-file-name) (buffer-name)))))
+                         (if buffer-file-name (file-name-base buffer-file-name) (buffer-name)))
+                 fork))
           (cons familiar-ask--agent-session (not id)))))))
 
 (defun familiar-ask--agent-stop ()
@@ -1469,6 +1502,12 @@ or `ignore' for what a later API turn shouldn't be sent."
         (when-let* ((session familiar-ask--agent-session)
                     (id (familiar-agent-session-id session)))
           (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION" id)
+          ;; A copy's session is its own from its first answer on.
+          (unless failed
+            (save-excursion
+              (save-restriction
+                (widen)
+                (org-entry-delete (point-min) "FAMILIAR_AGENT_FORK"))))
           (familiar-ask--agent-property "FAMILIAR_AGENT_DIRECTORY"
                                         (familiar-agent-session-directory session))
           (when-let* ((effort (familiar-agent-session-effort session)))
@@ -1809,7 +1848,7 @@ With a prefix argument CLEAR, take all of them out."
                        (familiar-agent-live-p familiar-ask--agent-session)
                        familiar-ask--agent-session))
          (id (or (and session (familiar-agent-session-id session))
-                 (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION"))))
+                 (familiar-ask--agent-kept-id))))
     (delq
      nil
      (list
@@ -1834,10 +1873,10 @@ With a prefix argument CLEAR, take all of them out."
       (when session
         (cons "Directory" (abbreviate-file-name
                            (or (familiar-agent-session-directory session) ""))))
-      (when (and id (not (string-empty-p id)))
+      (when id
         (cons "Session" (format "%s%s" id
                                 (if session "" " (no process; the next turn resumes it)"))))
-      (unless (or session (and id (not (string-empty-p id))))
+      (unless (or session id)
         (cons "Agent process"
               (format "none; a turn by the agent starts one: %s, in %s"
                       (alist-get familiar-ask-tier familiar-models)
@@ -2728,7 +2767,77 @@ order given, grouped by when, annotated with prompts, backend and model."
   (interactive (list (familiar-ask--read-conversation "Conversation: ")))
   (with-current-buffer (find-file-noselect (familiar-ask--conversation-file candidate))
     (familiar-ask--setup (current-buffer))
+    ;; The one follow-ups asked from elsewhere go to.
+    (familiar-ask--make-running (current-buffer))
     (pop-to-buffer (current-buffer))))
+
+(defun familiar-ask--make-running (buf)
+  "Make BUF the running conversation: the one for a follow-up.
+The one that was is put away as a new conversation puts it away."
+  (let ((old (get-buffer familiar-ask--buffer-name)))
+    (unless (eq old buf)
+      (when old
+        (with-current-buffer old
+          (if (and buffer-file-name (not (buffer-modified-p)) (not familiar-ask--agent-turn))
+              (kill-buffer old)
+            (rename-buffer (generate-new-buffer-name "*familiar-ask (old)*")))))
+      (with-current-buffer buf
+        (rename-buffer familiar-ask--buffer-name))))
+  buf)
+
+(declare-function familiar-agent-transport-forks-p "familiar-agent" (transport))
+(defvar familiar-agent-transport)
+
+(defun familiar-ask--fork-file (file)
+  "Copy the conversation in FILE to a new one and return that one's buffer.
+Its agent session, if it has one, is forked with its first turn; with an
+agent that can't fork, the copy's agent is handed what was said instead."
+  (let ((new (expand-file-name (format-time-string "%Y%m%d-%H%M%S.org")
+                               familiar-ask-directory))
+        (n 1))
+    (while (or (file-exists-p new) (find-buffer-visiting new))
+      (setq new (expand-file-name (format "%s-%d.org" (format-time-string "%Y%m%d-%H%M%S")
+                                          (setq n (1+ n)))
+                                  familiar-ask-directory)))
+    (copy-file file new)
+    (with-current-buffer (find-file-noselect new)
+      (familiar-ask--setup (current-buffer))
+      (when (familiar-ask--agent-kept-id)
+        (require 'familiar-agent)
+        (if (familiar-agent-transport-forks-p familiar-agent-transport)
+            (familiar-ask--agent-property "FAMILIAR_AGENT_FORK" "t")
+          (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION" "")
+          (familiar-ask--agent-property "FAMILIAR_AGENT_SEEN" "0")))
+      (familiar-ask--agent-property "FAMILIAR_FORKED_FROM" (file-name-base file))
+      (let ((save-silently t) (inhibit-message t)) (save-buffer))
+      (current-buffer))))
+
+(defun familiar-ask-fork ()
+  "Go on with this conversation in a copy, leaving this one as it is.
+To try another direction: the copy has everything said so far, and so has
+its agent (its session is forked), but what is asked there stays there.
+The copy becomes the running conversation."
+  (interactive)
+  (let ((file (with-current-buffer (familiar-ask--conversation-buffer)
+                (when familiar-ask--agent-turn
+                  (user-error "The agent is still answering here; C-c C-k stops it"))
+                (unless buffer-file-name
+                  (user-error "This conversation has no file to copy"))
+                (let ((save-silently t) (inhibit-message t)) (save-buffer))
+                buffer-file-name)))
+    (familiar-ask-fork-conversation file)))
+
+(defun familiar-ask-fork-conversation (candidate)
+  "Go on with the conversation CANDIDATE names in a copy of it.
+See `familiar-ask-fork'."
+  (interactive (list (familiar-ask--read-conversation "Fork conversation: ")))
+  (let* ((file (familiar-ask--conversation-file candidate))
+         (buf (familiar-ask--fork-file file)))
+    (remhash file familiar-ask--conversations-cache)
+    (familiar-ask--make-running buf)
+    (pop-to-buffer buf)
+    (goto-char (point-max))
+    (message "✦ familiar: a copy of %s; ask on here" (file-name-base file))))
 
 (defun familiar-ask-delete-conversation (candidate)
   "Delete the conversation CANDIDATE names, after asking; its agent ends."

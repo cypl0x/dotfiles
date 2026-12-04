@@ -181,6 +181,7 @@
 (declare-function familiar-ask-delete-conversation "familiar-ask" (candidate))
 (declare-function familiar-ask-end-conversation-agent "familiar-ask" (candidate))
 (declare-function familiar-ask-copy-conversation-file "familiar-ask" (candidate))
+(declare-function familiar-ask-fork-conversation "familiar-ask" (candidate))
 
 (defvar-keymap familiar-embark-conversation-map
   :doc "Actions on an earlier conversation."
@@ -188,6 +189,7 @@
   "o"   #'familiar-ask-open-conversation
   "d"   #'familiar-ask-delete-conversation
   "k"   #'familiar-ask-end-conversation-agent
+  "f"   #'familiar-ask-fork-conversation
   "w"   #'familiar-ask-copy-conversation-file)
 
 

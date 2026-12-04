@@ -184,7 +184,15 @@ by day.  With embark, a conversation is a target of its own: open, delete,
 end its agent process, copy its file name.
 
 A conversation the agent answered keeps the agent's session id in the
-file.  Following it up after Emacs was restarted resumes that session.
+file.  Following it up after Emacs was restarted resumes that session.  A
+reopened conversation is the running one again: a follow-up asked from
+anywhere goes to it, and stays with whoever answered it last.
+
+=M-x familiar-ask-fork= goes on with a conversation in a copy, leaving the
+original as it is: to try another direction.  The copy's agent knows what
+was said (Claude Code forks the session; nothing is sent again) and what is
+asked there stays there.  An agent that can't fork is handed what was said
+instead.  From the list, embark's =f= forks the conversation at point.
 
 ** Tools
 
@@ -375,7 +383,7 @@ ask.
 
 Under /The conversation/: =J= goes to the conversation that waits, =q=
 shows what is asked next, =U= what the last answer took, =D= how it is
-answered, =n= turns the mode line's note on or off.
+answered, =g= goes on in a copy, =n= turns the mode line's note on or off.
 
 Choices made in the menu hold for the session.  The entries under
 /Settings/ open customize for the ones to keep.
@@ -445,7 +453,9 @@ A transport is a handful of methods on a symbol (=familiar-agent.el=):
 (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
 #+end_src
 
-The last is optional: the command line, for =familiar-ask-inspect=.
+The last is optional: the command line, for =familiar-ask-inspect=.  So is
+=familiar-agent-transport-forks-p=: non-nil if the session option =:fork=
+(with =:resume=) starts a session of its own that begins as the one resumed.
 
 It reports what happens as events, plists that are the same whatever the
 transport:

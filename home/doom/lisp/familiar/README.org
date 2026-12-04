@@ -114,6 +114,8 @@ All share one bearer token, kept in =familiar-mcp-http-token-file= (0600).
   line when an answer waits to be read, =familiar-ask-jump= goes there;
   =familiar-ask-usage= and =familiar-ask-inspect= say what an answer took and
   how the conversation is answered (process, command line, tools).
+- =familiar-ask-fork=: go on in a copy of the conversation, its agent session
+  forked, the original left as it is.
 - =familiar-ask-sessions=: earlier conversations, annotated (who answered,
   when, turns, a running agent) and grouped by day; an embark target.
 

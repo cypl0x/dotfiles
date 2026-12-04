@@ -325,7 +325,15 @@ by day.  With embark@comma{} a conversation is a target of its own: open@comma{}
 end its agent process@comma{} copy its file name.
 
 A conversation the agent answered keeps the agent's session id in the
-file.  Following it up after Emacs was restarted resumes that session.
+file.  Following it up after Emacs was restarted resumes that session.  A
+reopened conversation is the running one again: a follow-up asked from
+anywhere goes to it@comma{} and stays with whoever answered it last.
+
+@samp{M-x familiar-ask-fork} goes on with a conversation in a copy@comma{} leaving the
+original as it is: to try another direction.  The copy's agent knows what
+was said (Claude Code forks the session; nothing is sent again) and what is
+asked there stays there.  An agent that can't fork is handed what was said
+instead.  From the list@comma{} embark's @samp{f} forks the conversation at point.
 
 @node Tools
 @section Tools
@@ -585,7 +593,7 @@ ask.
 
 Under @emph{The conversation}: @samp{J} goes to the conversation that waits@comma{} @samp{q}
 shows what is asked next@comma{} @samp{U} what the last answer took@comma{} @samp{D} how it is
-answered@comma{} @samp{n} turns the mode line's note on or off.
+answered@comma{} @samp{g} goes on in a copy@comma{} @samp{n} turns the mode line's note on or off.
 
 Choices made in the menu hold for the session.  The entries under
 @emph{Settings} open customize for the ones to keep.
@@ -672,7 +680,9 @@ A transport is a handful of methods on a symbol (@samp{familiar-agent.el}):
 (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
 @end lisp
 
-The last is optional: the command line@comma{} for @samp{familiar-ask-inspect}.
+The last is optional: the command line@comma{} for @samp{familiar-ask-inspect}.  So is
+@samp{familiar-agent-transport-forks-p}: non-nil if the session option @samp{:fork}
+(with @samp{:resume}) starts a session of its own that begins as the one resumed.
 
 It reports what happens as events@comma{} plists that are the same whatever the
 transport:

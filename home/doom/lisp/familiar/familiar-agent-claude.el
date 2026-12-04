@@ -84,7 +84,8 @@ which Emacs may have inherited from a terminal."
   "The arguments of SESSION's `claude' call, after the command itself.
 The session's options: :tools (nil none, t Claude Code's own, or a list of
 names), :allowed-tools (names run unasked), :mcp-config (JSON or a file),
-:permission-mode, :resume (a session id), :session-id (a UUID for a new
+:permission-mode, :resume (a session id), :fork (with :resume: go on in a
+session of its own, leaving that one as it is), :session-id (a UUID for a new
 one), :persist (nil: nothing kept on disk), :append-system (non-nil: the
 system prompt goes after Claude Code's own instead of replacing it),
 :name."
@@ -115,7 +116,10 @@ system prompt goes after Claude Code's own instead of replacing it),
        (list "--mcp-config" mcp))
      (when-let* ((mode (plist-get options :permission-mode)))
        (list "--permission-mode" (format "%s" mode)))
-     (cond ((plist-get options :resume) (list "--resume" (plist-get options :resume)))
+     (cond ((plist-get options :resume)
+            (append (list "--resume" (plist-get options :resume))
+                    ;; A session of its own that starts as that one.
+                    (and (plist-get options :fork) (list "--fork-session"))))
            ((plist-get options :session-id) (list "--session-id" (plist-get options :session-id))))
      (when familiar-agent-claude-setting-sources
        (list "--setting-sources" familiar-agent-claude-setting-sources))
@@ -123,6 +127,10 @@ system prompt goes after Claude Code's own instead of replacing it),
      (when-let* ((name (plist-get options :name)))
        (list "--name" name))
      familiar-agent-claude-extra-args)))
+
+(cl-defmethod familiar-agent-transport-forks-p ((_transport (eql 'claude)))
+  "Claude Code forks a session it resumes (--fork-session)."
+  t)
 
 (cl-defmethod familiar-agent-transport-command ((_transport (eql 'claude)) session)
   "The `claude' call of SESSION."
