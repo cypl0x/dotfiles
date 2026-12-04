@@ -93,6 +93,20 @@ for that conversation; a follow-up stays with whoever answered last."
                  (const :tag "A coding agent, on the subscription" agent))
   :group 'familiar)
 
+(defcustom familiar-ask-agent-tools t
+  "Whether the agent of a conversation gets Emacs' tools, as the API's model does.
+`familiar-ask-tools' and a turn's own (an @server's), served to it over MCP
+(familiar-agent-tools.el); `familiar-ask-confirm-tools' says which calls
+wait for you.  nil: it answers from the context alone."
+  :type 'boolean :group 'familiar)
+
+(defcustom familiar-ask-agent-builtin-tools nil
+  "Tools of the agent's own it may use in a conversation, run unasked.
+Names as Claude Code has them: (\"WebSearch\" \"WebFetch\") lets it look
+things up, (\"Read\" \"Grep\" \"Glob\") read the project it runs in.
+nil: none; what it does, it does through Emacs' tools."
+  :type '(repeat string) :group 'familiar)
+
 (defcustom familiar-ask-agent-models '("fable" "opus" "sonnet" "haiku")
   "Model names the agent knows besides `familiar-models', for @model:NAME."
   :type '(repeat string) :group 'familiar)
@@ -206,6 +220,9 @@ the agent with its next prompt.")
 
 (defvar-local familiar-ask--agent-turn nil
   "The agent turn being written here: a plist (:start :end :convert :tools).")
+
+(defvar-local familiar-ask--agent-offer nil
+  "Emacs' tools as offered to this conversation's agent (familiar-agent-tools.el).")
 
 (defvar-local familiar-ask--agent-limit nil
   "The subscription's limits as last reported: a `rate-limit' event.")
@@ -966,6 +983,11 @@ colon: a model name (the current backend's first) or an agent."
 (declare-function familiar-agent-session-model "familiar-agent" (session))
 (declare-function familiar-agent-session-directory "familiar-agent" (session))
 (declare-function gptel--stream-convert-markdown->org "gptel-org" (start-marker))
+(declare-function familiar-agent-tools-offer "familiar-agent-tools" (tools &rest args))
+(declare-function familiar-agent-tools-withdraw "familiar-agent-tools" (offer))
+(declare-function familiar-agent-tools-config "familiar-agent-tools" (offer))
+(declare-function familiar-agent-tools-names "familiar-agent-tools" (offer))
+(declare-function familiar-agent-tools-display-name "familiar-agent-tools" (name))
 
 (defconst familiar-ask--agent-system-note
   "\n\nIn this conversation you have no tools: answer from the context given, \
@@ -1044,22 +1066,41 @@ resumed), nil when it kept or resumed it."
                   (when-let* ((buf (plist-get familiar-ask--origin :buffer))
                               ((buffer-live-p buf)))
                     (buffer-local-value 'default-directory buf)))))
-    (if (and live (equal (format "%s" model)
-                         (format "%s" (familiar-agent-session-model session))))
-        (cons session nil)
-      ;; Another model, or no process: a new one, taking up the session the
-      ;; agent kept on disk when there is one.
-      (when live (familiar-agent-stop session))
-      (let ((buf (current-buffer)))
+    (let* ((buf (current-buffer))
+           (offer (and familiar-ask-agent-tools
+                       (require 'familiar-agent-tools nil t)
+                       (or familiar-ask--agent-offer
+                           (setq familiar-ask--agent-offer
+                                 (familiar-agent-tools-offer
+                                  ;; This turn's tools, as gptel would offer them.
+                                  (lambda () (and (buffer-live-p buf)
+                                                  (buffer-local-value 'gptel-tools buf)))
+                                  :confirm familiar-ask-confirm-tools)))))
+           (names (and offer (familiar-agent-tools-names offer))))
+      (if (and live
+               (equal (format "%s" model) (format "%s" (familiar-agent-session-model session)))
+               ;; It learned its tools when it started: other ones (an
+               ;; @server's this turn), another process.
+               (equal names (plist-get (familiar-agent-session-options session) :emacs-tools)))
+          (cons session nil)
+        ;; Another model, other tools, or no process: a new one, taking up
+        ;; the session the agent kept on disk when there is one.
+        (when live (familiar-agent-stop session))
         (setq familiar-ask--agent-session
               (familiar-agent-start
                :model model :directory dir :owner buf
-               :system (concat familiar-ask-system familiar-ask--agent-system-note)
-               :options (append (and id (list :resume id))
-                                (list :name (format "familiar-ask %s"
-                                                    (if buffer-file-name
-                                                        (file-name-base buffer-file-name)
-                                                      (buffer-name)))))))
+               :system (if names familiar-ask-system
+                         (concat familiar-ask-system familiar-ask--agent-system-note))
+               :options (append
+                         (and id (list :resume id))
+                         (and names (list :mcp-config (familiar-agent-tools-config offer)
+                                          :emacs-tools names))
+                         (list :tools familiar-ask-agent-builtin-tools
+                               :allowed-tools (append names familiar-ask-agent-builtin-tools)
+                               :name (format "familiar-ask %s"
+                                             (if buffer-file-name
+                                                 (file-name-base buffer-file-name)
+                                               (buffer-name)))))))
         (add-hook 'kill-buffer-hook #'familiar-ask--agent-stop nil t)
         (cons familiar-ask--agent-session (not id))))))
 
@@ -1067,7 +1108,10 @@ resumed), nil when it kept or resumed it."
   "End this conversation's agent process (the agent keeps the session)."
   (when familiar-ask--agent-session
     (ignore-errors (familiar-agent-stop familiar-ask--agent-session))
-    (setq familiar-ask--agent-session nil)))
+    (setq familiar-ask--agent-session nil))
+  (when familiar-ask--agent-offer
+    (familiar-agent-tools-withdraw familiar-ask--agent-offer)
+    (setq familiar-ask--agent-offer nil)))
 
 (defun familiar-ask--agent-unseen (turn-start fresh)
   "What of this conversation before TURN-START the agent hasn't seen, or nil.
@@ -1114,7 +1158,10 @@ or `ignore' for what a later API turn shouldn't be sent."
       (goto-char end)
       (unless (bolp) (familiar-ask--agent-insert "\n" 'ignore)))
     (familiar-ask--agent-insert
-     (format "#+begin_tool (%s%s)\n" (plist-get event :name)
+     (format "#+begin_tool (%s%s)\n"
+             (if (fboundp 'familiar-agent-tools-display-name)
+                 (familiar-agent-tools-display-name (plist-get event :name))
+               (plist-get event :name))
              (if (string-empty-p args) "" (concat " " args)))
      'ignore)
     ;; The result goes here when it comes.
@@ -1744,13 +1791,13 @@ tier named in PROMPT), else gptel."
     (let ((extra (mapcan (lambda (f) (copy-sequence (funcall f keywords origin)))
                          familiar-ask-turn-tools-functions)))
       (with-current-buffer buf
+        ;; Per turn: an @server's tools ride along only when asked for.
+        (setq-local gptel-tools (append familiar-ask-tools extra))
         (if agent
             (familiar-ask--agent-send buf prompt
                                       (familiar-ask--agent-model model (cdr tier))
                                       context)
           (setq familiar-ask--backend 'api)
-          ;; Per turn: an @server's tools ride along only when asked for.
-          (setq-local gptel-tools (append familiar-ask-tools extra))
           (goto-char (point-max))
           (familiar-ask--send-with-model model))))
     buf))

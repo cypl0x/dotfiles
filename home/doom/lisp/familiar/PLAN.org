@@ -119,9 +119,12 @@ model, effort, state, queue.
 *** TODO P3.10 =@p:NAME= prompts and =@server= MCP words on the agent
 
 ** P4 Emacs as the agent's tools
-*** TODO P4.1 familiar's tools over its MCP HTTP server, attached per conversation
-*** TODO P4.2 Confirmation policy (=familiar-ask-confirm-tools=) for agent tool calls
-*** TODO P4.3 Tool calls shown as folded =#+begin_tool= blocks, like gptel's
+*** DONE P4.1 The conversation's gptel tools over familiar's HTTP server, one MCP endpoint per conversation (=familiar-agent-tools.el=) — familiar-agent-tools/* (5), familiar-ask-agent/emacs-tools-are-offered, /no-tools-when-switched-off; live: bench/familiar-agent-tools-live.el (TOOLS LIVE OK 2026-12-04: the real CLI called two tools, arguments and results both ways, on the subscription)
+The token reaches the agent in a 0600 file, never as an argument; Claude
+Code's own tools stay off (=familiar-ask-agent-builtin-tools=); other tools
+in a turn (an =@server='s) restart the process and resume the session.
+*** DONE P4.2 Confirmation policy (=familiar-ask-confirm-tools=) for agent tool calls — familiar-agent-tools/confirmation; live: a declined call didn't run and the agent said so
+*** DONE P4.3 Tool calls shown as folded =#+begin_tool= blocks, like gptel's, under the tool's own name — familiar-ask-agent/tool-calls-are-folded-blocks, familiar-agent-tools/handshake-and-list (display name)
 
 ** P5 One ledger, one history, one analytics
 *** DONE P5.1 Ledger: backend field, $0 billed, API-equivalent kept — asserted in /a-turn; live ledger shows 0.0 spent, equivalents kept
@@ -148,7 +151,7 @@ model, effort, state, queue.
 *** TODO P8.4 Info manual (=familiar.texi= from Org)
 
 ** P9 Proof
-*** DONE P9.1 159/159 ERT (120 before + 39 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 166/166 ERT (120 before + 46 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** TODO P9.4 Reliability: process killed mid-turn, cancel, two conversations at once, daemon restart
@@ -165,6 +168,9 @@ model, effort, state, queue.
   directory by hand; =doom sync= will do the same).  Found on the way and
   fixed: =make compile= was red (embark variables), tool results were
   capped twice after a reload of familiar-ask.el.
+- 2026-12-04 :: P4: the agent uses Emacs through the same gptel tools the
+  API backend has, asked for over MCP.  A second Emacs (batch, tests) can't
+  have the fixed port: the tool server then takes any free one.
 - 2026-12-04 :: Correction to an earlier statement: =claude-agent-acp= does
   run the Claude Code CLI (its wrapper sets =CLAUDE_CODE_EXECUTABLE= to the
   llm-agents =claude-code=); it is not independent of it.

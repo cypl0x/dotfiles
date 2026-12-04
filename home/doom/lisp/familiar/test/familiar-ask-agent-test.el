@@ -52,6 +52,8 @@ conversations go to temporary places."
             (familiar-ask--buffer-name "*familiar-ask-agent-test*")
             (familiar-backend test-familiar-backend)
             (familiar-ask-backend 'api)
+            (familiar-ask-agent-tools nil)
+            (familiar-ask-agent-builtin-tools nil)
             (familiar-ask-follow-up nil)
             (familiar-notify-function #'ignore)
             (test-ask-agent--api nil)
@@ -525,6 +527,96 @@ conversations go to temporary places."
       (cl-letf (((symbol-function 'gptel-request) (lambda (&rest _) (setq called t))))
         (familiar-request "x" :task 'explain :tools (list 'a-tool) :callback #'ignore))
       (should called))))
+
+;;;; Emacs' tools for the agent
+
+(defmacro test-ask-agent--with-tools (tools &rest body)
+  "Run BODY (inside `test-ask-agent--with') with TOOLS offered to the agent.
+The tool server listens on a free port, with a token of its own."
+  (declare (indent 1))
+  `(let ((familiar-ask-agent-tools t)
+         (familiar-ask-tools ,tools)
+         (familiar-mcp-http-token-file (make-temp-file "familiar-token"))
+         (familiar-mcp-http-routes nil)
+         (familiar-mcp-http--server nil)
+         (familiar-mcp-http-port 0))
+     (delete-file familiar-mcp-http-token-file)
+     (unwind-protect (progn ,@body)
+       (familiar-mcp-http-stop)
+       (ignore-errors (delete-file familiar-mcp-http-token-file)))))
+
+(defun test-ask-agent--tool (name)
+  "A tool called NAME."
+  (gptel-make-tool :name name :description (concat "The tool " name) :args nil
+                   :function (lambda () name)))
+
+(defun test-ask-agent--arg (args flag)
+  "What follows FLAG among the arguments the fake wrote to the file ARGS."
+  (cadr (member flag (split-string (test-ask-agent--file args) "\n"))))
+
+(ert-deftest familiar-ask-agent/emacs-tools-are-offered ()
+  "The agent gets this conversation's tools, and only those, through a file."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (test-ask-agent--with-tools (list (test-ask-agent--tool "look")
+                                      (test-ask-agent--tool "read_it"))
+      (familiar-ask "what is this @agent")
+      (test-ask-agent--wait)
+      (let* ((conversation (test-ask-agent--conversation))
+             (offer (buffer-local-value 'familiar-ask--agent-offer conversation))
+             (config (test-ask-agent--arg args "--mcp-config"))
+             (all (test-ask-agent--file args)))
+        (should offer)
+        ;; None of Claude Code's own tools; ours run unasked (Emacs asks).
+        (should (equal (test-ask-agent--arg args "--tools") ""))
+        (should (equal (test-ask-agent--arg args "--allowedTools")
+                       "mcp__emacs__look,mcp__emacs__read_it"))
+        (should (string-match-p "^--strict-mcp-config$" all))
+        ;; The token is in a file of the user's, never among the arguments.
+        (should (file-exists-p config))
+        (should (= (logand (file-modes config) #o077) 0))
+        (should-not (string-search (familiar-mcp-http-token) all))
+        (should (string-search (plist-get offer :key) (test-ask-agent--file config)))
+        ;; With tools, the agent isn't told it has none.
+        (should-not (string-search (string-trim familiar-ask--agent-system-note) all))
+        ;; The same tools next turn: the same process.
+        (let ((session (buffer-local-value 'familiar-ask--agent-session conversation)))
+          (with-current-buffer conversation
+            (goto-char (point-max))
+            (insert "and now")
+            (familiar-ask-send-follow-up))
+          (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+          (should (eq session (buffer-local-value 'familiar-ask--agent-session conversation)))
+          ;; Other tools: a process that knows them, the conversation resumed.
+          (with-current-buffer conversation
+            (setq-local gptel-tools (list (test-ask-agent--tool "look")))
+            (goto-char (point-max))
+            (insert "and then")
+            (familiar-ask-send-follow-up))
+          (test-ask-agent--wait
+           (lambda () (not (eq session (buffer-local-value 'familiar-ask--agent-session
+                                                           conversation)))))
+          (should (equal (test-ask-agent--arg args "--allowedTools") "mcp__emacs__look"))
+          (should (equal (test-ask-agent--arg args "--resume")
+                         "88e2827b-bf73-423b-a4aa-d9d9af47c284")))
+        ;; The conversation closed: nothing left to call, no file left.
+        (let ((key (plist-get offer :key))
+              (files (plist-get offer :files)))
+          (should files)
+          (with-current-buffer conversation (set-buffer-modified-p nil))
+          (kill-buffer conversation)
+          (should-not (gethash key familiar-agent-tools--offers))
+          (should-not (seq-some #'file-exists-p files)))))))
+
+(ert-deftest familiar-ask-agent/no-tools-when-switched-off ()
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-ask-tools (list (test-ask-agent--tool "look"))))
+      (familiar-ask "what is this @agent")
+      (test-ask-agent--wait)
+      (should-not (buffer-local-value 'familiar-ask--agent-offer (test-ask-agent--conversation)))
+      (should-not (test-ask-agent--arg args "--mcp-config"))
+      (should-not (test-ask-agent--arg args "--allowedTools"))
+      (should (string-search (string-trim familiar-ask--agent-system-note)
+                             (test-ask-agent--file args))))))
 
 (provide 'familiar-ask-agent-test)
 ;;; familiar-ask-agent-test.el ends here
