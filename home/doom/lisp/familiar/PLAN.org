@@ -72,6 +72,9 @@ say what the subscription saved.
 | 2026-12-04 | M-ß, fresh conversation, cold (median of 3) | C (M-ß) | 1.60 s | 1.65 s | - | bench/familiar-agent-bench.el; 8 Emacs tools attached |
 | 2026-12-04 | M-ß, process started with the prompt, asked 2 s later | C (M-ß) | 0.97 s | 1.00 s | - | =familiar-ask-agent-prewarm=: 0.63 s sooner |
 | 2026-12-04 | M-ß, follow-up in the same process | C (M-ß) | 0.92 s | 0.94 s | - | |
+| 2026-12-04 | familiar-complete, agent's default effort | C (one-shot) | 6.65 s (first candidate) | 7.74 s | - | the model thinks first |
+| 2026-12-04 | familiar-complete, effort low (=familiar-task-effort=), 2 runs | C (one-shot) | 1.96–3.16 s | 3.31–3.96 s | - | further candidates 0.2–0.4 s apart |
+| 2026-12-04 | the same with MAX_THINKING_TOKENS=0, 2 runs | C (one-shot) | 1.73–2.36 s | 2.40–3.39 s | - | within noise of effort low; not adopted |
 
 The agent announces itself (=init=) only once it has a prompt, so "ready"
 can't be awaited; a process started early still answers its first prompt
@@ -147,7 +150,8 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P7.2 Keys and which-key (Doom =SPC o l= llm prefix)
 *** DONE P7.3 vertico / orderless / marginalia: the conversations picker is a completion table with a category (=familiar-conversation=), annotations, groups by day and month, newest first; plain strings, so any completion style matches — /earlier-conversations.  The model picker is as it was
 *** DONE P7.4 embark: on a conversation in the picker: open, delete, end its agent, copy its file (=familiar-embark-conversation-map=); answers and @words had theirs — /earlier-conversations (the commands; the keymap not driven through embark in a test)
-*** TODO P7.5 corfu: async candidates appended as they arrive
+*** DONE P7.5 corfu: =familiar-complete= reads the answer as it is written (one JSON object a line): the popup opens with the first completion, later ones are added to the open popup (corfu's cache reset, the selection kept; =*Completions*= listed again), typing on narrows, a popup left drops the rest — familiar-complete/candidates-join-the-popup-as-they-arrive, /ranked-explained-and-dropped-when-stale; live on the agent (bench/familiar-complete-live.el): candidates 0.2–0.4 s apart.  Not seen in a real corfu popup yet (P9.3)
+*** TODO P7.5b Completion: accept by word/line, a panel of all candidates (SURVEY 14); a process started ahead for the next completion (saves the 0.6 s start)
 *** DONE P7.6 magit (=familiar-magit-mode=): =c g= commit with the message written into the buffer that opens (nothing waits), =c G= after saying why, =d x= explain the commit at point / the diff shown / what is staged, =d v= review; =M-g=, =M-r= in commit buffers; on whoever =familiar-via= says — familiar-magit/* (5, against the installed Magit)
 *** TODO P7.6b magit: tag message; the message as a section of magit-status, cached by the staged diff (SURVEY 6, 7)
 *** TODO P7.7 Diff approval for the agent's edits: =familiar-diff-function= (old new on-accept on-reject), the tool call open until decided (SURVEY 1, 8)
@@ -165,7 +169,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P8.4 Info manual (=familiar.texi= from Org)
 
 ** P9 Proof
-*** DONE P9.1 187/187 ERT (120 before + 67 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 188/188 ERT (120 before + 68 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8

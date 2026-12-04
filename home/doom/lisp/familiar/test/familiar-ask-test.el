@@ -695,45 +695,146 @@ answered \"one \" \"two\" in chunks; BODY sees the buffer, the request in
          (should (string-prefix-p "fix → improve_writing → summarize\n" sent))
          (should-error (familiar-ask "x @p:nope") :type 'user-error))))))
 
+;; corfu's, bound by the tests as if a popup were open.
+(defvar corfu--input)
+(defvar corfu--index)
+
+(defmacro test-familiar-complete--with (&rest body)
+  "Run BODY in an elisp buffer with point after \"(with-cur\".
+Bound: `asked' (the request), `reply' (its callback), `shown' (what
+`completion-at-point' was given, each time), `refreshed' (how often an
+open corfu popup was asked to look again).  The popup counts as open once
+shown, until `completion-in-region-mode' is set to nil."
+  `(with-temp-buffer
+     (emacs-lisp-mode)
+     (insert "(defun f ()\n  (with-cur")
+     (save-excursion (insert ")"))
+     (let (asked reply shown (refreshed 0)
+           (completion-in-region-mode nil)
+           (completion-in-region--data nil)
+           (corfu--input 'cached)
+           (corfu--index 0))
+       (cl-letf (((symbol-function 'familiar-request)
+                  (lambda (prompt &rest args) (setq asked (cons prompt args)
+                                                    reply (plist-get args :callback))))
+                 ;; At once, and no timer left pending.
+                 ((symbol-function 'run-at-time) (lambda (_ _ fn &rest args) (apply fn args) nil))
+                 ((symbol-function 'completion-at-point)
+                  (lambda ()
+                    (let ((capf (funcall (car completion-at-point-functions))))
+                      (push capf shown)
+                      (setq completion-in-region-mode t
+                            completion-in-region--data (list (copy-marker (car capf)))))))
+                 ((symbol-function 'corfu--exhibit)
+                  (lambda () (when (null corfu--input)
+                               (setq refreshed (1+ refreshed) corfu--input 'cached))))
+                 ((symbol-function 'corfu--goto) (lambda (index) (setq corfu--index index))))
+         ,@body))))
+
 (ert-deftest familiar-complete/ranked-explained-and-dropped-when-stale ()
   (skip-unless test-familiar-available)
-  (with-temp-buffer
-    (emacs-lisp-mode)
-    (insert "(defun f ()\n  (with-cur")
-    (save-excursion (insert ")"))
-    (let (asked reply shown)
-      (cl-letf (((symbol-function 'familiar-request)
-                 (lambda (prompt &rest args) (setq asked (cons prompt args)
-                                                   reply (plist-get args :callback))))
-                ((symbol-function 'run-at-time) (lambda (_ _ fn) (funcall fn)))
-                ((symbol-function 'completion-at-point)
-                 (lambda () (setq shown (funcall (car completion-at-point-functions))))))
-        (familiar-complete)
-        ;; Marked where point is, the word typed named; a background request.
-        (should (string-match-p "typed: \"with-cur\"" (car asked)))
-        (should (string-match-p "(with-cur⟦here⟧)" (car asked)))
-        (should (plist-get (cdr asked) :silent))
-        (funcall reply "{\"completions\": [{\"text\": \"with-current-buffer\", \"why\": \"switch buffers\"},
-                        {\"text\": \"unrelated\", \"why\": \"x\"},
-                        {\"text\": \"with-current-buffer-window\", \"why\": \"and a window\"}]}" nil)
-        ;; Only what continues the word, in the model's order, explained.
-        (pcase-let ((`(,beg ,end ,table . ,props) shown))
-          (should (equal (buffer-substring beg end) "with-cur"))
-          (should (equal (all-completions "with-cur" table)
-                         '("with-current-buffer" "with-current-buffer-window")))
-          (should (eq (alist-get 'display-sort-function (cdr (funcall table "" nil 'metadata))) 'identity))
-          (with-current-buffer (funcall (plist-get props :company-doc-buffer) "with-current-buffer")
-            (should (string-prefix-p "switch buffers" (buffer-string)))))
-        ;; Typed on meanwhile: nothing pops up.
-        (setq shown nil)
-        (familiar-complete)
-        (insert "r")
-        (funcall reply "{\"completions\": [{\"text\": \"with-current-buffer\"}]}" nil)
-        (should-not shown))))
+  (test-familiar-complete--with
+   (familiar-complete)
+   ;; Marked where point is, the word typed named; a background request,
+   ;; read as it is written.
+   (should (string-match-p "typed: \"with-cur\"" (car asked)))
+   (should (string-match-p "(with-cur⟦here⟧)" (car asked)))
+   (should (plist-get (cdr asked) :silent))
+   (should (plist-get (cdr asked) :stream))
+   ;; A reply as one object (a model that doesn't write lines), in pieces.
+   (funcall reply "```json\n{\"completions\": [{\"text\": \"with-current-buffer\", \"why\": \"switch buffers\"},
+                        {\"text\": \"unrelated\", \"why\": \"x\"},\n" nil)
+   (should-not shown)
+   (funcall reply "{\"text\": \"with-cur\", \"why\": \"only what is there\"},
+                        {\"text\": \"with-current-buffer-window\", \"why\": \"and a window\"}]}\n```" nil)
+   (funcall reply t nil)
+   ;; Only what continues the word (and adds to it), in the model's order, explained.
+   (pcase-let ((`(,beg ,end ,table . ,props) (car shown)))
+     (should (equal (buffer-substring beg end) "with-cur"))
+     (should (equal (all-completions "with-cur" table)
+                    '("with-current-buffer" "with-current-buffer-window")))
+     (should (eq (alist-get 'display-sort-function (cdr (funcall table "" nil 'metadata))) 'identity))
+     (with-current-buffer (funcall (plist-get props :company-doc-buffer) "with-current-buffer")
+       (should (string-prefix-p "switch buffers" (buffer-string))))))
+  ;; Typed on before anything came: nothing pops up.
+  (test-familiar-complete--with
+   (familiar-complete)
+   (insert "r")
+   (funcall reply "{\"text\": \"with-current-buffer\"}\n" nil)
+   (funcall reply t nil)
+   (should-not shown))
+  ;; Nothing that fits: said.
+  (test-familiar-complete--with
+   (let (said)
+     (cl-letf (((symbol-function 'message) (lambda (fmt &rest xs) (when fmt (setq said (apply #'format fmt xs))))))
+       (familiar-complete)
+       (funcall reply "{\"text\": \"unrelated\"}\n" nil)
+       (funcall reply t nil))
+     (should-not shown)
+     (should (equal said "✦ No completion"))))
   ;; Shown as given: no common prefix inserted, nothing filtered out.
   (let ((table (lambda (s p a) (complete-with-action a (list "ab" "abc") s p))))
     (should (equal (familiar-complete--try "a" table nil 1) (cons "a" 1)))
     (should (equal (familiar-complete--all "zz" table nil 2) (quote ("ab" "abc" . 0))))))
+
+(ert-deftest familiar-complete/candidates-join-the-popup-as-they-arrive ()
+  "The popup opens with the first completion; later ones are added to it."
+  (skip-unless test-familiar-available)
+  (test-familiar-complete--with
+   (familiar-complete)
+   ;; Half a line: nothing yet.
+   (funcall reply "{\"text\": \"with-current-buf" nil)
+   (should-not shown)
+   ;; The line whole: the popup, with the one there is.
+   (funcall reply "fer\", \"why\": \"switch buffers\"}\n{\"text\": \"with-cur" nil)
+   (should (= (length shown) 1))
+   (let ((table (nth 2 (car shown))))
+     (should (equal (all-completions "" table) '("with-current-buffer")))
+     ;; You moved down the list meanwhile.
+     (setq corfu--index 0)
+     ;; Two more, one of them twice, one in a line with a line break in its text.
+     (funcall reply "rent-buffer-window\", \"why\": \"and a window\"}\n{\"text\": \"with-current-buffer\"}\n" nil)
+     ;; The same popup (not opened again), asked to look again; the table has both.
+     (should (= (length shown) 1))
+     (should (= refreshed 1))
+     (should (equal (all-completions "" table)
+                    '("with-current-buffer" "with-current-buffer-window")))
+     (setq corfu--index 1)
+     (funcall reply "{\"text\": \"with-current-buffer (b)\\n  (point))\", \"why\": \"a block\"}" nil)
+     (should (= refreshed 1))
+     ;; The end of the reply completes the last line.
+     (funcall reply t nil)
+     (should (= refreshed 2))
+     (should (= corfu--index 1))
+     (should (equal (all-completions "" table)
+                    '("with-current-buffer" "with-current-buffer-window"
+                      "with-current-buffer (b)\n  (point))")))
+     (should (equal (funcall (plist-get (nthcdr 3 (car shown)) :annotation-function)
+                             "with-current-buffer (b)\n  (point))")
+                    "  ⏎ more lines"))))
+  ;; The popup was left (a completion taken, C-g): what still comes is dropped.
+  (test-familiar-complete--with
+   (familiar-complete)
+   (funcall reply "{\"text\": \"with-current-buffer\"}\n" nil)
+   (should (= (length shown) 1))
+   (setq completion-in-region-mode nil)
+   (funcall reply "{\"text\": \"with-current-buffer-window\"}\n" nil)
+   ;; Noticed with the next one that came; from then on nothing is read.
+   (funcall reply "{\"text\": \"with-current-buffer-other\"}\n" nil)
+   (funcall reply t nil)
+   (should (= (length shown) 1))
+   (should (= refreshed 0))
+   (should-not (member "with-current-buffer-other" (all-completions "" (nth 2 (car shown))))))
+  ;; Without corfu: the list is shown again, with the new ones.
+  (test-familiar-complete--with
+   (cl-letf (((symbol-function 'corfu--exhibit) nil))
+     (fmakunbound 'corfu--exhibit)
+     (familiar-complete)
+     (funcall reply "{\"text\": \"with-current-buffer\"}\n" nil)
+     (funcall reply "{\"text\": \"with-current-buffer-window\"}\n" nil)
+     (should (= (length shown) 2))
+     (should (equal (all-completions "" (nth 2 (car shown)))
+                    '("with-current-buffer" "with-current-buffer-window"))))))
 
 (ert-deftest familiar-ask/fresh-conversation-restores-no-gptel-state ()
   ;; gptel complained "Could not activate gptel backend nil" on every ask.

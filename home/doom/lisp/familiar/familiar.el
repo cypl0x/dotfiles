@@ -295,6 +295,15 @@ An alist: ((commit . agent) (complete . api)) keeps completion on the API
   :type '(alist :key-type symbol
                 :value-type (choice (const api) (const agent))))
 
+(defcustom familiar-task-effort '((complete . low) (name . low) (commit . low))
+  "How hard an agent thinks for which task: an alist (TASK . LEVEL).
+LEVEL is low, medium, high, xhigh or max.  Tasks not named get the agent's
+own default.  Completions, names and commit messages are wanted fast: a
+completion's first candidate came after 6.7 s by default."
+  :type '(alist :key-type symbol
+                :value-type (choice (const low) (const medium) (const high)
+                                    (const xhigh) (const max))))
+
 (defun familiar-via (task)
   "Who answers TASK: `api' or `agent'."
   (or (alist-get task familiar-task-via) familiar-request-via))
@@ -368,7 +377,8 @@ Returns the model used."
              (not tools) (not backend)
              (require 'familiar-agent nil t)
              (familiar-agent-available-p))
-        (familiar--request-agent prompt model task system stream callback silent effort)
+        (familiar--request-agent prompt model task system stream callback silent
+                                 (or effort (alist-get task familiar-task-effort)))
      (gptel-request prompt
       :system system
       :stream stream

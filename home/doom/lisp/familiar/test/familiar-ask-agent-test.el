@@ -522,7 +522,17 @@ conversations go to temporary places."
         (should (eq (nth 2 entry) 'explain))
         (should (eq (nth 10 entry) 'agent)))
       (should (string-match-p ":MODEL:    claude-haiku-5-5 (agent)"
-                              (test-ask-agent--file (familiar-history-file)))))
+                              (test-ask-agent--file (familiar-history-file))))
+      ;; No effort named for explaining: the agent's own.
+      (should-not (test-ask-agent--arg args "--effort"))
+      ;; Tasks wanted fast think less (`familiar-task-effort'); said, as said.
+      (dolist (case '((complete nil "low") (complete "high" "high")))
+        (setq answer nil)
+        (familiar-request "ping" :task (car case) :via 'agent :effort (nth 1 case) :silent t
+                          :callback (lambda (r _) (setq answer r)))
+        (let ((deadline (+ (float-time) 10)))
+          (while (and (not answer) (< (float-time) deadline)) (accept-process-output nil 0.02)))
+        (should (equal (test-ask-agent--arg args "--effort") (nth 2 case)))))
     ;; Who answers a task: the task's own setting over the general one.
     (let ((familiar-request-via 'api) (familiar-task-via '((commit . agent))))
       (should (eq (familiar-via 'commit) 'agent))
