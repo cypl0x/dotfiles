@@ -315,20 +315,20 @@ function), and KEYS: (KEY COMMAND) pairs."
 (defvar +datapass--last-remaining nil "Previous remaining GB, for jump detection.")
 
 (defun +datapass--parse (output)
-  "Parse `datapass' OUTPUT → (PERCENT-USED . REMAINING-GB) or nil."
-  (let (pct rem)
-    (when (string-match "Used:[[:space:]]+[0-9.]+ GB (\\([0-9.]+\\)%)" output)
-      (setq pct (string-to-number (match-string 1 output))))
-    (when (string-match "Remaining:[[:space:]]+\\([0-9.]+\\) GB" output)
-      (setq rem (string-to-number (match-string 1 output))))
-    (when (and pct rem) (cons pct rem))))
+  "Parse `datapass' JSON OUTPUT → (PERCENT-USED . REMAINING-GB) or nil."
+  (condition-case nil
+      (let ((json (json-parse-string output :object-type 'alist)))
+        (let-alist json
+          (when (and .percentage .remaining_gb)
+            (cons .percentage .remaining_gb))))
+    (error nil)))
 
 (defun +datapass--refresh ()
   "Fetch data usage asynchronously and update the modeline cache."
   (when (executable-find "datapass")
     (let ((buf (generate-new-buffer " *datapass*")))
       (set-process-sentinel
-       (start-process "datapass" buf "datapass")
+       (start-process "datapass" buf "datapass" "-f" "json")
        (lambda (proc _event)
          (when (eq (process-status proc) 'exit)
            (let ((output (with-current-buffer (process-buffer proc) (buffer-string))))
