@@ -704,11 +704,20 @@ function), and KEYS: (KEY COMMAND) pairs."
               (insert (format "  %-19s  %7.2f   %7.2f   %5.1f%%\n"
                               (car entry) (or .used_gb 0) (or .remaining_gb 0) (or .percentage 0)))))))
       (goto-char (point-min))
-      (special-mode)
-      (setq buffer-read-only t)
-      (local-set-key "g" (lambda () (interactive) (+datapass/dashboard)))
-      (local-set-key "q" #'quit-window))
+      (+datapass-dashboard-mode))
     (pop-to-buffer "*datapass*")))
+
+(defvar +datapass-dashboard-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "g" (lambda () (interactive) (+datapass/dashboard)))
+    (define-key map "q" #'quit-window)
+    map))
+
+(define-derived-mode +datapass-dashboard-mode special-mode "Datapass"
+  "Mode for the datapass quick dashboard."
+  :interactive nil
+  (setq buffer-read-only t)
+  (evil-set-initial-state '+datapass-dashboard-mode 'emacs))
 
 ;; Refresh every 30 min; first fetch after 5 s.
 (when (executable-find "datapass")

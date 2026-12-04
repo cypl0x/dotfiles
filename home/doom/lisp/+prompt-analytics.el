@@ -114,6 +114,86 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                   result)))))
     (nreverse result)))
 
+(defun +prompt-analytics--history-prompts ()
+  "Parse familiar-history/*.org → alist (TIME-STR . PROMPT-TEXT)."
+  (let ((dir (and (boundp 'familiar-history-directory) familiar-history-directory))
+        result)
+    (when (and dir (file-directory-p dir))
+      (dolist (file (directory-files dir t "\\.org\\'"))
+        (with-temp-buffer
+          (insert-file-contents file)
+          (goto-char (point-min))
+          (while (re-search-forward "^:TIME:\\s-+\\[\\([^]]+\\)\\]" nil t)
+            (let ((time-str (match-string 1))
+                  (task nil) (prompt nil))
+              (when (re-search-forward "^:TASK:\\s-+\\(\\S-+\\)" (+ (point) 200) t)
+                (setq task (match-string 1)))
+              (when (re-search-forward "#\\+begin_quote\n\\(\\(?:.*\n\\)*?\\)#\\+end_quote" nil t)
+                (setq prompt (string-trim (match-string 1))))
+              (when (and time-str prompt)
+                (push (cons time-str prompt) result)))))))
+    (nreverse result)))
+
+;;;; Readability and linguistic analysis ──────────────────────────────────────
+
+(defvar +prompt-analytics--hedge-words
+  '("maybe" "perhaps" "possibly" "probably" "might" "could" "would"
+    "seems" "appears" "think" "believe" "guess" "suppose" "assume"
+    "kind of" "sort of" "somewhat" "relatively" "fairly" "rather"
+    "I'm not sure" "if possible" "if you can")
+  "Hedge words that signal uncertainty in prompts.")
+
+(defvar +prompt-analytics--filler-words
+  '("just" "really" "actually" "basically" "simply" "literally"
+    "obviously" "clearly" "honestly" "frankly" "essentially"
+    "pretty much" "you know" "I mean" "like")
+  "Filler words that add no information to prompts.")
+
+(defvar +prompt-analytics--action-verbs
+  '("create" "make" "build" "implement" "add" "remove" "delete"
+    "fix" "debug" "refactor" "rename" "move" "convert" "change"
+    "update" "modify" "replace" "insert" "write" "generate"
+    "explain" "describe" "show" "list" "find" "search" "check"
+    "verify" "test" "run" "execute" "install" "configure" "set")
+  "Action verbs that make prompts directive.")
+
+(defun +prompt-analytics--linguistic (text)
+  "Linguistic analysis of prompt TEXT → plist."
+  (when (and text (> (length text) 0))
+    (let* ((lower (downcase text))
+           (words (split-string text))
+           (word-count (length words))
+           (sentences (split-string text "[.!?]+" t))
+           (sent-count (max 1 (length sentences)))
+           ;; Hedge words
+           (hedge-count (cl-count-if (lambda (h) (string-match-p (regexp-quote h) lower))
+                                      +prompt-analytics--hedge-words))
+           ;; Filler words
+           (filler-count (cl-count-if (lambda (f) (string-match-p (concat "\\b" (regexp-quote f) "\\b") lower))
+                                       +prompt-analytics--filler-words))
+           ;; Action verbs
+           (action-count (cl-count-if (lambda (v) (string-match-p (concat "\\b" (regexp-quote v) "\\b") lower))
+                                       +prompt-analytics--action-verbs))
+           ;; Avg syllables per word (simple heuristic: vowel groups)
+           (syllables (cl-reduce #'+ (mapcar (lambda (w)
+                                                (max 1 (length (split-string (downcase w) "[^aeiouy]+" t))))
+                                              words)))
+           (avg-syllables (/ (float syllables) (max 1 word-count)))
+           ;; Flesch reading ease (approximate)
+           (flesch (- 206.835 (* 1.015 (/ (float word-count) sent-count))
+                     (* 84.6 avg-syllables)))
+           ;; Unique word ratio (vocabulary diversity)
+           (unique-ratio (if (> word-count 0)
+                             (/ (float (length (delete-dups (mapcar #'downcase words)))) word-count)
+                           0)))
+      (list :hedge-count hedge-count
+            :filler-count filler-count
+            :action-count action-count
+            :avg-syllables avg-syllables
+            :flesch (max 0 (min 100 flesch))
+            :unique-ratio unique-ratio
+            :directiveness (if (> word-count 0) (/ (float action-count) word-count) 0)))))
+
 (defun +prompt-analytics--build-turns ()
   "Build turn list from ledger + conversation data."
   (let* ((entries (+prompt-analytics--ledger-entries))
@@ -545,7 +625,29 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                             avg-sys (/ avg-sys 4.0)))
               out)))
 
-    ;; 8. Burst detection
+    ;; 8. Hedge word analysis
+    (let* ((with-hedges (seq-filter (lambda (turn)
+                                      (let ((ling (+prompt-analytics--linguistic (+prompt-analytics-turn-prompt turn))))
+                                        (and ling (> (plist-get ling :hedge-count) 2))))
+                                    ask-turns)))
+      (when (>= (length with-hedges) 3)
+        (push (list 'recommend "Many hedge words in prompts"
+                    (format "%d prompts use 3+ hedge words (maybe, perhaps, could, might, etc.). Hedging signals uncertainty — the model mirrors it with weaker, less decisive answers. State what you want directly."
+                            (length with-hedges)))
+              out)))
+
+    ;; 8b. Filler word analysis
+    (let* ((with-fillers (seq-filter (lambda (turn)
+                                       (let ((ling (+prompt-analytics--linguistic (+prompt-analytics-turn-prompt turn))))
+                                         (and ling (> (plist-get ling :filler-count) 3))))
+                                     ask-turns)))
+      (when (>= (length with-fillers) 3)
+        (push (list 'info "Filler words detected"
+                    (format "%d prompts use 4+ filler words (just, really, basically, actually, etc.). These consume tokens without adding information."
+                            (length with-fillers)))
+              out)))
+
+    ;; 9. Burst detection
     (let ((bursts 0) (burst-cost 0))
       (cl-loop for (a . rest) on turns
                when (and (eq (+prompt-analytics-turn-task a) 'ask)
@@ -729,6 +831,48 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
           (insert (format "  With code:     %3d (%.0f%%)\n" with-code (+prompt-analytics--pct with-code (length classified))))
           (insert (format "  High specific: %3d   Low specific: %3d\n" high-spec low-spec))))
 
+      ;; 9b. Linguistic analysis
+      (when (>= (length ask-turns) 5)
+        (let* ((analyzed (seq-filter #'identity
+                                      (mapcar (lambda (turn)
+                                                (let ((ling (+prompt-analytics--linguistic
+                                                             (+prompt-analytics-turn-prompt turn))))
+                                                  (when ling (cons turn ling))))
+                                              ask-turns)))
+               (hedges (mapcar (lambda (a) (plist-get (cdr a) :hedge-count)) analyzed))
+               (fillers (mapcar (lambda (a) (plist-get (cdr a) :filler-count)) analyzed))
+               (fleschs (mapcar (lambda (a) (plist-get (cdr a) :flesch)) analyzed))
+               (actions (mapcar (lambda (a) (plist-get (cdr a) :action-count)) analyzed))
+               (uniq-ratios (mapcar (lambda (a) (plist-get (cdr a) :unique-ratio)) analyzed)))
+          (when analyzed
+            (+prompt-analytics--heading "Linguistic profile")
+            (insert (format "  Readability:      Flesch %.0f (avg), %.0f (median)  — %s\n"
+                            (/ (apply #'+ fleschs) (float (length fleschs)))
+                            (+prompt-analytics--quantile fleschs 0.5)
+                            (let ((f (+prompt-analytics--quantile fleschs 0.5)))
+                              (cond ((> f 80) "very easy") ((> f 60) "standard")
+                                    ((> f 40) "fairly difficult") (t "difficult")))))
+            (insert (format "  Hedge words:      %.1f per prompt (total %d)  — %s\n"
+                            (/ (apply #'+ hedges) (float (length hedges)))
+                            (apply #'+ hedges)
+                            (if (> (/ (apply #'+ hedges) (float (length hedges))) 1.5)
+                                "high — uncertain prompts get weaker answers"
+                              "normal")))
+            (insert (format "  Filler words:     %.1f per prompt (total %d)  — %s\n"
+                            (/ (apply #'+ fillers) (float (length fillers)))
+                            (apply #'+ fillers)
+                            (if (> (/ (apply #'+ fillers) (float (length fillers))) 2)
+                                "high — these add noise, not information"
+                              "normal")))
+            (insert (format "  Action verbs:     %.1f per prompt  — %s\n"
+                            (/ (apply #'+ actions) (float (length actions)))
+                            (if (> (/ (apply #'+ actions) (float (length actions))) 1)
+                                "good — directive prompts get better results"
+                              "low — more action verbs = clearer instructions")))
+            (insert (format "  Vocabulary diversity: %.0f%%  — %s\n"
+                            (* 100 (/ (apply #'+ uniq-ratios) (float (length uniq-ratios))))
+                            "higher = more varied word choice")))))
+
       ;; 10. Statistics table
       (+prompt-analytics--heading "Statistics per task")
       (let ((groups (+prompt-analytics--group #'+prompt-analytics-turn-task turns)))
@@ -777,6 +921,21 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 
     (goto-char (point-min))))
 
+(defvar +prompt-analytics-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "g" (lambda () (interactive) (setq +prompt-analytics--cache nil) (+prompt-analytics--render)))
+    (define-key map "r" #'+prompt-analytics--range)
+    (define-key map "a" #'+prompt-analytics--ai-ask)
+    (define-key map "e" #'+prompt-analytics--export-csv)
+    (define-key map "q" #'quit-window)
+    map))
+
+(define-derived-mode +prompt-analytics-mode special-mode "Prompt Analytics"
+  "Mode for the prompt analytics report."
+  :interactive nil
+  (setq buffer-read-only t)
+  (evil-set-initial-state '+prompt-analytics-mode 'emacs))
+
 ;;;###autoload
 (defun +prompt-analytics/report ()
   "Full prompt analytics report."
@@ -784,13 +943,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
   (setq +prompt-analytics--cache nil)
   (with-current-buffer (get-buffer-create "*prompt analytics*")
     (+prompt-analytics--render)
-    (special-mode)
-    (setq buffer-read-only t)
-    (local-set-key "g" (lambda () (interactive) (setq +prompt-analytics--cache nil) (+prompt-analytics--render)))
-    (local-set-key "r" #'+prompt-analytics--range)
-    (local-set-key "a" #'+prompt-analytics--ai-ask)
-    (local-set-key "e" #'+prompt-analytics--export-csv)
-    (local-set-key "q" #'quit-window)
+    (+prompt-analytics-mode)
     (pop-to-buffer (current-buffer))))
 
 (defun +prompt-analytics--range ()

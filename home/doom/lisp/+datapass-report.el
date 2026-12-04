@@ -572,6 +572,21 @@
 
     (goto-char (point-min))))
 
+(defvar +datapass-report-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "g" (lambda () (interactive) (+datapass-report--render)))
+    (define-key map "r" #'+datapass-report--range)
+    (define-key map "e" #'+datapass-report--export-csv)
+    (define-key map "a" #'+datapass-report--ai-analyze)
+    (define-key map "q" #'quit-window)
+    map))
+
+(define-derived-mode +datapass-report-mode special-mode "Datapass Analytics"
+  "Mode for the datapass analytics report."
+  :interactive nil
+  (setq buffer-read-only t)
+  (evil-set-initial-state '+datapass-report-mode 'emacs))
+
 ;;;###autoload
 (defun +datapass/report ()
   "Full datapass analytics report (like familiar-analytics)."
@@ -582,13 +597,7 @@
     (lambda ()
       (with-current-buffer (get-buffer-create "*datapass analytics*")
         (+datapass-report--render)
-        (special-mode)
-        (setq buffer-read-only t)
-        (local-set-key "g" (lambda () (interactive) (+datapass-report--render)))
-        (local-set-key "r" #'+datapass-report--range)
-        (local-set-key "e" #'+datapass-report--export-csv)
-        (local-set-key "a" #'+datapass-report--ai-analyze)
-        (local-set-key "q" #'quit-window)
+        (+datapass-report-mode)
         (pop-to-buffer (current-buffer))))))
 
 (defun +datapass-report--range ()
