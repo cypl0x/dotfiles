@@ -257,7 +257,9 @@ familiar's."
              (car completion-in-region--data))
     (when-let* ((candidate (nth (max 0 corfu--index) corfu--candidates)))
       (cons (substring-no-properties candidate)
-            (marker-position (car completion-in-region--data))))))
+            ;; A position (corfu) or a marker (`completion-in-region').
+            (let ((start (car completion-in-region--data)))
+              (if (markerp start) (marker-position start) start))))))
 
 (defun familiar-complete--take-part (regexp what)
   "Insert the selected completion up to the end of the next match of REGEXP.

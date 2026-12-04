@@ -2067,7 +2067,9 @@ REPORT-FN is flymake's."
   (defvar corfu--index)
   (with-temp-buffer
     (insert "x = with")
-    (let* ((start (copy-marker (- (point) 4)))
+    ;; The start as corfu keeps it: a position.  (A marker here hid that the
+    ;; command failed in a real popup.)
+    (let* ((start (- (point) 4))
            (completion-in-region-mode t)
            (completion-in-region--data (list start (point-marker) nil nil))
            (corfu--candidates '("other" "With-current-buffer (get it)\n  (insert \"a b\")\n  done"))
@@ -2091,6 +2093,12 @@ REPORT-FN is flymake's."
       (delete-region start (point))
       (insert "ot")
       (familiar-complete-accept-word)
+      (should (equal (buffer-string) "x = other"))
+      ;; A marker, as `completion-in-region' itself keeps.
+      (delete-region start (point))
+      (insert "ot")
+      (let ((completion-in-region--data (list (copy-marker start) (point-marker) nil nil)))
+        (familiar-complete-accept-word))
       (should (equal (buffer-string) "x = other"))
       (let ((completion-in-region-mode nil))
         (should-error (familiar-complete-accept-word) :type 'user-error)))))
