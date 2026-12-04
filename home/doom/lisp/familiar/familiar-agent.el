@@ -86,6 +86,10 @@
 
 (defvar familiar-agent--sessions nil "Every session not yet dead.")
 
+(defvar familiar-agent-rate-limit nil
+  "The subscription's limits as an agent last reported them: a `rate-limit'
+event, with :heard, the time it came.  nil until one did.")
+
 (defun familiar-agent-sessions ()
   "The live sessions, newest first."
   (setq familiar-agent--sessions
@@ -166,7 +170,9 @@ Output arrives cut anywhere; a line is acted on when its newline is here."
                    (append (cl-loop for (k v) on event by #'cddr
                                     unless (eq k :type) nconc (list k v))
                            nil)))
-      ('rate-limit (setf (familiar-agent-session-rate-limit session) event))
+      ('rate-limit (setf (familiar-agent-session-rate-limit session) event)
+                   (setq familiar-agent-rate-limit
+                         (append event (list :heard (float-time)))))
       ('text (unless (familiar-agent-session-first-token session)
                (setf (familiar-agent-session-first-token session) (float-time)))
              (push (plist-get event :text) (familiar-agent-session-text session))))

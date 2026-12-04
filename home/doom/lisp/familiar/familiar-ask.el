@@ -1565,7 +1565,10 @@ replaced text with it)."
               (and (or (memq 'follow-up keywords)
                        (and familiar-ask-follow-up (not (memq 'new keywords))))
                    "--follow-up")
-              (and (stringp spec) (concat "--model=" spec)))))
+              (and (stringp spec) (concat "--model=" spec))
+              (cond ((memq 'agent keywords) "--by=agent")
+                    ((memq 'api keywords) "--by=api"))
+              (and familiar-ask--turn-effort (concat "--effort=" familiar-ask--turn-effort)))))
 
 (defun familiar-ask--transient-prompt (prompt args)
   "PROMPT with the @keywords that ARGS of `familiar-ask-transient' stand for."
@@ -1575,7 +1578,11 @@ replaced text with it)."
                      (concat "@" where))
                    (if (member "--follow-up" args) "@follow-up" "@new")
                    (when-let* ((model (transient-arg-value "--model=" args)))
-                     (concat "@model:" model))))
+                     (concat "@model:" model))
+                   (when-let* ((by (transient-arg-value "--by=" args)))
+                     (concat "@" by))
+                   (when-let* ((effort (transient-arg-value "--effort=" args)))
+                     (concat "@effort:" effort))))
    " "))
 
 (defun familiar-ask--read-model (prompt _initial _history)
@@ -1591,7 +1598,11 @@ which conversation, who answers."
     ("w" "into (unset: the conversation)" "--where=" :choices ("echo" "inline" "replace"))
     ("f" "follow up the running conversation" "--follow-up")]
    ["Answered by"
-    ("m" "model or agent" "--model=" :reader familiar-ask--read-model)]
+    ("b" "the agent or the API (unset: as the conversation, else the default)"
+     "--by=" :choices ("agent" "api"))
+    ("m" "model or agent" "--model=" :reader familiar-ask--read-model)
+    ("h" "how hard the agent thinks" "--effort="
+     :choices ("low" "medium" "high" "xhigh" "max"))]
    ["Ask"
     ("RET" "send" familiar-ask-transient-send)
     ("e" "edit the prompt first" familiar-ask-transient-edit)]])
