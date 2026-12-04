@@ -136,7 +136,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P5.1 Ledger: backend field, $0 billed, API-equivalent kept — asserted in /a-turn; live ledger shows 0.0 spent, equivalents kept
 *** DONE P5.2 Subscription window: in the conversation's header line, with the reset time once it presses; in the menu's heading (=familiar-agent-rate-limit=) — /subscription-limits, familiar-menu/who-answers
 *** DONE P5.3 Analytics: who answered (API, subscription, agent on an API key), what the subscription's answers were worth at API prices; cache savings no longer counted on answers that cost nothing; CSV with backend and API-equivalent — familiar-analytics/who-answered; rendered from a copy of the real ledger (2089 requests) without error
-*** TODO P5.4 Earlier conversations picker: both backends, agent-shell and Claude Code transcripts as sources
+*** DONE P5.4 Earlier conversations (=familiar-ask-sessions=): both backends in one list, each with its prompts, who answered, model, and whether it is open or its agent runs; read once per change of a file — familiar-ask-agent/earlier-conversations.  Claude Code's own transcripts as a source: P7.13 (taking one over as a fork)
 
 ** P6 Every familiar task on either backend
 *** DONE P6.1 =familiar-request= through =familiar-request-via= — /requests-via-the-agent; live: bench/familiar-tasks-live.el (TASKS LIVE OK 2026-12-04: commit message 1.5–2.3 s and a streamed explanation, both on the subscription, $0 spent, API-equivalent kept).  Tasks with tools (none yet) stay on the API
@@ -145,8 +145,8 @@ in a turn (an =@server='s) restart the process and resume the session.
 ** P7 Interface
 *** DONE P7.1 Transient =familiar-menu= in the package (was Doom-only): who answers M-ß, tier, effort, Emacs' tools, who does the other tasks, end the processes; spend, backend and the subscription's window in the heading; =@transient= with who answers and how hard — familiar-menu/* (3); rendered in a batch Emacs.  Needs transient 0.9.2 (groups).  Sessions list: P7.11
 *** TODO P7.2 Keys and which-key (Doom =SPC o l= llm prefix)
-*** TODO P7.3 vertico / orderless: annotated, grouped pickers (models, sessions)
-*** TODO P7.4 embark: actions on sessions, turns, models
+*** DONE P7.3 vertico / orderless / marginalia: the conversations picker is a completion table with a category (=familiar-conversation=), annotations, groups by day and month, newest first; plain strings, so any completion style matches — /earlier-conversations.  The model picker is as it was
+*** DONE P7.4 embark: on a conversation in the picker: open, delete, end its agent, copy its file (=familiar-embark-conversation-map=); answers and @words had theirs — /earlier-conversations (the commands; the keymap not driven through embark in a test)
 *** TODO P7.5 corfu: async candidates appended as they arrive
 *** DONE P7.6 magit (=familiar-magit-mode=): =c g= commit with the message written into the buffer that opens (nothing waits), =c G= after saying why, =d x= explain the commit at point / the diff shown / what is staged, =d v= review; =M-g=, =M-r= in commit buffers; on whoever =familiar-via= says — familiar-magit/* (5, against the installed Magit)
 *** TODO P7.6b magit: tag message; the message as a section of magit-status, cached by the staged diff (SURVEY 6, 7)
@@ -154,7 +154,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P7.8 Tools: diagnostics with a baseline; notify_user (SURVEY 2, 15)
 *** TODO P7.9 Prompts typed while a turn runs are queued, shown, removable (SURVEY 3)
 *** TODO P7.10 Attention: a mode-line segment and a jump to the conversation that waits (SURVEY 4)
-*** TODO P7.11 Sessions list: live agent sessions and saved conversations, with actions (SURVEY 5; with P5.4 and P7.4)
+*** DONE P7.11 Sessions: the conversations picker is the list (live ones marked, actions through embark); the menu ends all agent processes.  No separate tabulated list: nothing it would show that the picker doesn't
 *** TODO P7.12 Per-turn usage line; "inspect": the command line and stdin a turn would send (SURVEY 9)
 *** TODO P7.13 Fork a conversation; =ob-familiar= (SURVEY 12, 13)
 
@@ -165,7 +165,7 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P8.4 Info manual (=familiar.texi= from Org)
 
 ** P9 Proof
-*** DONE P9.1 186/186 ERT (120 before + 66 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 187/187 ERT (120 before + 67 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8

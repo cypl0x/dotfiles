@@ -533,6 +533,57 @@ conversations go to temporary places."
         (familiar-request "x" :task 'explain :tools (list 'a-tool) :callback #'ignore))
       (should called))))
 
+;;;; Earlier conversations
+
+(ert-deftest familiar-ask-agent/earlier-conversations ()
+  "The picker says of each conversation who answered, how much, and
+whether its agent runs; its actions work on what it lists."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (familiar-ask "what is this @agent")
+    (test-ask-agent--wait)
+    (familiar-ask "and this @follow-up")
+    (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+    ;; One of the API's, from another day.
+    (let ((old (expand-file-name "20251104-064000.org" familiar-ask-directory)))
+      (write-region ":PROPERTIES:\n:GPTEL_MODEL: claude-sonnet-5-5\n:END:\n#+title: x\n\n** old question  [2025-11-04 Di 06:40]\n\nanswer\n\n** "
+                    nil old)
+      (let* ((candidates (familiar-ask--conversations))
+             (mine (car (nth 0 candidates)))
+             (theirs (car (nth 1 candidates)))
+             (table (familiar-ask--conversation-table candidates))
+             (metadata (cdr (funcall table "" nil 'metadata)))
+             (annotate (alist-get 'annotation-function metadata))
+             (group (alist-get 'group-function metadata)))
+        (should (= (length candidates) 2))
+        ;; Newest first, and kept so.
+        (should (string-match-p "\\`[0-9-]+ [0-9:]+  what is this\\'" mine))
+        (should (equal theirs "2025-11-04 06:40  old question"))
+        (should (eq (alist-get 'display-sort-function metadata) #'identity))
+        (should (eq (alist-get 'category metadata) 'familiar-conversation))
+        (should (string-match-p "2 prompts  ·  agent.*● agent running" (funcall annotate mine)))
+        (should (string-match-p "1 prompt  ·  API  ·  claude-sonnet-5-5\\'" (funcall annotate theirs)))
+        (should (equal (funcall group mine nil) "Today"))
+        (should (equal (funcall group theirs nil) "November 2025"))
+        (should (equal (funcall group mine t) mine))
+        ;; Completion over them (orderless and the like match these strings).
+        (should (equal (all-completions "2025" table) (list theirs)))
+        ;; Its agent ended from the list: the conversation stays.
+        (familiar-ask-end-conversation-agent mine)
+        (should-not (familiar-agent-sessions))
+        (should (string-match-p "● open\\'"
+                                (get-text-property 0 'familiar-annotation
+                                                   (car (car (familiar-ask--conversations))))))
+        ;; Reopened, deleted.
+        (cl-letf (((symbol-function 'pop-to-buffer) #'ignore)
+                  ((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+          (familiar-ask-open-conversation theirs)
+          (should (find-buffer-visiting old))
+          (familiar-ask-delete-conversation theirs)
+          (should-not (file-exists-p old))
+          (should-not (find-buffer-visiting old))
+          (should (= (length (familiar-ask--conversations)) 1)))
+        (should-error (familiar-ask--conversation-file "no such") :type 'user-error)))))
+
 ;;;; Started ahead
 
 (ert-deftest familiar-ask-agent/started-when-the-prompt-opens ()

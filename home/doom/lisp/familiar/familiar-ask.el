@@ -2197,25 +2197,170 @@ in the minibuffer."
 
 ;;;; Earlier conversations
 
+(defvar familiar-ask--conversations-cache (make-hash-table :test #'equal)
+  "What `familiar-ask--conversation-info' read, by file: (MODIFIED . INFO).")
+
+(defvar familiar-ask--conversation-candidates nil
+  "The conversations last offered: alist (CANDIDATE . FILE).")
+
+(defun familiar-ask--conversation-info (file)
+  "What the conversation in FILE is: a plist.
+:title its first prompt, :turns how many prompts, :agent non-nil when the
+coding agent answered in it (its session id), :model the model last set,
+:time when it began.  Read once per change of the file."
+  (let ((modified (file-attribute-modification-time (file-attributes file)))
+        (cached (gethash file familiar-ask--conversations-cache)))
+    (if (and cached (equal (car cached) modified))
+        (cdr cached)
+      (let ((info
+             (with-temp-buffer
+               (insert-file-contents file)
+               (let ((property (lambda (name)
+                                 (goto-char (point-min))
+                                 (and (re-search-forward (format "^:%s:[ \t]+\\(.+\\)$" name) nil t)
+                                      (string-trim (match-string 1))))))
+                 (list :agent (let ((id (funcall property "FAMILIAR_AGENT_SESSION")))
+                                (and id (not (string-empty-p id)) id))
+                       :model (funcall property "GPTEL_MODEL")
+                       :title (progn
+                                (goto-char (point-min))
+                                (if (re-search-forward "^\\*\\* \\(.+?\\)\\(?:  \\[[0-9][^]]*\\]\\)?$" nil t)
+                                    (match-string 1)
+                                  ""))
+                       :turns (how-many "^\\*\\* ." (point-min) (point-max))
+                       :time (ignore-errors
+                               (date-to-time
+                                (replace-regexp-in-string
+                                 "\\`\\(....\\)\\(..\\)\\(..\\)-\\(..\\)\\(..\\)\\(..\\)\\'"
+                                 "\\1-\\2-\\3 \\4:\\5:\\6" (file-name-base file)))))))))
+        (puthash file (cons modified info) familiar-ask--conversations-cache)
+        info))))
+
+(defun familiar-ask--conversation-live (file)
+  "What goes on with the conversation in FILE right now, as text, or nil."
+  (when-let* ((buf (find-buffer-visiting file)))
+    (with-current-buffer buf
+      (cond (familiar-ask--agent-turn "answering")
+            ((and familiar-ask--agent-session
+                  (fboundp 'familiar-agent-live-p)
+                  (familiar-agent-live-p familiar-ask--agent-session))
+             "agent running")
+            (t "open")))))
+
+(defun familiar-ask--conversation-group (time)
+  "The heading a conversation begun at TIME is listed under."
+  (let* ((day (lambda (time) (time-to-days time)))
+         (ago (- (funcall day nil) (funcall day time))))
+    (cond ((<= ago 0) "Today")
+          ((= ago 1) "Yesterday")
+          ((< ago 7) "This week")
+          (t (format-time-string "%B %Y" time)))))
+
+(defun familiar-ask--conversations ()
+  "The saved conversations, newest first: alist (CANDIDATE . FILE).
+A candidate is when it began and its first prompt; its text properties
+carry what the picker says beside it."
+  (setq familiar-ask--conversation-candidates
+        (mapcar
+         (lambda (file)
+           (let* ((info (familiar-ask--conversation-info file))
+                  (time (plist-get info :time))
+                  (turns (plist-get info :turns))
+                  (live (familiar-ask--conversation-live file)))
+             (cons (propertize
+                    (format "%s  %s"
+                            (if time (format-time-string "%F %R" time) (file-name-base file))
+                            (plist-get info :title))
+                    'familiar-group (if time (familiar-ask--conversation-group time) "Earlier")
+                    'familiar-annotation
+                    (concat
+                     (propertize
+                      (format "  %d prompt%s  ·  %s%s"
+                              turns (if (= turns 1) "" "s")
+                              (if (plist-get info :agent) "agent" "API")
+                              (if-let* ((model (plist-get info :model))) (concat "  ·  " model) ""))
+                      'face 'completions-annotations)
+                     (if live (propertize (concat "  ● " live) 'face 'success) "")))
+                   file)))
+         (sort (directory-files familiar-ask-directory t "\\.org\\'")
+               (lambda (a b) (string> a b))))))
+
+(defun familiar-ask--conversation-table (candidates)
+  "A completion table of CANDIDATES (`familiar-ask--conversations').
+Category `familiar-conversation' (for embark and marginalia), kept in the
+order given, grouped by when, annotated with prompts, backend and model."
+  (lambda (string predicate action)
+    (if (eq action 'metadata)
+        `(metadata
+          (category . familiar-conversation)
+          (display-sort-function . identity)
+          (cycle-sort-function . identity)
+          (annotation-function
+           . ,(lambda (candidate) (get-text-property 0 'familiar-annotation candidate)))
+          (group-function
+           . ,(lambda (candidate transform)
+                (if transform candidate
+                  (get-text-property 0 'familiar-group candidate)))))
+      (complete-with-action action candidates string predicate))))
+
+(defun familiar-ask--conversation-file (candidate)
+  "The file of CANDIDATE, one of the conversations last offered (or a file)."
+  (or (cdr (assoc candidate familiar-ask--conversation-candidates))
+      (and (file-exists-p candidate) candidate)
+      (user-error "No such conversation: %s" candidate)))
+
+(defun familiar-ask-open-conversation (candidate)
+  "Reopen the conversation CANDIDATE names (see `familiar-ask-sessions')."
+  (interactive (list (familiar-ask--read-conversation "Conversation: ")))
+  (with-current-buffer (find-file-noselect (familiar-ask--conversation-file candidate))
+    (familiar-ask--setup (current-buffer))
+    (pop-to-buffer (current-buffer))))
+
+(defun familiar-ask-delete-conversation (candidate)
+  "Delete the conversation CANDIDATE names, after asking; its agent ends."
+  (interactive (list (familiar-ask--read-conversation "Delete conversation: ")))
+  (let ((file (familiar-ask--conversation-file candidate)))
+    (when (yes-or-no-p (format "Delete the conversation \"%s\"? "
+                               (plist-get (familiar-ask--conversation-info file) :title)))
+      (when-let* ((buf (find-buffer-visiting file)))
+        (with-current-buffer buf (set-buffer-modified-p nil))
+        (kill-buffer buf))
+      (delete-file file)
+      (remhash file familiar-ask--conversations-cache)
+      (message "Conversation deleted"))))
+
+(defun familiar-ask-end-conversation-agent (candidate)
+  "End the agent process of the conversation CANDIDATE names.
+The conversation stays; a follow-up takes it up again."
+  (interactive (list (familiar-ask--read-conversation "End the agent of: ")))
+  (let ((buf (find-buffer-visiting (familiar-ask--conversation-file candidate))))
+    (if (and buf (buffer-local-value 'familiar-ask--agent-session buf))
+        (with-current-buffer buf
+          (familiar-ask--agent-stop)
+          (message "Its agent process ended"))
+      (message "No agent process runs for it"))))
+
+(defun familiar-ask-copy-conversation-file (candidate)
+  "Copy the file name of the conversation CANDIDATE names."
+  (interactive (list (familiar-ask--read-conversation "Copy the file of: ")))
+  (kill-new (familiar-ask--conversation-file candidate))
+  (message "%s" (car kill-ring)))
+
+(defun familiar-ask--read-conversation (prompt)
+  "Read one of the saved conversations with PROMPT; return its candidate."
+  (let ((candidates (familiar-ask--conversations)))
+    (unless candidates (user-error "No conversations saved yet"))
+    (completing-read prompt (familiar-ask--conversation-table candidates) nil t)))
+
 ;;;###autoload
 (defun familiar-ask-sessions ()
-  "Reopen an earlier conversation, newest first."
+  "Reopen an earlier conversation, newest first.
+Each is listed with when it began and its first prompt, under the day or
+month it is from, with how many prompts it has, who answered (the API or
+the agent), the model, and whether it is open or its agent runs.  With
+embark: delete it, end its agent, copy its file's name."
   (interactive)
-  (let* ((files (sort (directory-files familiar-ask-directory t "\\.org\\'")
-                      (lambda (a b) (string> a b))))
-         (cands (mapcar (lambda (f)
-                          (cons (format "%s  %s"
-                                        (file-name-base f)
-                                        (with-temp-buffer
-                                          (insert-file-contents f nil 0 8000)
-                                          (if (re-search-forward "^\\*\\* \\(.+\\)" nil t)
-                                              (match-string 1) "")))
-                                f))
-                        files))
-         (pick (cdr (assoc (completing-read "Conversation: " cands nil t) cands))))
-    (with-current-buffer (find-file-noselect pick)
-      (familiar-ask--setup (current-buffer))
-      (pop-to-buffer (current-buffer)))))
+  (familiar-ask-open-conversation (familiar-ask--read-conversation "Conversation: ")))
 
 ;;;; Export
 

@@ -174,6 +174,22 @@
         (familiar-history-replay)))))
 
 
+;;;; Group 4: Earlier conversations (`familiar-ask-sessions') ──────────────────
+
+(declare-function familiar-ask-open-conversation "familiar-ask" (candidate))
+(declare-function familiar-ask-delete-conversation "familiar-ask" (candidate))
+(declare-function familiar-ask-end-conversation-agent "familiar-ask" (candidate))
+(declare-function familiar-ask-copy-conversation-file "familiar-ask" (candidate))
+
+(defvar-keymap familiar-embark-conversation-map
+  :doc "Actions on an earlier conversation."
+  "RET" #'familiar-ask-open-conversation
+  "o"   #'familiar-ask-open-conversation
+  "d"   #'familiar-ask-delete-conversation
+  "k"   #'familiar-ask-end-conversation-agent
+  "w"   #'familiar-ask-copy-conversation-file)
+
+
 ;;;; Registration ──────────────────────────────────────────────────────────────
 
 (with-eval-after-load 'embark
@@ -184,6 +200,8 @@
   (setf (alist-get 'familiar-elisp   embark-keymap-alist) 'familiar-embark-elisp-map)
   (setf (alist-get 'familiar-shell   embark-keymap-alist) 'familiar-embark-shell-map)
   (setf (alist-get 'familiar-keyword embark-keymap-alist) 'familiar-embark-keyword-map)
+  (setf (alist-get 'familiar-conversation embark-keymap-alist)
+        'familiar-embark-conversation-map)
   ;; History replay: add to consult-grep map
   (with-eval-after-load 'embark-consult
     (when (boundp 'embark-consult-search-map)
