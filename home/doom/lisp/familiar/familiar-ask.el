@@ -1803,6 +1803,16 @@ it worsens)."
 
 ;;;; What a tool call would do, shown before you allow it
 
+(defun familiar-ask--preview-mode (mode)
+  "Show the current buffer, a preview, in MODE: coloured, read-only, at its start.
+Without the mode's hooks (linters, language servers); those would have
+turned the colours on too."
+  (delay-mode-hooks (funcall mode))
+  (font-lock-mode 1)
+  (font-lock-ensure)
+  (goto-char (point-min))
+  (setq buffer-read-only t))
+
 (defun familiar-ask--diff-buffer (name before after)
   "A buffer showing the change of NAME's text from BEFORE to AFTER as a diff."
   (require 'diff)
@@ -1823,9 +1833,7 @@ it worsens)."
                             a b)
             ;; No diff program: the two texts.
             (insert "--- " name "\n" before "\n+++ as the agent wants it\n" after "\n"))
-          (delay-mode-hooks (diff-mode))
-          (goto-char (point-min))
-          (setq buffer-read-only t))
+          (familiar-ask--preview-mode #'diff-mode))
       (delete-file a)
       (delete-file b))
     out))
@@ -1857,10 +1865,10 @@ indented.  NAME may carry an MCP server's prefix."
      (when-let* ((expression (plist-get arguments :expression)))
        (with-current-buffer (generate-new-buffer "*familiar evaluates*")
          (insert expression)
-         (delay-mode-hooks (emacs-lisp-mode))
-         (ignore-errors (indent-region (point-min) (point-max)))
+         (familiar-ask--preview-mode #'emacs-lisp-mode)
+         (let ((inhibit-read-only t))
+           (ignore-errors (indent-region (point-min) (point-max))))
          (goto-char (point-min))
-         (setq buffer-read-only t)
          (current-buffer))))))
 
 ;; (The variable is familiar-agent-tools.el's; a hook may be added to before

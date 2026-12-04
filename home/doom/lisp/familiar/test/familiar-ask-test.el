@@ -1912,6 +1912,12 @@ prompt turns and the callback)."
             (should (bufferp diff))
             (with-current-buffer diff
               (should (string-match-p "^-three$" (buffer-string)))
+              ;; Coloured (the mode's hooks, which turn that on, aren't run).
+              (goto-char (point-min))
+              (re-search-forward "^-three$")
+              (should (memq 'diff-removed
+                            (ensure-list (get-text-property (1- (point)) 'face))))
+              (should buffer-read-only)
               (should (string-match-p "^\\+drei\n\\+vier$" (buffer-string)))
               ;; With the lines around it.
               (should (string-match-p "^ two$" (buffer-string)))
@@ -1929,6 +1935,7 @@ prompt turns and the callback)."
     (unwind-protect
         (with-current-buffer code
           (should (derived-mode-p 'emacs-lisp-mode))
+          (should buffer-read-only)
           (should (string-match-p "^  (message \"hi\")$" (buffer-string))))
       (kill-buffer code)))
   (should-not (familiar-ask-tool-preview "buffer_text" '(:buffer "x")))
