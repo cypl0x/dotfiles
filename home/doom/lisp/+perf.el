@@ -657,6 +657,33 @@ elements containing secrets; the kill ring also loses huge entries."
 (with-eval-after-load 'doom-modeline
   (advice-add 'doom-modeline-vcs-icon :filter-args #'+perf-modeline-icon-a))
 
+
+;;;; agent-shell heartbeat: 2 Hz, not 10
+
+;; The heartbeat timer (default 10 beats/s) animates the busy indicator
+;; in the agent-shell header line.  Each tick the animation frame changes,
+;; so `agent-shell--update-header-and-mode-line' sets `header-line-format'
+;; to a new value, dirtying the window and triggering `redisplay_internal'
+;; over all visible windows.  With 3 frames, mixed-pitch, ligatures,
+;; org-indent and line numbers, each cycle costs tens of ms: measured
+;; 72.9% self-time in redisplay_internal (14 k samples in 20 s while an
+;; agent-shell buffer was visible and busy, 2026-12-04).
+;;
+;; 2 Hz keeps the animation visible and costs 5× fewer redraws.
+
+(defun +perf-heartbeat-slower-a (fn &rest args)
+  "Around `agent-shell-heartbeat-make' (FN, ARGS): 2 beats/s, not 10."
+  (apply fn :beats-per-second 2 args))
+
+(with-eval-after-load 'agent-shell-heartbeat
+  (advice-add 'agent-shell-heartbeat-make :around #'+perf-heartbeat-slower-a)
+  ;; Slow heartbeat timers started before the advice: any repeating timer
+  ;; at ≤0.2 s is a heartbeat (nothing else in this config runs that fast).
+  (dolist (tmr timer-list)
+    (when (and (numberp (aref tmr 4)) (<= (aref tmr 4) 0.2))
+      (aset tmr 4 0.5))))
+
+
 ;;;; The first frame of the daemon
 
 ;; Profiled 2026-11-04 in a throwaway daemon: the first frame took 0.76 s
