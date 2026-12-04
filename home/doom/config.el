@@ -670,7 +670,7 @@
         smtpmail-smtp-service 465
         smtpmail-stream-type 'ssl
         smtpmail-auth-credentials "~/.authinfo"
-        smtpmail-smtp-user "mail@wolfhard.net"))
+        smtpmail-smtp-user "wolfhard@fastmail.com"))
 
 ;; ---------------------------------------------------------------------------
 ;; RSS — elfeed + Inoreader OPML
