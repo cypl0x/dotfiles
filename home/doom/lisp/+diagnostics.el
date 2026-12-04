@@ -325,12 +325,20 @@ a diagnostic overlay."
 (defvar +diagnostics--cursor-on-diag nil "Non-nil when cursor is on a diagnostic.")
 
 (defun +diagnostics--focus-cursor-h ()
-  "Focus box at point."
-  (if (+diagnostics--diag-at (point))
-      (progn (setq +diagnostics--cursor-on-diag t)
-             (+diagnostics--focus-show (point)))
-    (setq +diagnostics--cursor-on-diag nil)
-    (+diagnostics--focus-clear)))
+  "Focus box at point.  For jinx overlays, show a hint in the echo area
+so it isn't drowned out by org heading breadcrumbs."
+  (let ((diag (+diagnostics--diag-at (point))))
+    (if diag
+        (progn (setq +diagnostics--cursor-on-diag t)
+               (+diagnostics--focus-show (point))
+               ;; Jinx: show the misspelled word in the echo area (org heading
+               ;; breadcrumbs otherwise hide that anything is misspelled here).
+               (when (eq (overlay-get diag 'category) 'jinx-overlay)
+                 (let ((word (buffer-substring-no-properties
+                              (overlay-start diag) (overlay-end diag))))
+                   (message "\"%s\" misspelled — RET corrects, z= alternatives" word))))
+      (setq +diagnostics--cursor-on-diag nil)
+      (+diagnostics--focus-clear))))
 
 (defvar +diagnostics--mouse-timer nil)
 (defvar +diagnostics--mouse-last nil "Last mouse buffer-position to avoid redundant work.")

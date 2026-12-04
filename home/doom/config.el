@@ -18,6 +18,13 @@
 ;; (setq doom-theme 'modus-operandi)
 (setq display-line-numbers-type t)
 
+;; Evil in the minibuffer: vim editing in every prompt (M-x, find-file,
+;; M-ß etc.).  Insert state, so typing works immediately; ESC → normal
+;; for word-motions, paste, etc.  `customize-set-variable' triggers
+;; evil's :set function which adds the hook even after evil has loaded.
+(customize-set-variable 'evil-want-minibuffer t)
+(add-hook 'minibuffer-setup-hook #'evil-insert-state)
+
 ;; First-class mouse support: right-click context menus everywhere.
 (context-menu-mode 1)
 

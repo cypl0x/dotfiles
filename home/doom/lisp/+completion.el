@@ -101,7 +101,9 @@ One list without duplicates; the first source wins."
         (case-fold-search nil)
         (seen (make-hash-table :test #'equal))
         (prose-p (lambda (w)
-                   (string-match-p "\\`[[:alpha:]]\\(?:[[:lower:]'-]*\\|[[:upper:]]*\\)\\'" w)))
+                   (and (string-match-p "\\`[[:alpha:]]\\(?:[[:lower:]'-]*\\|[[:upper:]]*\\)\\'" w)
+                        ;; Exclude words containing non-displayable chars (nerd-icons PUA glyphs)
+                        (cl-every #'char-displayable-p w))))
         result)
     ;; Buffer words first
     (dolist (w (cdr (dlet ((cape-dabbrev-buffer-function (lambda () buffers)))
