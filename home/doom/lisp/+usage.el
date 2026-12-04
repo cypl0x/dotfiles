@@ -620,57 +620,110 @@ For M-x, what was typed is kept too (see \"M-x that gave up\" below)."
 ;;;; M-x, ranked for where you are
 ;;
 ;; From the task list: a context-sensitive M-x, the commands that matter
-;; here at the top.  When M-x (or M-S-x) opens, the commands you actually
-;; run in this major mode, and after the command you just ran, come first,
-;; best first (`+usage-anticipations': the same evidence as SPC A .); the
-;; rest follow in vertico's usual order (history, then length).  Keys show
-;; through marginalia as before.  Nothing is sent anywhere.
+;; here at the top.  When M-x (or M-S-x) opens, candidates come in four
+;; tiers, each keeping its order while you type:
+;;
+;;   1. recent    the last `+usage-mx-recent' commands run by M-x, newest
+;;                first (from `extended-command-history'): "run that again"
+;;   2. here      what you run in this major mode and after the command you
+;;                just ran, best first (`+usage-anticipations', the same
+;;                evidence as SPC A .), weighed by how often you reach each
+;;                command by M-x rather than by keys
+;;   3. frequent  everything else you have run by M-x at least twice, most
+;;                runs first (the counts of `+usage-mode')
+;;   4. the rest  in vertico's usual order (history, then length, then name)
+;;
+;; Plain Doom (vertico, no prescient) has only tier 4: the last 100 M-x
+;; inputs newest first, then the shortest names.  Keys show through
+;; marginalia as before.  Nothing is sent anywhere.
 
 (defvar vertico-sort-function)
 (defvar vertico-sort-override-function)
+(defvar extended-command-history)
+
+;; `history-length' (100) kept only the last 100 M-x inputs, 61 distinct
+;; commands (2026-12-04): too little for vertico's history ranking, which
+;; also counts repeats.  savehist keeps them all already.
+(put 'extended-command-history 'history-length 1000)
 
 (defcustom +usage-mx-ranked 300
   "How many commands M-x ranks by context (the rest keep vertico's order)."
   :type 'natnum :group 'convenience)
 
-(defun +usage--mx-sort (scores)
-  "A vertico sort: commands with SCORES first, highest first, then the rest
-in vertico's own order."
+(defcustom +usage-mx-recent 5
+  "How many of the last commands run by M-x come first (0: none)."
+  :type 'natnum :group 'convenience)
+
+(defcustom +usage-mx-frequent 2
+  "Runs by M-x a command needs to be ranked by frequency (nil: no frequency tier)."
+  :type '(choice (const nil) natnum) :group 'convenience)
+
+(defconst +usage--mx-own
+  "\\`\\(?:execute-extended-command\\|exit-minibuffer\\|abort-\\|minibuffer-\\|vertico-\\|keyboard-\\)"
+  "The minibuffer's own commands: some ran inside M-x's minibuffer and were
+counted as run by M-x, but are never what you look for there.")
+
+(defun +usage--mx-recent ()
+  "The last `+usage-mx-recent' distinct commands run by M-x, newest first."
+  (let (seen)
+    (catch 'done
+      (dolist (name extended-command-history)
+        (when (>= (length seen) +usage-mx-recent) (throw 'done nil))
+        (unless (or (member name seen) (string-match-p +usage--mx-own name))
+          (push name seen))))
+    (nreverse seen)))
+
+(defun +usage--mx-tiers (mode)
+  "Rank tables for M-x in MODE: (RECENT HERE FREQUENT), command name → score."
+  (let ((recent (make-hash-table :test #'equal))
+        (here (make-hash-table :test #'equal))
+        (frequent (make-hash-table :test #'equal))
+        (via (make-hash-table :test #'eq)))
+    (let ((n 0))
+      (dolist (name (reverse (+usage--mx-recent)))
+        (puthash name (cl-incf n) recent)))
+    ;; How you reach each command: a context score counts in proportion to
+    ;; your M-x share for it, so motions you run by keys (next-line,
+    ;; evil-append) don't crowd M-x, and what you run through M-x does.
+    (pcase-dolist (`(,cmd . ,hows) (+usage--merged))
+      (let ((total (apply #'+ (mapcar #'cdr hows)))
+            (mx (or (cdr (assoc "M-x" hows)) 0)))
+        (puthash cmd (/ mx (+ total 1.0)) via)
+        (when (and +usage-mx-frequent (>= mx +usage-mx-frequent)
+                   (not (string-match-p +usage--mx-own (symbol-name cmd))))
+          (puthash (symbol-name cmd) mx frequent))))
+    (pcase-dolist (`(,cmd ,score . ,_) (+usage-anticipations +usage--last mode +usage-mx-ranked))
+      (let ((share (gethash cmd via 0)))
+        ;; A habit, not the odd M-x: a quarter of its uses at least.
+        (when (and (>= share 0.25)
+                   (not (string-match-p +usage--mx-own (symbol-name cmd))))
+          (puthash (symbol-name cmd) (* score share) here))))
+    (list recent here frequent)))
+
+(defun +usage--mx-sort (tiers)
+  "A vertico sort: candidates in TIERS (tables name → score) first, tier by
+tier, highest score first; then the rest in vertico's own order."
   (lambda (cands)
     (let* ((base (if vertico-sort-function (funcall vertico-sort-function cands) cands))
-           ranked rest)
+           (buckets (make-vector (1+ (length tiers)) nil)))
       (dolist (c base)
-        (if (gethash c scores) (push c ranked) (push c rest)))
-      (nconc (sort ranked (lambda (a b) (> (gethash a scores) (gethash b scores))))
-             (nreverse rest)))))
+        (let ((i (or (cl-position-if (lambda (tb) (gethash c tb)) tiers) (length tiers))))
+          (push c (aref buckets i))))
+      (let (out (i 0))
+        (dolist (tb tiers)
+          (push (sort (aref buckets i) (lambda (a b) (> (gethash a tb) (gethash b tb)))) out)
+          (cl-incf i))
+        (push (nreverse (aref buckets i)) out)
+        (apply #'nconc (nreverse out))))))
 
 (defun +usage-mx-setup-h ()
-  "In M-x's minibuffer: rank by this context (see above)."
+  "In M-x's minibuffer: rank by recency, this context and frequency (see above)."
   (when (and (memq this-command '(execute-extended-command execute-extended-command-for-buffer))
              (boundp 'vertico-sort-override-function))
-    (let* ((buf (window-buffer (minibuffer-selected-window)))
-           (scores (make-hash-table :test #'equal)))
-      ;; How you reach each command: a context score counts in proportion to
-      ;; your M-x share for it, so motions you run by keys (next-line,
-      ;; evil-append) don't crowd M-x, and what you run through M-x does.
-      (let ((via (make-hash-table :test #'eq)))
-        (pcase-dolist (`(,cmd . ,hows) (+usage--merged))
-          (let ((total (apply #'+ (mapcar #'cdr hows)))
-                (mx (or (cdr (assoc "M-x" hows)) 0)))
-            (puthash cmd (/ mx (+ total 1.0)) via)))
-        (pcase-dolist (`(,cmd ,score . ,_)
-                       (+usage-anticipations +usage--last (buffer-local-value 'major-mode buf)
-                                             +usage-mx-ranked))
-          (let ((share (gethash cmd via 0)))
-            ;; A habit, not the odd M-x: a quarter of its uses at least.  And
-            ;; never the minibuffer's own commands (some ran inside M-x's
-            ;; minibuffer and were counted as by M-x).
-            (when (and (>= share 0.25)
-                       (not (string-match-p "\\`\\(?:execute-extended-command\\|exit-minibuffer\\|abort-\\|minibuffer-\\|vertico-\\|keyboard-\\)"
-                                            (symbol-name cmd))))
-              (puthash (symbol-name cmd) (* score share) scores)))))
-      (when (> (hash-table-count scores) 0)
-        (setq-local vertico-sort-override-function (+usage--mx-sort scores))))))
+    (let ((tiers (+usage--mx-tiers
+                  (buffer-local-value 'major-mode (window-buffer (minibuffer-selected-window))))))
+      (when (cl-some (lambda (tb) (> (hash-table-count tb) 0)) tiers)
+        (setq-local vertico-sort-override-function (+usage--mx-sort tiers))))))
 
 (add-hook 'minibuffer-setup-hook #'+usage-mx-setup-h)
 
