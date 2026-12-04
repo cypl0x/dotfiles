@@ -431,6 +431,9 @@ conversation gets the same tools the API's model gets.  They are served
 to it over MCP by familiar's HTTP server: one endpoint per conversation,
 on 127.0.0.1 only, with a bearer token handed over in a file only you
 can read.  ‘familiar-ask-confirm-tools’ holds for them as for the API.
+The agent waits ‘familiar-agent-tools-timeout’ seconds (600) for a call,
+your answer included; a call you allow later than that is not made, for
+the agent has gone on without it.
 
    The agent's own tools (reading files, running commands, the web) are
 off in a conversation.  ‘familiar-ask-agent-builtin-tools’ turns some
@@ -781,21 +784,21 @@ Node: What it is13243
 Node: Choosing who answers14109
 Node: Models and effort14754
 Node: Emacs' tools for the agent15436
-Node: Starting ahead16201
-Node: The subscription's limits16630
-Node: Billing17074
-Node: Running a particular Claude Code17756
-Node: Another agent over ACP18196
-Node: Tasks19013
-Node: Completion19996
-Node: Org source blocks21100
-Node: Magit22545
-Node: The menu23428
-Node: Cost and analytics24999
-Node: History and prompts25750
-Node: Bridges26421
-Node: Writing a transport27294
-Node: Development29041
+Node: Starting ahead16384
+Node: The subscription's limits16813
+Node: Billing17257
+Node: Running a particular Claude Code17939
+Node: Another agent over ACP18379
+Node: Tasks19196
+Node: Completion20179
+Node: Org source blocks21283
+Node: Magit22728
+Node: The menu23611
+Node: Cost and analytics25182
+Node: History and prompts25933
+Node: Bridges26604
+Node: Writing a transport27477
+Node: Development29224
 
 End Tag Table
 

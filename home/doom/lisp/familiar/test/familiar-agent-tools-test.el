@@ -171,6 +171,15 @@ and returns the parsed answer, or the HTTP status when there is no body."
           (should (eq (plist-get (plist-get answer :result) :isError) t)))
         ;; Declined: the tool didn't run.
         (should (equal (seq-filter (lambda (e) (eq (car e) 'change)) test-agent-tools--log)
+                       '((change "this"))))
+        ;; Allowed after the agent stopped waiting: not run either (the
+        ;; edit would arrive after the agent was told the call timed out).
+        (setq answer-with t)
+        (let* ((familiar-agent-tools-timeout -1)
+               (answer (rpc "tools/call" '(:name "change" :arguments (:what "late")))))
+          (should (equal (test-agent-tools--text answer) "The user answered too late; not run."))
+          (should (eq (plist-get (plist-get answer :result) :isError) t)))
+        (should (equal (seq-filter (lambda (e) (eq (car e) 'change)) test-agent-tools--log)
                        '((change "this")))))
       ;; t: every call asks.  nil: none does.
       (setq asked nil answer-with t)
@@ -216,6 +225,8 @@ and returns the parsed answer, or the HTTP status when there is no body."
                  (server (plist-get (plist-get config :mcpServers) :emacs)))
             (should (= (logand (file-modes file) #o077) 0))
             (should (equal (plist-get server :type) "http"))
+            ;; Milliseconds the agent waits for a call (and your answer).
+            (should (= (plist-get server :timeout) (* 1000 familiar-agent-tools-timeout)))
             (should (string-match-p
                      (format "\\`http://127\\.0\\.0\\.1:[0-9]+/agent-tools/%s\\'" (plist-get offer :key))
                      (plist-get server :url)))

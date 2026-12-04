@@ -435,7 +435,10 @@ With @samp{familiar-ask-agent-tools} (the default)@comma{} the agent of a conver
 gets the same tools the API's model gets.  They are served to it over MCP
 by familiar's HTTP server: one endpoint per conversation@comma{} on 127.0.0.1
 only@comma{} with a bearer token handed over in a file only you can read.
-@samp{familiar-ask-confirm-tools} holds for them as for the API@.
+@samp{familiar-ask-confirm-tools} holds for them as for the API@.  The agent
+waits @samp{familiar-agent-tools-timeout} seconds (600) for a call@comma{} your answer
+included; a call you allow later than that is not made@comma{} for the agent has
+gone on without it.
 
 The agent's own tools (reading files@comma{} running commands@comma{} the web) are off
 in a conversation.  @samp{familiar-ask-agent-builtin-tools} turns some on@comma{} by

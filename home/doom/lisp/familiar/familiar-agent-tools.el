@@ -51,6 +51,15 @@
   "KEY → offer, a plist (:key :tools :confirm :allowed :files).
 :tools is a list of gptel tools, or a function returning one.")
 
+(defcustom familiar-agent-tools-timeout 600
+  "Seconds an agent waits for one of Emacs' tools.
+That is for the tool, and before it for your answer when it asks whether
+the agent may run it.  A call allowed later than this isn't made: the agent
+has gone on without it by then (Claude Code's own limit is shorter, and a
+late edit would come out of nowhere)."
+  :type 'number
+  :group 'familiar)
+
 (defvar familiar-agent-tools-confirm-function #'familiar-agent-tools-confirm
   "Asks whether the agent may run a tool.
 Called with NAME, ARGUMENTS (a plist) and a function to call with t or nil.")
@@ -116,6 +125,9 @@ Readable by you alone: it holds the server's token."
                  `(:mcpServers
                    (,(intern (concat ":" familiar-agent-tools-server-name))
                     (:type "http" :url ,url
+                     ;; Milliseconds; else Claude Code gives up on a call
+                     ;; while you still read what it would do.
+                     :timeout ,(round (* 1000 familiar-agent-tools-timeout))
                      :headers (:Authorization ,(concat "Bearer " (familiar-mcp-http-token))))))))))
     (set-file-modes file #o600)
     (plist-put offer :files (cons file (plist-get offer :files)))
@@ -294,12 +306,21 @@ on as nil it could do anything (`read' of nil asks in the minibuffer)."
       (run-at-time
        0 nil
        (lambda ()
-         (funcall familiar-agent-tools-confirm-function name arguments
-                  (lambda (allowed)
-                    (if allowed
-                        (familiar-agent-tools--run tool arguments finish)
-                      (funcall finish (familiar-agent-tools--result
-                                       "The user declined this call." t))))))))
+         (let ((asked (float-time)))
+           (funcall familiar-agent-tools-confirm-function name arguments
+                    (lambda (allowed)
+                      (cond
+                       ((not allowed)
+                        (funcall finish (familiar-agent-tools--result
+                                         "The user declined this call." t)))
+                       ;; Allowed too late: the agent was told the call
+                       ;; timed out and has gone on.
+                       ((> (- (float-time) asked) familiar-agent-tools-timeout)
+                        (message "✦ familiar: %s not run: the agent had stopped waiting"
+                                 name)
+                        (funcall finish (familiar-agent-tools--result
+                                         "The user answered too late; not run." t)))
+                       (t (familiar-agent-tools--run tool arguments finish)))))))))
      (t (familiar-agent-tools--run tool arguments finish)))))
 
 ;;;; MCP over the HTTP server
