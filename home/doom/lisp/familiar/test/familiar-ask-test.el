@@ -219,8 +219,10 @@
               ((symbol-function 'familiar-ask--header-line)
                (lambda () "56% of the week's window")))
       (familiar-ask--setup (current-buffer))
-      (should (equal (format-mode-line header-line-format)
-                     "56% of the week's window")))))
+      ;; What a mode line construct shows as a percent sign (batch Emacs
+      ;; formats no mode lines).
+      (should (equal (eval (cadr header-line-format) t)
+                     "56%% of the week's window")))))
 
 (ert-deftest familiar-ask/insert-at-prompt-in-eshell-replaces-input ()
   (skip-unless test-familiar-available)
