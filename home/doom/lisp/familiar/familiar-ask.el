@@ -1361,15 +1361,22 @@ in the minibuffer."
   (when familiar-ask-edit-mode
     (setq header-line-format '(:eval (familiar-ask--edit-header)))))
 
+(defvar-local familiar-ask--edit-header-keys nil
+  "Cached key suffix for the prompt header (computed once per buffer).")
+
 (defun familiar-ask--edit-header ()
   "Header line of the prompt buffer: where it asks from, and the keys."
   (let* ((origin familiar-ask--origin)
          (buf (plist-get origin :buffer))
-         (region (plist-get origin :region)))
-    (substitute-command-keys
-     (format " ✦ Ask%s%s   \\[familiar-ask-edit-send] send · \\[familiar-ask-edit-keep] keep · \\[familiar-ask-edit-discard] discard · \\[familiar-ask-edit-previous]/\\[familiar-ask-edit-next] history"
-             (if (buffer-live-p buf) (format " about %s" (buffer-name buf)) "")
-             (if region (format " (region, %d chars)" (- (cdr region) (car region))) "")))))
+         (region (plist-get origin :region))
+         (keys (or familiar-ask--edit-header-keys
+                   (setq familiar-ask--edit-header-keys
+                         (substitute-command-keys
+                          "\\[familiar-ask-edit-send] send · \\[familiar-ask-edit-keep] keep · \\[familiar-ask-edit-discard] discard · \\[familiar-ask-edit-previous]/\\[familiar-ask-edit-next] history")))))
+    (format " ✦ Ask%s%s   %s"
+            (if (buffer-live-p buf) (format " about %s" (buffer-name buf)) "")
+            (if region (format " (region, %d chars)" (- (cdr region) (car region))) "")
+            keys)))
 
 (defun familiar-ask--open-editor (text)
   "Open the prompt buffer with TEXT, asking about `familiar-ask--origin'."

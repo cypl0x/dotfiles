@@ -675,13 +675,23 @@ elements containing secrets; the kill ring also loses huge entries."
   "Around `agent-shell-heartbeat-make' (FN, ARGS): 2 beats/s, not 10."
   (apply fn :beats-per-second 2 args))
 
+(defvar +perf-heartbeat-beats-per-second 2
+  "Beats per second for agent-shell heartbeats (default 10 is too fast).")
+
 (with-eval-after-load 'agent-shell-heartbeat
   (advice-add 'agent-shell-heartbeat-make :around #'+perf-heartbeat-slower-a)
-  ;; Slow heartbeat timers started before the advice: any repeating timer
-  ;; at ≤0.2 s is a heartbeat (nothing else in this config runs that fast).
-  (dolist (tmr timer-list)
-    (when (and (numberp (aref tmr 4)) (<= (aref tmr 4) 0.2))
-      (aset tmr 4 0.5))))
+  ;; Patch heartbeat states already created before the advice: change both
+  ;; the timer interval and the :beats-per-second the state stores (which
+  ;; agent-shell-heartbeat-start reads when recreating the timer on each turn).
+  ;; The heartbeat is an alist; setcdr its :beats-per-second cell directly.
+  (dolist (buf (buffer-list))
+    (when-let* ((state (buffer-local-value 'agent-shell--state buf))
+                (hb (cdr (assq :heartbeat state)))
+                (bps-cell (assq :beats-per-second hb)))
+      (setcdr bps-cell +perf-heartbeat-beats-per-second)
+      (when-let* ((tmr (cdr (assq :heartbeat-timer hb)))
+                  ((timerp tmr)))
+        (aset tmr 4 (/ 1.0 +perf-heartbeat-beats-per-second))))))
 
 
 ;;;; The first frame of the daemon
