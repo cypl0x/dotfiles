@@ -1009,6 +1009,9 @@ colon: a model name (the current backend's first) or an agent."
 (declare-function familiar-agent-session-model "familiar-agent" (session))
 (declare-function familiar-agent-session-directory "familiar-agent" (session))
 (declare-function familiar-agent-session-effort "familiar-agent" (session))
+(declare-function familiar-agent-adopt "familiar-agent" (session owner))
+(declare-function familiar-agent-busy-p "familiar-agent" (session))
+(declare-function familiar-agent-tools-withdraw "familiar-agent-tools" (offer))
 (declare-function gptel--stream-convert-markdown->org "gptel-org" (start-marker))
 (declare-function familiar-agent-tools-offer "familiar-agent-tools" (tools &rest args))
 (declare-function familiar-agent-tools-withdraw "familiar-agent-tools" (offer))
@@ -1096,6 +1099,145 @@ Kept in the file's property drawer, beside gptel's own."
   "How many prompt headings this conversation has, the empty last one too."
   (how-many "^\\*\\* " (point-min) (point-max)))
 
+(defcustom familiar-ask-agent-prewarm t
+  "Start the agent's process when the prompt opens, if the agent is to answer.
+By the time the prompt is written the agent is up: its first word comes about
+half a second sooner.  A process started and not asked ends after
+`familiar-ask-agent-prewarm-idle' seconds; nothing is sent before you ask."
+  :type 'boolean :group 'familiar)
+
+(defcustom familiar-ask-agent-prewarm-idle 120
+  "Seconds an agent process started ahead waits to be asked before it is ended."
+  :type 'number :group 'familiar)
+
+(defvar familiar-ask--agent-spare nil
+  "An agent process started ahead of a fresh conversation, or nil.
+A plist: :session, :offer (its tools), :cell (see
+`familiar-ask--agent-offer-for'), :timer (ends it when it isn't asked).")
+
+(defun familiar-ask--agent-directory (origin)
+  "Where the agent of a conversation asked from ORIGIN runs."
+  (file-name-as-directory
+   (expand-file-name
+    (or (when-let* ((buf (plist-get origin :buffer))
+                    ((buffer-live-p buf))
+                    (dir (buffer-local-value 'default-directory buf))
+                    ((file-directory-p dir)))
+          dir)
+        "~/"))))
+
+(defun familiar-ask--agent-offer-for (cell)
+  "Offer Emacs' tools to the agent of the conversation in (car CELL).
+CELL is a list of one buffer, or of nil while the conversation isn't there
+yet (a process started ahead): then `familiar-ask-tools' are named.  nil when
+`familiar-ask-agent-tools' is off."
+  (and familiar-ask-agent-tools
+       (require 'familiar-agent-tools nil t)
+       (familiar-agent-tools-offer
+        ;; This turn's tools, as gptel would offer them.
+        (lambda ()
+          (if (buffer-live-p (car cell))
+              (buffer-local-value 'gptel-tools (car cell))
+            familiar-ask-tools))
+        :confirm familiar-ask-confirm-tools)))
+
+(defun familiar-ask--agent-start (model effort dir id offer owner name)
+  "Start an agent process for a conversation and return its session.
+On MODEL with EFFORT, in DIR, resuming the session ID if non-nil, with
+OFFER's tools (nil: none), for OWNER, called NAME among the agent's sessions."
+  (let ((names (and offer (familiar-agent-tools-names offer))))
+    (familiar-agent-start
+     :model model :effort effort :directory dir :owner owner
+     :system (if names familiar-ask-system
+               (concat familiar-ask-system familiar-ask--agent-system-note))
+     :options (append
+               (and id (list :resume id))
+               (and names (list :mcp-config (familiar-agent-tools-config offer)
+                                :emacs-tools names))
+               (list :tools familiar-ask-agent-builtin-tools
+                     :allowed-tools (append names familiar-ask-agent-builtin-tools)
+                     :name name)))))
+
+(defun familiar-ask--agent-spare-discard ()
+  "End the agent process started ahead, if it is still waiting."
+  (when-let* ((spare familiar-ask--agent-spare))
+    (setq familiar-ask--agent-spare nil)
+    (when (timerp (plist-get spare :timer)) (cancel-timer (plist-get spare :timer)))
+    (ignore-errors (familiar-agent-stop (plist-get spare :session)))
+    (when (plist-get spare :offer)
+      (familiar-agent-tools-withdraw (plist-get spare :offer)))))
+
+(defun familiar-ask--agent-spare-fits-p (model effort dir)
+  "Non-nil if the process started ahead runs MODEL with EFFORT in DIR, idle."
+  (when-let* ((session (plist-get familiar-ask--agent-spare :session)))
+    (and (familiar-agent-live-p session)
+         (not (familiar-agent-busy-p session))
+         (equal (format "%s" model) (format "%s" (familiar-agent-session-model session)))
+         (equal effort (familiar-agent-session-effort session))
+         (equal dir (familiar-agent-session-directory session)))))
+
+(defun familiar-ask--agent-spare-take (model effort dir)
+  "Make the process started ahead this conversation's, if it fits.
+It fits when it runs MODEL with EFFORT in DIR and was told of the tools this
+conversation has.  Returns its session, or nil."
+  (when (familiar-ask--agent-spare-fits-p model effort dir)
+    (let* ((spare familiar-ask--agent-spare)
+           (session (plist-get spare :session))
+           (offer (plist-get spare :offer))
+           (cell (plist-get spare :cell)))
+      ;; Its offer serves this conversation's tools from here on; they must
+      ;; be the ones the process was started with.
+      (setcar cell (current-buffer))
+      (if (not (equal (and offer (familiar-agent-tools-names offer))
+                      (plist-get (familiar-agent-session-options session) :emacs-tools)))
+          (progn (setcar cell nil) nil)
+        (setq familiar-ask--agent-spare nil)
+        (when (timerp (plist-get spare :timer)) (cancel-timer (plist-get spare :timer)))
+        (familiar-agent-adopt session (current-buffer))
+        (setq familiar-ask--agent-offer offer)
+        session))))
+
+(defun familiar-ask--agent-prewarm (&optional origin)
+  "Start the agent's process now if the agent will answer what is asked next.
+ORIGIN is where it is asked from.  For a follow-up to a conversation the
+agent answers: that conversation's process, taken up again when it is gone.
+For a fresh conversation: one started ahead, which the conversation takes
+when it fits (`familiar-ask--agent-spare-take')."
+  (when (and familiar-ask-agent-prewarm
+             (require 'familiar-agent nil t)
+             (familiar-agent-available-p))
+    (let* ((conversation (get-buffer familiar-ask--buffer-name))
+           (follow (and familiar-ask-follow-up conversation))
+           (backend (familiar-ask--backend-for
+                     nil nil (and follow (buffer-local-value 'familiar-ask--backend conversation)))))
+      (when (eq backend 'agent)
+        (if follow
+            (with-current-buffer conversation
+              (unless (or familiar-ask--agent-turn
+                          (and familiar-ask--agent-session
+                               (familiar-agent-live-p familiar-ask--agent-session)))
+                (familiar-ask--agent-ensure-session nil)))
+          (let ((model (alist-get familiar-ask-tier familiar-models))
+                (effort (and familiar-ask-agent-effort (format "%s" familiar-ask-agent-effort)))
+                (dir (familiar-ask--agent-directory origin)))
+            (unless (familiar-ask--agent-spare-fits-p model effort dir)
+              (familiar-ask--agent-spare-discard)
+              (let* ((cell (list nil))
+                     (offer (familiar-ask--agent-offer-for cell)))
+                (setq familiar-ask--agent-spare
+                      (list :session (familiar-ask--agent-start model effort dir nil offer
+                                                                'prewarm "familiar-ask")
+                            :offer offer :cell cell
+                            :timer (run-at-time familiar-ask-agent-prewarm-idle nil
+                                                #'familiar-ask--agent-spare-discard)))))))))))
+
+(defun familiar-ask--agent-prewarm-h ()
+  "In the prompt's minibuffer: start the agent ahead.
+See `familiar-ask-agent-prewarm'."
+  (ignore-errors (familiar-ask--agent-prewarm familiar-ask--origin)))
+
+(add-hook 'familiar-ask-prompt-setup-hook #'familiar-ask--agent-prewarm-h)
+
 (defun familiar-ask--agent-ensure-session (model)
   "This conversation's agent session, on MODEL (nil: as before, or the tier's).
 Returns (SESSION . FRESH): FRESH non-nil when the agent knows nothing of
@@ -1112,47 +1254,34 @@ resumed), nil when it kept or resumed it."
                  (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION")))
          (dir (or (and session (familiar-agent-session-directory session))
                   (familiar-ask--agent-property "FAMILIAR_AGENT_DIRECTORY")
-                  (when-let* ((buf (plist-get familiar-ask--origin :buffer))
-                              ((buffer-live-p buf)))
-                    (buffer-local-value 'default-directory buf)))))
-    (let* ((buf (current-buffer))
-           (offer (and familiar-ask-agent-tools
-                       (require 'familiar-agent-tools nil t)
-                       (or familiar-ask--agent-offer
-                           (setq familiar-ask--agent-offer
-                                 (familiar-agent-tools-offer
-                                  ;; This turn's tools, as gptel would offer them.
-                                  (lambda () (and (buffer-live-p buf)
-                                                  (buffer-local-value 'gptel-tools buf)))
-                                  :confirm familiar-ask-confirm-tools)))))
-           (names (and offer (familiar-agent-tools-names offer))))
-      (if (and live
-               (equal (format "%s" model) (format "%s" (familiar-agent-session-model session)))
-               (equal effort (familiar-agent-session-effort session))
-               ;; It learned its tools when it started: other ones (an
-               ;; @server's this turn), another process.
-               (equal names (plist-get (familiar-agent-session-options session) :emacs-tools)))
-          (cons session nil)
-        ;; Another model or effort, other tools, or no process: a new one, taking up
-        ;; the session the agent kept on disk when there is one.
-        (when live (familiar-agent-stop session))
-        (setq familiar-ask--agent-session
-              (familiar-agent-start
-               :model model :effort effort :directory dir :owner buf
-               :system (if names familiar-ask-system
-                         (concat familiar-ask-system familiar-ask--agent-system-note))
-               :options (append
-                         (and id (list :resume id))
-                         (and names (list :mcp-config (familiar-agent-tools-config offer)
-                                          :emacs-tools names))
-                         (list :tools familiar-ask-agent-builtin-tools
-                               :allowed-tools (append names familiar-ask-agent-builtin-tools)
-                               :name (format "familiar-ask %s"
-                                             (if buffer-file-name
-                                                 (file-name-base buffer-file-name)
-                                               (buffer-name)))))))
-        (add-hook 'kill-buffer-hook #'familiar-ask--agent-stop nil t)
-        (cons familiar-ask--agent-session (not id))))))
+                  (familiar-ask--agent-directory familiar-ask--origin)))
+         (buf (current-buffer))
+         (taken (and (not session) (not id)
+                     (familiar-ask--agent-spare-take model effort dir))))
+    (add-hook 'kill-buffer-hook #'familiar-ask--agent-stop nil t)
+    (if taken
+        ;; Started when the prompt opened: up already, and knows nothing yet.
+        (cons (setq familiar-ask--agent-session taken) t)
+      (let* ((offer (or familiar-ask--agent-offer
+                        (setq familiar-ask--agent-offer
+                              (familiar-ask--agent-offer-for (list buf)))))
+             (names (and offer (familiar-agent-tools-names offer))))
+        (if (and live
+                 (equal (format "%s" model) (format "%s" (familiar-agent-session-model session)))
+                 (equal effort (familiar-agent-session-effort session))
+                 ;; It learned its tools when it started: other ones (an
+                 ;; @server's this turn), another process.
+                 (equal names (plist-get (familiar-agent-session-options session) :emacs-tools)))
+            (cons session nil)
+          ;; Another model or effort, other tools, or no process: a new one,
+          ;; taking up the session the agent kept on disk when there is one.
+          (when live (familiar-agent-stop session))
+          (setq familiar-ask--agent-session
+                (familiar-ask--agent-start
+                 model effort dir id offer buf
+                 (format "familiar-ask %s"
+                         (if buffer-file-name (file-name-base buffer-file-name) (buffer-name)))))
+          (cons familiar-ask--agent-session (not id)))))))
 
 (defun familiar-ask--agent-stop ()
   "End this conversation's agent process (the agent keeps the session)."

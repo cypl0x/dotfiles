@@ -100,6 +100,12 @@ event, with :heard, the time it came.  nil until one did.")
   (and (familiar-agent-session-p session)
        (not (eq (familiar-agent-session-state session) 'dead))))
 
+(defun familiar-agent-adopt (session owner)
+  "Make OWNER the one SESSION belongs to (it was started ahead, for whoever
+would ask)."
+  (setf (familiar-agent-session-owner session) owner)
+  session)
+
 (defun familiar-agent-busy-p (session)
   "Non-nil while SESSION answers a turn."
   (eq (familiar-agent-session-state session) 'busy))

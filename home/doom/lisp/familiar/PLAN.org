@@ -69,13 +69,18 @@ say what the subscription saved.
 | 2026-12-04 | turn 2, same process               | C (Emacs) | 0.89 s            | 0.90 s | 639          | conversation kept       |
 | 2026-12-04 | cancel mid-answer                  | C (Emacs) | -                 | 0.03 s after the cancel | - | session usable after |
 | 2026-12-04 | M-ß @agent @fast, real context     | C (Emacs) | -                 | 1.71 s | 1383         | then follow-up 0.95 s   |
+| 2026-12-04 | M-ß, fresh conversation, cold (median of 3) | C (M-ß) | 1.60 s | 1.65 s | - | bench/familiar-agent-bench.el; 8 Emacs tools attached |
+| 2026-12-04 | M-ß, process started with the prompt, asked 2 s later | C (M-ß) | 0.97 s | 1.00 s | - | =familiar-ask-agent-prewarm=: 0.63 s sooner |
+| 2026-12-04 | M-ß, follow-up in the same process | C (M-ß) | 0.92 s | 0.94 s | - | |
 
 The agent announces itself (=init=) only once it has a prompt, so "ready"
 can't be awaited; a process started early still answers its first prompt
 faster (1.08 s against 1.59 s).
 
-Harness: =bench/familiar-agent-bench.el= (TODO P1.2), same prompt over A, B,
-C and gptel; cold and warm; first token, total, Emacs-side CPU.
+Harness: =bench/familiar-agent-bench.el=: M-ß on C, cold / started ahead /
+warm, from the call to the first word in the conversation and to the end.
+Not in it: A (dropped, D1), B (not written yet, P2.3), gptel over the API
+(needs the API key and is billed; to be run by hand for the comparison).
 
 * Phases
 
@@ -93,7 +98,7 @@ C and gptel; cold and warm; first token, total, Emacs-side CPU.
 *** DONE Headless CLI probe: event schema, timings, usage/cost/rate-limit fields
 *** DONE ACP adapter 0.114 protocol surface (source read; one CLI per session, started at session/new; system prompt and tools settable through _meta; no session/set_model, the model is a config option)
 *** DONE acp.el / agent-shell / gptel converter APIs (source read)
-*** TODO P1.2 Benchmark harness and the table above filled for A, B, C, gptel
+*** WIP P1.2 Benchmark harness (bench/familiar-agent-bench.el) and the table above: C done (cold, ahead, warm); B with P2.3; gptel over the API not measured
 *** DONE P1.3 Package survey: 23 packages, what each does better than familiar, taken over or not — SURVEY.org (by a research agent; each claim marked as read in source, from a README, or unverified; "claudia" and "claude-code-context" not searched)
 What it adds to this plan: P7.7–P7.13 below.
 
@@ -104,7 +109,7 @@ rate-limit, done, error.  Session object: id, transport, process, cwd,
 model, effort, state, queue.
 *** DONE P2.2 Transport C (=familiar-agent-claude.el=): process, line framing, parser, multi-turn stdin, cancel, resume, exit handling — 19 tests + bench/familiar-agent-live.el against the real CLI (LIVE OK 2026-12-04)
 *** TODO P2.3 Transport B (=familiar-agent-acp.el=): acp.el, any ACP agent
-*** TODO P2.4 Session pool: per conversation; prewarm; idle reaping; never a foreign session
+*** DONE P2.4 Sessions: one per conversation; a process started when the prompt opens and taken by the conversation if it fits (model, effort, directory, tools), ended after =familiar-ask-agent-prewarm-idle= when not asked; a follow-up's own process taken up again ahead; never a foreign session — /started-when-the-prompt-opens, /started-ahead-but-not-fitting, /started-ahead-only-when-the-agent-answers; measured 1.60 s → 0.97 s to the first word
 *** DONE P2.5 ERT: recorded stream fixtures replayed through a fake process; stream cut at every position gives the same events; mutation-checked (broken framing and a deaf cancel fail 5 tests)
 
 ** P3 familiar-ask on the agent
@@ -160,10 +165,10 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P8.4 Info manual (=familiar.texi= from Org)
 
 ** P9 Proof
-*** DONE P9.1 181/181 ERT (120 before + 61 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 186/186 ERT (120 before + 66 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
-*** TODO P9.4 Reliability: process killed mid-turn, cancel, two conversations at once, daemon restart
+*** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8
 
 * Log
 - 2026-12-04 :: Plan written.  Found the first prototype (=familiar-agent.el=,

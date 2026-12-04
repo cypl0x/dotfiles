@@ -56,6 +56,8 @@ conversations go to temporary places."
             (familiar-ask-agent-tools nil)
             (familiar-ask-agent-builtin-tools nil)
             (familiar-ask-agent-effort nil)
+            (familiar-ask-agent-prewarm t)
+            (familiar-ask--agent-spare nil)
             (familiar-ask-follow-up nil)
             (familiar-notify-function #'ignore)
             (test-ask-agent--api nil)
@@ -77,6 +79,7 @@ conversations go to temporary places."
                (let ((origin (current-buffer)))
                  (ignore origin)
                  ,@body))
+           (familiar-ask--agent-spare-discard)
            (familiar-agent-stop-all)
            (dolist (b (buffer-list))
              (when (string-prefix-p "*familiar-ask-agent-test*" (buffer-name b))
@@ -529,6 +532,175 @@ conversations go to temporary places."
       (cl-letf (((symbol-function 'gptel-request) (lambda (&rest _) (setq called t))))
         (familiar-request "x" :task 'explain :tools (list 'a-tool) :callback #'ignore))
       (should called))))
+
+;;;; Started ahead
+
+(ert-deftest familiar-ask-agent/started-when-the-prompt-opens ()
+  "With the agent as the default, its process starts with the prompt and
+answers what is then asked; nothing is sent before."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-ask-backend 'agent))
+      (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
+      (let ((session (plist-get familiar-ask--agent-spare :session)))
+        (should (familiar-agent-live-p session))
+        (should (eq (familiar-agent-session-owner session) 'prewarm))
+        (should (timerp (plist-get familiar-ask--agent-spare :timer)))
+        ;; Up (it wrote its arguments), and told nothing.
+        (let ((deadline (+ (float-time) 5)))
+          (while (and (string-empty-p (test-ask-agent--file args)) (< (float-time) deadline))
+            (accept-process-output nil 0.02)))
+        (should (string-match-p "^--model$" (test-ask-agent--file args)))
+        (should (string-empty-p (test-ask-agent--file stdin)))
+        ;; The prompt opened again: the same one waits.
+        (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
+        (should (eq session (plist-get familiar-ask--agent-spare :session)))
+        (should (= (length (familiar-agent-sessions)) 1))
+        ;; Asked: it answers, as this conversation's.
+        (write-region "" nil args)
+        (familiar-ask "what is this" nil (with-current-buffer origin (familiar-ask--capture)))
+        (test-ask-agent--wait)
+        (with-current-buffer (test-ask-agent--conversation)
+          (should (eq familiar-ask--agent-session session))
+          (should (eq (familiar-agent-session-owner session) (current-buffer)))
+          (should (equal (familiar-ask--answer-text (familiar-ask--last-answer-bounds)) "pong")))
+        (should-not familiar-ask--agent-spare)
+        (should (= (length (familiar-agent-sessions)) 1))
+        ;; No second process was started for it.
+        (should (string-empty-p (test-ask-agent--file args)))
+        (should (= (length (test-ask-agent--prompts stdin)) 1))))))
+
+(ert-deftest familiar-ask-agent/started-ahead-but-not-fitting ()
+  "Another model than the one started ahead: its own process; the one
+started ahead ends when its time is up, or with the next that doesn't fit."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-ask-backend 'agent))
+      (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
+      (let ((spare (plist-get familiar-ask--agent-spare :session)))
+        (familiar-ask "what is this @fast" nil (with-current-buffer origin (familiar-ask--capture)))
+        (test-ask-agent--wait)
+        (with-current-buffer (test-ask-agent--conversation)
+          (should-not (eq familiar-ask--agent-session spare))
+          (should (equal (test-ask-agent--arg args "--model")
+                         (format "%s" (alist-get 'fast familiar-models)))))
+        (should (eq spare (plist-get familiar-ask--agent-spare :session)))
+        (should (familiar-agent-live-p spare))
+        (familiar-ask--agent-spare-discard)
+        (should-not familiar-ask--agent-spare)
+        (should-not (familiar-agent-live-p spare))
+        (should (= (length (familiar-agent-sessions)) 1))))))
+
+(ert-deftest familiar-ask-agent/started-ahead-only-when-the-agent-answers ()
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    ;; The API is the default: nothing.
+    (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
+    (should-not familiar-ask--agent-spare)
+    (should-not (familiar-agent-sessions))
+    ;; Switched off: nothing.
+    (let ((familiar-ask-backend 'agent)
+          (familiar-ask-agent-prewarm nil))
+      (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
+      (should-not familiar-ask--agent-spare))
+    ;; A follow-up to a conversation of the agent's whose process is gone:
+    ;; that conversation's process, taken up again; none started ahead.
+    (familiar-ask "first @agent")
+    (test-ask-agent--wait)
+    (let ((familiar-ask-follow-up t))
+      (with-current-buffer (test-ask-agent--conversation)
+        (familiar-agent-stop familiar-ask--agent-session)
+        (should-not (familiar-agent-live-p familiar-ask--agent-session)))
+      (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
+      (should-not familiar-ask--agent-spare)
+      (with-current-buffer (test-ask-agent--conversation)
+        (should (familiar-agent-live-p familiar-ask--agent-session)))
+      (let ((deadline (+ (float-time) 5)))
+        (while (and (not (test-ask-agent--arg args "--resume")) (< (float-time) deadline))
+          (accept-process-output nil 0.02)))
+      (should (equal (test-ask-agent--arg args "--resume") "88e2827b-bf73-423b-a4aa-d9d9af47c284"))
+      ;; And it answers the follow-up, the conversation kept.
+      (let ((session (buffer-local-value 'familiar-ask--agent-session (test-ask-agent--conversation))))
+        (familiar-ask "second")
+        (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+        (should (eq session (buffer-local-value 'familiar-ask--agent-session
+                                                (test-ask-agent--conversation))))
+        (should-not (seq-some (lambda (p) (string-match-p "conversation so far" p))
+                              (test-ask-agent--prompts stdin)))))))
+
+;;;; When things go wrong, or several at once
+
+(defun test-ask-agent--streaming (buffer)
+  "Wait until the agent's answer in BUFFER has begun."
+  (let ((deadline (+ (float-time) 5)))
+    (while (and (not (buffer-local-value 'familiar-ask--agent-limit buffer))
+                (< (float-time) deadline))
+      (accept-process-output nil 0.02))
+    (should (buffer-local-value 'familiar-ask--agent-limit buffer))))
+
+(ert-deftest familiar-ask-agent/process-killed-mid-answer ()
+  "The agent's process dies while it answers: said, and the next turn
+starts another that takes the conversation up."
+  (test-ask-agent--with "claude-pong.jsonl" "hang"
+    (familiar-ask "first @agent")
+    (test-ask-agent--streaming (test-ask-agent--conversation))
+    (let ((session (buffer-local-value 'familiar-ask--agent-session (test-ask-agent--conversation))))
+      (signal-process (familiar-agent-session-process session) 'SIGKILL)
+      (test-ask-agent--wait)
+      (with-current-buffer (test-ask-agent--conversation)
+        (should (string-match-p "The agent failed" (buffer-string)))
+        (should-not familiar-ask--agent-turn)
+        (should-not (familiar-agent-live-p session))
+        ;; What it had said of itself is kept: the session can be resumed.
+        (should (equal (familiar-ask--agent-property "FAMILIAR_AGENT_SESSION")
+                       "88e2827b-bf73-423b-a4aa-d9d9af47c284")))
+      (setenv "FAKE_CLAUDE_MODE" "")
+      (familiar-ask "second @follow-up")
+      (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
+      (with-current-buffer (test-ask-agent--conversation)
+        (should-not (eq session familiar-ask--agent-session))
+        (should (familiar-agent-live-p familiar-ask--agent-session))
+        (should (equal (familiar-ask--answer-text (familiar-ask--last-answer-bounds)) "pong")))
+      (should (equal (test-ask-agent--arg args "--resume") "88e2827b-bf73-423b-a4aa-d9d9af47c284")))))
+
+(ert-deftest familiar-ask-agent/two-conversations-at-once ()
+  "A fresh conversation asked while the last one is still being answered:
+each has its own agent, and stopping one leaves the other."
+  (test-ask-agent--with "claude-pong.jsonl" "hang"
+    (familiar-ask "first @agent")
+    (let ((first (test-ask-agent--conversation)) second)
+      (unwind-protect
+          (progn
+            (test-ask-agent--streaming first)
+            (familiar-ask "second @agent" t)
+            (setq second (test-ask-agent--conversation))
+            (should-not (eq first second))
+            (should (buffer-live-p first))
+            (test-ask-agent--streaming second)
+            (should (= (length (familiar-agent-sessions)) 2))
+            (should-not (eq (buffer-local-value 'familiar-ask--agent-session first)
+                            (buffer-local-value 'familiar-ask--agent-session second)))
+            (should (buffer-local-value 'familiar-ask--agent-turn first))
+            (should (buffer-local-value 'familiar-ask--agent-turn second))
+            ;; The first is stopped; the second goes on.
+            (with-current-buffer first (familiar-ask-abort))
+            (let ((deadline (+ (float-time) 5)))
+              (while (and (buffer-local-value 'familiar-ask--agent-turn first)
+                          (< (float-time) deadline))
+                (accept-process-output nil 0.02)))
+            (should-not (buffer-local-value 'familiar-ask--agent-turn first))
+            (should (buffer-local-value 'familiar-ask--agent-turn second))
+            (with-current-buffer first
+              (should (string-match-p "first" (buffer-string)))
+              (should-not (string-match-p "second" (buffer-string))))
+            ;; Closing a conversation ends its agent, and only its.
+            (with-current-buffer second
+              (familiar-ask-abort))
+            (test-ask-agent--wait)
+            (with-current-buffer first (set-buffer-modified-p nil))
+            (kill-buffer first)
+            (should (= (length (familiar-agent-sessions)) 1))
+            (should (familiar-agent-live-p (buffer-local-value 'familiar-ask--agent-session second))))
+        (when (buffer-live-p first)
+          (with-current-buffer first (set-buffer-modified-p nil))
+          (kill-buffer first))))))
 
 ;;;; Emacs' tools for the agent
 
