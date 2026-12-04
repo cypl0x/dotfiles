@@ -258,7 +258,7 @@ Their conversations stay and are resumed when you follow one up."
        (get-buffer (symbol-value 'familiar-ask--buffer-name))))
 
 (defun familiar-menu--queued ()
-  "The number of prompts waiting to be asked in the running conversation."
+  "Return how many wait to be asked in the running conversation."
   (if-let* ((buf (familiar-menu--conversation)))
       (length (buffer-local-value 'familiar-ask--queue buf))
     0))
