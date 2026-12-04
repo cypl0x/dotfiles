@@ -18,6 +18,9 @@
 ;; (setq doom-theme 'modus-operandi)
 (setq display-line-numbers-type t)
 
+;; First-class mouse support: right-click context menus everywhere.
+(context-menu-mode 1)
+
 ;; Date/time in modeline
 (setq display-time-format "%Y-%m-%d %H:%M"
       display-time-24hr-format t)
@@ -79,6 +82,8 @@
 ;; which Doom's vertico module also sets to t.
 
 (after! vertico
+  (require 'vertico-mouse)
+  (vertico-mouse-mode 1)
   (map! :map vertico-map
         "C-j" #'vertico-next
         "C-k" #'vertico-previous
@@ -118,6 +123,36 @@
 (after! evil
   (advice-add #'evil-ex-search-next :after #'doom-recenter-a)
   (advice-add #'evil-ex-search-previous :after #'doom-recenter-a))
+
+;; Org markup pairs for evil-surround: ysiw~ (code), ysiw= (verbatim),
+;; ysiw* (bold), ysiw/ (italic), ysiw_ (underline), ysiw+ (strikethrough).
+;; cs~= changes ~code~ → =code=.  S~ in visual mode wraps the selection.
+(defun +org-surround-pairs-h ()
+  (setq-local evil-surround-pairs-alist
+              (append '((?~ . ("~" . "~"))
+                        (?= . ("=" . "="))
+                        (?* . ("*" . "*"))
+                        (?/ . ("/" . "/"))
+                        (?_ . ("_" . "_"))
+                        (?+ . ("+" . "+")))
+                      evil-surround-pairs-alist)))
+(add-hook 'org-mode-hook #'+org-surround-pairs-h)
+
+;; QWERTZ dead keys in evil-surround: AltGr+plus sends dead-tilde, not ~.
+;; evil-surround-read-char gets the dead key and stops.  Translate it to
+;; the character that dead-key + space produces (from key-translation-map).
+(defun +evil-surround-translate-dead-keys-a (fn &rest args)
+  (let ((c (apply fn args)))
+    (if (and (symbolp c) (string-prefix-p "dead-" (symbol-name c)))
+        (let ((map (lookup-key key-translation-map (vector c))))
+          (if (keymapp map)
+              (let ((translated (lookup-key map [32])))
+                (if (and (stringp translated) (= (length translated) 1))
+                    (aref translated 0)
+                  c))
+            c))
+      c)))
+(advice-add 'evil-surround-read-char :around #'+evil-surround-translate-dead-keys-a)
 
 ;; Wrap long candidates in the minibuffer (useful for consult-yank-pop).
 (add-hook 'minibuffer-setup-hook
@@ -473,6 +508,11 @@
       :taker   (gt-taker :langs '(en de) :prompt t)
       :engines (gt-deepl-engine :key gt-deepl-token)
       :render  (gt-buffer-render)))))
+
+;; leo ends with `switch-to-buffer-other-window', which falls back to a new frame
+;; when the selected window can't be split (popup, capture frame); Hyprland then
+;; tiles that frame.  A popup rule keeps *leo* in a bottom window of this frame.
+(set-popup-rule! "^\\*leo\\*$" :side 'bottom :size 0.4 :select t :quit t)
 
 ;; ---------------------------------------------------------------------------
 ;; Universal app launcher (local lisp file)

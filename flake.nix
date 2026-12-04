@@ -52,6 +52,10 @@
     # (home/neomacs.nix).  No follows: its own nixpkgs keeps upstream's
     # Cachix (eval-exec.cachix.org) hits; the v0.0.20 release is cached there.
     neomacs.url = "github:eval-exec/neomacs/47fa15cc69ae8f8da1ca3fac25e0beb700e8c118";
+    # slender, the Lean 4 mode (home/slender.nix). Its Lisp and Doom module load
+    # live from the checkout (home/doom/init.el); this pins only the server.
+    # To take the latest main: `nix flake update slender`, then nrs.
+    slender.url = "github:cypl0x/slender";
   };
 
   outputs = inputs @ {
@@ -144,9 +148,10 @@
               # Move pre-existing unmanaged dotfiles aside instead of aborting
               # activation when a home.file target already exists on disk.
               backupFileExtension = "bak";
-              extraSpecialArgs = {inherit (inputs) vellumory neomacs;};
+              extraSpecialArgs = {inherit (inputs) vellumory neomacs slender;};
               sharedModules = [
                 ./home/vellumory.nix
+                ./home/slender.nix
                 ./home/neomacs.nix
                 ./home/kitty-thinkpad.nix
                 ./home/terminals.nix

@@ -868,6 +868,7 @@ colon: a model name (the current backend's first) or an agent."
               (when-let* ((c (seq-find (lambda (c) (equal (cadr (split-string (car c) ":")) name))
                                        choices)))
                 (concat "  " (car (split-string (car c) ":")))))
+            :company-kind (lambda (_) 'module)
             :exclusive 'no))))
 
 (defun familiar-ask--hand-off (prompt target origin)
@@ -1084,6 +1085,7 @@ From the minibuffer, for the buffer the prompt is about."
         (list (match-beginning 1) (point) (mapcar #'car cands)
               :annotation-function
               (lambda (c) (concat "  " (cdr (assoc c cands))))
+              :company-kind (lambda (_) 'keyword)
               :exclusive 'no)))))
 
 (defun familiar-ask--keywords (prompt)
