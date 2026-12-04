@@ -177,12 +177,13 @@ integrates with the theme rather than shouting over it."
 (defun +diagnostics-apply-look-h (&rest _)
   "Give every diagnostics face the look of `+diagnostics-style'."
   (pcase-let ((`(,err ,warn ,info) (+diagnostics-colors)))
-    (dolist (triple `((flycheck-error ,err error) (flycheck-warning ,warn warning) (flycheck-info ,info info)
-                      (flymake-error ,err error) (flymake-warning ,warn warning) (flymake-note ,info info)
-                      (jinx-misspelled ,err error)))
-      (when (facep (car triple))
-        (apply #'set-face-attribute (car triple) nil
-               (+diagnostics--spec (cadr triple) (caddr triple)))))
+    (let ((spell (+diagnostics--color 'font-lock-constant-face :foreground "#a9a1e1")))
+      (dolist (triple `((flycheck-error ,err error) (flycheck-warning ,warn warning) (flycheck-info ,info info)
+                        (flymake-error ,err error) (flymake-warning ,warn warning) (flymake-note ,info info)
+                        (jinx-misspelled ,spell warning)))
+        (when (facep (car triple))
+          (apply #'set-face-attribute (car triple) nil
+                 (+diagnostics--spec (cadr triple) (caddr triple))))))
     ;; The fringe marks in the same three colors, blended toward dim for subtlety.
     (let ((blend (pcase +diagnostics-style
                    ('subtle 0.7) (_ 1.0)))
@@ -209,23 +210,43 @@ integrates with the theme rather than shouting over it."
 (defvar +diagnostics--focus-ov nil "The current focus box overlay.")
 (defvar +diagnostics--focus-pos nil "(BUFFER . POS) of the current focus, to avoid flicker.")
 
+(defun +diagnostics--diag-p (ov)
+  "Non-nil if OV is a diagnostic overlay."
+  (or (overlay-get ov 'flycheck-overlay)
+      (overlay-get ov 'flycheck-error)
+      (overlay-get ov 'flymake-overlay)
+      (overlay-get ov 'flymake-diagnostic)
+      (eq (overlay-get ov 'category) 'jinx-overlay)))
+
 (defun +diagnostics--diag-at (pos &optional buffer)
-  "The first diagnostic overlay at POS in BUFFER."
+  "The SMALLEST diagnostic overlay at POS in BUFFER.
+Prefers narrow overlays (a word) over wide ones (a sentence) so the
+focus box frames only the word at point, not an entire sentence."
   (with-current-buffer (or buffer (current-buffer))
-    (seq-find (lambda (ov)
-                (or (overlay-get ov 'flycheck-overlay)
-                    (overlay-get ov 'flycheck-error)
-                    (overlay-get ov 'flymake-overlay)
-                    (overlay-get ov 'flymake-diagnostic)
-                    (eq (overlay-get ov 'category) 'jinx-overlay)))
-              (overlays-at pos))))
+    (let ((best nil) (best-len most-positive-fixnum))
+      (dolist (ov (overlays-at pos))
+        (when (+diagnostics--diag-p ov)
+          (let ((len (- (overlay-end ov) (overlay-start ov))))
+            (when (< len best-len)
+              (setq best ov best-len len)))))
+      best)))
 
 (defun +diagnostics--severity-color (ov)
-  "Underline color from OV's face, falling back to error color."
-  (when-let* ((face (overlay-get ov 'face)))
-    (let ((ul (ignore-errors (face-attribute face :underline nil t))))
-      (cond ((and (listp ul) (plist-get ul :color)) (plist-get ul :color))
-            (t (ignore-errors (face-attribute face :foreground nil t)))))))
+  "Underline color from OV's face, with robust fallback."
+  (or (when-let* ((face (overlay-get ov 'face)))
+        (let ((ul (ignore-errors (face-attribute face :underline nil t))))
+          (cond ((and (listp ul) (plist-get ul :color)) (plist-get ul :color))
+                ((let ((fg (ignore-errors (face-attribute face :foreground nil t))))
+                   (and (stringp fg)
+                        (not (string-prefix-p "unspecified" fg))
+                        fg))))))
+      ;; Fallback: determine from overlay category
+      (pcase (overlay-get ov 'category)
+        ('flycheck-error-overlay (nth 0 (+diagnostics-colors)))
+        ('flycheck-warning-overlay (nth 1 (+diagnostics-colors)))
+        ('flycheck-info-overlay (nth 2 (+diagnostics-colors)))
+        ('jinx-overlay (nth 0 (+diagnostics-colors)))
+        (_ (nth 1 (+diagnostics-colors))))))
 
 (defun +diagnostics--focus-show (pos &optional buffer)
   "Show focus box at POS in BUFFER.  No-op if already showing there."
