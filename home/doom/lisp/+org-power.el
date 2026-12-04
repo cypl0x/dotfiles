@@ -193,6 +193,14 @@ Done items stay muted, in a grey dark text still reads on (WCAG 5.7)."
   :hook (org-mode . +org-appear-evil-h)
   :config
   (setq org-appear-trigger 'manual)
+  ;; In manual mode + normal state, --post-cmd calls org-element-context
+  ;; (expensive on large buffers) but discards the result — nothing to toggle.
+  ;; Skip it entirely: caused a 194 s freeze on a 143 KB org file.
+  (defadvice! +org-appear--skip-when-idle-a (&rest _)
+    :before-until #'org-appear--post-cmd
+    (and (eq org-appear-trigger 'manual)
+         (not org-appear--do-buffer)
+         (not org-appear--elem-toggled)))
   ;; Emphasis and links: lisp/+org-links.el shows the object at point as written.
   (setq org-appear-autoemphasis nil
         ;; Links: lisp/+org-links.el shows one as written while point is on it.
