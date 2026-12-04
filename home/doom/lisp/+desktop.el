@@ -719,6 +719,7 @@ function), and KEYS: (KEY COMMAND) pairs."
     (push '(:eval (+datapass-modeline)) global-mode-string)))
 
 (autoload '+datapass/report "+datapass-report" nil t)
+(autoload '+prompt-analytics/report "+prompt-analytics" nil t)
 
 (provide '+desktop)
 ;;; +desktop.el ends here
