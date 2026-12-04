@@ -196,8 +196,10 @@
     (setq familiar-ask-backend 'agent)))
 
 (autoload 'familiar-info "familiar" nil t)
-;; #+begin_src familiar in Org: Babel only needs to find the function.
-(autoload 'org-babel-execute:familiar "familiar-babel")
+;; #+begin_src familiar in Org.  Loaded with Org, not at a first C-c C-c: Org reads a language's default
+;; header arguments before it calls its function, and the first answer came
+;; without them (unwrapped).
+(after! org (require 'familiar-babel))
 
 (set-popup-rule! "^\\*familiar\\*$" :size 0.35 :select nil :quit t :ttl nil
   :parameters '((no-other-window . nil)))  ; an answer to read: SPC w w reaches it

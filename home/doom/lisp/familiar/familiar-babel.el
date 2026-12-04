@@ -58,9 +58,12 @@ remarks.  Markdown."
   "System prompt of a block that names none."
   :type 'string)
 
+;;;###autoload
 (defvar org-babel-default-header-args:familiar
   '((:results . "replace") (:wrap . "quote") (:eval . "no-export"))
-  "Header arguments of familiar source blocks, unless a block says otherwise.")
+  "Header arguments of familiar source blocks, unless a block says otherwise.
+Autoloaded with the function: Org reads them before it calls that, so a
+first block would be asked without them.")
 
 (defun familiar-babel--text (value)
   "VALUE of a :var as text for a prompt: a table as lines of tab-separated cells."
