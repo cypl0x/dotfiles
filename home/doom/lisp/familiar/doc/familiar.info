@@ -320,6 +320,13 @@ and ‘replace_in_buffer’; ‘t’ always; ‘nil’ never.
    With ‘nil’, text the model reads (a web page, a mail) could steer it
 into running Lisp.  Keep ‘auto’ unless you know what it reads.
 
+   When the agent's call waits for you, what it would do is shown beside
+the question: an edit (‘replace_in_buffer’) as a diff against the buffer
+as it is, code to be evaluated (‘eval_elisp’) whole and indented.  The
+window goes away with your answer.
+‘familiar-agent-tools-preview-functions’ adds previews for tools of your
+own.
+
 
 File: familiar.info,  Node: The agent,  Next: Tasks,  Prev: Asking,  Up: Top
 
@@ -698,25 +705,25 @@ Node: An answer that waits to be read8958
 Node: What an answer took and how it is answered9650
 Node: Earlier conversations10410
 Node: Tools11007
-Node: The agent11630
-Node: What it is11963
-Node: Choosing who answers12829
-Node: Models and effort13474
-Node: Emacs' tools for the agent14156
-Node: Starting ahead14921
-Node: The subscription's limits15350
-Node: Billing15794
-Node: Running a particular Claude Code16476
-Node: Another agent over ACP16916
-Node: Tasks17380
-Node: Completion18363
-Node: Magit19093
-Node: The menu19969
-Node: Cost and analytics21513
-Node: History and prompts22262
-Node: Bridges22933
-Node: Writing a transport23806
-Node: Development25384
+Node: The agent11973
+Node: What it is12306
+Node: Choosing who answers13172
+Node: Models and effort13817
+Node: Emacs' tools for the agent14499
+Node: Starting ahead15264
+Node: The subscription's limits15693
+Node: Billing16137
+Node: Running a particular Claude Code16819
+Node: Another agent over ACP17259
+Node: Tasks17723
+Node: Completion18706
+Node: Magit19436
+Node: The menu20312
+Node: Cost and analytics21856
+Node: History and prompts22605
+Node: Bridges23276
+Node: Writing a transport24149
+Node: Development25727
 
 End Tag Table
 

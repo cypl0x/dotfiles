@@ -1872,3 +1872,40 @@ prompt turns and the callback)."
     (should (string-match-p "deep tier" said))
     (familiar-embark-keyword-describe "@nonsense")
     (should (string-match-p "Unknown keyword: @nonsense" said))))
+
+(ert-deftest familiar-ask-test-tool-preview ()
+  "An edit is previewed as a diff, an evaluation as its code; else nothing."
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (rename-buffer "*familiar preview test*" t)
+    (insert "one\ntwo\nthree\ntwo and a half\n")
+    (let* ((name (buffer-name))
+           (diff (familiar-ask-tool-preview
+                  "mcp__emacs__replace_in_buffer"
+                  (list :buffer name :old "three" :new "drei\nvier"))))
+      (unwind-protect
+          (progn
+            (should (bufferp diff))
+            (with-current-buffer diff
+              (should (string-match-p "^-three$" (buffer-string)))
+              (should (string-match-p "^\\+drei\n\\+vier$" (buffer-string)))
+              ;; With the lines around it.
+              (should (string-match-p "^ two$" (buffer-string)))
+              (should (string-match-p (regexp-quote name) (buffer-string)))))
+        (when (buffer-live-p diff) (kill-buffer diff)))
+      ;; Nothing was changed by looking.
+      (should (equal (buffer-string) "one\ntwo\nthree\ntwo and a half\n"))
+      ;; Not exactly once: the tool will refuse; nothing to show.
+      (should-not (familiar-ask-tool-preview
+                   "replace_in_buffer" (list :buffer name :old "two" :new "2")))
+      (should-not (familiar-ask-tool-preview
+                   "replace_in_buffer" (list :buffer "no such buffer" :old "a" :new "b")))))
+  (let ((code (familiar-ask-tool-preview
+               "eval_elisp" '(:expression "(progn\n(message \"hi\")\n(+ 1 2))"))))
+    (unwind-protect
+        (with-current-buffer code
+          (should (derived-mode-p 'emacs-lisp-mode))
+          (should (string-match-p "^  (message \"hi\")$" (buffer-string))))
+      (kill-buffer code)))
+  (should-not (familiar-ask-tool-preview "buffer_text" '(:buffer "x")))
+  (should (memq #'familiar-ask-tool-preview familiar-agent-tools-preview-functions)))

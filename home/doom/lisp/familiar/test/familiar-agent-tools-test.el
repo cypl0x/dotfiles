@@ -234,5 +234,40 @@ and returns the parsed answer, or the HTTP status when there is no body."
             (should-not (file-exists-p file)))
         (familiar-mcp-http-stop)))))
 
+
+;;;; What a call would do, shown with the question
+
+(ert-deftest familiar-agent-tools/preview-is-shown-and-put-away ()
+  "A preview buffer is shown while the question is open, and killed after."
+  (skip-unless test-familiar-available)
+  (let* ((preview nil) (seen nil) (asked nil) (answer 'unset)
+         (familiar-agent-tools-preview-functions
+          (list (lambda (name arguments)
+                  (when (equal name "edit")
+                    (setq preview (generate-new-buffer "*test preview*"))
+                    (with-current-buffer preview (insert (plist-get arguments :new)))
+                    preview)))))
+    (cl-letf (((symbol-function 'y-or-n-p)
+               (lambda (prompt)
+                 (setq asked prompt
+                       seen (and (buffer-live-p preview) (get-buffer-window preview) t))
+                 t)))
+      (save-window-excursion
+        (familiar-agent-tools-confirm "edit" '(:new "the new text") (lambda (ok) (setq answer ok)))))
+    (should (eq answer t))
+    (should seen)
+    (should (string-match-p "as shown" asked))
+    (should-not (buffer-live-p preview))
+    ;; No preview: the arguments are in the question, as before.
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) nil)))
+      (familiar-agent-tools-confirm "other" '(:x "why") (lambda (ok) (setq answer ok))))
+    (should (eq answer nil))
+    (should (string-match-p "why" asked))
+    ;; C-g declines, and the preview still goes away.
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (signal 'quit nil))))
+      (save-window-excursion
+        (familiar-agent-tools-confirm "edit" '(:new "x") (lambda (ok) (setq answer ok)))))
+    (should (eq answer nil))
+    (should-not (buffer-live-p preview))))
 (provide 'familiar-agent-tools-test)
 ;;; familiar-agent-tools-test.el ends here

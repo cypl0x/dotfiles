@@ -158,18 +158,46 @@ Readable by you alone: it holds the server's token."
 
 ;;;; Calling one
 
+(defvar familiar-agent-tools-preview-functions nil
+  "Functions showing what a tool call would do, before you allow it.
+Each is called with the tool's name and its arguments (a plist) and returns
+a buffer to show beside the question (a diff of the edit, the code to be
+evaluated), or nil.  The first buffer returned is shown; it is killed once
+you answered.")
+
+(defun familiar-agent-tools--preview (name arguments)
+  "A buffer showing what the tool NAME would do with ARGUMENTS, or nil."
+  (seq-some (lambda (fn)
+              (let ((buf (ignore-errors (funcall fn name arguments))))
+                (and (bufferp buf) (buffer-live-p buf) buf)))
+            familiar-agent-tools-preview-functions))
+
 (defun familiar-agent-tools-confirm (name arguments answer)
   "Ask whether the agent may run the tool NAME with ARGUMENTS; call ANSWER.
-With t or nil.  Not while a minibuffer is open: the question waits."
+With t or nil.  Not while a minibuffer is open: the question waits.  What
+the call would do is shown meanwhile, when one of
+`familiar-agent-tools-preview-functions' can tell."
   (if (active-minibuffer-window)
       (run-at-time 0.5 nil #'familiar-agent-tools-confirm name arguments answer)
-    (let ((shown (truncate-string-to-width
-                  (replace-regexp-in-string "\n" "⏎" (format "%S" arguments))
-                  (max 20 (- (frame-width) (length name) 40)) nil nil "…")))
+    (let* ((preview (familiar-agent-tools--preview name arguments))
+           (window (and preview
+                        (display-buffer preview
+                                        '((display-buffer-reuse-window
+                                           display-buffer-below-selected)
+                                          (window-height . fit-window-to-buffer)))))
+           (shown (truncate-string-to-width
+                   (replace-regexp-in-string "\n" "⏎" (format "%S" arguments))
+                   (max 20 (- (frame-width) (length name) 40)) nil nil "…")))
       (funcall answer
-               (condition-case nil
-                   (y-or-n-p (format "✦ The agent wants to run %s %s — allow? " name shown))
-                 (quit nil))))))
+               (unwind-protect
+                   (condition-case nil
+                       (y-or-n-p (if preview
+                                     (format "✦ The agent wants to run %s, as shown — allow? " name)
+                                   (format "✦ The agent wants to run %s %s — allow? " name shown)))
+                     (quit nil))
+                 (when preview
+                   (when (window-live-p window) (quit-window nil window))
+                   (when (buffer-live-p preview) (kill-buffer preview))))))))
 
 (defun familiar-agent-tools--needs-confirm-p (offer tool)
   "Whether a call of TOOL under OFFER waits for the user."

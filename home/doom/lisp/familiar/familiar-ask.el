@@ -57,6 +57,8 @@
 (declare-function familiar-history-record "familiar-history" (&rest args))
 (declare-function vertico--exhibit "ext:vertico" ())
 (declare-function evil-insert-state "ext:evil-states" (&optional arg))
+(defvar diff-command)
+(defvar familiar-agent-tools-preview-functions)
 (defvar vertico--candidates)
 (defvar vertico-mode)
 (defvar evil-state)
@@ -1608,6 +1610,72 @@ it worsens)."
                (or (familiar-ask--limit-text event) (plist-get event :status))
                (if (plist-get event :overage) " — extra usage is being billed" "")))
     (force-mode-line-update)))
+
+;;;; What a tool call would do, shown before you allow it
+
+(defun familiar-ask--diff-buffer (name before after)
+  "A buffer showing the change of NAME's text from BEFORE to AFTER as a diff."
+  (require 'diff)
+  (let ((out (generate-new-buffer "*familiar change*"))
+        (a (make-temp-file "familiar-before"))
+        (b (make-temp-file "familiar-after"))
+        (coding-system-for-write 'utf-8-unix)
+        (coding-system-for-read 'utf-8-unix))
+    (unwind-protect
+        (with-current-buffer out
+          (write-region before nil a nil 'silent)
+          (write-region after nil b nil 'silent)
+          (if (executable-find diff-command)
+              ;; No shell: a buffer's name may hold anything.
+              (call-process diff-command nil t nil "-u"
+                            "--label" name
+                            "--label" (concat name " (as the agent wants it)")
+                            a b)
+            ;; No diff program: the two texts.
+            (insert "--- " name "\n" before "\n+++ as the agent wants it\n" after "\n"))
+          (delay-mode-hooks (diff-mode))
+          (goto-char (point-min))
+          (setq buffer-read-only t))
+      (delete-file a)
+      (delete-file b))
+    out))
+
+(defun familiar-ask-tool-preview (name arguments)
+  "A buffer showing what the tool NAME would do with ARGUMENTS, or nil.
+For replace_in_buffer the edit as a diff, for eval_elisp the code, whole and
+indented.  NAME may carry an MCP server's prefix."
+  (pcase (replace-regexp-in-string "\\`mcp__[^_]+__" "" name)
+    ("replace_in_buffer"
+     (when-let* ((buffer (plist-get arguments :buffer))
+                 (old (plist-get arguments :old))
+                 (new (plist-get arguments :new))
+                 (buf (get-buffer buffer)))
+       (with-current-buffer buf
+         (save-excursion
+           (save-restriction
+             (widen)
+             (goto-char (point-min))
+             ;; Not exactly once: the tool refuses it, nothing to show.
+             (when (and (= (how-many (regexp-quote old) (point-min) (point-max)) 1)
+                        (search-forward old nil t))
+               (let ((before (buffer-substring-no-properties (point-min) (point-max)))
+                     (after (concat (buffer-substring-no-properties (point-min) (match-beginning 0))
+                                    new
+                                    (buffer-substring-no-properties (match-end 0) (point-max)))))
+                 (familiar-ask--diff-buffer buffer before after))))))))
+    ("eval_elisp"
+     (when-let* ((expression (plist-get arguments :expression)))
+       (with-current-buffer (generate-new-buffer "*familiar evaluates*")
+         (insert expression)
+         (delay-mode-hooks (emacs-lisp-mode))
+         (ignore-errors (indent-region (point-min) (point-max)))
+         (goto-char (point-min))
+         (setq buffer-read-only t)
+         (current-buffer))))))
+
+;; (The variable is familiar-agent-tools.el's; a hook may be added to before
+;; its file is loaded.)
+(add-hook 'familiar-agent-tools-preview-functions #'familiar-ask-tool-preview)
 
 ;;;; Asked while the agent answers: the queue
 

@@ -339,6 +339,12 @@ and @samp{replace_in_buffer}; @samp{t} always; @samp{nil} never.
 With @samp{nil}@comma{} text the model reads (a web page@comma{} a mail) could steer it into
 running Lisp.  Keep @samp{auto} unless you know what it reads.
 
+When the agent's call waits for you@comma{} what it would do is shown beside the
+question: an edit (@samp{replace_in_buffer}) as a diff against the buffer as it
+is@comma{} code to be evaluated (@samp{eval_elisp}) whole and indented.  The window goes
+away with your answer.  @samp{familiar-agent-tools-preview-functions} adds
+previews for tools of your own.
+
 @node The agent
 @chapter The agent
 
