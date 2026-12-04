@@ -540,6 +540,12 @@ candidate and the others join it as they arrive.  Typing on narrows what
 is shown.  Nothing is sent until you ask; what arrives after you moved
 away is dropped.
 
+@samp{familiar-complete-accept-word} takes the next word of the selected
+completion and @samp{familiar-complete-accept-line} the rest of its line; the
+popup stays open on what is left.  For a completion of several lines of
+which the beginning is right.  They work in any corfu popup; bind them in
+@samp{corfu-map} and add them to @samp{corfu-continue-commands}.
+
 @samp{familiar-complete-count} is how many to ask for@comma{}
 @samp{familiar-complete-excerpt} how much text around point goes along.
 

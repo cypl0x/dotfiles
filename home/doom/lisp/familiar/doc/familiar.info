@@ -543,6 +543,12 @@ candidate and the others join it as they arrive.  Typing on narrows what
 is shown.  Nothing is sent until you ask; what arrives after you moved
 away is dropped.
 
+   ‘familiar-complete-accept-word’ takes the next word of the selected
+completion and ‘familiar-complete-accept-line’ the rest of its line; the
+popup stays open on what is left.  For a completion of several lines of
+which the beginning is right.  They work in any corfu popup; bind them
+in ‘corfu-map’ and add them to ‘corfu-continue-commands’.
+
    ‘familiar-complete-count’ is how many to ask for,
 ‘familiar-complete-excerpt’ how much text around point goes along.
 
@@ -782,14 +788,14 @@ Node: Running a particular Claude Code17756
 Node: Another agent over ACP18196
 Node: Tasks19013
 Node: Completion19996
-Node: Org source blocks20738
-Node: Magit22183
-Node: The menu23066
-Node: Cost and analytics24637
-Node: History and prompts25388
-Node: Bridges26059
-Node: Writing a transport26932
-Node: Development28679
+Node: Org source blocks21100
+Node: Magit22545
+Node: The menu23428
+Node: Cost and analytics24999
+Node: History and prompts25750
+Node: Bridges26421
+Node: Writing a transport27294
+Node: Development29041
 
 End Tag Table
 

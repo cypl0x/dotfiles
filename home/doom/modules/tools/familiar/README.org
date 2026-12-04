@@ -69,6 +69,7 @@ The manual: =M-x familiar-info=.
 | =M-ß=              | ask anything; =@agent=, =@api=, =@effort:LEVEL=, =@SERVER=… |
 | =C-M-ß=            | the same, in a prompt of many lines                         |
 | =C-S-SPC=          | completions at point, ranked, each explained                |
+| =M-f=, =M-e=       | in a completion popup: take the next word, or to the end of the line |
 | =SPC A=            | the agent menu: explain, fix, commit, spend, sessions       |
 | =SPC A w=          | write to a running Claude Code session                      |
 | =SPC o $=          | analytics: spend per backend, plots, speed, recommendations |

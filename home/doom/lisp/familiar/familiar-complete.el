@@ -244,6 +244,52 @@ Several that arrive together are shown together."
     (setf (familiar-complete--state-timer state)
           (run-at-time 0 nil #'familiar-complete--show state))))
 
+;;;; Taking part of a completion
+
+(defvar corfu--candidates)
+
+(defun familiar-complete--selected ()
+  "Return the candidate selected in the open popup with its start, or nil.
+A cons (CANDIDATE . START).  For any completion corfu shows, not only
+familiar's."
+  (when (and (bound-and-true-p completion-in-region-mode)
+             (boundp 'corfu--candidates) (boundp 'corfu--index)
+             (car completion-in-region--data))
+    (when-let* ((candidate (nth (max 0 corfu--index) corfu--candidates)))
+      (cons (substring-no-properties candidate)
+            (marker-position (car completion-in-region--data))))))
+
+(defun familiar-complete--take-part (regexp what)
+  "Insert the selected completion up to the end of the next match of REGEXP.
+WHAT says what that is, for the message when there is nothing to take.  The
+popup stays open on what is left of it."
+  (pcase-let ((`(,candidate . ,start) (or (familiar-complete--selected)
+                                          (user-error "No completion is offered"))))
+    (let* ((typed (buffer-substring-no-properties start (point)))
+           (rest (and (string-prefix-p typed candidate t)
+                      (substring candidate (length typed)))))
+      (cond
+       ((or (null rest) (string-empty-p rest))
+        (user-error "No %s left to take" what))
+       ((string-match regexp rest)
+        ;; As the candidate writes what was typed too (its capitals).
+        (delete-region start (point))
+        (insert (substring candidate 0 (+ (length typed) (match-end 0)))))
+       (t (user-error "No %s left to take" what))))))
+
+;;;###autoload
+(defun familiar-complete-accept-word ()
+  "Take the next word of the selected completion; the popup stays open.
+For a completion of several words or lines of which the beginning is right."
+  (interactive)
+  (familiar-complete--take-part "\\`[ \t\n]*[^ \t\n]+" "word"))
+
+;;;###autoload
+(defun familiar-complete-accept-line ()
+  "Take the selected completion up to the end of its line; the popup stays open."
+  (interactive)
+  (familiar-complete--take-part "\\`\n?[^\n]+" "line"))
+
 ;;;###autoload
 (defun familiar-complete ()
   "Completions at point from the fast model, ranked, each explained.

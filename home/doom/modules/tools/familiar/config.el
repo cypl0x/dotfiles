@@ -83,6 +83,16 @@
 ;; C-S-SPC: AI completions at point, ranked and explained (corfu-popupinfo).
 (map! "C-S-SPC" #'familiar-complete
       :i "C-S-SPC" #'familiar-complete)
+;; In the popup (any completion's, not only familiar's): M-f takes the next
+;; word of the selected one, M-e up to the end of its line; the popup stays.
+(autoload 'familiar-complete-accept-word "familiar-complete" nil t)
+(autoload 'familiar-complete-accept-line "familiar-complete" nil t)
+(after! corfu
+  (dolist (cmd '(familiar-complete-accept-word familiar-complete-accept-line))
+    (add-to-list 'corfu-continue-commands cmd))
+  (map! :map corfu-map
+        "M-f" #'familiar-complete-accept-word
+        "M-e" #'familiar-complete-accept-line))
 (map! "M-ß" #'familiar-ask
       "C-M-ß" #'familiar-ask-compose          ; straight into the multi-line prompt
       ;; rename-buffer, plus a name suggested from the contents.
