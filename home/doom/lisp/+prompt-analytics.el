@@ -428,34 +428,54 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 ;;;; Token breakdown chart ────────────────────────────────────────────────────
 
 (defun +prompt-analytics--token-breakdown (turns)
-  "SVG strip: where tokens go (system, context, prompt, tools, response)."
+  "SVG strip: where tokens go — detailed breakdown by component."
   (when +prompt-analytics-svg-p
     (let* ((p (+prompt-analytics--palette))
            (total-in (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-in turns))
            (total-out (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-out turns))
            (total-cached (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-cached turns))
+           ;; Sub-components of input (estimated from char counts, ~4 chars/token)
+           (total-sys (/ (+prompt-analytics--sum #'+prompt-analytics-turn-system-prompt-size turns) 4))
+           (total-tools (* (+prompt-analytics--sum #'+prompt-analytics-turn-tool-calls turns) 500))  ; ~500 tok/call
+           (total-prompt (/ (+prompt-analytics--sum #'+prompt-analytics-turn-prompt-words turns) 1))  ; ~1 tok/word
+           (total-context (max 0 (- total-in total-sys total-tools total-prompt)))
            (total (+ total-in total-out))
-           (w (+prompt-analytics--chart-width)) (h 54)
-           (svg (svg-create w h))
-           (parts (list (cons "input" total-in) (cons "output" total-out) (cons "cached" total-cached)))
-           (colors (list (plist-get p :a) (plist-get p :b) (plist-get p :d)))
-           (x 0.0))
+           (w (+prompt-analytics--chart-width)) (h 74)
+           (svg (svg-create w h)))
       (svg-rectangle svg 0 0 w h :fill (plist-get p :bg))
-      (cl-loop for (name . val) in parts for color in colors
-               when (> val 0)
-               do (let ((bw (* (- w 2) (/ (float val) (max 1 total)))))
-                    (svg-rectangle svg (+ 1 x) 4 (max 1 bw) 26 :fill color :fill-opacity 0.85 :rx 3)
-                    (when (> bw 80)
-                      (svg-text svg (format "%s %dk (%.0f%%)" name (/ val 1000) (+prompt-analytics--pct val total))
-                                :x (+ x 6) :y 22 :fill (plist-get p :bg) :font-size 12 :font-weight "bold"))
-                    (setq x (+ x bw))))
-      ;; Legend
-      (let ((lx 2))
+      ;; Top bar: input components
+      (let ((parts (list (cons "system" total-sys) (cons "context" total-context)
+                         (cons "prompt" total-prompt) (cons "tools" total-tools)))
+            (colors (list (plist-get p :c) (plist-get p :d) (plist-get p :a) (plist-get p :b)))
+            (x 0.0))
         (cl-loop for (name . val) in parts for color in colors
-                 do (let ((label (format "%s %dk" name (/ val 1000))))
-                      (svg-rectangle svg lx 40 10 10 :fill color :rx 2)
-                      (svg-text svg label :x (+ lx 14) :y 49 :fill (plist-get p :dim) :font-size 11)
-                      (setq lx (+ lx 24 (* 6.5 (length label)))))))
+                 when (> val 0)
+                 do (let ((bw (* (- w 2) (/ (float val) (max 1 total-in)))))
+                      (svg-rectangle svg (+ 1 x) 4 (max 1 bw) 22 :fill color :fill-opacity 0.85 :rx 3)
+                      (when (> bw 80)
+                        (svg-text svg (format "%s %dk" name (/ val 1000))
+                                  :x (+ x 6) :y 19 :fill (plist-get p :bg) :font-size 11 :font-weight "bold"))
+                      (setq x (+ x bw))))
+        ;; Bottom bar: input vs output vs cached
+        (let ((parts2 (list (cons "input" total-in) (cons "output" total-out) (cons "cached" total-cached)))
+              (colors2 (list (plist-get p :a) (plist-get p :b) (plist-get p :d)))
+              (x2 0.0))
+          (cl-loop for (name . val) in parts2 for color in colors2
+                   when (> val 0)
+                   do (let ((bw (* (- w 2) (/ (float val) (max 1 total)))))
+                        (svg-rectangle svg (+ 1 x2) 30 (max 1 bw) 18 :fill color :fill-opacity 0.7 :rx 3)
+                        (when (> bw 80)
+                          (svg-text svg (format "%s %dk" name (/ val 1000))
+                                    :x (+ x2 6) :y 43 :fill (plist-get p :bg) :font-size 10 :font-weight "bold"))
+                        (setq x2 (+ x2 bw)))))
+        ;; Legend (both rows)
+        (let ((lx 2) (all-parts (append parts (list (cons "output" total-out) (cons "cached" total-cached))))
+              (all-colors (append colors (list (plist-get p :b) (plist-get p :d)))))
+          (cl-loop for (name . val) in all-parts for color in all-colors
+                   do (let ((label (format "%s %dk" name (/ val 1000))))
+                        (svg-rectangle svg lx 56 10 10 :fill color :rx 2)
+                        (svg-text svg label :x (+ lx 14) :y 65 :fill (plist-get p :dim) :font-size 10)
+                        (setq lx (+ lx 20 (* 6.0 (length label))))))))
       (+prompt-analytics--insert-svg svg "[token breakdown]"))))
 
 ;;;; Prompt length distribution ───────────────────────────────────────────────

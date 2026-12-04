@@ -648,6 +648,7 @@
 (load! "lisp/+casual")     ;; SPC m m: the mode's Casual menu (dired, Info, agenda, help …); C-o in calc, isearch
 (load! "lisp/+where")      ;; where you are in the header line: project › file › function or Org heading (SPC t h)
 (load! "lisp/+asked")      ;; from your questions to the assistant: AI tidy, a tag out everywhere, save into the vault, key notation
+(load! "lisp/+orgify")     ;; SPC P O: AI converts prose to structured Org (headings, lists, code blocks)
 
 ;; ---------------------------------------------------------------------------
 ;; E-Mail — mu4e + Fastmail
