@@ -631,6 +631,11 @@ The commit buffer opens at once@comma{} as for a plain commit@comma{} and the me
 arrives in it.  @samp{familiar-magit-commit-keys} changes the two keys of
 commit message buffers.  Without Magit only those two are bound.
 
+gptel-magit (Doom's @samp{:tools llm} has it) uses the same keys.  While the
+mode is on they are familiar's@comma{} which asks whoever you set (the agent on
+the subscription@comma{} or the API) and keeps the ledger; turned off@comma{} they are
+gptel-magit's again.
+
 @node The menu
 @chapter The menu
 

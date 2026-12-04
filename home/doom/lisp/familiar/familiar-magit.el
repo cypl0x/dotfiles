@@ -183,6 +183,23 @@ With prefix arg ESCALATE, use the next model tier."
   (familiar-magit--menus t)
   (familiar-magit--keys t))
 
+;;;; Next to gptel-magit
+
+(declare-function gptel-magit-install "ext:gptel-magit" ())
+(defvar familiar-magit-mode)
+
+(defun familiar-magit--after-gptel-magit (&rest _)
+  "Put familiar's entries back after gptel-magit installed its own.
+It uses the same keys, in the commit and diff menus and in commit message
+buffers, and installs them when Magit is first used, later than this mode
+is turned on: its entries replaced familiar's, and messages were written
+over the API only, outside the ledger.  Its \"with rationale\" entry goes
+too: familiar has its own."
+  (when familiar-magit-mode
+    (ignore-errors
+      (transient-remove-suffix 'magit-commit 'gptel-magit-commit-generate-with-rationale))
+    (familiar-magit--setup)))
+
 ;;;###autoload
 (define-minor-mode familiar-magit-mode
   "Familiar in Magit's commit and diff menus, and in commit message buffers.
@@ -191,13 +208,19 @@ With prefix arg ESCALATE, use the next model tier."
   (cond
    (familiar-magit-mode
     (familiar-magit--setup)
+    (advice-add 'gptel-magit-install :after #'familiar-magit--after-gptel-magit)
+    (when (featurep 'gptel-magit) (familiar-magit--after-gptel-magit))
     ;; And what is loaded later.
     (dolist (feature '(magit-commit magit-diff git-commit))
       (with-eval-after-load feature
         (when familiar-magit-mode (familiar-magit--setup)))))
    (t
+    (advice-remove 'gptel-magit-install #'familiar-magit--after-gptel-magit)
     (familiar-magit--menus nil)
-    (familiar-magit--keys nil))))
+    (familiar-magit--keys nil)
+    ;; gptel-magit's own entries again, where it is in use.
+    (when (and (featurep 'gptel-magit) (fboundp 'gptel-magit-install))
+      (ignore-errors (gptel-magit-install))))))
 
 (provide 'familiar-magit)
 ;;; familiar-magit.el ends here

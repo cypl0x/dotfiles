@@ -155,5 +155,45 @@
           (should (eq (test-familiar-magit--key 'magit-commit "c") 'magit-commit-create)))
       (familiar-magit-mode (if was 1 -1)))))
 
+(ert-deftest familiar-magit/stays-when-gptel-magit-installs-later ()
+  ;; gptel-magit puts its own commands on the same keys when Magit is first
+  ;; used: c g then wrote the message over the API, whatever familiar was
+  ;; set to (seen in a real Doom session).
+  (skip-unless test-familiar-magit--has-magit)
+  (let ((familiar-magit-commit-keys '("M-g" . "M-r"))
+        (was familiar-magit-mode)
+        (had (featurep 'gptel-magit)))
+    (provide 'gptel-magit)
+    (cl-letf (((symbol-function 'gptel-magit-install)
+               (lambda ()
+                 (keymap-set git-commit-mode-map "M-g" #'ignore)
+                 (transient-append-suffix 'magit-commit #'magit-commit-create
+                   '("g" "Generate commit" gptel-magit-commit-generate))
+                 (transient-append-suffix 'magit-commit "g"
+                   '("r" "Generate with rationale"
+                     gptel-magit-commit-generate-with-rationale)))))
+      (unwind-protect
+          (progn
+            (familiar-magit-mode -1)
+            (familiar-magit-mode 1)
+            (gptel-magit-install)
+            (should (eq (test-familiar-magit--key 'magit-commit "g") 'familiar-magit-commit))
+            (should (eq (test-familiar-magit--key 'magit-commit "G")
+                        'familiar-magit-commit-with-rationale))
+            (should-not (test-familiar-magit--key 'magit-commit "r"))
+            (should (eq (keymap-lookup git-commit-mode-map "M-g") 'familiar-commit-message))
+            ;; Off: gptel-magit's are back.
+            (familiar-magit-mode -1)
+            (should (eq (test-familiar-magit--key 'magit-commit "g")
+                        'gptel-magit-commit-generate))
+            (should (eq (test-familiar-magit--key 'magit-commit "r")
+                        'gptel-magit-commit-generate-with-rationale)))
+        (familiar-magit-mode -1)
+        (ignore-errors (transient-remove-suffix 'magit-commit "g"))
+        (ignore-errors (transient-remove-suffix 'magit-commit "r"))
+        (keymap-set git-commit-mode-map "M-g" nil)
+        (unless had (setq features (delq 'gptel-magit features))))
+      (familiar-magit-mode (if was 1 -1)))))
+
 (provide 'familiar-magit-test)
 ;;; familiar-magit-test.el ends here

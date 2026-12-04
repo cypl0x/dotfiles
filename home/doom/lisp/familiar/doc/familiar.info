@@ -614,6 +614,11 @@ Keys    Where              What
 message arrives in it.  ‘familiar-magit-commit-keys’ changes the two
 keys of commit message buffers.  Without Magit only those two are bound.
 
+   gptel-magit (Doom's ‘:tools llm’ has it) uses the same keys.  While
+the mode is on they are familiar's, which asks whoever you set (the
+agent on the subscription, or the API) and keeps the ledger; turned off,
+they are gptel-magit's again.
+
 
 File: familiar.info,  Node: The menu,  Next: Cost and analytics,  Prev: Magit,  Up: Top
 
@@ -793,12 +798,12 @@ Node: Tasks19225
 Node: Completion20208
 Node: Org source blocks21312
 Node: Magit22757
-Node: The menu23640
-Node: Cost and analytics25211
-Node: History and prompts25962
-Node: Bridges26633
-Node: Writing a transport27506
-Node: Development29253
+Node: The menu23887
+Node: Cost and analytics25458
+Node: History and prompts26209
+Node: Bridges26880
+Node: Writing a transport27753
+Node: Development29500
 
 End Tag Table
 

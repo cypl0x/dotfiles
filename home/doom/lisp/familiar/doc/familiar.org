@@ -419,6 +419,11 @@ The commit buffer opens at once, as for a plain commit, and the message
 arrives in it.  =familiar-magit-commit-keys= changes the two keys of
 commit message buffers.  Without Magit only those two are bound.
 
+gptel-magit (Doom's =:tools llm= has it) uses the same keys.  While the
+mode is on they are familiar's, which asks whoever you set (the agent on
+the subscription, or the API) and keeps the ledger; turned off, they are
+gptel-magit's again.
+
 * The menu
 
 =M-x familiar-menu= has every command, and the choices that decide how it
