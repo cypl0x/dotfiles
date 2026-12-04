@@ -179,6 +179,10 @@ and returns the parsed answer, or the HTTP status when there is no body."
                (answer (rpc "tools/call" '(:name "change" :arguments (:what "late")))))
           (should (equal (test-agent-tools--text answer) "The user answered too late; not run."))
           (should (eq (plist-get (plist-get answer :result) :isError) t)))
+        ;; Nor after the agent was stopped (its request is closed).
+        (let* ((familiar-mcp-http-waiting-p #'ignore)
+               (answer (rpc "tools/call" '(:name "change" :arguments (:what "gone")))))
+          (should (equal (test-agent-tools--text answer) "The user answered too late; not run.")))
         (should (equal (seq-filter (lambda (e) (eq (car e) 'change)) test-agent-tools--log)
                        '((change "this")))))
       ;; t: every call asks.  nil: none does.

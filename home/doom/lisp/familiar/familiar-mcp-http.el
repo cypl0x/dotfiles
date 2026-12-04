@@ -74,6 +74,12 @@ function taking those three, or (:sse FN) where FN is called with SEND
 \(one event's data, and optionally its name) and CLOSE.  nil passes the
 request on.")
 
+(defvar familiar-mcp-http-waiting-p nil
+  "While an (:async FN) handler is called: says whether its client still waits.
+A function of no arguments, non-nil while the request's connection is
+open.  A handler that answers much later (after asking the user) keeps it
+to learn whether anyone is left to answer.")
+
 ;;;; Token
 
 (defun familiar-mcp-http-token ()
@@ -191,9 +197,10 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
        (pcase (condition-case err (familiar-mcp-http-respond method path headers body)
                 (error (list 500 nil (error-message-string err))))
          (`(:async ,fn)
-          (funcall fn (lambda (status extra out)
-                        (when (process-live-p proc)
-                          (familiar-mcp-http--send proc status extra out)))))
+          (let ((familiar-mcp-http-waiting-p (lambda () (process-live-p proc))))
+            (funcall fn (lambda (status extra out)
+                          (when (process-live-p proc)
+                            (familiar-mcp-http--send proc status extra out))))))
          (`(:sse ,fn)
           (process-send-string proc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
           (funcall fn

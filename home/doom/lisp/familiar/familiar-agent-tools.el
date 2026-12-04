@@ -56,7 +56,8 @@
 That is for the tool, and before it for your answer when it asks whether
 the agent may run it.  A call allowed later than this isn't made: the agent
 has gone on without it by then (Claude Code's own limit is shorter, and a
-late edit would come out of nowhere)."
+late edit would come out of nowhere).  Nor is one allowed after the agent
+was stopped or its turn ended."
   :type 'number
   :group 'familiar)
 
@@ -296,7 +297,10 @@ on as nil it could do anything (`read' of nil asks in the minibuffer)."
   (let* ((name (plist-get params :name))
          (arguments (plist-get params :arguments))
          (tool (seq-find (lambda (tl) (equal (gptel-tool-name tl) name))
-                         (familiar-agent-tools--list offer))))
+                         (familiar-agent-tools--list offer)))
+         ;; Whether the agent's request is still open (nil: not known).
+         ;; Read now: on the timer below the server no longer says.
+         (waiting familiar-mcp-http-waiting-p))
     (cond
      ((null tool)
       (funcall finish (familiar-agent-tools--result (format "No tool named %s" name) t)))
@@ -314,8 +318,9 @@ on as nil it could do anything (`read' of nil asks in the minibuffer)."
                         (funcall finish (familiar-agent-tools--result
                                          "The user declined this call." t)))
                        ;; Allowed too late: the agent was told the call
-                       ;; timed out and has gone on.
-                       ((> (- (float-time) asked) familiar-agent-tools-timeout)
+                       ;; timed out and has gone on, or was stopped.
+                       ((or (> (- (float-time) asked) familiar-agent-tools-timeout)
+                            (and waiting (not (funcall waiting))))
                         (message "✦ familiar: %s not run: the agent had stopped waiting"
                                  name)
                         (funcall finish (familiar-agent-tools--result

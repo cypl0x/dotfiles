@@ -268,8 +268,8 @@ by familiar's HTTP server: one endpoint per conversation, on 127.0.0.1
 only, with a bearer token handed over in a file only you can read.
 =familiar-ask-confirm-tools= holds for them as for the API.  The agent
 waits =familiar-agent-tools-timeout= seconds (600) for a call, your answer
-included; a call you allow later than that is not made, for the agent has
-gone on without it.
+included; a call you allow later than that, or after the agent was
+stopped, is not made: the agent has gone on without it.
 
 The agent's own tools (reading files, running commands, the web) are off
 in a conversation.  =familiar-ask-agent-builtin-tools= turns some on, by
