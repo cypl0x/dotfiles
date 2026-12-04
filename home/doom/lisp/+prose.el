@@ -408,7 +408,11 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
                                     (append (when (fboundp 'cape-dabbrev) (list #'cape-dabbrev))
                                             (when (fboundp 'cape-dict) (list #'cape-dict))
                                             completion-at-point-functions))
-                        (when (bound-and-true-p corfu-mode) (corfu-mode 1)))
+                        ;; Enable corfu + auto-completion in this minibuffer
+                        (when (fboundp 'corfu-mode) (corfu-mode 1))
+                        (setq-local corfu-auto t)
+                        ;; Evil insert state for vim-style editing
+                        (when (fboundp 'evil-insert-state) (evil-insert-state)))
                     (funcall orig-read-string prompt initial history default inherit)))))
       (funcall fn prefix default-input)))
   (advice-add 'leo-translate-word :around #'+prose-leo-read-with-completion-a))
