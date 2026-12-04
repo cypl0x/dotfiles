@@ -1,116 +1,273 @@
 #+title: Elfeed Feeds
 
-* Feeds
-*** [[https://lea.hochschule-bonn-rhein-sieg.de/privfeed.php?client_id=db_040811&amp; user_id=177011&amp;hash=5e1673e940bc52b884b8cf11dff4e2c0][LEA - Lernen und Arbeiten online]]
-*** [[https://www.reddit.com/r/Justrolledintotheshop/.rss][Just Rolled Into the Shop]]
-*** [[https://www.reddit.com/r/framework/.rss][Framework]]
-*** [[https://www.youtube.com/feeds/videos.xml?channel_id=UCCI6C8hD-hTZi2JEmS7zvQw][SemperVideo]]
-** Monitoring feeds
-** Messenger
-*** [[https://xmpp.org/feeds/all.atom.xml][XMPP]]
-*** [[https://t.me/PavelDurovs][Durov's Channel]]
-** Rust
-*** [[https://this-week-in-rust.org/atom.xml][This Week in Rust]]
-** ebook
-*** [[http://www.mobileread.com/feeds/front_rss20.xml][MobileRead Forums]]
-** Emacs
-*** [[https://karl-voit.at/feeds/lazyblorg-all.atom_1.0.links-and-content.xml][public voit]]
-*** [[https://d12frosted.io/atom.xml][d12frosted]]
-*** [[http://sachachua.com/wp/category/emacs/feed/][Emacs – Sacha Chua]]
-** macOS / iOS Apps
-*** [[https://www.youtube.com/feeds/videos.xml?channel_id=UCUeH9oSBRT3GqLIPHb96BeQ][NotePlan]]
-** Faktenchecks
-*** [[https://correctiv.org/feed/][correctiv.org - Neueste Einträge]]
-** Investigative
-*** [[https://anonleaks.net/feed/][Anonleaks]]
-*** [[https://bellingcat.com/feed/][bellingcat]]
-** Movile Dev
-*** [[https://us2.campaign-archive1.com/feed?u=887caf4f48db76fd91e20a06d&amp;id=4eb677ad19][Android Weekly Archive Feed]]
-** Nix
-*** [[https://ianthehenry.com/feed.xml][Ian Henry]]
-*** [[https://weekly.nixos.org/feeds/all.rss.xml][NixOS Weekly]]
-*** [[https://blog.feedly.com/feed/][Building Feedly]]
-** Politics
-*** [[https://www.stallman.org/rss/rss.xml][Richard Stallman's Political Notes]]
-** Tor
-*** [[https://medium.com/feed/@nusenu][Stories by nusenu on Medium]]
-** Web Dev
-*** [[https://svelte.dev/blog/rss.xml][Svelte blog]]
-** Web3
-*** [[https://ipfs.io/blog/index.xml][IPFS Blog]]
-** Literatur
-*** [[http://blog.calibre-ebook.com/feeds/posts/default][calibre tips and tricks]]
-** Programming
-*** [[https://ambrevar.xyz/rss.xml][Pierre Neidhardt's homepage]]
-*** [[https://endler.dev/rss.xml][Matthias Endler]]
-*** [[https://www.heise.de/developer/rss/news-atom.xml][heise developer neueste Meldungen]]
-*** [[https://feeds.feedburner.com/blogspot/hsDu][Android Developers Blog]]
-*** [[https://kotlin.link/rss.xml][Kotlin Programming Language]]
-*** [[https://this-week-in-rust.org/atom.xml][This Week in Rust]]
-*** [[https://blog.rust-lang.org/feed.xml][The Rust Programming Language Blog]]
-*** [[https://planet.haskell.org/rss20.xml][Planet Haskell]]
-** Tech
-*** [[https://www.getrevue.co/profile/klingebeil?format=rss][Johannes Klingebiel]]
-*** [[https://socialmediawatchblog.de/feed/][Social Media Watchblog | Social Media Watchblog]]
-*** [[https://edwardsnowden.substack.com/feed/][Continuing Ed  &amp;#8212; with Edward Snowden]]
-*** [[https://www.protocol.com/feeds/feed.rss][Protocol — The people, power and politics of tech]]
-*** [[https://zerforschung.org/index.xml][zerforschung]]
-*** [[https://rss.golem.de/rss_sub.php?token=55q3ansm][Golem.de]]
-*** [[https://blog.fefe.de/rss.xml?html][Fefes Blog]]
-*** [[https://www.theregister.co.uk/excerpts.rss][The Register]]
-*** [[https://t3n.de/news/feed/][t3n News]]
-*** [[https://netzpolitik.org/feed/][netzpolitik.org]]
-*** [[https://stadt-bremerhaven.de/feed/][Caschys Blog]]
-*** [[https://feeds.arstechnica.com/arstechnica/index/][Ars Technica]]
-*** [[https://www.theverge.com/rss/reviews/index.xml][The Verge -  All Posts]]
-*** [[https://www.heise.de/rss/heise.rdf][heise online News]]
-** Wissenschaft
-*** [[https://www.riffreporter.de/session/rss/][RiffReporter – die Genossenschaft für freien Journalismus eG]]
-*** [[https://www.chemistryworld.com/413.rss][Chemistry World - All stories]]
-*** [[https://www.spektrum.de/alias/rss/spektrum-de-rss-feed/996406][Spektrum.de RSS-Feed]]
-** HBRS
-*** [[https://www.h-doppelpunkt.de/cms/rss.html][doppelpunkt:online]]
-*** [[https://www.h-brs.de/de/feed/pressestelle/news_feed.rss][Newsfeed der Hochschule Bonn-Rhein-Sieg]]
-** (Meta-) Medien
-*** [[https://daniel-bouhs.de/feed/][Daniel Bouhs]]
-*** [[https://feeds.feedburner.com/Bildblog][BILDblog]]
-*** [[https://uebermedien.de/feed/][Übermedien]]
-** 🇪🇺 EU
-*** [[https://www.patrick-breyer.de/?feed=rss2][Patrick Breyer]]
-** Browser
-*** [[https://blog.brave.com/rss/][Brave Blog]]
-*** [[https://mozilla-spidermonkey.github.io/feed.xml][spidermonkey.dev]]
-*** [[https://vivaldi.net/blogs/teamblog?format=feed&amp;type=rss][Vivaldi.net - Vivaldi.net - Vivaldi Team Blog]]
-*** [[https://blog.chromium.org/feeds/posts/default][Chromium Blog]]
-*** [[https://www.soeren-hentzschel.at/feed/][soeren-hentzschel.at]]
-** Gaming
-*** [[https://feeds.feedburner.com/RockPaperShotgun][Rock, Paper, Shotgun]]
-** Nachrichten
-*** [[https://feeds.feedburner.com/TheAtlantic][Master Feed : The Atlantic]]
-*** [[https://www.tagesschau.de/xml/atom/][tagesschau.de]]
-*** [[https://www.europeanvoice.com/feed/][European Voice]]
-*** [[https://theintercept.com/feed/?lang=en][The Intercept]]
-*** [[https://www.taz.de/rss.xml][taz.de - taz.de]]
-*** [[https://fragdenstaat.de/blog/feed/][Frag den Staat]]
-*** [[https://taz.de/!s=&amp;ExportStatus=Intern&amp;SuchRahmen=Online;rss/][taz.de - Artikel aus der Onlineausgabe]]
-*** [[https://www.heise.de/tp/news-atom.xml][Telepolis - Newsfeed]]
-*** [[https://www.nzz.ch/rss/index.xml][Neue Zürcher Zeitung - Startseite]]
-*** [[https://www.tagesschau.de/xml/rss2][tagesschau.de - Die Nachrichten der ARD]]
-** Linux
-*** [[http://www.kroah.com/log/index.rss][Linux Kernel Monkey Log]]
-** BioTech
-*** [[https://ds9a.nl/articles/index.xml][ds9a.nl articles]]
-** Finance
-*** [[https://www.faz.net/rss/aktuell/finanzen/][Finanzen - FAZ.NET]]
-** Hacker News
-*** [[https://news.ycombinator.com/rss][Hacker News]]
-** Kolumnen
-*** [[https://blog.feedly.com/feed/][Building Feedly]]
-** Lokal
-*** [[http://www.wdr.de/xml/studio_koeln.xml][NRW-Studios WDR]]
-*** [[https://blog.feedly.com/feed/][Building Feedly]]
-** Recht
-*** [[https://www.wbs-law.de/feed/][WILDE BEUGER SOLMECKE Rechtsanwälte]]
-*** [[https://www.lto.de/rss/feed.xml][Legal Tribune ONLINE - Aktuelles aus Recht und Justiz für Juristen]]
+* [[https://lea.hochschule-bonn-rhein-sieg.de/privfeed.php?client_id=db_040811& user_id=177011&hash=5e1673e940bc52b884b8cf11dff4e2c0][LEA - Lernen und Arbeiten online]]
+* [[https://www.reddit.com/r/Justrolledintotheshop/.rss][Just Rolled Into the Shop]]
+* [[https://www.reddit.com/r/framework/.rss][Framework]]
+* [[https://www.youtube.com/feeds/videos.xml?channel_id=UCCI6C8hD-hTZi2JEmS7zvQw][SemperVideo]]
+* Monitoring feeds
+* Messenger
+** [[https://xmpp.org/feeds/all.atom.xml][XMPP]]
+** [[https://t.me/PavelDurovs][Durov's Channel]]
+* Rust
+** [[https://this-week-in-rust.org/atom.xml][This Week in Rust]]
+* ebook
+** [[http://www.mobileread.com/feeds/front_rss20.xml][MobileRead Forums]]
+* Emacs
+** [[https://karl-voit.at/feeds/lazyblorg-all.atom_1.0.links-and-content.xml][public voit]]
+** [[https://d12frosted.io/atom.xml][d12frosted]]
+** [[http://sachachua.com/wp/category/emacs/feed/][Emacs – Sacha Chua]]
+* macOS / iOS Apps
+** [[https://www.youtube.com/feeds/videos.xml?channel_id=UCUeH9oSBRT3GqLIPHb96BeQ][NotePlan]]
+* Faktenchecks
+** [[https://correctiv.org/feed/][correctiv.org - Neueste Einträge]]
+* Investigative
+** [[https://anonleaks.net/feed/][Anonleaks]]
+** [[https://bellingcat.com/feed/][bellingcat]]
+* Movile Dev
+** [[https://us2.campaign-archive1.com/feed?u=887caf4f48db76fd91e20a06d&id=4eb677ad19][Android Weekly Archive Feed]]
+* Nix
+** [[https://ianthehenry.com/feed.xml][Ian Henry]]
+** [[https://weekly.nixos.org/feeds/all.rss.xml][NixOS Weekly]]
+** [[https://blog.feedly.com/feed/][Building Feedly]]
+* Politics
+** [[https://www.stallman.org/rss/rss.xml][Richard Stallman's Political Notes]]
+* Tor
+** [[https://medium.com/feed/@nusenu][Stories by nusenu on Medium]]
+* Web Dev
+** [[https://svelte.dev/blog/rss.xml][Svelte blog]]
+* Web3
+** [[https://ipfs.io/blog/index.xml][IPFS Blog]]
+* Literatur
+** [[http://blog.calibre-ebook.com/feeds/posts/default][calibre tips and tricks]]
+* Programming
+** [[https://ambrevar.xyz/rss.xml][Pierre Neidhardt's homepage]]
+** [[https://endler.dev/rss.xml][Matthias Endler]]
+** [[https://www.heise.de/developer/rss/news-atom.xml][heise developer neueste Meldungen]]
+** [[https://feeds.feedburner.com/blogspot/hsDu][Android Developers Blog]]
+** [[https://kotlin.link/rss.xml][Kotlin Programming Language]]
+** [[https://this-week-in-rust.org/atom.xml][This Week in Rust]]
+** [[https://blog.rust-lang.org/feed.xml][The Rust Programming Language Blog]]
+** [[https://planet.haskell.org/rss20.xml][Planet Haskell]]
+* Tech
+** [[https://www.getrevue.co/profile/klingebeil?format=rss][Johannes Klingebiel]]
+** [[https://socialmediawatchblog.de/feed/][Social Media Watchblog | Social Media Watchblog]]
+** [[https://edwardsnowden.substack.com/feed/][Continuing Ed  &#8212; with Edward Snowden]]
+** [[https://www.protocol.com/feeds/feed.rss][Protocol — The people, power and politics of tech]]
+** [[https://zerforschung.org/index.xml][zerforschung]]
+** [[https://rss.golem.de/rss_sub.php?token=55q3ansm][Golem.de]]
+** [[https://blog.fefe.de/rss.xml?html][Fefes Blog]]
+** [[https://www.theregister.co.uk/excerpts.rss][The Register]]
+** [[https://t3n.de/news/feed/][t3n News]]
+** [[https://netzpolitik.org/feed/][netzpolitik.org]]
+** [[https://stadt-bremerhaven.de/feed/][Caschys Blog]]
+** [[https://feeds.arstechnica.com/arstechnica/index/][Ars Technica]]
+** [[https://www.theverge.com/rss/reviews/index.xml][The Verge -  All Posts]]
+** [[https://www.heise.de/rss/heise.rdf][heise online News]]
+* Wissenschaft
+** [[https://www.riffreporter.de/session/rss/][RiffReporter – die Genossenschaft für freien Journalismus eG]]
+** [[https://www.chemistryworld.com/413.rss][Chemistry World - All stories]]
+** [[https://www.spektrum.de/alias/rss/spektrum-de-rss-feed/996406][Spektrum.de RSS-Feed]]
+* HBRS
+** [[https://www.h-doppelpunkt.de/cms/rss.html][doppelpunkt:online]]
+** [[https://www.h-brs.de/de/feed/pressestelle/news_feed.rss][Newsfeed der Hochschule Bonn-Rhein-Sieg]]
+* (Meta-) Medien
+** [[https://daniel-bouhs.de/feed/][Daniel Bouhs]]
+** [[https://feeds.feedburner.com/Bildblog][BILDblog]]
+** [[https://uebermedien.de/feed/][Übermedien]]
+* 🇪🇺 EU
+** [[https://www.patrick-breyer.de/?feed=rss2][Patrick Breyer]]
+* Browser
+** [[https://blog.brave.com/rss/][Brave Blog]]
+** [[https://mozilla-spidermonkey.github.io/feed.xml][spidermonkey.dev]]
+** [[https://vivaldi.net/blogs/teamblog?format=feed&type=rss][Vivaldi.net - Vivaldi.net - Vivaldi Team Blog]]
+** [[https://blog.chromium.org/feeds/posts/default][Chromium Blog]]
+** [[https://www.soeren-hentzschel.at/feed/][soeren-hentzschel.at]]
+* Gaming
+** [[https://feeds.feedburner.com/RockPaperShotgun][Rock, Paper, Shotgun]]
+* Nachrichten
+** [[https://feeds.feedburner.com/TheAtlantic][Master Feed : The Atlantic]]
+** [[https://www.tagesschau.de/xml/atom/][tagesschau.de]]
+** [[https://www.europeanvoice.com/feed/][European Voice]]
+** [[https://theintercept.com/feed/?lang=en][The Intercept]]
+** [[https://www.taz.de/rss.xml][taz.de - taz.de]]
+** [[https://fragdenstaat.de/blog/feed/][Frag den Staat]]
+** [[https://taz.de/!s=&ExportStatus=Intern&SuchRahmen=Online;rss/][taz.de - Artikel aus der Onlineausgabe]]
+** [[https://www.heise.de/tp/news-atom.xml][Telepolis - Newsfeed]]
+** [[https://www.nzz.ch/rss/index.xml][Neue Zürcher Zeitung - Startseite]]
+** [[https://www.tagesschau.de/xml/rss2][tagesschau.de - Die Nachrichten der ARD]]
+* Linux
+** [[http://www.kroah.com/log/index.rss][Linux Kernel Monkey Log]]
+* BioTech
+** [[https://ds9a.nl/articles/index.xml][ds9a.nl articles]]
+* Finance
+** [[https://www.faz.net/rss/aktuell/finanzen/][Finanzen - FAZ.NET]]
+* Hacker News
+** [[https://news.ycombinator.com/rss][Hacker News]]
+* Kolumnen
+** [[https://blog.feedly.com/feed/][Building Feedly]]
+* Lokal
+** [[http://www.wdr.de/xml/studio_koeln.xml][NRW-Studios WDR]]
+** [[https://blog.feedly.com/feed/][Building Feedly]]
+* Recht
+** [[https://www.wbs-law.de/feed/][WILDE BEUGER SOLMECKE Rechtsanwälte]]
+** [[https://www.lto.de/rss/feed.xml][Legal Tribune ONLINE - Aktuelles aus Recht und Justiz für Juristen]]
 
 * Podcasts :podcast:
+** [[https://feeds.megaphone.fm/recodedecode][Decoder with Nilay Patel]] :podcast:
+** [[https://rss.pdrl.fm/851fd8/feeds.libsyn.com/98571/rss/?redirect=false][The Michael Shermer Show]] :podcast:
+** [[https://netzpolitik.org/category/netzpolitik-podcast/feed/itunes][Off/On – der Podcast von netzpolitik.org]] :podcast:
+** [[https://anchor.fm/s/f75f321c/podcast/rss][Ahead of Its Time]] :podcast:
+** [[https://freakshow.fm/feed/mp3][Freak Show]] :podcast:
+** [[https://www.radioeins.de/archiv/podcast/interviews.xml/feed=podcast.xml][Musik-Interviews]] :podcast:
+** [[https://chaosradio.de/feed/m4a][Chaosradio]] :podcast:
+** [[https://feeds.acast.com/public/shows/647e1597fd4cb90011c317b1][Kerning Cultures]] :podcast:
+** [[https://foreigntimes.podigee.io/feed/mp3][Foreign Times]] :podcast:
+** [[https://www.deutschlandfunknova.de/podcast/eine-stunde-history][Eine Stunde History - Deutschlandfunk Nova]] :podcast:
+** [[https://blaetter.podigee.io/feed/mp3][Blätter-Podcast]] :podcast:
+** [[https://www.deutschlandfunk.de/interview-der-woche-102.xml][Interview der Woche]] :podcast:
+** [[https://cui-bono.podigee.io/feed/mp3][Cui Bono: Wer hat Angst vorm Drachenlord?]] :podcast:
+** [[https://bellingchat.libsyn.com/rss][BellingChat]] :podcast:
+** [[https://www.deutschlandfunk.de/umwelt-und-verbraucher-102.xml][Umwelt und Verbraucher]] :podcast:
+** [[https://realitaetsabgleich.podigee.io/feed/mp3][Realitätsabgleich]] :podcast:
+** [[https://cdn.julephosting.de/podcasts/1357-terra-x-history-der-podcast/feed.rss][Terra X History - Der Podcast]] :podcast:
+** [[https://sternengeschichten.podigee.io/feed/mp3][Sternengeschichten]] :podcast:
+** [[https://www.tagesschau.de/multimedia/podcast/ideenimport/ideenimport-feed-105~podcast.xml][Weltspiegel Podcast]] :podcast:
+** [[https://podcast.darknetdiaries.com][Darknet Diaries]] :podcast:
+** [[https://mdswqr.podcaster.de/Funkkreis-Podcast-der-Bundeswehr.rss][Funkkreis: Podcast der Bundeswehr]] :podcast:
+** [[https://feeds.transistor.fm/metacheles][MeTacheles Tonspur]] :podcast:
+** [[https://softwarearchitektour.podigee.io/feed/mp3][Podcast SoftwareArchitekTOUR (iX/heise Developer)]] :podcast:
+** [[https://feeds.superelektrik.de/pandemia][Pandemia]] :podcast:
+** [[http://www.deutschlandfunk.de/podcast-der-politik-podcast.3292.de.podcast.xml][Der Politikpodcast]] :podcast:
+** [[https://www.ndr.de/nachrichten/info/podcast4684.xml][11KM Stories]] :podcast:
+** [[http://omegataupodcast.net/feed/mp3/][omega tau science & engineering podcast]] :podcast:
+** [[https://feeds.acast.com/public/shows/58ad887a1608b1752663b04a][Team Human with Douglas Rushkoff]] :podcast:
+** [[https://www.flightradar24.com/blog/feed/podcast/][AvTalk - Aviation Podcast]] :podcast:
+** [[https://www.relay.fm/mpu/feed][Mac Power Users]] :podcast:
+** [[https://proxyfeed.svmaudio.com/feeds/heise/kurz-informiert][kurz informiert by heise online]] :podcast:
+** [[https://anchor.fm/s/4928bbdc/podcast/rss][Building with Rust]] :podcast:
+** [[https://bit-rauschen.podigee.io/feed/mp3][Bit-Rauschen: Der Prozessor-Podcast von c’t]] :podcast:
+** [[https://softwareengineeringdaily.com/feed/podcast/][Software Engineering Daily]] :podcast:
+** [[https://feeds.acast.com/public/shows/6242fe8a95db100012747f99][omnibus fm]] :podcast:
+** [[https://feeds.metaebene.me/lnp/mp3][Logbuch:Netzpolitik]] :podcast:
+** [[https://rss.buzzsprout.com/176239.rss][programmier.bar – der Podcast für App- und Webentwicklung]] :podcast:
+** [[https://feeds.megaphone.fm/landofthegiants][Land of the Giants]] :podcast:
+** [[https://www.bpb.de/rss-feed/342466.rss][Aus Politik und Zeitgeschichte (APuZ)]] :podcast:
+** [[http://feeds.devpods.dev/devdiscuss_podcast.xml][DevDiscuss]] :podcast:
+** [[https://anchor.fm/s/586e6d8/podcast/rss][Notion Podcast]] :podcast:
+** [[https://feeds.flightcast.com/p83fuj0y0u58o82l41xei7zo.xml][Bankless]] :podcast:
+** [[https://cdn.audiorella.com/podcasts/1660-faking-hitler/feed.rss][Faking Hitler]] :podcast:
+** [[https://wochendaemmerung.podigee.io/feed/mp3][Die Wochendämmerung - Der stabile Wochenrückblick]] :podcast:
+** [[https://www.hoerspielundfeature.de/das-feature-104.xml][Dlf Doku]] :podcast:
+** [[https://anchor.fm/s/4fa795b4/podcast/rss][Crypto Critics' Corner]] :podcast:
+** [[https://www.deutschlandfunk.de/hintergrund-102.xml][Hintergrund]] :podcast:
+** [[https://t3n-podcast.podigee.io/feed/mp3][t3n Arbeit in Progress]] :podcast:
+** [[https://feeds.simplecast.com/T80CJwln][Console DevTools]] :podcast:
+** [[https://feeds.transistor.fm/svelte-radio][Svelte Radio]] :podcast:
+** [[https://podcasts.sueddeutsche.de/podcast/2171-das-thema-der-podcast-der-suddeutschen-zeitung/feed/mp3][Das Thema]] :podcast:
+** [[https://feeds.simplecast.com/l2i9YnTd][Hard Fork]] :podcast:
+** [[https://mikrooekonomen.podigee.io/feed/mp3][Mikroökonomen a.k.a. Mikrooekonomen]] :podcast:
+** [[https://www.deutschlandfunk.de/forschung-aktuell-102.xml][Forschung aktuell]] :podcast:
+** [[https://www.phoenix.de/podcast/unter3/audio/rss.xml][phoenix unter 3 - Podcast]] :podcast:
+** [[https://feeds.soundcloud.com/users/soundcloud:users:239787249/sounds.rss][LambdaCast]] :podcast:
+** [[https://feeds.simplecast.com/Sl5CSM3S][The Daily]] :podcast:
+** [[https://www.ndr.de/nachrichten/info/podcast4808.xml][She Likes Tech - der Podcast über Technologie]] :podcast:
+** [[https://feeds.acast.com/public/shows/20b97d01-ba9b-5fb0-9acf-161391a88cb0][The David McWilliams Podcast]] :podcast:
+** [[https://newrustacean.com/feed.xml][New Rustacean]] :podcast:
+** [[https://www.heise.de/ct/uplink/ctuplinkvideohd.rss][c't uplink (HD-Video)]] :podcast:
+** [[https://www1.wdr.de/mediathek/audio/wdr5/wdr5-tiefenblick/die-jagd/die-jagd-106.podcast][Die Jagd - Die geheimen Chats der AfD-Bundestagsfraktion]] :podcast:
+** [[https://feeds.megaphone.fm/vergecast][The Vergecast]] :podcast:
+** [[https://tuxdigital.com/feed/thisweekinlinux-mp3][This Week in Linux]] :podcast:
+** [[https://feeds.simplecast.com/8tQUlnkG][Elm Town]] :podcast:
+** [[https://www.ndr.de/n-joy/podcast/podcast4504.xml][Deutschland3000 mit Eva Schulz]] :podcast:
+** [[https://cppcast.com/feed.rss][CppCast]] :podcast:
+** [[https://feeds.simplecast.com/Y_bRXaw2][Alles gesagt?]] :podcast:
+** [[https://feeds.simplecast.com/LpAGSLnY][Fragmented - AI Developer Podcast]] :podcast:
+** [[https://anchor.fm/s/10fc9a30/podcast/rss][The Michael Moore Podcast]] :podcast:
+** [[https://changelog.com/jsparty/feed][JS Party: JavaScript, CSS, Web Development]] :podcast:
+** [[https://feeds.simplecast.com/vUHP7wpf][Command Line Heroes]] :podcast:
+** [[https://www.deutschlandfunk.de/podcast-das-wochenendjournal-100.xml][Das Wochenendjournal]] :podcast:
+** [[https://sz-planw.podigee.io/feed/mp3][Plan W]] :podcast:
+** [[https://feeds.metaebene.me/cre/m4a][CRE: Technik, Kultur, Gesellschaft]] :podcast:
+** [[https://www.deutschlandfunk.de/europa-heute-102.xml][Europa heute]] :podcast:
+** [[https://changelog.com/podcast/feed][The Changelog: Software Development, Open Source]] :podcast:
+** [[https://feeds.metaebene.me/raumzeit/m4a][Raumzeit]] :podcast:
+** [[https://lexfridman.com/feed/podcast/][Lex Fridman Podcast]] :podcast:
+** [[https://www.rferl.org/podcast/?count=50&daycount=365&zoneId=21361][The Week Ahead In Russia]] :podcast:
+** [[https://feeds.megaphone.fm/STU4418364045][Waveform: The MKBHD Podcast]] :podcast:
+** [[https://feeds.acast.com/public/shows/64abc86fcf279000110422cf][Das System Söring]] :podcast:
+** [[https://feeds.simplecast.com/dnJhzmyN][Verbrechen]] :podcast:
+** [[https://adbackstage.libsyn.com/rss][Android Developers Backstage]] :podcast:
+** [[https://anchor.fm/s/dd6922b4/podcast/rss][devtools.fm: Developer Tools, Open Source, Software Development]] :podcast:
+** [[https://rohrpostaufdieohren.podigee.io/feed/mp3][Rohrpost auf die Ohren - Der Podcast mit dem CIO des Bundes]] :podcast:
+** [[https://lobbyland.podigee.io/feed/mp3][Lobbyland. Demokratie statt Ausverkauf!]] :podcast:
+** [[https://podcastfuerdeutschland.podigee.io/feed/mp3][F.A.Z. Podcast für Deutschland]] :podcast:
+** [[https://rustacean-station.org/podcast.rss][Rustacean Station]] :podcast:
+** [[http://www.deutschlandfunk.de/podcast-deutschlandfunk-der-tag.3417.de.podcast.xml][Der Tag]] :podcast:
+** [[https://feeds.soundcloud.com/users/soundcloud:users:862684069/sounds.rss][The Arm Podcast]] :podcast:
+** [[https://feeds.megaphone.fm/SMGM9207475422][Piratensender Powerplay]] :podcast:
+** [[https://blog.binaergewitter.de/podcast_feed/all/mp3/rss.xml][Binärgewitter]] :podcast:
+** [[https://www.bpb.de/rss-feed/340566.rss][Netz aus Lügen – Die globale Macht von Desinformation]] :podcast:
+** [[https://sz-auf-den-punkt.podigee.io/feed/mp3][Auf den Punkt]] :podcast:
+** [[https://minkorrekt.podigee.io/feed/mp3][Methodisch inkorrekt!]] :podcast:
+** [[https://anchor.fm/s/fdcf2fa8/podcast/rss][Talking Kotlin]] :podcast:
+** [[https://podcastc5270b.podigee.io/feed/mp3][Holger ruft an]] :podcast:
+** [[https://www.ndr.de/nachrichten/info/podcast2994.xml][Synapsen – ein Wissenschaftspodcast]] :podcast:
+** [[https://www.tagesschau.de/multimedia/podcast/faktenfinder/faktenfinder-feed-101~podcast.xml][Der tagesschau faktenfinder-Podcast]] :podcast:
+** [[https://feeds.megaphone.fm/pitchforkeconomics][Pitchfork Economics with Nick Hanauer]] :podcast:
+** [[https://feeds.simplecast.com/C6NQglnL][Rust Game Dev]] :podcast:
+** [[https://dasisteinegutefrage.podigee.io/feed/mp3][Das ist eine gute Frage Podcast]] :podcast:
+** [[https://rusty-spike.blubrry.net/feed/podcast/][Rusty Spike Podcast – News on all things Rust]] :podcast:
+** [[https://cdn.audiorella.com/podcasts/1493-fairsprochen-der-congstar-podcast-zum-thema-fairness/feed.rss][FAIRsprochen – der congstar Podcast zum Thema Fairness]] :podcast:
+** [[https://www.inforadio.de/podcast/feeds/welt-macht-china/welt-macht-china.xml/feed=podcast.xml][Welt.Macht.China]] :podcast:
+** [[https://www.rbb-online.de/legion/index.xml/feed=podcast.xml][Legion]] :podcast:
+** [[https://feeds.simplecast.com/JoR28o79][React Podcast]] :podcast:
+** [[https://www.ndr.de/nachrichten/info/podcast4932.xml][Amerika, wir müssen reden!]] :podcast:
+** [[https://rss.libsyn.com/shows/132228/destinations/807818.xml][The War on Cars]] :podcast:
+** [[https://feeds.simplecast.com/br4J_MDH][Servus. Grüezi. Hallo.]] :podcast:
+** [[https://jung-naiv.podigee.io/feed/mp3][Jung & Naiv]] :podcast:
+** [[https://www.deutschlandfunk.de/mediasres-108.xml][@mediasres]] :podcast:
+** [[https://www.omnycontent.com/d/playlist/5ac1e950-45c7-4eb7-87c0-aa0f018441b8/454f27a0-f1b1-4d7a-99bd-abc000ffb02e/9edc8a83-e191-4bc7-8575-abc000ffb032/podcast.rss][Acht Milliarden]] :podcast:
+** [[https://wifininjas.libsyn.com/rss][WiFi Ninjas - Wireless Networking Podcast]] :podcast:
+** [[https://cloud.mave.digital/58324][Flutter Dev Podcast]] :podcast:
+** [[https://wirtschaftskunde.podigee.io/feed/mp3][Wirtschaftskunde]] :podcast:
+** [[https://feeds.redcircle.com/f8fe71b6-911e-4abb-8fdc-cebda631a2da][Home Assistant Podcast]] :podcast:
+** [[http://alternativlos.org/alternativlos.rss][Alternativlos]] :podcast:
+** [[https://ct-uplink.podigee.io/feed/mp3][c’t uplink - der IT-Podcast aus Nerdistan]] :podcast:
+** [[http://modellansatz.de/rss/][Modellansatz]] :podcast:
+** [[https://ukw.fm/feed/mp3/][UKW]] :podcast:
+** [[https://update-verfuegbar.podigee.io/feed/mp3][Update verfügbar]] :podcast:
+** [[https://www.inforadio.de/podcast/feeds/alles-ist-anders-krieg-in-europa/alles-ist-anders-krieg-in-europa.xml/feed=podcast.xml][Alles ist anders - Leben mit dem Krieg]] :podcast:
+** [[https://www.deutschlandfunk.de/marktplatz-102.xml][Marktplatz]] :podcast:
+** [[https://feeds.simplecast.com/B9KgArY4][The Trojan Horse Affair]] :podcast:
+** [[https://podcast4abb51.podigee.io/feed/mp3][Bildungsfenster - Der Podcast]] :podcast:
+** [[https://feeds.zencastr.com/f/8BBgc1Lp.rss][defn]] :podcast:
+** [[https://itsallwidgets.com/podcast/feed][It's All Widgets! Flutter Podcast]] :podcast:
+** [[https://resonator-podcast.de/?feed=m4a][Erde und Umwelt]] :podcast:
+** [[https://feeds.soundcloud.com/users/soundcloud:users:479331222/sounds.rss][Sicherheitshalber]] :podcast:
+** [[https://proxyfeed.svmaudio.com/feeds/heise/auslegungssache][Auslegungssache – der c't-Datenschutz-Podcast]] :podcast:
+** [[https://cdn.audiorella.com/podcasts/1701-die-lage-international-mit-christian-molling/feed.rss][Die Lage international mit Christian Mölling]] :podcast:
+** [[https://anchor.fm/s/a91c9d60/podcast/rss][IPFS Podcast]] :podcast:
+** [[https://f-word.dev/feed/][The F-Word]] :podcast:
+** [[https://feeds.simplecast.com/y9S_N2_k][Source Code]] :podcast:
+** [[https://fdpbt.podigee.io/feed/mp3][1 Thema, 2 Farben]] :podcast:
+** [[https://feeds.listenbox.app/rss/pQthu2shZafh/video.rss][Proton | Privacy by Default]] :podcast:
+** [[https://anchor.fm/s/4d38a4a8/podcast/rss][SemperVideo]] :podcast:
+** [[https://www.ndr.de/podcast5006.xml][DIE IDEE. Mit Norbert Grundei]] :podcast:
+** [[https://wrint.network.podigee.io/feed/mp3][wrint: gespräche zum runterladen]] :podcast:
+** [[https://pinecast.com/feed/emacscast][EmacsCast]] :podcast:
+** [[https://www.radioeins.de/archiv/podcast/ferngespraeche.xml/feed=podcast.xml][Ferngespräche]] :podcast:
+** [[https://rss.buzzsprout.com/254081.rss][Flutter Talks]] :podcast:
+** [[http://www.haskellcast.com/feed.xml][The Haskell Cast]] :podcast:
+** [[http://www.deutschlandfunk.de/podcast-forschung-aktuell.677.de.podcast.xml][Forschung aktuell]] :podcast:
+** [[https://www.deutschlandfunk.de/dlf-magazin-102.xml][Dlf-Magazin]] :podcast:
+** [[https://www.deutschlandfunk.de/computer-und-kommunikation-102.xml][Computer und Kommunikation]] :podcast:
+** [[https://www.deutschlandfunk.de/wissenschaft-im-brennpunkt-102.xml][Wissenschaft im Brennpunkt]] :podcast:
+** [[https://feeds.fireside.fm/compositional/rss][Compositional]] :podcast:
+** [[https://changelog.com/shipit/feed][Ship It! Cloud, SRE, Platform Engineering]] :podcast:
+** [[https://feed.aufwachen-podcast.de/iTunes][Aufwachen!]] :podcast:
+** [[https://www1.wdr.de/mediathek/audio/wdr/0630bywdraktuell/0630bywdraktuell-100.podcast][0630 - der News-Podcast]] :podcast:
+** [[https://www.deutschlandfunk.de/podcast-deep-science-100.xml][Deep Science]] :podcast:
+** [[https://www.ndr.de/podcast/podcast2998.xml][Streitkräfte und Strategien]] :podcast:
+** [[https://feeds.blubrry.com/feeds/aworldtowin.xml][A World to Win with Grace Blakeley]] :podcast:
+** [[https://feeds.soundcloud.com/users/soundcloud:users:204862404/sounds.rss][What's happening?]] :podcast:
+** [[https://heiseshow.podigee.io/feed/mp3][heiseshow]] :podcast:
