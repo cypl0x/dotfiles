@@ -1707,7 +1707,7 @@ With a prefix argument CLEAR, take all of them out."
                            (familiar-ask--count (plist-get tokens :input))
                            (if-let* ((cached (plist-get tokens :cached))
                                      ((numberp cached)) ((> cached 0)))
-                               (format " (%s from the cache)" (familiar-ask--count cached))
+                               (format " + %s from the cache" (familiar-ask--count cached))
                              "")
                            (familiar-ask--count (plist-get tokens :output))))
                  (if (eq (plist-get usage :billing) 'api)

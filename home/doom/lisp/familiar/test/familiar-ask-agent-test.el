@@ -1127,7 +1127,7 @@ The tool server listens on a free port, with a token of its own."
   (should (equal (familiar-ask--usage-text
                   '(:model sonnet :seconds 3.44 :first-token 0.92 :billing subscription
                     :tokens (:input 12345 :output 230 :cached 11000) :equivalent 0.0123))
-                 "sonnet  ·  first word after 0.9 s  ·  3.4 s  ·  12.3k in (11.0k from the cache), 230 out  ·  on the subscription (worth $0.0123 at API prices)"))
+                 "sonnet  ·  first word after 0.9 s  ·  3.4 s  ·  12.3k in + 11.0k from the cache, 230 out  ·  on the subscription (worth $0.0123 at API prices)"))
   (should (string-match-p "\\$0\\.5000 billed to an API key"
                           (familiar-ask--usage-text '(:model opus :billing api :cost 0.5)))))
 

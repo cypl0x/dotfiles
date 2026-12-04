@@ -308,7 +308,7 @@ desktop notification).
 @section What an answer took@comma{} and how it is answered
 
 @samp{M-x familiar-ask-usage} says what the last answer took: the model@comma{} the
-time to its first word@comma{} the whole time@comma{} tokens in (and how many of them
+time to its first word@comma{} the whole time@comma{} tokens in (and how many more came
 from the cache) and out@comma{} and what it cost@comma{} or what it would have cost at API
 prices when it came from the subscription.
 

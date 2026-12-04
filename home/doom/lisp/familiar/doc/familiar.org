@@ -168,7 +168,7 @@ desktop notification).
 ** What an answer took, and how it is answered
 
 =M-x familiar-ask-usage= says what the last answer took: the model, the
-time to its first word, the whole time, tokens in (and how many of them
+time to its first word, the whole time, tokens in (and how many more came
 from the cache) and out, and what it cost, or what it would have cost at API
 prices when it came from the subscription.
 

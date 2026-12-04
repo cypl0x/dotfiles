@@ -282,9 +282,9 @@ File: familiar.info,  Node: What an answer took and how it is answered,  Next: E
 ===============================================
 
 ‘M-x familiar-ask-usage’ says what the last answer took: the model, the
-time to its first word, the whole time, tokens in (and how many of them
-from the cache) and out, and what it cost, or what it would have cost at
-API prices when it came from the subscription.
+time to its first word, the whole time, tokens in (and how many more
+came from the cache) and out, and what it cost, or what it would have
+cost at API prices when it came from the subscription.
 
    ‘M-x familiar-ask-inspect’ shows how the conversation is answered: by
 whom, the agent's process and its state, model and effort, directory,
@@ -696,27 +696,27 @@ Node: The conversation7509
 Node: While the agent answers8288
 Node: An answer that waits to be read8958
 Node: What an answer took and how it is answered9650
-Node: Earlier conversations10408
-Node: Tools11005
-Node: The agent11628
-Node: What it is11961
-Node: Choosing who answers12827
-Node: Models and effort13472
-Node: Emacs' tools for the agent14154
-Node: Starting ahead14919
-Node: The subscription's limits15348
-Node: Billing15792
-Node: Running a particular Claude Code16474
-Node: Another agent over ACP16914
-Node: Tasks17378
-Node: Completion18361
-Node: Magit19091
-Node: The menu19967
-Node: Cost and analytics21511
-Node: History and prompts22260
-Node: Bridges22931
-Node: Writing a transport23804
-Node: Development25382
+Node: Earlier conversations10410
+Node: Tools11007
+Node: The agent11630
+Node: What it is11963
+Node: Choosing who answers12829
+Node: Models and effort13474
+Node: Emacs' tools for the agent14156
+Node: Starting ahead14921
+Node: The subscription's limits15350
+Node: Billing15794
+Node: Running a particular Claude Code16476
+Node: Another agent over ACP16916
+Node: Tasks17380
+Node: Completion18363
+Node: Magit19093
+Node: The menu19969
+Node: Cost and analytics21513
+Node: History and prompts22262
+Node: Bridges22933
+Node: Writing a transport23806
+Node: Development25384
 
 End Tag Table
 
