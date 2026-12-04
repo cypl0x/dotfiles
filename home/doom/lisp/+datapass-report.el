@@ -413,7 +413,7 @@
 
     ;; 1. Title
     (insert (propertize "datapass: analytics" 'face '(:weight bold :height 1.4 :foreground "#89b4fa"))
-            (propertize (format "   %s · r range · g refresh · e CSV · a AI · q close\n"
+            (propertize (format "   %s · r range · gr refresh · a AI · e CSV · q close\n"
                                 (pcase +datapass-report--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
                         'face 'shadow))
 
@@ -572,20 +572,21 @@
 
     (goto-char (point-min))))
 
-(defvar +datapass-report-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map "g" (lambda () (interactive) (+datapass-report--render)))
-    (define-key map "r" #'+datapass-report--range)
-    (define-key map "e" #'+datapass-report--export-csv)
-    (define-key map "a" #'+datapass-report--ai-analyze)
-    (define-key map "q" #'quit-window)
-    map))
+(defvar +datapass-report-mode-map (make-sparse-keymap))
 
 (define-derived-mode +datapass-report-mode special-mode "Datapass Analytics"
   "Mode for the datapass analytics report."
   :interactive nil
-  (setq buffer-read-only t)
-  (evil-set-initial-state '+datapass-report-mode 'emacs))
+  (setq buffer-read-only t))
+
+(when (fboundp 'evil-set-initial-state)
+  (evil-set-initial-state '+datapass-report-mode 'normal)
+  (evil-define-key 'normal +datapass-report-mode-map
+    "gr" (lambda () (interactive) (+datapass-report--render))
+    "r" #'+datapass-report--range
+    "e" #'+datapass-report--export-csv
+    "a" #'+datapass-report--ai-analyze
+    "q" #'quit-window))
 
 ;;;###autoload
 (defun +datapass/report ()

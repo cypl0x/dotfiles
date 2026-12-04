@@ -452,10 +452,10 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
       ;; Legend
       (let ((lx 2))
         (cl-loop for (name . val) in parts for color in colors
-                 do (svg-rectangle svg lx 40 10 10 :fill color :rx 2)
-                    (svg-text svg (format "%s %dk" name (/ val 1000))
-                              :x (+ lx 14) :y 49 :fill (plist-get p :dim) :font-size 11)
-                    (setq lx (+ lx 20 (* 6 (length name))))))
+                 do (let ((label (format "%s %dk" name (/ val 1000))))
+                      (svg-rectangle svg lx 40 10 10 :fill color :rx 2)
+                      (svg-text svg label :x (+ lx 14) :y 49 :fill (plist-get p :dim) :font-size 11)
+                      (setq lx (+ lx 24 (* 6.5 (length label)))))))
       (+prompt-analytics--insert-svg svg "[token breakdown]"))))
 
 ;;;; Prompt length distribution ───────────────────────────────────────────────
@@ -745,7 +745,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 
     ;; 1. Title
     (insert (propertize "prompt: analytics" 'face '(:weight bold :height 1.4 :foreground "#cba6f7"))
-            (propertize (format "   %s · r range · g refresh · a ask AI · e CSV · q close\n"
+            (propertize (format "   %s · r range · gr refresh · a ask AI · e CSV · q close\n"
                                 (pcase +prompt-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
                         'face 'shadow))
 
@@ -933,18 +933,24 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 
 (defvar +prompt-analytics-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map "g" (lambda () (interactive) (setq +prompt-analytics--cache nil) (+prompt-analytics--render)))
-    (define-key map "r" #'+prompt-analytics--range)
-    (define-key map "a" #'+prompt-analytics--ai-ask)
-    (define-key map "e" #'+prompt-analytics--export-csv)
-    (define-key map "q" #'quit-window)
+    (define-key map (kbd "RET") #'+prompt-analytics--ai-ask)
     map))
 
 (define-derived-mode +prompt-analytics-mode special-mode "Prompt Analytics"
-  "Mode for the prompt analytics report."
+  "Mode for the prompt analytics report.
+Evil normal state for j/k/C-d/C-u/v/y navigation + visual mode.
+Report keys bound in evil normal state to avoid conflicts."
   :interactive nil
-  (setq buffer-read-only t)
-  (evil-set-initial-state '+prompt-analytics-mode 'emacs))
+  (setq buffer-read-only t))
+
+(when (fboundp 'evil-set-initial-state)
+  (evil-set-initial-state '+prompt-analytics-mode 'normal)
+  (evil-define-key 'normal +prompt-analytics-mode-map
+    "gr" (lambda () (interactive) (setq +prompt-analytics--cache nil) (+prompt-analytics--render))
+    "r" #'+prompt-analytics--range
+    "a" #'+prompt-analytics--ai-ask
+    "e" #'+prompt-analytics--export-csv
+    "q" #'quit-window))
 
 ;;;###autoload
 (defun +prompt-analytics/report ()

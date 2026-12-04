@@ -619,7 +619,7 @@ function), and KEYS: (KEY COMMAND) pairs."
         (erase-buffer)
         ;; Title header (like familiar-analytics)
         (insert (propertize "datapass" 'face '(:weight bold :height 1.4 :foreground "#89b4fa"))
-                (propertize "  g refresh · q close" 'face 'shadow)
+                (propertize "  gr refresh · q close" 'face 'shadow)
                 "\n\n")
 
         ;; ── Figures ──
@@ -707,17 +707,18 @@ function), and KEYS: (KEY COMMAND) pairs."
       (+datapass-dashboard-mode))
     (pop-to-buffer "*datapass*")))
 
-(defvar +datapass-dashboard-mode-map
-  (let ((map (make-sparse-keymap)))
-    (define-key map "g" (lambda () (interactive) (+datapass/dashboard)))
-    (define-key map "q" #'quit-window)
-    map))
+(defvar +datapass-dashboard-mode-map (make-sparse-keymap))
 
 (define-derived-mode +datapass-dashboard-mode special-mode "Datapass"
   "Mode for the datapass quick dashboard."
   :interactive nil
-  (setq buffer-read-only t)
-  (evil-set-initial-state '+datapass-dashboard-mode 'emacs))
+  (setq buffer-read-only t))
+
+(when (fboundp 'evil-set-initial-state)
+  (evil-set-initial-state '+datapass-dashboard-mode 'normal)
+  (evil-define-key 'normal +datapass-dashboard-mode-map
+    "gr" (lambda () (interactive) (+datapass/dashboard))
+    "q" #'quit-window))
 
 ;; Refresh every 30 min; first fetch after 5 s.
 (when (executable-find "datapass")
