@@ -41,8 +41,11 @@
     parted
     gparted
 
-    # Network analysis
+    # Network analysis and monitoring
     wireshark
+    vnstat      # persistent network traffic statistics (service below)
+    bandwhich   # per-process bandwidth (sudo bandwhich)
+    nethogs     # per-process network usage (sudo nethogs)
 
     # iOS device management (additional tools beyond usbmuxd)
     libimobiledevice
@@ -134,4 +137,11 @@
 
     # home-assistant # https://github.com/cassidyjames/butler
   ];
+
+  # vnstat: persistent per-interface traffic statistics.  The daemon samples
+  # /sys/class/net every 30 s and writes 5-min/hourly/daily/monthly totals
+  # to /var/lib/vnstat/.  Query: vnstat -i wlp2s0 --json d (daily JSON),
+  # vnstat -h (hourly), vnstat -m (monthly).  Used by +desktop.el datapass
+  # dashboard for historical bandwidth charts.
+  services.vnstat.enable = true;
 }

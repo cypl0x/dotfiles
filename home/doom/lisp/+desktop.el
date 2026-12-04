@@ -304,7 +304,8 @@ function), and KEYS: (KEY COMMAND) pairs."
     ("j" "journal" +journal) ("k" "processes" proced)]
    ["Desktop"
     ("h" "Hyprland windows" +hyprland/windows) ("t" "Tailscale" +tailscale/peers)
-    ("m" "mobile data (datapass)" +datapass/dashboard)]])
+    ("m" "mobile data (datapass)" +datapass/dashboard)
+    ("M" "mobile analytics (full)" +datapass/report)]])
 
 (map! :leader :desc "System" "o y" #'+desktop-menu)
 
@@ -716,6 +717,8 @@ function), and KEYS: (KEY COMMAND) pairs."
   (setq +datapass--timer (run-with-timer 1800 1800 #'+datapass--refresh))
   (unless (member '(:eval (+datapass-modeline)) global-mode-string)
     (push '(:eval (+datapass-modeline)) global-mode-string)))
+
+(autoload '+datapass/report "+datapass-report" nil t)
 
 (provide '+desktop)
 ;;; +desktop.el ends here
