@@ -1523,5 +1523,8 @@ in the minibuffer."
          (org-export-as 'md nil nil nil '(:with-toc nil :section-numbers nil)))))
     (message "Conversation copied as %s" format)))
 
+;; Embark integration: actions on code spans, @keywords, history.
+(require 'familiar-ask-embark)
+
 (provide 'familiar-ask)
 ;;; familiar-ask.el ends here
