@@ -126,7 +126,7 @@ model, effort, state, queue.
 *** DONE P3.5 =@inline= / =@replace= (one undo) — familiar-ask-agent/inline
 *** DONE P3.6 Follow-ups stay with whoever answered last — familiar-ask-agent/follow-ups-stay-with-the-agent; live follow-up kept the conversation
 *** DONE P3.7 Backend change inside a conversation, both ways — /taking-over-from-the-api, /api-turn-between-is-handed-over
-*** VERIFY P3.8 Resume a reopened conversation (session id in the Org file) — /resumes-a-reopened-conversation with the fake; resume itself proven live at the transport; not yet tried across a real daemon restart
+*** DONE P3.8 Resume a reopened conversation (session id in the Org file) — /resumes-a-reopened-conversation, /reopened-stays-with-the-agent; live across two Emacs processes: bench/familiar-resume-live.el (the second one's agent knew the word, same session id, nothing sent again; 2026-12-04)
 *** DONE P3.9 Abort (C-c C-k), failed turn, no agent installed; the subscription's window said when it presses (80%, warning, used up; with the time it starts anew); an agent billed to an API key says so in the header line — /abort, /a-failed-turn-says-so, /no-agent-installed, /subscription-limits, /billed-to-an-api-key-says-so
 *** DONE P3.10 =@p:NAME= prompts (a chain's earlier steps run on the agent too) and a turn's own tools (=@server=) on the agent — /library-prompts, /turn-tools-reach-the-agent.  Not tried live against a real MCP server of a project
 
