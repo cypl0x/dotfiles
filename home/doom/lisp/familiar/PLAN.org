@@ -166,13 +166,13 @@ in a turn (an =@server='s) restart the process and resume the session.
 *** TODO P7.13 Fork a conversation; =ob-familiar= (SURVEY 12, 13)
 
 ** P8 Package
-*** TODO P8.1 Standalone: headers, soft dependencies, autoloads, =make melpa= clean
-*** TODO P8.2 Doom module flags (=+agent=), nothing Doom-only in the package
-*** TODO P8.3 README, Doom-docs style module README
-*** TODO P8.4 Info manual (=familiar.texi= from Org)
+*** DONE P8.1 Standalone: =make melpa= clean (package-lint, checkdoc: 44 findings fixed, byte-compile).  The script had reported package-lint as clean whenever it found something (pipefail); fixed and mutation-checked; the =with-eval-after-load= of the embark and Magit integrations allowed by name.  Loaded in =emacs -Q= with gptel and transient only (no magit, embark, corfu, acp, mcp): every file loads, the menu is built, the agent is found, the manual opens (2026-12-04)
+*** DONE P8.2 Doom module flag =+agent= (the agent answers M-ß and the tasks, completion stays on the API); nothing Doom-only in the package (evil only where bound).  The flag itself is not switched on here: untested in a real Doom start until the next restart
+*** DONE P8.3 README (package): the agent, the new files, setup.  Module README in Doom's layout: description, flags, packages, hacks, installation, usage, configuration, troubleshooting
+*** DONE P8.4 Info manual: =doc/familiar.org= → =make info= → =doc/familiar.texi=, =doc/familiar.info= (kept in the repository); =M-x familiar-info=, from a checkout too.  Tests: every node reachable; every =familiar-= name in it exists (mutation-checked)
 
 ** P9 Proof
-*** DONE P9.1 194/194 ERT (120 before + 74 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
+*** DONE P9.1 197/197 ERT (120 before + 74 new), =make compile= clean for the whole package (it failed before on familiar-ask-embark.el: undeclared embark variables), repo checks format/lint/no-anon pass
 *** DONE P9.2 Live end-to-end in batch Emacs + temp dir, subscription: bench/familiar-agent-live.el, bench/familiar-ask-live.el
 *** TODO P9.3 Lab-frame keyboard test of M-ß with =@agent=
 *** DONE P9.4 Reliability: process killed mid-answer (said; the next turn resumes in a new process), cancel, two conversations at once (each its own agent; stopping or closing one leaves the other) — /process-killed-mid-answer, /abort, /two-conversations-at-once.  A real daemon restart: with P3.8
