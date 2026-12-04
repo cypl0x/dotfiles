@@ -307,5 +307,76 @@ function), and KEYS: (KEY COMMAND) pairs."
 
 (map! :leader :desc "System" "o y" #'+desktop-menu)
 
+
+;;;; datapass — mobile data usage in the modeline ─────────────────────────────
+
+(defvar +datapass--cache nil "(REMAINING% . REMAINING-GB) or nil.")
+(defvar +datapass--timer nil)
+(defvar +datapass--last-remaining nil "Previous remaining GB, for jump detection.")
+
+(defun +datapass--parse (output)
+  "Parse `datapass' OUTPUT → (PERCENT-USED . REMAINING-GB) or nil."
+  (let (pct rem)
+    (when (string-match "Used:[[:space:]]+[0-9.]+ GB (\\([0-9.]+\\)%)" output)
+      (setq pct (string-to-number (match-string 1 output))))
+    (when (string-match "Remaining:[[:space:]]+\\([0-9.]+\\) GB" output)
+      (setq rem (string-to-number (match-string 1 output))))
+    (when (and pct rem) (cons pct rem))))
+
+(defun +datapass--refresh ()
+  "Fetch data usage asynchronously and update the modeline cache."
+  (when (executable-find "datapass")
+    (let ((buf (generate-new-buffer " *datapass*")))
+      (set-process-sentinel
+       (start-process "datapass" buf "datapass")
+       (lambda (proc _event)
+         (when (eq (process-status proc) 'exit)
+           (let ((output (with-current-buffer (process-buffer proc) (buffer-string))))
+             (kill-buffer (process-buffer proc))
+             (when-let* ((parsed (+datapass--parse output)))
+               ;; Warn on large jump (>2 GB since last check)
+               (when (and +datapass--last-remaining
+                          (> (- +datapass--last-remaining (cdr parsed)) 2.0))
+                 (require '+notify nil t)
+                 (when (fboundp '+notify)
+                   (+notify "Data usage jump"
+                            (format "%.1f GB consumed since last check (%.1f GB remaining)"
+                                    (- +datapass--last-remaining (cdr parsed)) (cdr parsed))
+                            :urgency 'critical)))
+               (setq +datapass--last-remaining (cdr parsed)
+                     +datapass--cache parsed)
+               (force-mode-line-update t)))))))))
+
+(defun +datapass-modeline ()
+  "Modeline segment: remaining mobile data."
+  (when +datapass--cache
+    (let* ((pct (car +datapass--cache))
+           (rem (cdr +datapass--cache))
+           (face (cond ((> pct 90) 'error)
+                       ((> pct 75) 'warning)
+                       (t 'success))))
+      (propertize (format " %.0fGB" rem) 'face face
+                  'help-echo (format "Mobile data: %.1f%% used, %.1f GB remaining" pct rem)))))
+
+;;;###autoload
+(defun +datapass/show ()
+  "Show data usage in echo area."
+  (interactive)
+  (+datapass--refresh)
+  (run-at-time 2 nil
+    (lambda ()
+      (if +datapass--cache
+          (message "Mobile data: %.1f%% used, %.1f GB remaining"
+                   (car +datapass--cache) (cdr +datapass--cache))
+        (message "datapass: no data yet")))))
+
+;; Refresh every 30 min; first fetch after 5 s.
+(when (executable-find "datapass")
+  (when (timerp +datapass--timer) (cancel-timer +datapass--timer))
+  (+datapass--refresh)
+  (setq +datapass--timer (run-with-timer 1800 1800 #'+datapass--refresh))
+  (unless (member '(:eval (+datapass-modeline)) global-mode-string)
+    (push '(:eval (+datapass-modeline)) global-mode-string)))
+
 (provide '+desktop)
 ;;; +desktop.el ends here

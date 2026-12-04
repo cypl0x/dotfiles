@@ -42,9 +42,20 @@ asks before every request)."
         minuet-auto-suggestion-debounce-delay 0.4
         minuet-auto-suggestion-throttle-delay 1.0)
   (plist-put minuet-claude-options :api-key #'+suggest-api-key)
+
+  ;; Accept suggestion even when corfu popup is open: dismiss corfu first.
+  ;; TAB goes to corfu (its map wins); C-l accepts the suggestion regardless.
+  (defun +suggest/accept-force ()
+    "Dismiss corfu if open, then accept the inline suggestion."
+    (interactive)
+    (when (and (fboundp 'corfu-quit) (bound-and-true-p corfu--frame))
+      (corfu-quit))
+    (minuet-accept-suggestion))
+
   (map! :map minuet-active-mode-map
         "TAB"   #'minuet-accept-suggestion
         [tab]   #'minuet-accept-suggestion
+        "C-l"   #'+suggest/accept-force
         "M-RET" #'minuet-accept-suggestion-line
         "M-]"   #'minuet-next-suggestion
         "M-["   #'minuet-previous-suggestion

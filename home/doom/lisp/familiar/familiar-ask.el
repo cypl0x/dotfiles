@@ -1226,6 +1226,15 @@ MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
   (pcase-let* ((`(,prompt . ,spec) (familiar-ask--model-spec prompt))
                (`(,prompt . ,keywords) (familiar-ask--keywords prompt)))
     (when (string-blank-p prompt) (user-error "Empty prompt"))
+    ;; @model:NAME and a tier preset (@fast/@smart/@deep) clash: the preset
+    ;; overrides the model gptel-side.  Error early instead of silently wrong.
+    (when (and spec (not (eq spec t)))
+      (let ((tier (seq-find (lambda (name)
+                              (string-match-p (format "\\(?:^\\|[ \t]\\)@%s\\b" name) prompt))
+                            '("fast" "smart" "deep"))))
+        (when tier
+          (user-error "@model:%s and @%s conflict — @%s would override the model; drop one"
+                      spec tier tier))))
     (if (memq 'transient keywords)
         (familiar-ask--transient prompt (or origin (familiar-ask--capture)) keywords spec)
       (let* ((follow (cond ((memq 'new keywords) nil)
@@ -1472,7 +1481,7 @@ in the minibuffer."
                           (cons (format "%s  %s"
                                         (file-name-base f)
                                         (with-temp-buffer
-                                          (insert-file-contents f nil 0 2000)
+                                          (insert-file-contents f nil 0 8000)
                                           (if (re-search-forward "^\\*\\* \\(.+\\)" nil t)
                                               (match-string 1) "")))
                                 f))

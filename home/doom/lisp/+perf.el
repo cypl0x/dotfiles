@@ -667,8 +667,8 @@ elements containing secrets; the kill ring also loses huge entries."
 ;; the scaled surface; without it, the full image is re-scaled each
 ;; time.  (N) uses #+ATTR :width when set, else N pixels.
 
-(defvar org-image-actual-width)
-(setq org-image-actual-width '(800))
+(with-eval-after-load 'org
+  (setq org-image-actual-width '(800)))
 
 
 ;;;; agent-shell heartbeat: 2 Hz, not 10
