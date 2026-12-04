@@ -199,6 +199,107 @@ integrates with the theme rather than shouting over it."
 (with-eval-after-load 'flymake (+diagnostics-apply-look-h))
 (with-eval-after-load 'jinx (+diagnostics-apply-look-h))
 
+;;;; Focus: box the diagnostic at point or under the mouse ────────────────────
+
+;; When the cursor or mouse hovers a diagnostic, a thin box in the
+;; severity's color frames the finding.  Move away → box gone.  Works
+;; for flycheck, flymake, jinx, and anything using flycheck-overlay or
+;; flymake-overlay properties.
+
+(defvar +diagnostics--focus-ov nil "The current focus overlay (global, not buffer-local).")
+
+(defun +diagnostics--diag-at (pos &optional buffer)
+  "The first diagnostic overlay at POS in BUFFER (or current)."
+  (with-current-buffer (or buffer (current-buffer))
+    (seq-find (lambda (ov)
+                (or (overlay-get ov 'flycheck-overlay)
+                    (overlay-get ov 'flymake-overlay)
+                    (overlay-get ov 'jinx)
+                    ;; well-formed overlays use flycheck
+                    (overlay-get ov 'flycheck-error)))
+              (overlays-at pos))))
+
+(defun +diagnostics--severity-color (ov)
+  "The underline or foreground color from diagnostic OV's face."
+  (when-let* ((face (overlay-get ov 'face)))
+    (let ((ul (ignore-errors (face-attribute face :underline nil t))))
+      (cond ((and (listp ul) (plist-get ul :color)) (plist-get ul :color))
+            ((ignore-errors (face-attribute face :foreground nil t)))
+            (t nil)))))
+
+(defun +diagnostics--focus-at (pos &optional buffer)
+  "Show or move the focus box to the diagnostic at POS in BUFFER."
+  ;; Remove previous
+  (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
+    (delete-overlay +diagnostics--focus-ov))
+  (setq +diagnostics--focus-ov nil)
+  ;; Add new
+  (when-let* ((diag (+diagnostics--diag-at pos buffer))
+              (beg (overlay-start diag))
+              (end (overlay-end diag)))
+    (let* ((color (or (+diagnostics--severity-color diag)
+                      (car (+diagnostics-colors))))
+           (ov (make-overlay beg end (or buffer (current-buffer)))))
+      (overlay-put ov 'face `(:box (:line-width (-1 . -1) :color ,color)))
+      (overlay-put ov 'priority 200)
+      (overlay-put ov '+diagnostics-focus t)
+      (setq +diagnostics--focus-ov ov))))
+
+(defun +diagnostics--focus-cursor-h ()
+  "Focus the diagnostic at point (post-command-hook)."
+  (+diagnostics--focus-at (point)))
+
+(defun +diagnostics--focus-mouse-h (_event)
+  "Focus the diagnostic under the mouse (track-mouse idle)."
+  (let* ((pos (mouse-position))
+         (frame (car pos))
+         (win (window-at (cadr pos) (cddr pos) frame)))
+    (when win
+      (let* ((coords (coordinates-in-window-p (cons (cadr pos) (cddr pos)) win))
+             (buf-pos (and coords (with-selected-window win
+                                    (save-excursion
+                                      (goto-char (window-start))
+                                      (ignore-errors
+                                        (posn-point (posn-at-x-y (car coords) (cdr coords) win))))))))
+        (if buf-pos
+            (+diagnostics--focus-at buf-pos (window-buffer win))
+          ;; Mouse not on text — clear focus
+          (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
+            (delete-overlay +diagnostics--focus-ov)
+            (setq +diagnostics--focus-ov nil)))))))
+
+(defvar +diagnostics--mouse-timer nil)
+
+(define-minor-mode +diagnostics-focus-mode
+  "Box the diagnostic at point and under the mouse."
+  :global t
+  (if +diagnostics-focus-mode
+      (progn
+        ;; Global + ensure it lands in buffer-local copies too (Doom makes
+        ;; post-command-hook buffer-local in some modes).
+        (add-hook 'post-command-hook #'+diagnostics--focus-cursor-h)
+        ;; Mouse: poll position with idle timer (lighter than track-mouse)
+        (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
+        (setq +diagnostics--mouse-timer
+              (run-with-idle-timer 0.15 t #'+diagnostics--focus-mouse-h nil)))
+    (remove-hook 'post-command-hook #'+diagnostics--focus-cursor-h)
+    (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
+    (setq +diagnostics--mouse-timer nil)
+    (when (and +diagnostics--focus-ov (overlay-buffer +diagnostics--focus-ov))
+      (delete-overlay +diagnostics--focus-ov))))
+
+;; Ensure the hook is in buffer-local copies (Doom makes post-command-hook
+;; buffer-local in some modes, so a global add-hook doesn't reach them).
+(defun +diagnostics--ensure-focus-h ()
+  (when (and +diagnostics-focus-mode
+             (local-variable-p 'post-command-hook)
+             (not (memq #'+diagnostics--focus-cursor-h post-command-hook)))
+    (add-hook 'post-command-hook #'+diagnostics--focus-cursor-h nil t)))
+(add-hook 'doom-switch-buffer-hook #'+diagnostics--ensure-focus-h)
+(add-hook 'window-buffer-change-functions (lambda (_) (+diagnostics--ensure-focus-h)))
+
+(unless noninteractive (+diagnostics-focus-mode 1))
+
 ;;;; Calm: suggestions only where you are
 
 ;; In prose a page can hold a hundred suggestions (info level).  With
