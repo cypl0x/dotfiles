@@ -478,7 +478,10 @@
 
 (with-eval-after-load 'eshell
   ;; home/shell/eshell/functions.el, linked here by home/common.nix.
-  (load! "eshell/functions"))
+  ;; Use doom-user-dir (always ~/.config/doom/) instead of load! which
+  ;; bakes in the byte-compile-time directory (the dotfiles checkout,
+  ;; where eshell/ does not exist).
+  (load (expand-file-name "eshell/functions" doom-user-dir) nil 'nomessage))
 
 ;; ---------------------------------------------------------------------------
 ;; Language Server (LSP)
