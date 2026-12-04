@@ -768,6 +768,11 @@ File: familiar.info,  Node: Development,  Prev: Writing a transport,  Up: Top
    Tests that ask a real agent are in ‘bench/’; they run in a batch
 Emacs, each with a session of its own.
 
+   ‘test/lab/lab.sh’ starts a second Emacs with your configuration in a
+real frame on a Wayland display of its own, and sends it keys, clicks
+and screenshot requests: what a change looks like and whether its keys
+work, without touching your session.  See ‘test/lab/README.org’.
+
 
 Tag Table:
 Node: Top215

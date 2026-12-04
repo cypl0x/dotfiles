@@ -1,0 +1,52 @@
+#+title: The lab: a real frame nobody else sees
+
+Tests say what the code does; they don't press keys.  The lab is a second
+Emacs with your whole configuration in a real graphical frame, on a Wayland
+display of its own (a headless [[https://github.com/cage-kiosk/cage][cage]]).  Keys, clicks and screenshots go
+there and nowhere else: your session, its frames and its files are out of
+reach, and the lab's conversations, ledger and history live in a temporary
+directory.
+
+It found what 223 passing tests had not (2026-12-05): =@= words completing
+from the wrong place, a header line that lost its percent sign, a preview
+without colours, =M-f= failing in corfu's popup, a tool call run after the
+agent had given up on it, a first source block asked without its header
+arguments, and gptel-magit taking =c g=.
+
+* Use
+
+#+begin_src sh
+test/lab/lab.sh start                 # cage, the daemon, one 1280x720 frame
+test/lab/lab.sh key -k space; test/lab/lab.sh key o; test/lab/lab.sh key l
+test/lab/lab.sh shot spc-o-l          # → $LAB/shots/spc-o-l.png
+test/lab/lab.sh key -M alt 'ß' -m alt # M-ß
+test/lab/lab.sh key 'Which fruits are on the list? @agent @fast'
+test/lab/lab.sh key -k Return
+test/lab/lab.sh click 760 334         # the pointer: left button at x, y
+test/lab/lab.sh e '(familiar-ask--header-line)'
+test/lab/lab.sh stop
+#+end_src
+
+=LAB= is the directory it works in (default =$TMPDIR/familiar-lab=).
+
+* What it needs
+
+- =cage=, =wtype=, =grim=; found on =PATH=, cage also in the Nix store.
+- =vptr=, built on first start by =build-vptr.sh= from =vptr.c=: a client of
+  the virtual pointer protocol, some forty lines.  It needs a C compiler,
+  =wayland-scanner=, libwayland-client and the protocol's XML.
+
+* What to know
+
+- The frame is drawn by software and a little late: wait two seconds
+  before a screenshot.
+- =lab.sh key ' '= sends nothing; a space is =-k space=.
+- =lab.sh e= evaluates outside the selected window: read a window's point
+  with =window-point=, the minibuffer with
+  =(window-buffer (active-minibuffer-window))=.
+- The lab's Emacs runs the configuration as deployed.  Load a changed file
+  from the checkout before testing it: =lab.sh e '(load "…/familiar-ask.el")'=.
+- Answers of the agent come from your subscription; what the API answers
+  (completion, the prompt's rating) is billed, a fraction of a cent a run.
+- A question the lab's Emacs asks (allow a tool call?) waits in its
+  minibuffer: answer it with =lab.sh key y=.

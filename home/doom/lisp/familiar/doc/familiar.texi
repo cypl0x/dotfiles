@@ -789,4 +789,9 @@ make info      # this manual
 Tests that ask a real agent are in @samp{bench/}; they run in a batch Emacs@comma{}
 each with a session of its own.
 
+@samp{test/lab/lab.sh} starts a second Emacs with your configuration in a real
+frame on a Wayland display of its own@comma{} and sends it keys@comma{} clicks and
+screenshot requests: what a change looks like and whether its keys work@comma{}
+without touching your session.  See @samp{test/lab/README.org}.
+
 @bye
