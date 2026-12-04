@@ -27,7 +27,7 @@
                            (expand-file-name (concat ".local/straight/build-" emacs-version) doom)))))
     (dolist (pkg '("gptel" "transient" "compat" "cond-let" "llama" "mcp-server-lib" "mcp" "jsonrpc" "package-lint"
                    ;; For what familiar adds to them (their tests skip without).
-                   "magit" "magit-section" "with-editor"))
+                   "magit" "magit-section" "with-editor" "acp"))
       (let ((dir (expand-file-name pkg build)))
         (when (and (file-directory-p dir)
                    (or (equal pkg "jsonrpc") (not (locate-library pkg))))
