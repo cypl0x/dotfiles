@@ -670,28 +670,34 @@
                                   "mail@wolfhard.dev"
                                   "mail@wolfhard.tech")
         ;; Default compose address
-        mu4e-compose-reply-to-address "mail@wolfhard.net")
-  (setq sendmail-program (executable-find "msmtp")
-        send-mail-function #'smtpmail-send-it
+        mu4e-compose-reply-to-address "mail@wolfhard.net"
+        ;; Columns: date, flags, from (or to for sent), recipient address, subject
+        mu4e-headers-fields '((:human-date . 12)
+                              (:flags . 6)
+                              (:from-or-to . 22)
+                              (:mailing-list . 10)
+                              (:subject . nil))
+        ;; Show sender email not just name
+        mu4e-headers-show-email-addresses t
+        ;; HTML rendering via shr (Emacs built-in)
+        mu4e-view-show-images t
+        mu4e-view-prefer-html t)
+  ;; SMTP: smtpmail uses auth-source (reads ~/.authinfo automatically).
+  ;; No msmtp needed — smtpmail talks SMTP directly.
+  (setq send-mail-function #'smtpmail-send-it
+        message-send-mail-function #'smtpmail-send-it
         smtpmail-smtp-server "smtp.fastmail.com"
         smtpmail-smtp-service 465
         smtpmail-stream-type 'ssl
-        smtpmail-auth-credentials "~/.authinfo"
         smtpmail-smtp-user "wolfhard@fastmail.com"))
 
 ;; ---------------------------------------------------------------------------
 ;; RSS — elfeed + Inoreader OPML
 ;; ---------------------------------------------------------------------------
 
-(after! elfeed
-  ;; Load feeds from OPML file (Inoreader export)
-  (when (and (fboundp 'elfeed-load-opml)
-             (file-exists-p "~/Downloads/Inoreader Feeds 20260329.xml"))
-    (elfeed-load-opml "~/Downloads/Inoreader Feeds 20260329.xml"))
-  ;; Also load PocketCasts podcasts if available
-  (when (and (fboundp 'elfeed-load-opml)
-             (file-exists-p "~/Downloads/PocketCasts.opml"))
-    (elfeed-load-opml "~/Downloads/PocketCasts.opml")))
+;; Feeds: Doom's :app rss module uses elfeed-org — feeds in elfeed.org
+;; (converted from Inoreader + PocketCasts OPML exports, 115 feeds).
+;; SPC o R opens elfeed.  Tags: :podcast: for audio feeds.
 
 ;; ---------------------------------------------------------------------------
 ;; Keymap summary — top-level SPC bindings added by modules

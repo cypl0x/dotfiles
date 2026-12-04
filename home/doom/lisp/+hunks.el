@@ -242,5 +242,23 @@
 
 (map! :leader :desc "Blame in the echo area (toggle)" "g e" #'+hunks/blame-echo)
 
+;;;; Pointer cursor on fringe marks ────────────────────────────────────────────
+
+;; diff-hl's fringe marks are clickable (+hunks-fringe-click-h) but the
+;; mouse cursor stays an arrow. Add pointer (hand) cursor to signal
+;; clickability. diff-hl overlays get a `pointer` property; the fringe
+;; bitmap's `cursor-sensor` triggers the pointer.
+(after! diff-hl
+  (advice-add 'diff-hl-changes :after
+              (defun +hunks-pointer-on-overlays-a (&rest _)
+                "Set pointer cursor on diff-hl fringe overlays."
+                (dolist (ov (overlays-in (point-min) (point-max)))
+                  (when (overlay-get ov 'diff-hl-overlay)
+                    (overlay-put ov 'pointer 'hand)
+                    (overlay-put ov 'cursor-sensor-functions
+                                 (list (lambda (_win _prev action)
+                                         (setq-local cursor-type
+                                                     (if (eq action 'entered) 'hand nil))))))))))
+
 (provide '+hunks)
 ;;; +hunks.el ends here

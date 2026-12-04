@@ -728,8 +728,8 @@ function), and KEYS: (KEY COMMAND) pairs."
   (unless (member '(:eval (+datapass-modeline)) global-mode-string)
     (push '(:eval (+datapass-modeline)) global-mode-string)))
 
-(autoload '+datapass/report "+datapass-report" nil t)
-(autoload '+prompt-analytics/report "+prompt-analytics" nil t)
+(autoload '+datapass/report (expand-file-name "lisp/+datapass-report" doom-user-dir) nil t)
+(autoload '+prompt-analytics/report (expand-file-name "lisp/+prompt-analytics" doom-user-dir) nil t)
 
 (provide '+desktop)
 ;;; +desktop.el ends here

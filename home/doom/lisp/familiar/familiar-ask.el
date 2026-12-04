@@ -1524,7 +1524,7 @@ in the minibuffer."
     (message "Conversation copied as %s" format)))
 
 ;; Embark integration: actions on code spans, @keywords, history.
-(require 'familiar-ask-embark)
+(load (expand-file-name "familiar-ask-embark" (file-name-directory load-file-name)) nil t)
 
 (provide 'familiar-ask)
 ;;; familiar-ask.el ends here

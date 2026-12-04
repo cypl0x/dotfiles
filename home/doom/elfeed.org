@@ -1,0 +1,116 @@
+#+title: Elfeed Feeds
+
+* Feeds
+*** [[https://lea.hochschule-bonn-rhein-sieg.de/privfeed.php?client_id=db_040811&amp; user_id=177011&amp;hash=5e1673e940bc52b884b8cf11dff4e2c0][LEA - Lernen und Arbeiten online]]
+*** [[https://www.reddit.com/r/Justrolledintotheshop/.rss][Just Rolled Into the Shop]]
+*** [[https://www.reddit.com/r/framework/.rss][Framework]]
+*** [[https://www.youtube.com/feeds/videos.xml?channel_id=UCCI6C8hD-hTZi2JEmS7zvQw][SemperVideo]]
+** Monitoring feeds
+** Messenger
+*** [[https://xmpp.org/feeds/all.atom.xml][XMPP]]
+*** [[https://t.me/PavelDurovs][Durov's Channel]]
+** Rust
+*** [[https://this-week-in-rust.org/atom.xml][This Week in Rust]]
+** ebook
+*** [[http://www.mobileread.com/feeds/front_rss20.xml][MobileRead Forums]]
+** Emacs
+*** [[https://karl-voit.at/feeds/lazyblorg-all.atom_1.0.links-and-content.xml][public voit]]
+*** [[https://d12frosted.io/atom.xml][d12frosted]]
+*** [[http://sachachua.com/wp/category/emacs/feed/][Emacs – Sacha Chua]]
+** macOS / iOS Apps
+*** [[https://www.youtube.com/feeds/videos.xml?channel_id=UCUeH9oSBRT3GqLIPHb96BeQ][NotePlan]]
+** Faktenchecks
+*** [[https://correctiv.org/feed/][correctiv.org - Neueste Einträge]]
+** Investigative
+*** [[https://anonleaks.net/feed/][Anonleaks]]
+*** [[https://bellingcat.com/feed/][bellingcat]]
+** Movile Dev
+*** [[https://us2.campaign-archive1.com/feed?u=887caf4f48db76fd91e20a06d&amp;id=4eb677ad19][Android Weekly Archive Feed]]
+** Nix
+*** [[https://ianthehenry.com/feed.xml][Ian Henry]]
+*** [[https://weekly.nixos.org/feeds/all.rss.xml][NixOS Weekly]]
+*** [[https://blog.feedly.com/feed/][Building Feedly]]
+** Politics
+*** [[https://www.stallman.org/rss/rss.xml][Richard Stallman's Political Notes]]
+** Tor
+*** [[https://medium.com/feed/@nusenu][Stories by nusenu on Medium]]
+** Web Dev
+*** [[https://svelte.dev/blog/rss.xml][Svelte blog]]
+** Web3
+*** [[https://ipfs.io/blog/index.xml][IPFS Blog]]
+** Literatur
+*** [[http://blog.calibre-ebook.com/feeds/posts/default][calibre tips and tricks]]
+** Programming
+*** [[https://ambrevar.xyz/rss.xml][Pierre Neidhardt's homepage]]
+*** [[https://endler.dev/rss.xml][Matthias Endler]]
+*** [[https://www.heise.de/developer/rss/news-atom.xml][heise developer neueste Meldungen]]
+*** [[https://feeds.feedburner.com/blogspot/hsDu][Android Developers Blog]]
+*** [[https://kotlin.link/rss.xml][Kotlin Programming Language]]
+*** [[https://this-week-in-rust.org/atom.xml][This Week in Rust]]
+*** [[https://blog.rust-lang.org/feed.xml][The Rust Programming Language Blog]]
+*** [[https://planet.haskell.org/rss20.xml][Planet Haskell]]
+** Tech
+*** [[https://www.getrevue.co/profile/klingebeil?format=rss][Johannes Klingebiel]]
+*** [[https://socialmediawatchblog.de/feed/][Social Media Watchblog | Social Media Watchblog]]
+*** [[https://edwardsnowden.substack.com/feed/][Continuing Ed  &amp;#8212; with Edward Snowden]]
+*** [[https://www.protocol.com/feeds/feed.rss][Protocol — The people, power and politics of tech]]
+*** [[https://zerforschung.org/index.xml][zerforschung]]
+*** [[https://rss.golem.de/rss_sub.php?token=55q3ansm][Golem.de]]
+*** [[https://blog.fefe.de/rss.xml?html][Fefes Blog]]
+*** [[https://www.theregister.co.uk/excerpts.rss][The Register]]
+*** [[https://t3n.de/news/feed/][t3n News]]
+*** [[https://netzpolitik.org/feed/][netzpolitik.org]]
+*** [[https://stadt-bremerhaven.de/feed/][Caschys Blog]]
+*** [[https://feeds.arstechnica.com/arstechnica/index/][Ars Technica]]
+*** [[https://www.theverge.com/rss/reviews/index.xml][The Verge -  All Posts]]
+*** [[https://www.heise.de/rss/heise.rdf][heise online News]]
+** Wissenschaft
+*** [[https://www.riffreporter.de/session/rss/][RiffReporter – die Genossenschaft für freien Journalismus eG]]
+*** [[https://www.chemistryworld.com/413.rss][Chemistry World - All stories]]
+*** [[https://www.spektrum.de/alias/rss/spektrum-de-rss-feed/996406][Spektrum.de RSS-Feed]]
+** HBRS
+*** [[https://www.h-doppelpunkt.de/cms/rss.html][doppelpunkt:online]]
+*** [[https://www.h-brs.de/de/feed/pressestelle/news_feed.rss][Newsfeed der Hochschule Bonn-Rhein-Sieg]]
+** (Meta-) Medien
+*** [[https://daniel-bouhs.de/feed/][Daniel Bouhs]]
+*** [[https://feeds.feedburner.com/Bildblog][BILDblog]]
+*** [[https://uebermedien.de/feed/][Übermedien]]
+** 🇪🇺 EU
+*** [[https://www.patrick-breyer.de/?feed=rss2][Patrick Breyer]]
+** Browser
+*** [[https://blog.brave.com/rss/][Brave Blog]]
+*** [[https://mozilla-spidermonkey.github.io/feed.xml][spidermonkey.dev]]
+*** [[https://vivaldi.net/blogs/teamblog?format=feed&amp;type=rss][Vivaldi.net - Vivaldi.net - Vivaldi Team Blog]]
+*** [[https://blog.chromium.org/feeds/posts/default][Chromium Blog]]
+*** [[https://www.soeren-hentzschel.at/feed/][soeren-hentzschel.at]]
+** Gaming
+*** [[https://feeds.feedburner.com/RockPaperShotgun][Rock, Paper, Shotgun]]
+** Nachrichten
+*** [[https://feeds.feedburner.com/TheAtlantic][Master Feed : The Atlantic]]
+*** [[https://www.tagesschau.de/xml/atom/][tagesschau.de]]
+*** [[https://www.europeanvoice.com/feed/][European Voice]]
+*** [[https://theintercept.com/feed/?lang=en][The Intercept]]
+*** [[https://www.taz.de/rss.xml][taz.de - taz.de]]
+*** [[https://fragdenstaat.de/blog/feed/][Frag den Staat]]
+*** [[https://taz.de/!s=&amp;ExportStatus=Intern&amp;SuchRahmen=Online;rss/][taz.de - Artikel aus der Onlineausgabe]]
+*** [[https://www.heise.de/tp/news-atom.xml][Telepolis - Newsfeed]]
+*** [[https://www.nzz.ch/rss/index.xml][Neue Zürcher Zeitung - Startseite]]
+*** [[https://www.tagesschau.de/xml/rss2][tagesschau.de - Die Nachrichten der ARD]]
+** Linux
+*** [[http://www.kroah.com/log/index.rss][Linux Kernel Monkey Log]]
+** BioTech
+*** [[https://ds9a.nl/articles/index.xml][ds9a.nl articles]]
+** Finance
+*** [[https://www.faz.net/rss/aktuell/finanzen/][Finanzen - FAZ.NET]]
+** Hacker News
+*** [[https://news.ycombinator.com/rss][Hacker News]]
+** Kolumnen
+*** [[https://blog.feedly.com/feed/][Building Feedly]]
+** Lokal
+*** [[http://www.wdr.de/xml/studio_koeln.xml][NRW-Studios WDR]]
+*** [[https://blog.feedly.com/feed/][Building Feedly]]
+** Recht
+*** [[https://www.wbs-law.de/feed/][WILDE BEUGER SOLMECKE Rechtsanwälte]]
+*** [[https://www.lto.de/rss/feed.xml][Legal Tribune ONLINE - Aktuelles aus Recht und Justiz für Juristen]]
+
+* Podcasts :podcast:

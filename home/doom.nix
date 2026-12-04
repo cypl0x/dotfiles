@@ -30,6 +30,7 @@ in {
       ".config/doom/config.el".source = ./doom/config.el;
       ".config/doom/init.el".source = ./doom/init.el;
       ".config/doom/packages.el".source = ./doom/packages.el;
+      ".config/doom/elfeed.org".source = ./doom/elfeed.org;
     }
     (lib.mkIf live {
       ".config/doom/lisp".source = checkout "lisp";
