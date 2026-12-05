@@ -71,12 +71,24 @@ def log (msg : String) : IO Unit := do
   e.putStrLn s!"familiar-mcp: {msg}"
   e.flush
 
-/-- The agent: its process's name and id, the directory it works in. -/
+/-- A program's name as a person knows it, from its argv[0] (or /proc's 15-character comm): the
+file name without Nix's wrapper decorations, so `.claude-wrapped` is claude. -/
+def programName (raw : String) : String :=
+  let base := ((raw.splitOn "/").getLast?.getD raw).trimAscii.toString
+  let base := if base.startsWith "." then String.ofList (base.toList.drop 1) else base
+  let strip (s suffix : String) := if s.endsWith suffix then String.ofList (s.toList.take (s.length - suffix.length)) else s
+  let base := strip (strip base "-unwrapped") "-wrapped"
+  if base.isEmpty then "?" else base
+
+/-- The agent: its program's name and process id, the directory it works in. -/
 def hello : IO Json := do
   let ppid ← getppid
+  let argv0 ← try (return ((← IO.FS.readFile s!"/proc/{ppid}/cmdline").splitOn "\x00").head?.getD "")
+    catch _ => pure ""
   let comm ← try (return (← IO.FS.readFile s!"/proc/{ppid}/comm").trimAscii.toString) catch _ => pure "?"
   let cwd ← try (return (← IO.currentDir).toString) catch _ => pure ""
-  return Json.mkObj [("client", toJson comm), ("pid", toJson ppid.toNat), ("cwd", toJson cwd),
+  return Json.mkObj [("client", toJson (programName (if argv0.isEmpty then comm else argv0))),
+    ("pid", toJson ppid.toNat), ("cwd", toJson cwd),
     ("bridge", toJson FamiliarMcp.version), ("bridgePid", toJson (← IO.Process.getPID).toNat)]
 
 def loadCache (file : Option System.FilePath) : IO (Option Cache) := do

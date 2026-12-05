@@ -158,7 +158,17 @@ def badInput : T Unit := do
   check "invalid request answered -32600"
     (errCode (replies a)[0]!.2 == some (-32600))
 
+/-! ## Naming the agent -/
+
+def naming : T Unit := do
+  let n := Run.programName
+  check "argv0 path" (n "/nix/store/x-claude-code-2.1/bin/claude" == "claude")
+  check "nix wrapper" (n "/nix/store/x/bin/.claude-wrapped" == "claude")
+  check "nix unwrapped" (n ".claude-unwrapped" == "claude")
+  check "plain comm" (n "codex\n" == "codex")
+  check "nothing" (n "" == "?")
+
 def main : IO UInt32 := do
-  let ((), o) ← (do framing; offlineSession; connectSession; toolsChangeSession; badInput).run {}
+  let ((), o) ← (do framing; offlineSession; connectSession; toolsChangeSession; badInput; naming).run {}
   IO.println s!"{o.passed} passed, {o.failed} failed"
   return if o.failed == 0 then 0 else 1
