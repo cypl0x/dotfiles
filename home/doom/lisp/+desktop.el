@@ -317,6 +317,8 @@ function), and KEYS: (KEY COMMAND) pairs."
 (defvar +datapass--cache nil "Full JSON alist from last `datapass' fetch.")
 (defvar +datapass--timer nil)
 (defvar +datapass--last-remaining nil "Previous remaining GB, for jump detection.")
+(defvar +datapass--error nil "(TIME . REASON) of the last failed fetch; nil after a good one.")
+(defvar +datapass--fetched nil "When `+datapass--cache' was fetched.")
 (defvar +datapass--net-baseline nil "(TIME RX TX) at the start of this Emacs session.")
 
 (defvar +datapass-history-file
@@ -356,43 +358,68 @@ function), and KEYS: (KEY COMMAND) pairs."
          out)))))
 
 (defun +datapass--refresh ()
-  "Fetch data usage asynchronously and update cache + history."
+  "Fetch data usage asynchronously and update cache + history.
+A failed fetch (datapass exits with an error, or prints no data) keeps the
+last good numbers but marks them stale: see `+datapass--error'."
   (when (executable-find "datapass")
     (let ((buf (generate-new-buffer " *datapass*")))
       (set-process-sentinel
        (start-process "datapass" buf "datapass" "-f" "json")
        (lambda (proc _event)
-         (when (eq (process-status proc) 'exit)
-           (let ((output (with-current-buffer (process-buffer proc) (buffer-string))))
+         (when (memq (process-status proc) '(exit signal))
+           (let* ((output (with-current-buffer (process-buffer proc) (buffer-string)))
+                  (data (and (zerop (process-exit-status proc)) (+datapass--parse output))))
              (kill-buffer (process-buffer proc))
-             (when-let* ((data (+datapass--parse output)))
-               (let-alist data
-                 (when (and .percentage .remaining_gb)
-                   ;; Warn on large jump (>2 GB since last check)
-                   (when (and +datapass--last-remaining
-                              (> (- +datapass--last-remaining .remaining_gb) 2.0))
-                     (require '+notify nil t)
-                     (when (fboundp '+notify)
-                       (+notify "Data usage jump"
-                                (format "%.1f GB consumed since last check (%.1f GB remaining)"
-                                        (- +datapass--last-remaining .remaining_gb) .remaining_gb)
-                                :urgency 'critical)))
-                   (setq +datapass--last-remaining .remaining_gb
-                         +datapass--cache data)
-                   (+datapass--save data)
-                   (force-mode-line-update t)))))))))))
+             (let-alist data
+               (if (not (and .percentage .remaining_gb))
+                   (+datapass--failed output)
+                 (setq +datapass--error nil)
+                 ;; Warn on large jump (>2 GB since last check)
+                 (when (and +datapass--last-remaining
+                            (> (- +datapass--last-remaining .remaining_gb) 2.0))
+                   (require '+notify nil t)
+                   (when (fboundp '+notify)
+                     (+notify "Data usage jump"
+                              (format "%.1f GB consumed since last check (%.1f GB remaining)"
+                                      (- +datapass--last-remaining .remaining_gb) .remaining_gb)
+                              :urgency 'critical)))
+                 (setq +datapass--last-remaining .remaining_gb
+                       +datapass--cache data
+                       +datapass--fetched (current-time))
+                 (+datapass--save data)))
+             (force-mode-line-update t))))))))
+
+(defun +datapass--failed (output)
+  "Remember that the last fetch failed, with OUTPUT's first line as the reason."
+  (setq +datapass--error
+        (cons (current-time)
+              (or (car (split-string (string-trim output) "\n" t)) "no output"))))
 
 (defun +datapass-modeline ()
-  "Modeline segment: remaining mobile data."
-  (when +datapass--cache
-    (let-alist +datapass--cache
-      (when .remaining_gb
-        (let ((face (cond ((> .percentage 90) 'error)
+  "Modeline segment: remaining mobile data.
+After a failed fetch the last good number is shown dimmed with a \"?\":
+datapass.de's page has no usage figures when the volume is used up, and
+datapass then fails, so the old number would otherwise claim data left."
+  (let ((err +datapass--error))
+    (cond
+     ((and +datapass--cache (alist-get 'remaining_gb +datapass--cache))
+      (let-alist +datapass--cache
+        (let ((face (cond (err 'shadow)
+                          ((> .percentage 90) 'error)
                           ((> .percentage 75) 'warning)
                           (t 'success))))
-          (propertize (format " %.0fGB" .remaining_gb) 'face face
-                      'help-echo (format "Mobile data: %.1f%% used, %.1f GB remaining"
-                                         .percentage .remaining_gb)))))))
+          (propertize (format " %.0fGB%s" .remaining_gb (if err "?" "")) 'face face
+                      'help-echo
+                      (concat (format "Mobile data: %.1f%% used, %.1f GB remaining"
+                                      .percentage .remaining_gb)
+                              (when +datapass--fetched
+                                (format-time-string " (as of %H:%M)" +datapass--fetched))
+                              (when err
+                                (format "\nStale: the fetch at %s failed: %s"
+                                        (format-time-string "%H:%M" (car err)) (cdr err))))))))
+     (err (propertize " ?GB" 'face 'shadow
+                      'help-echo (format "datapass failed at %s: %s"
+                                         (format-time-string "%H:%M" (car err)) (cdr err)))))))
 
 ;;;###autoload
 (defun +datapass/show ()
@@ -401,11 +428,18 @@ function), and KEYS: (KEY COMMAND) pairs."
   (+datapass--refresh)
   (run-at-time 2 nil
     (lambda ()
-      (if +datapass--cache
-          (let-alist +datapass--cache
-            (message "Mobile data: %.1f%% used, %.1f GB remaining (%s, valid until %s)"
-                     .percentage .remaining_gb .plan_name .valid_until))
-        (message "datapass: no data yet")))))
+      (cond
+       (+datapass--error
+        (message "datapass failed: %s%s" (cdr +datapass--error)
+                 (if +datapass--cache
+                     (let-alist +datapass--cache
+                       (format " (last good: %.1f GB remaining)" .remaining_gb))
+                   "")))
+       (+datapass--cache
+        (let-alist +datapass--cache
+          (message "Mobile data: %.1f%% used, %.1f GB remaining (%s, valid until %s)"
+                   .percentage .remaining_gb .plan_name .valid_until)))
+       (t (message "datapass: no data yet"))))))
 
 ;;;; Network interface stats ──────────────────────────────────────────────────
 

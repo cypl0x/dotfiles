@@ -4489,3 +4489,37 @@ lighter on a dark background, darker on a light one; readable ones stay."
       (should (eq (funcall filter nil) 'evil-escape)))
     (cl-letf (((symbol-function '+corfu--popup-p) (lambda () t)))
       (should (eq (funcall filter nil) '+corfu/dismiss)))))
+
+;;; +desktop: datapass
+
+(ert-deftest datapass/failed-fetch-marks-the-number-stale ()
+  ;; datapass fails when the volume is used up (no figures on the page);
+  ;; the old number must not keep claiming data left.
+  (load (expand-file-name "+desktop" test-lisp-dir) nil t)
+  (let* ((dir (make-temp-file "datapass" t))
+         (exec-path (cons dir exec-path))
+         (process-environment (cons (concat "PATH=" dir ":" (getenv "PATH")) process-environment))
+         (+datapass--cache '((percentage . 40.0) (remaining_gb . 6.0)))
+         (+datapass--error nil)
+         (+datapass-history-file (expand-file-name "history.eld" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "datapass" dir)
+            (insert "#!/bin/sh\necho 'Error: Data not found in HTML: Could not find data usage information' >&2\nexit 1\n"))
+          (set-file-modes (expand-file-name "datapass" dir) #o755)
+          (+datapass--refresh)
+          (with-timeout (5 (error "datapass stub didn't finish"))
+            (while (not +datapass--error) (accept-process-output nil 0.05)))
+          (should (string-match-p "Data not found" (cdr +datapass--error)))
+          (let ((segment (+datapass-modeline)))
+            (should (equal (substring-no-properties segment) " 6GB?"))
+            (should (eq (get-text-property 1 'face segment) 'shadow))
+            (should (string-match-p "Stale" (get-text-property 1 'help-echo segment))))
+          ;; A good fetch clears it.
+          (with-temp-file (expand-file-name "datapass" dir)
+            (insert "#!/bin/sh\necho '{\"percentage\": 50.0, \"remaining_gb\": 5.0}'\n"))
+          (+datapass--refresh)
+          (with-timeout (5 (error "datapass stub didn't finish"))
+            (while +datapass--error (accept-process-output nil 0.05)))
+          (should (equal (substring-no-properties (+datapass-modeline)) " 5GB")))
+      (delete-directory dir t))))
