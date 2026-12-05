@@ -78,7 +78,28 @@ inputbar {
     border-radius:    8px 8px 0 0;
     padding:          10px 14px;
     spacing:          10px;
-    children:         [ prompt, entry ];
+    children:         [ counts, prompt, entry ];
+}
+
+// "34/120" in front of the prompt, like vertico in M-x: matches / all.
+counts {
+    orientation:      horizontal;
+    expand:           false;
+    spacing:          0;
+    background-color: transparent;
+    children:         [ num-filtered-rows, textbox-num-sep, num-rows ];
+}
+num-filtered-rows, textbox-num-sep, num-rows {
+    background-color: transparent;
+    text-color:       @comment;
+    vertical-align:   0.5;
+}
+num-rows {
+    padding:          0 6px 0 0;
+}
+textbox-num-sep {
+    expand:           false;
+    str:              "/";
 }
 
 prompt {
