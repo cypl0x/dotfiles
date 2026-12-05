@@ -1,0 +1,43 @@
+#+title: familiar-mcp
+
+The bridge between an agent's stdio MCP server and the Unix socket Emacs
+listens on (=familiar-mcp-socket-mode=).  The manual's "The socket and the
+bridge" says what it does; =familiar-mcp --help= and =man familiar-mcp= say
+how.
+
+* Layout
+
+| File                       | What                                                    |
+|----------------------------+---------------------------------------------------------|
+| =Main.lean=                | the command tree (lean4-cli), each command's handler    |
+| =FamiliarMcp/Frame.lean=   | newline framing, proved                                 |
+| =FamiliarMcp/Message.lean= | JSON-RPC messages: kinds, parsing, the version metadata |
+| =FamiliarMcp/Bridge.lean=  | the bridge's decisions, pure, proved                    |
+| =FamiliarMcp/Run.lean=     | =serve=: the poll loop around =Bridge.step=             |
+| =FamiliarMcp/Client.lean=  | one connection for the commands a person types          |
+| =FamiliarMcp/Docs.lean=    | completion scripts and the man page from the tree       |
+| =FamiliarMcp/Sys.lean=, =c/unix.c= | AF_UNIX, poll, inotify (Lean's Std has TCP and UDP only) |
+| =FamiliarMcp/Json/=        | Lean's own JSON, so the binary doesn't link all of Lean |
+| =Tests.lean=               | framing on byte streams, whole bridge sessions          |
+| =vendor/=                  | lean4-cli; see =vendor/README.md=                       |
+
+* Build
+
+#+begin_src sh
+lake build familiar-mcp tests && .lake/build/bin/tests
+#+end_src
+
+With Lean 4.35 and the C compiler it was built with (its runtime needs
+that libstdc++) first on =PATH=.  =package.nix= does the same in Nix and
+installs the manual and the completions; =home/familiar-mcp.nix= puts it
+on =PATH=.
+
+* Running programs
+
+The bridge runs other programs (=claude mcp add=, =emacsclient= for
+=bench --compare=) with =IO.Process= and an argument vector, never a shell
+command line: nothing to quote, nothing a value could inject.  There is no
+shell DSL for Lean to use instead (none in Lean's toolchain and Std, none
+found elsewhere, 2026-12-05); the tx tool in Turm makes the same choice.
+=setup claude --dry-run= prints the commands shell-quoted, for a person to
+read or paste.
