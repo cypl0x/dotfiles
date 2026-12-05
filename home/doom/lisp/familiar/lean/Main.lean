@@ -328,7 +328,9 @@ def runDoctor (p : Parsed) : IO UInt32 := do
   match ← (try some <$> IO.Process.output { cmd := "claude", args := #["mcp", "get", p.flag! "name" |>.as! String] } catch _ => pure none) with
   | none => say false "claude not found on PATH (familiar-mcp setup claude registers the bridge)"; bad := bad + 1
   | some out =>
-    let uses := out.stdout.contains "familiar-mcp"
+    -- the Command line, not the arguments: the old registration passes --init-function=familiar-mcp-start
+    let command := ((out.stdout.splitOn "\n").find? (fun l => l.trimAscii.toString.startsWith "Command:")).getD ""
+    let uses := (command.splitOn "/").getLast?.any (fun w => w.trimAscii.toString == "familiar-mcp") || command.trimAscii.toString == "Command: familiar-mcp"
     say uses (if uses then s!"Claude Code starts the bridge as server {p.flag! "name" |>.as! String}"
               else s!"Claude Code's server {p.flag! "name" |>.as! String} isn't the bridge: familiar-mcp setup claude")
     if !uses then bad := bad + 1
