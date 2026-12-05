@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "Cli",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "vendor/Cli",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "«familiar-mcp»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}
