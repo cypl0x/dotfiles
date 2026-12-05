@@ -394,9 +394,12 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
     (should-error (familiar-mcp-eval-elisp "(car 1)"))
     (should-error (familiar-mcp-eval-elisp "(unbalanced"))
     (should-error (familiar-mcp-eval-elisp "   "))
+    ;; Many short sleeps, not one long one: a sleep-for checks timers only
+    ;; while its time lasts, so a machine busy past its end (one run of the
+    ;; suite took exactly 2.0 s here) returned without the timeout firing.
     (let ((familiar-mcp-eval-timeout 0.2))
       (should (string-match-p "Timed out"
-                              (cadr (should-error (familiar-mcp-eval-elisp "(sleep-for 2)"))))))
+                              (cadr (should-error (familiar-mcp-eval-elisp "(dotimes (_ 40) (sleep-for 0.05))"))))))
     (let ((familiar-mcp-max-chars 10))
       (should (string-match-p "more characters cut" (familiar-mcp-eval-elisp "(make-string 50 ?x)"))))))
 
