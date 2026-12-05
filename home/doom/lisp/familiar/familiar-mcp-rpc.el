@@ -244,20 +244,31 @@ PROPS: :close (a function ending the transport), :label."
 
 ;;;; Receiving
 
+(defvar familiar-mcp-rpc--draining nil
+  "Non-nil while received lines are handled: lines arriving meanwhile wait.")
+
 (defun familiar-mcp-rpc-receive (conn line)
   "Take LINE, one message received on CONN (UTF-8 bytes or text).
-It is handled after the caller returns (a process filter can't be quit),
-in the order received."
+Messages are handled in the order received, at once when nothing else is
+being handled (in the caller, usually a process filter; a tool call can
+still be quit, see `familiar-mcp-rpc--run'), else as soon as that is done.
+Handling them at once matters: an Emacs that returned to its command loop
+first redisplays its frames, a millisecond or more for every message."
   (unless (familiar-mcp-rpc-conn-closed conn)
     (push line (familiar-mcp-rpc-conn-queue conn))
-    (unless (timerp (familiar-mcp-rpc-conn-timer conn))
-      (setf (familiar-mcp-rpc-conn-timer conn)
-            (run-at-time 0 nil #'familiar-mcp-rpc--drain conn)))))
+    (if (or familiar-mcp-rpc--draining familiar-mcp-rpc--call)
+        (unless (timerp (familiar-mcp-rpc-conn-timer conn))
+          (setf (familiar-mcp-rpc-conn-timer conn)
+                (run-at-time 0 nil #'familiar-mcp-rpc--drain conn)))
+      (familiar-mcp-rpc--drain conn))))
 
 (defun familiar-mcp-rpc--drain (conn)
   "Handle the lines CONN received, oldest first."
+  (when (timerp (familiar-mcp-rpc-conn-timer conn))
+    (cancel-timer (familiar-mcp-rpc-conn-timer conn)))
   (setf (familiar-mcp-rpc-conn-timer conn) nil)
-  (let ((lines (nreverse (familiar-mcp-rpc-conn-queue conn))))
+  (let ((familiar-mcp-rpc--draining t)
+        (lines (nreverse (familiar-mcp-rpc-conn-queue conn))))
     (setf (familiar-mcp-rpc-conn-queue conn) nil)
     (while lines
       (let ((line (pop lines)))

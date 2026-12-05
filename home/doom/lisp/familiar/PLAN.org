@@ -79,7 +79,8 @@ say what the subscription saved.
 | 2026-12-04 | the same with MAX_THINKING_TOKENS=0, 2 runs | C (one-shot) | 1.73–2.36 s | 2.40–3.39 s | - | within noise of effort low; not adopted |
 | 2026-12-05 | MCP request (server/discover), clean =emacs -Q=, median of 500 | socket + =familiar-mcp= | - | 72 µs | - | =familiar-mcp bench --compare=; p95 144 µs |
 | 2026-12-05 | the same, an =emacsclient -e nil= each, median of 50 | emacsclient | - | 5.8 ms | - | 64 times the socket |
-| 2026-12-05 | the same against the user's Emacs | socket | - | 1.1 ms | - | ~1 ms waiting before Emacs reads; not the bridge (strace); cause open |
+| 2026-12-05 | the same against the user's Emacs, messages handled after the command loop | socket | - | 1.1 ms | - | Emacs redisplayed its frames before the handler's timer ran |
+| 2026-12-05 | the same, messages handled in the filter | socket | - | 285 µs | - | message log on; emacsclient there 16.5 ms: 57 times |
 
 The agent announces itself (=init=) only once it has a prompt, so "ready"
 can't be awaited; a process started early still answers its first prompt

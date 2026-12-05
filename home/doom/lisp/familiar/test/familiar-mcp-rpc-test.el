@@ -158,6 +158,33 @@
     (funcall familiar-mcp-rpc-test--later "too late")
     (should-not (sent))))
 
+(defun familiar-mcp-rpc-test--nested ()
+  "A tool that receives another message on its own connection while it runs."
+  (familiar-mcp-rpc-receive familiar-mcp-rpc-test--conn
+                            (familiar-mcp-rpc-test--modern 9 "tools/list"))
+  "outer")
+
+(defvar familiar-mcp-rpc-test--conn nil)
+
+(ert-deftest familiar-mcp-rpc-test-receive-at-once ()
+  "Received while idle: answered before `familiar-mcp-rpc-receive' returns.
+Received while a call runs: answered after it, in order."
+  (familiar-mcp-rpc-test--with
+    (familiar-mcp-rpc-receive conn (familiar-mcp-rpc-test--modern 1 "tools/call"
+                                                                   "\"name\":\"add\",\"arguments\":{\"a\":1,\"b\":2}"))
+    (should (equal (familiar-mcp-rpc-test--get (last) 'id) 1))
+    (should-not (familiar-mcp-rpc-conn-timer conn))
+    (clear)
+    (let ((familiar-mcp-rpc-test--conn conn)
+          (familiar-mcp-rpc-tools-function
+           (lambda () (cons '(:name "nested" :function familiar-mcp-rpc-test--nested :description "N.")
+                            familiar-mcp-rpc-test--tools))))
+      (familiar-mcp-rpc-receive conn (familiar-mcp-rpc-test--modern 2 "tools/call" "\"name\":\"nested\""))
+      (should (equal (mapcar (lambda (m) (alist-get 'id m)) (sent)) '(2)))
+      (should (timerp (familiar-mcp-rpc-conn-timer conn)))
+      (familiar-mcp-rpc--drain conn)
+      (should (equal (mapcar (lambda (m) (alist-get 'id m)) (sent)) '(2 9))))))
+
 (ert-deftest familiar-mcp-rpc-test-progress ()
   "Progress goes out only with a token and only growing."
   (familiar-mcp-rpc-test--with
