@@ -43,9 +43,9 @@
 
     # Network analysis and monitoring
     wireshark
-    vnstat      # persistent network traffic statistics (service below)
-    bandwhich   # per-process bandwidth (sudo bandwhich)
-    nethogs     # per-process network usage (sudo nethogs)
+    vnstat # persistent network traffic statistics (service below)
+    bandwhich # per-process bandwidth (sudo bandwhich)
+    nethogs # per-process network usage (sudo nethogs)
 
     # iOS device management (additional tools beyond usbmuxd)
     libimobiledevice

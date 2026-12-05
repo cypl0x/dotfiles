@@ -19,7 +19,7 @@ note() {
   notify-send -t 5000 "familiar demo" "$1"
   E "(message \"familiar demo: %s\" \"$1\")" >/dev/null
 }
-bye() {                         # MESSAGE [STATUS]: clean up, say why, leave
+bye() { # MESSAGE [STATUS]: clean up, say why, leave
   E '(progn (when (bound-and-true-p transient--prefix) (transient--emergency-exit))
             (when (and (boundp (quote familiar-demo-frame)) (frame-live-p familiar-demo-frame))
               (delete-frame familiar-demo-frame))
@@ -30,14 +30,22 @@ bye() {                         # MESSAGE [STATUS]: clean up, say why, leave
   exit "${2:-0}"
 }
 guard() { [ "$(title)" = "claude-demo" ] || bye "Stopped: the demo frame lost the focus ($1). Nothing was typed elsewhere." 1; }
-key() { guard "before a key"; wtype "$@"; sleep 0.4; }
-say() { guard "before text"; wtype -d 25 "$1"; sleep 0.4; }
+key() {
+  guard "before a key"
+  wtype "$@"
+  sleep 0.4
+}
+say() {
+  guard "before text"
+  wtype -d 25 "$1"
+  sleep 0.4
+}
 prompt_open() { [ "$(E '(and (active-minibuffer-window) t)')" = t ] || bye "Stopped: the M-ß prompt did not open." 1; }
-in_notes() {                    # the demo frame's selected window shows the notes
+in_notes() { # the demo frame's selected window shows the notes
   [ "$(E '(equal (buffer-file-name (window-buffer (frame-selected-window familiar-demo-frame))) "'"$dir"'/notes.org")')" = t ] ||
     bye "Stopped: another window than the notes is selected." 1
 }
-answered() {                    # wait for the agent, 90 s at most
+answered() { # wait for the agent, 90 s at most
   for _ in $(seq 1 30); do
     sleep 3
     [ "$(E '(let ((b (get-buffer "*familiar-ask*"))) (and b (buffer-local-value (quote familiar-ask--agent-turn) b) t))')" = nil ] && return 0
@@ -45,49 +53,83 @@ answered() {                    # wait for the agent, 90 s at most
   return 1
 }
 
-[ "$(E '(and (active-minibuffer-window) t)')" = nil ] || { echo "demo: a minibuffer is open in Emacs" >&2; exit 1; }
+[ "$(E '(and (active-minibuffer-window) t)')" = nil ] || {
+  echo "demo: a minibuffer is open in Emacs" >&2
+  exit 1
+}
 E '(progn (setq familiar-demo-frame (make-frame (quote ((title . "claude-demo") (name . "claude-demo")))))
           (with-selected-frame familiar-demo-frame (find-file "'"$dir"'/notes.org") (goto-char (point-min)))
           t)' >/dev/null
 notify-send -t 20000 "familiar demo: move the pointer onto the frame claude-demo" \
   "That starts it (within two minutes); taking the focus away stops it."
-for _ in $(seq 1 120); do [ "$(title)" = "claude-demo" ] && break; sleep 1; done
+for _ in $(seq 1 120); do
+  [ "$(title)" = "claude-demo" ] && break
+  sleep 1
+done
 [ "$(title)" = "claude-demo" ] || bye "Not run: the demo frame never had the focus. Nothing was typed." 2
 sleep 2
 key -k Escape
 
 note "1/5  SPC o l: the keys; then z: the menu"
-key -k space; key o; key l; sleep 4
-key z; sleep 5
+key -k space
+key o
+key l
+sleep 4
+key z
+sleep 5
 grim "$dir/1-menu.png"
-key -M ctrl g -m ctrl; sleep 1
+key -M ctrl g -m ctrl
+sleep 1
 [ "$(E '(and (bound-and-true-p transient--prefix) t)')" = nil ] || E '(transient--emergency-exit)' >/dev/null
 
 note "2/5  M-ß … @agent: Claude Code answers, on the subscription"
-key -M alt 'ß' -m alt; sleep 1; prompt_open
+key -M alt 'ß' -m alt
+sleep 1
+prompt_open
 key -M ctrl u -m ctrl
-say 'Which fruits are on my list? One line. @agent @fast @new'; sleep 2
+say 'Which fruits are on my list? One line. @agent @fast @new'
+sleep 2
 key -k Return
 answered || bye "Stopped: no answer within 90 s." 1
-sleep 4; grim "$dir/2-answer.png"
+sleep 4
+grim "$dir/2-answer.png"
 
 note "3/5  A long answer, the conversation closed meanwhile: watch the mode line"
 in_notes
-key -M alt 'ß' -m alt; sleep 1; prompt_open
+key -M alt 'ß' -m alt
+sleep 1
+prompt_open
 key -M ctrl u -m ctrl
-say 'Write 300 words about plums. @agent @fast @follow-up'; key -k Return; sleep 4
+say 'Write 300 words about plums. @agent @fast @follow-up'
+key -k Return
+sleep 4
 in_notes
-key -k space; key '~'; sleep 2
+key -k space
+key '~'
+sleep 2
 answered || bye "Stopped: no answer within 90 s." 1
-sleep 3; grim "$dir/3-answered-out-of-sight.png"
+sleep 3
+grim "$dir/3-answered-out-of-sight.png"
 
 note "4/5  SPC o l j: to the answer that waits"
-key -k space; key o; key l; key j; sleep 5
+key -k space
+key o
+key l
+key j
+sleep 5
 grim "$dir/4-jumped.png"
 
 note "5/5  SPC o l h: earlier conversations of both backends"
-key -k space; key o; key l; key h; sleep 6
+key -k space
+key o
+key l
+key h
+sleep 6
 grim "$dir/5-picker.png"
-key -M ctrl g -m ctrl; sleep 1
-[ "$(E '(and (active-minibuffer-window) t)')" = nil ] || { key -M ctrl g -m ctrl; sleep 1; }
+key -M ctrl g -m ctrl
+sleep 1
+[ "$(E '(and (active-minibuffer-window) t)')" = nil ] || {
+  key -M ctrl g -m ctrl
+  sleep 1
+}
 bye "Done. Screenshots in $dir."

@@ -19,37 +19,47 @@ SIZE_W=1280 SIZE_H=720
 here=$(cd "$(dirname "$0")" && pwd)
 E="emacsclient -s $SERVER"
 
-find_tool() {                   # on PATH, else one in the Nix store
+find_tool() { # on PATH, else one in the Nix store
   command -v "$1" 2>/dev/null && return
   for found in /nix/store/*-"$1"-[0-9]*/bin/"$1"; do
-    [ -x "$found" ] && { echo "$found"; return; }
+    [ -x "$found" ] && {
+      echo "$found"
+      return
+    }
   done
 }
 dpy() { cat "$LAB/display"; }
 
 case "${1:-}" in
-  start)
-    mkdir -p "$LAB/state" "$LAB/shots"
-    cage=$(find_tool cage)
-    [ -n "$cage" ] || { echo "lab: cage not found" >&2; exit 1; }
-    [ -x "$LAB/vptr" ] || "$here/build-vptr.sh" "$LAB"
-    cat > "$LAB/inside.sh" <<EOF
+start)
+  mkdir -p "$LAB/state" "$LAB/shots"
+  cage=$(find_tool cage)
+  [ -n "$cage" ] || {
+    echo "lab: cage not found" >&2
+    exit 1
+  }
+  [ -x "$LAB/vptr" ] || "$here/build-vptr.sh" "$LAB"
+  cat >"$LAB/inside.sh" <<EOF
 #!/bin/sh
 echo "\$WAYLAND_DISPLAY" > "$LAB/display"
 emacs --daemon=$SERVER > "$LAB/daemon.log" 2>&1
 exec emacsclient -s $SERVER -c
 EOF
-    chmod +x "$LAB/inside.sh"
-    rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/emacs/$SERVER"
-    (env -u DISPLAY WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-       setsid "$cage" -- "$LAB/inside.sh" > "$LAB/cage.log" 2>&1 &)
-    i=0
-    until $E -e '(length (frame-list))' 2>/dev/null | grep -q 2; do
-      i=$((i + 1)); [ $i -lt 120 ] || { echo "lab: Emacs did not start" >&2; exit 1; }
-      command sleep 0.5
-    done
-    # Nothing of yours is written: no exit hooks, state in $LAB/state.
-    $E -e "(progn
+  chmod +x "$LAB/inside.sh"
+  rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/emacs/$SERVER"
+  (env -u DISPLAY WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+    setsid "$cage" -- "$LAB/inside.sh" >"$LAB/cage.log" 2>&1 &)
+  i=0
+  until $E -e '(length (frame-list))' 2>/dev/null | grep -q 2; do
+    i=$((i + 1))
+    [ $i -lt 120 ] || {
+      echo "lab: Emacs did not start" >&2
+      exit 1
+    }
+    command sleep 0.5
+  done
+  # Nothing of yours is written: no exit hooks, state in $LAB/state.
+  $E -e "(progn
        (setq kill-emacs-hook nil kill-emacs-query-functions nil confirm-kill-emacs nil
              familiar-ask-directory \"$LAB/state/ask/\"
              familiar-history-directory \"$LAB/state/history/\"
@@ -60,16 +70,30 @@ EOF
        (when (boundp 'persp-auto-save-opt) (setq persp-auto-save-opt 0))
        (savehist-mode -1) (recentf-mode -1)
        (frame-parameter (car (frame-list)) 'display))"
-    # The first key of a new virtual keyboard can be lost: spend one.
-    WAYLAND_DISPLAY=$(dpy) wtype -k Escape ;;
-  stop)
-    $E -e '(let (kill-emacs-hook kill-emacs-query-functions confirm-kill-emacs) (kill-emacs))' \
-      2>/dev/null || true ;;
-  key) shift; WAYLAND_DISPLAY=$(dpy) wtype "$@" ;;
-  click) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H click "$2" "$3" "${4:-1}" ;;
-  move) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H move "$2" "$3" ;;
-  scroll) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H scroll "$2" "$3" "$4" ;;
-  shot) WAYLAND_DISPLAY=$(dpy) grim "$LAB/shots/$2.png"; echo "$LAB/shots/$2.png" ;;
-  e) shift; $E -e "$@" ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  # The first key of a new virtual keyboard can be lost: spend one.
+  WAYLAND_DISPLAY=$(dpy) wtype -k Escape
+  ;;
+stop)
+  $E -e '(let (kill-emacs-hook kill-emacs-query-functions confirm-kill-emacs) (kill-emacs))' \
+    2>/dev/null || true
+  ;;
+key)
+  shift
+  WAYLAND_DISPLAY=$(dpy) wtype "$@"
+  ;;
+click) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H click "$2" "$3" "${4:-1}" ;;
+move) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H move "$2" "$3" ;;
+scroll) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H scroll "$2" "$3" "$4" ;;
+shot)
+  WAYLAND_DISPLAY=$(dpy) grim "$LAB/shots/$2.png"
+  echo "$LAB/shots/$2.png"
+  ;;
+e)
+  shift
+  $E -e "$@"
+  ;;
+*)
+  sed -n '2,13p' "$0"
+  exit 2
+  ;;
 esac

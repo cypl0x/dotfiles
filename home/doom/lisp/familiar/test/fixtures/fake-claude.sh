@@ -10,25 +10,34 @@
 # FAKE_CLAUDE_STDIN one every line read is appended to.
 set -u
 export LC_ALL=C
-if [ -n "${FAKE_CLAUDE_ARGS:-}" ]; then printf '%s\n' "$@" > "$FAKE_CLAUDE_ARGS"; fi
+if [ -n "${FAKE_CLAUDE_ARGS:-}" ]; then printf '%s\n' "$@" >"$FAKE_CLAUDE_ARGS"; fi
 stream=${FAKE_CLAUDE_STREAM:?}
 mode=${FAKE_CLAUDE_MODE:-}
-half=$(( ($(wc -l < "$stream") + 1) / 2 ))
+half=$((($(wc -l <"$stream") + 1) / 2))
 hanging=
 while IFS= read -r line; do
-  if [ -n "${FAKE_CLAUDE_STDIN:-}" ]; then printf '%s\n' "$line" >> "$FAKE_CLAUDE_STDIN"; fi
+  if [ -n "${FAKE_CLAUDE_STDIN:-}" ]; then printf '%s\n' "$line" >>"$FAKE_CLAUDE_STDIN"; fi
   case "$line" in
-    *'"interrupt"'*)
-      if [ -n "$hanging" ]; then
-        printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":0}'
-        hanging=
-      fi ;;
-    *'"type":"user"'*)
-      case "$mode" in
-        chunked) while IFS= read -r -N 7 piece || [ -n "$piece" ]; do printf '%s' "$piece"; done < "$stream" ;;
-        die) head -n "$half" "$stream"; echo "boom: out of cheese" >&2; exit 3 ;;
-        hang) head -n "$half" "$stream"; hanging=1 ;;
-        *) cat "$stream" ;;
-      esac ;;
+  *'"interrupt"'*)
+    if [ -n "$hanging" ]; then
+      printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"","usage":{"input_tokens":1,"output_tokens":1},"total_cost_usd":0}'
+      hanging=
+    fi
+    ;;
+  *'"type":"user"'*)
+    case "$mode" in
+    chunked) while IFS= read -r -N 7 piece || [ -n "$piece" ]; do printf '%s' "$piece"; done <"$stream" ;;
+    die)
+      head -n "$half" "$stream"
+      echo "boom: out of cheese" >&2
+      exit 3
+      ;;
+    hang)
+      head -n "$half" "$stream"
+      hanging=1
+      ;;
+    *) cat "$stream" ;;
+    esac
+    ;;
   esac
 done
