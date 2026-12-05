@@ -216,6 +216,36 @@
   (when (and (display-graphic-p) (require 'posframe nil t))
     (setq diff-hl-show-hunk-function #'diff-hl-show-hunk-posframe)))
 
+;; The hunk popup is a child frame that takes keyboard focus (:accept-focus
+;; t), and diff-hl closes it with `make-frame-invisible'.  On pgtk (Wayland)
+;; the keyboard focus stays with the hidden child: the main frame shows no
+;; cursor and gets no keys while the mouse still works.  Refocusing the
+;; parent doesn't help, nor does deleting the child once hidden: pgtk gives
+;; focus back to the parent only when the frame it deletes still has focus
+;; (pgtkterm.c, bug#64625), and hiding took that away.  So the popup is
+;; deleted instead of hidden; posframe makes a fresh one for the next hunk.
+(defvar diff-hl-show-hunk--frame)
+(defvar diff-hl-show-hunk--original-frame)
+(declare-function diff-hl-show-hunk-posframe--transient-mode
+                  "ext:diff-hl-show-hunk-posframe" (&optional arg))
+
+(defun +hunks-posframe-hide-a (&rest _)
+  "Close the hunk popup by deleting it, so focus returns to its parent frame.
+Replaces `diff-hl-show-hunk--posframe-hide'."
+  (interactive)
+  (diff-hl-show-hunk-posframe--transient-mode -1)
+  (let ((child diff-hl-show-hunk--frame)
+        (parent diff-hl-show-hunk--original-frame))
+    (setq diff-hl-show-hunk--frame nil)
+    (when (frame-live-p child)
+      (delete-frame child t))
+    (when (and (frame-live-p parent) (not (eq (selected-frame) parent)))
+      (select-frame-set-input-focus parent))))
+
+(with-eval-after-load 'diff-hl-show-hunk-posframe
+  (advice-add 'diff-hl-show-hunk--posframe-hide :override
+              #'+hunks-posframe-hide-a))
+
 (defun +hunks-mouse-h ()
   "Clicks on fringe marks show the change (buffer-local mode)."
   (require 'diff-hl-show-hunk)
