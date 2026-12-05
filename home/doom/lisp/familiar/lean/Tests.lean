@@ -167,6 +167,9 @@ def naming : T Unit := do
   check "nix unwrapped" (n ".claude-unwrapped" == "claude")
   check "plain comm" (n "codex\n" == "codex")
   check "nothing" (n "" == "?")
+  let cmdline := String.ofList ("agent-demo".toList ++ [Char.ofNat 0] ++ "-c".toList ++ [Char.ofNat 0] ++ "sleep 9 | /x/familiar-mcp serve".toList ++ [Char.ofNat 0])
+  check "first argument of a cmdline" (Run.firstArg cmdline == "agent-demo")
+  check "named by it" (n (Run.firstArg cmdline) == "agent-demo")
 
 def main : IO UInt32 := do
   let ((), o) ← (do framing; offlineSession; connectSession; toolsChangeSession; badInput; naming).run {}

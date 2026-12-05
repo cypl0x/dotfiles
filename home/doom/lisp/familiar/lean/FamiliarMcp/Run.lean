@@ -80,10 +80,13 @@ def programName (raw : String) : String :=
   let base := strip (strip base "-unwrapped") "-wrapped"
   if base.isEmpty then "?" else base
 
+/-- The first of NUL-separated arguments, as /proc/PID/cmdline has them. -/
+def firstArg (cmdline : String) : String := String.ofList (cmdline.toList.takeWhile (· != (Char.ofNat 0)))
+
 /-- The agent: its program's name and process id, the directory it works in. -/
 def hello : IO Json := do
   let ppid ← getppid
-  let argv0 ← try (return ((← IO.FS.readFile s!"/proc/{ppid}/cmdline").splitOn "\x00").head?.getD "")
+  let argv0 ← try (return firstArg (← IO.FS.readFile s!"/proc/{ppid}/cmdline"))
     catch _ => pure ""
   let comm ← try (return (← IO.FS.readFile s!"/proc/{ppid}/comm").trimAscii.toString) catch _ => pure "?"
   let cwd ← try (return (← IO.currentDir).toString) catch _ => pure ""
