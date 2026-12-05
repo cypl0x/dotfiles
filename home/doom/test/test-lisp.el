@@ -4361,3 +4361,69 @@ lighter on a dark background, darker on a light one; readable ones stay."
                  '(" and then the rest of the sentence."
                    "Looking at the stars tonight, we saw three comets."
                    "The user manual says to restart."))))
+
+;;; +agent: the prompt box and the queue
+
+(defun test-agent--load ()
+  (require 'transient)
+  (load (expand-file-name "+agent" test-lisp-dir) nil t))
+
+(ert-deftest agent/prompt-box-hides-the-inline-prompt-while-open ()
+  (test-agent--load)
+  (let ((box (generate-new-buffer "box"))
+        (window (selected-window))
+        (old (window-buffer (selected-window))))
+    (unwind-protect
+        (with-temp-buffer
+          (insert "output\n")
+          (let ((beg (point-marker)))
+            (insert "Claude> ")
+            (setq-local comint-last-prompt (cons beg (point-marker))))
+          (with-current-buffer box (+agent-prompt-box-mode 1))
+          (set-window-buffer window box)
+          ;; Open: the prompt and what follows it display nothing.
+          (setq +agent--prompt-box window)
+          (+agent--prompt-box-sync)
+          (should (overlayp +agent--hidden-prompt))
+          (should (equal (overlay-get +agent--hidden-prompt 'display) ""))
+          (should (= (overlay-start +agent--hidden-prompt) 8))
+          (should (= (overlay-end +agent--hidden-prompt) (point-max)))
+          ;; Following aims at the output's end, not the hidden prompt.
+          (should (= (+agent-follow--end) 7))
+          ;; A turn ends: a new prompt further down, the overlay moves along.
+          (goto-char (point-max))
+          (insert "answer\n")
+          (let ((beg (point-marker)))
+            (insert "Claude> ")
+            (setq-local comint-last-prompt (cons beg (point-marker))))
+          (+agent--prompt-box-sync)
+          (should (= (overlay-start +agent--hidden-prompt) (marker-position (car comint-last-prompt))))
+          ;; Closed (window gone or showing something else): shown again.
+          (set-window-buffer window old)
+          (+agent--prompt-box-sync)
+          (should-not +agent--hidden-prompt)
+          (should (= (+agent-follow--end) (point-max))))
+      (set-window-buffer window old)
+      (kill-buffer box))))
+
+(ert-deftest agent/queue-lists-every-prompt-and-removes-the-one-at-point ()
+  (test-agent--load)
+  (let ((shell (generate-new-buffer "shell"))
+        (list (generate-new-buffer "queue")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--prompt-queue-migrate) #'ignore))
+          (with-current-buffer shell
+            (setq-local agent-shell--state (list (cons :pending-prompts (list "one\nmore lines" "two")))))
+          (with-current-buffer list
+            (+agent-queue-mode)
+            (setq +agent--queue-shell shell)
+            (+agent--queue-render)
+            (should (string-match-p "2 queued" (buffer-string)))
+            (should (string-match-p "more lines" (buffer-string))) ; in full, not the first line only
+            (search-forward "two")
+            (+agent/prompt-queue-remove-at-point)
+            (should (equal (with-current-buffer shell (map-elt agent-shell--state :pending-prompts))
+                           '("one\nmore lines")))
+            (should (string-match-p "1 queued" (buffer-string)))))
+      (kill-buffer shell)
+      (kill-buffer list))))

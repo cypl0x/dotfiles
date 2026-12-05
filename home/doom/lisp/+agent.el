@@ -41,16 +41,25 @@
 ;; prompt being typed stays whole above the mode line.
 
 (defvar +agent-follow-mode)
+(defvar +agent--prompt-box)
+(defvar +agent--hidden-prompt)
+
+(defun +agent-follow--end ()
+  "The end of what is shown: the buffer's end, or where the hidden prompt starts."
+  (if (overlayp +agent--hidden-prompt)
+      (max (point-min) (1- (overlay-start +agent--hidden-prompt)))
+    (point-max)))
 
 (defun +agent-follow--end-start (window)
   "The window start that puts the buffer's end on WINDOW's last line.
 Measured in pixels: lines aren't all one height (the boxed headers)."
-  (let ((height (window-body-height window t)))
+  (let ((height (window-body-height window t))
+        (end (+agent-follow--end)))
     (save-excursion
-      (goto-char (point-max))
+      (goto-char end)
       (vertical-motion (- 1 (window-body-height window)) window)
-      (while (and (< (point) (point-max))
-                  (> (cdr (window-text-pixel-size window (point) (point-max)))
+      (while (and (< (point) end)
+                  (> (cdr (window-text-pixel-size window (point) end))
                      height))
         (vertical-motion 1 window))
       (point))))
@@ -78,6 +87,7 @@ before the next redisplay), HEIGHT its body height in pixels then."
   (let ((buffer (window-buffer window)))
     (when (buffer-local-value '+agent-follow-mode buffer)
       (with-current-buffer buffer
+        (when (or +agent--prompt-box +agent--hidden-prompt) (+agent--prompt-box-sync))
         (let ((state (+agent-follow--state window)))
           (cond
            ((null state)
@@ -124,8 +134,8 @@ moved the end without new output (a fold closed, leaving space below)."
                      (following
                       ;; Point moved above the window: you go up, it scrolls.
                       (and (>= (window-point window) (window-start window))
-                           (or (pos-visible-in-window-p end window)
-                               (pos-visible-in-window-p (point-max) window)))))
+                           (or (pos-visible-in-window-p (min end (+agent-follow--end)) window)
+                               (pos-visible-in-window-p (+agent-follow--end) window)))))
                 ;; No end remembered: the next redisplay places the window.
                 (+agent-follow--set window (unless following end) following)))))))))
 
@@ -200,25 +210,55 @@ moved the end without new output (a fold closed, leaving space below)."
                          :shell-buffer shell :existing-only t)))
     (get-buffer-window viewport)))
 
+;; While the box is open, the shell's own prompt at the end ("Me", "❯" and
+;; the empty line to type on) is hidden: one place to type, not two.  The
+;; chat decoration draws it with overlays at priority 100; one above them
+;; displaying nothing hides the lot.  It follows the prompt as turns end
+;; (kept in place before each redisplay, see `+agent-follow--pre-redisplay').
+(defvar-local +agent--prompt-box nil "The window of this shell's prompt box.")
+(defvar-local +agent--hidden-prompt nil "The overlay hiding this shell's prompt.")
+
+(defun +agent--prompt-box-sync ()
+  "Hide this shell's inline prompt while its box is open, show it otherwise."
+  (if (and (window-live-p +agent--prompt-box)
+           (bound-and-true-p comint-last-prompt)
+           (buffer-local-value '+agent-prompt-box-mode (window-buffer +agent--prompt-box)))
+      (let ((beg (car comint-last-prompt)))
+        (if (overlayp +agent--hidden-prompt)
+            (unless (and (eql (overlay-start +agent--hidden-prompt) (marker-position beg))
+                         (eql (overlay-end +agent--hidden-prompt) (point-max)))
+              (move-overlay +agent--hidden-prompt beg (point-max)))
+          (setq +agent--hidden-prompt (make-overlay beg (point-max) nil nil t))
+          (overlay-put +agent--hidden-prompt 'display "")
+          (overlay-put +agent--hidden-prompt 'priority 200)))
+    (when (overlayp +agent--hidden-prompt)
+      (delete-overlay +agent--hidden-prompt)
+      (setq +agent--hidden-prompt nil))))
+
 (defun +agent/prompt-box ()
-  "Toggle a prompt box under this agent-shell, like Claude Code's prompt."
+  "Toggle a prompt box under this agent-shell, like Claude Code's prompt.
+It takes the bottom of the shell's window, as wide as the shell."
   (interactive)
   (require 'agent-shell-viewport)
   (let ((shell (or (agent-shell--shell-buffer)
                    (user-error "No agent-shell here"))))
     (if-let* ((window (+agent--prompt-box-window shell)))
-        (delete-window window)
+        (progn (delete-window window)
+               (with-current-buffer shell (+agent--prompt-box-sync)))
       (let ((agent-shell-display-action
-             `((display-buffer-in-side-window)
-               (side . bottom) (slot . 0)
+             `((display-buffer-in-direction)
+               (window . ,(or (get-buffer-window shell) (selected-window)))
+               (direction . below)
                (window-height . ,+agent-prompt-box-height)
-               (preserve-size . (nil . t))
-               (window-parameters (no-other-window . nil)
-                                  (no-delete-other-windows . t)))))
+               (preserve-size . (nil . t)))))
         (agent-shell-viewport--show-buffer :shell-buffer shell :edit t))
       ;; Strongly: other buffers open elsewhere, not in the box.
       (set-window-dedicated-p (selected-window) t)
       (+agent-prompt-box-mode 1)
+      (let ((box (selected-window)))
+        (with-current-buffer shell
+          (setq +agent--prompt-box box)
+          (+agent--prompt-box-sync)))
       (when (fboundp 'evil-insert-state) (evil-insert-state)))))
 
 (defun +agent/prompt-box-send ()
@@ -232,7 +272,96 @@ moved the end without new output (a fold closed, leaving space below)."
   (interactive)
   (if-let* ((window (get-buffer-window (current-buffer))))
       (delete-window window)
-    (bury-buffer)))
+    (bury-buffer))
+  (when-let* ((shell (ignore-errors (agent-shell--shell-buffer :no-create t))))
+    (with-current-buffer shell (+agent--prompt-box-sync))))
+
+;;;; The prompt queue, listed ────────────────────────────────────────────────
+;;
+;; agent-shell has commands to add to its queue (`agent-shell-prompt-queue',
+;; which reads a new prompt: it looked like an empty list), to send it and
+;; to remove from it, but none to see it.  Here: every queued prompt in
+;; full; d removes the one at point, s sends the queue now (when idle),
+;; g r refreshes (g in Emacs state), q quits.
+
+(defvar agent-shell--state)
+(declare-function agent-shell--prompt-queue-migrate "ext:agent-shell-prompt-queue")
+(declare-function agent-shell-prompt-queue-resume "ext:agent-shell-prompt-queue")
+
+(defvar-local +agent--queue-shell nil "The shell whose queue this buffer lists.")
+
+(defun +agent--queue (shell)
+  (with-current-buffer shell
+    (agent-shell--prompt-queue-migrate)
+    (map-elt agent-shell--state :pending-prompts)))
+
+(defun +agent--queue-render ()
+  (let ((inhibit-read-only t)
+        (queue (+agent--queue +agent--queue-shell)))
+    (erase-buffer)
+    (insert (propertize (format "%d queued for %s" (length queue) (buffer-name +agent--queue-shell))
+                        'face 'bold)
+            (propertize "    d remove · s send now · gr refresh · q quit\n\n"
+                        'face 'shadow))
+    (seq-do-indexed
+     (lambda (prompt i)
+       (insert (propertize (concat (propertize (format "%d  " (1+ i)) 'face 'shadow)
+                                   (substring-no-properties prompt) "\n\n")
+                           '+agent-queue-index i)))
+     queue)
+    (goto-char (point-min))
+    (forward-line 2)))
+
+(defun +agent/prompt-queue-remove-at-point ()
+  "Remove the queued prompt at point."
+  (interactive)
+  (let ((i (or (get-text-property (point) '+agent-queue-index)
+               (user-error "No queued prompt here"))))
+    (with-current-buffer +agent--queue-shell
+      (let ((queue (map-elt agent-shell--state :pending-prompts)))
+        (map-put! agent-shell--state :pending-prompts
+                  (append (seq-take queue i) (seq-drop queue (1+ i))))))
+    (+agent--queue-render)))
+
+(defun +agent/prompt-queue-send ()
+  "Send the queued prompts now (when the agent is idle)."
+  (interactive)
+  (with-current-buffer +agent--queue-shell (agent-shell-prompt-queue-resume))
+  (+agent--queue-render))
+
+(defun +agent/prompt-queue-refresh ()
+  "List the queue again."
+  (interactive)
+  (+agent--queue-render))
+
+(defvar-keymap +agent-queue-mode-map
+  "d" #'+agent/prompt-queue-remove-at-point
+  "s" #'+agent/prompt-queue-send
+  "g" #'+agent/prompt-queue-refresh)
+
+(define-derived-mode +agent-queue-mode special-mode "Agent queue"
+  "The prompts queued in an agent-shell."
+  (setq-local truncate-lines nil)
+  (visual-line-mode 1))
+
+(with-eval-after-load 'evil
+  (evil-define-key* 'normal +agent-queue-mode-map
+    "d" #'+agent/prompt-queue-remove-at-point
+    "s" #'+agent/prompt-queue-send
+    "gr" #'+agent/prompt-queue-refresh
+    "q" #'quit-window))
+
+(defun +agent/prompt-queue-list ()
+  "List the prompts queued in this project's agent-shell."
+  (interactive)
+  (require 'agent-shell-prompt-queue)
+  (let ((shell (or (agent-shell--shell-buffer :no-create t)
+                   (user-error "No agent-shell here"))))
+    (with-current-buffer (get-buffer-create (format "*queue: %s*" (buffer-name shell)))
+      (+agent-queue-mode)
+      (setq +agent--queue-shell shell)
+      (+agent--queue-render)
+      (pop-to-buffer (current-buffer)))))
 
 ;;;; Quick-ask — minibuffer prompt without context switch ────────────────────
 
@@ -382,6 +511,7 @@ A started shell lives until you kill its buffer."
       ("l" "List sessions"    +agent/list-sessions)
       ("h" "Help menu"        +agent/help)
       ("i" "Prompt box"       +agent/prompt-box)
+      ("Q" "Prompt queue"     +agent/prompt-queue-list)
       ("q" "Quit"             transient-quit-one)]
      ["Quick Actions"
       ("a" "Ask (minibuffer)" +agent/quick-ask)

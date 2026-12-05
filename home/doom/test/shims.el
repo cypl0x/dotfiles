@@ -19,8 +19,15 @@
   (defmacro custom-set-faces! (&rest _) "Ignore face settings in tests." nil))
 (unless (fboundp 'after!)
   (defmacro after! (package &rest body)
-    "Run BODY once PACKAGE (a symbol) is loaded."
-    `(with-eval-after-load ',package ,@body)))
+    "Run BODY once PACKAGE (a symbol) is loaded.
+\(:and A B ...) waits for all of them; (:or A B ...) for the first."
+    (pcase package
+      (`(:and . ,packages)
+       (seq-reduce (lambda (form p) `(with-eval-after-load ',p ,form))
+                   (reverse packages) (macroexp-progn body)))
+      (`(:or . ,packages)
+       (macroexp-progn (mapcar (lambda (p) `(with-eval-after-load ',p ,@body)) packages)))
+      (_ `(with-eval-after-load ',package ,@body)))))
 (unless (fboundp 'doom-session-file)
   (defun doom-session-file (&optional name)
     (expand-file-name (or name "autosave") temporary-file-directory)))
