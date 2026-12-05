@@ -56,8 +56,8 @@ Measured in pixels: lines aren't all one height (the boxed headers)."
 
 (defun +agent-follow--state (window)
   "WINDOW's follow state for its buffer: (BUFFER END FOLLOWING HEIGHT), or nil.
-END is the buffer end WINDOW was last kept showing, HEIGHT its body height
-in pixels then."
+END is the buffer end WINDOW was last kept showing (nil: place it again
+before the next redisplay), HEIGHT its body height in pixels then."
   (let ((state (window-parameter window '+agent-follow)))
     (and (proper-list-p state) (= (length state) 4)
          (eq (car state) (window-buffer window)) state)))
@@ -79,11 +79,13 @@ in pixels then."
       (with-current-buffer buffer
         (let ((state (+agent-follow--state window)))
           (cond
-           ((null state)                ; newly shown here: follow if it shows the end
-            (+agent-follow--set window (point-max)
-                                (pos-visible-in-window-p (point-max) window)))
+           ((null state)
+            ;; Newly shown here: follow from the start.  (Asking whether it
+            ;; shows the end is too early: a new session's banner hides it.)
+            (+agent-follow--set window nil t)
+            (+agent-follow--pre-redisplay window))
            ((and (nth 2 state)
-                 (or (/= (nth 1 state) (point-max))
+                 (or (not (eql (nth 1 state) (point-max)))
                      (+agent-follow--resized-p window state)))
             ;; Also when the end shows but higher up, scrolled past it.  Point
             ;; the window leaves behind (a fold just clicked) goes to the end
@@ -107,18 +109,23 @@ in pixels then."
   "Did the last command scroll an agent-shell window away from the end, or back?
 Asked of the end the window last showed, not the buffer's end now: output that
 arrived since isn't drawn yet, and doesn't count as scrolling away.  Nor does
-a window made smaller, by a popup: that is no scrolling."
+a window made smaller, by a popup: that is no scrolling.  A window that still
+follows is put back at the end before it is drawn: the command may have
+moved the end without new output (a fold closed, leaving space below)."
   (dolist (window (+agent-follow--windows))
     (let ((buffer (window-buffer window)))
       (when (buffer-local-value '+agent-follow-mode buffer)
         (with-current-buffer buffer
           (let ((state (+agent-follow--state window)))
             (unless (and state (+agent-follow--resized-p window state))
-              (let ((end (min (or (nth 1 state) (point-max)) (point-max))))
-                (+agent-follow--set
-                 window end
-                 (or (pos-visible-in-window-p end window)
-                     (pos-visible-in-window-p (point-max) window)))))))))))
+              (let* ((end (min (or (nth 1 state) (point-max)) (point-max)))
+                     (following
+                      ;; Point moved above the window: you go up, it scrolls.
+                      (and (>= (window-point window) (window-start window))
+                           (or (pos-visible-in-window-p end window)
+                               (pos-visible-in-window-p (point-max) window)))))
+                ;; No end remembered: the next redisplay places the window.
+                (+agent-follow--set window (unless following end) following)))))))))
 
 (define-minor-mode +agent-follow-mode
   "Follow agent output per window, by what the window shows, not by point."
