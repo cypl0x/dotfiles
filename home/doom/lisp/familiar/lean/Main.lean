@@ -1,5 +1,7 @@
 import Cli
-import Lean.Data.Json
+import FamiliarMcp.Json.Parser
+import FamiliarMcp.Json.Printer
+import FamiliarMcp.Json.FromToJson
 import FamiliarMcp
 
 /-! `familiar-mcp`: the command.  The tree below is what the parser reads, what `--help` shows,

@@ -1,4 +1,6 @@
-import Lean.Data.Json
+import FamiliarMcp.Json.Parser
+import FamiliarMcp.Json.Printer
+import FamiliarMcp.Json.FromToJson
 import FamiliarMcp
 
 /-! Tests of what the proofs don't state: framing on real byte streams, and the bridge's
