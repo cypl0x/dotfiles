@@ -188,6 +188,10 @@ in {
         source = ./hyprland/scripts/rofi-run-cmd.sh;
         executable = true;
       };
+      ".config/hypr/scripts/rofi-screenshot.sh" = {
+        source = ./hyprland/scripts/rofi-screenshot.sh;
+        executable = true;
+      };
       ".config/hypr/scripts/firefox-tab-switcher.sh" = {
         source = ./hyprland/scripts/firefox-tab-switcher.sh;
         executable = true;

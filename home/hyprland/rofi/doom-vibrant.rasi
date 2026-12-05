@@ -22,6 +22,10 @@ configuration {
      * default), Alt+Backspace and Alt+d delete one. */
     kb-remove-word-back:    "Control+Alt+h,Control+BackSpace,Alt+BackSpace";
     kb-remove-word-forward: "Control+Alt+d,Alt+d";
+    /* A screenshot of rofi itself: Print may not reach Hyprland while rofi
+     * has the keyboard, so rofi takes it and the script files it like Print. */
+    kb-screenshot:       "Alt+S,Print";
+    on-screenshot-taken: "~/.config/hypr/scripts/rofi-screenshot.sh {path}";
 }
 
 * {
