@@ -63,9 +63,13 @@ local fileManager = "kitty -e yazi"
 -- GUI file manager for drag-and-drop / USB / Trash (yazi stays the keyboard daily driver).
 local guiFileManager = "pcmanfm"
 local launcher = "rofi -show drun -show-icons -theme ~/.config/rofi/doom-vibrant.rasi"
--- cliphist's own rofi script mode: images show as previews, not "[[ binary data ]]".
-local clipMenu =
-	"rofi -modi clipboard:cliphist-rofi-img -show clipboard -show-icons -theme ~/.config/rofi/doom-vibrant.rasi -theme-str 'element-icon { size: 96px; }'"
+-- Clipboard history (scripts/clip-menu.sh): images as previews, no cliphist ids.
+-- 9 rows of 64 px fit the 1080 px screen with the search field (10 of 96 px
+-- didn't: the field was cut off at the top).
+local clipMenu = "rofi -modi clipboard:~/.config/hypr/scripts/clip-menu.sh -show clipboard -show-icons"
+	.. " -theme ~/.config/rofi/doom-vibrant.rasi"
+	.. " -theme-str 'window { width: 900px; } listview { lines: 9; } element-icon { size: 64px; }"
+	.. " entry { placeholder: \"Search the clipboard…\"; }'"
 local colorPick = "hyprpicker -a"
 local locker = "hyprlock"
 local powerMenu = "wlogout --protocol layer-shell"

@@ -180,6 +180,10 @@ in {
         source = ./hyprland/scripts/waybar-claude.sh;
         executable = true;
       };
+      ".config/hypr/scripts/clip-menu.sh" = {
+        source = ./hyprland/scripts/clip-menu.sh;
+        executable = true;
+      };
       ".config/hypr/scripts/rofi-run-cmd.sh" = {
         source = ./hyprland/scripts/rofi-run-cmd.sh;
         executable = true;
