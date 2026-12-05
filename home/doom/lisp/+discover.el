@@ -657,6 +657,15 @@ A complete key instead: what it does."
                         (read-string "Which command does… "))
                 t))
 
+;; The key lists (k, K, a prefix) read with embark's prompter, which binds
+;; its cycle key in the minibuffer: by default the first key of
+;; `embark-act', which here is Doom's leader `SPC a'.  SPC became a prefix
+;; there, so "org mode" could not be typed ("SPC m is undefined").
+;; Its other key, C-;, has no space in it.
+(defvar embark-cycle-key)
+(with-eval-after-load 'embark
+  (setq embark-cycle-key "C-;"))
+
 (defun +discover/keys-of-mode ()
   "The keys of this buffer's modes only (no global ones), searchable."
   (interactive)
