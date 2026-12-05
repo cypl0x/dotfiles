@@ -190,10 +190,31 @@ moved the end without new output (a fold closed, leaving space below)."
   "A viewport edit buffer used as the prompt box under an agent-shell."
   :lighter " Box"
   :keymap +agent-prompt-box-mode-map
-  (setq-local header-line-format nil)  ; the shell above shows it
+  (if +agent-prompt-box-mode
+      (setq-local header-line-format nil)  ; the shell above shows it
+    ;; Back to the viewport's header: its legend (C-c C-c Submit …).
+    (kill-local-variable 'header-line-format)
+    (when (fboundp 'agent-shell-viewport--update-header)
+      (agent-shell-viewport--update-header)))
   (when (bound-and-true-p evil-local-mode)
     (evil-make-overriding-map +agent-prompt-box-mode-map 'insert)
     (evil-normalize-keymaps)))
+
+;; The box and `g c' (agent-shell-prompt-compose) share one buffer, the
+;; viewport.  Box mode stayed on in it, so composing in a full window sent
+;; at RET and hid the legend.  Shown anywhere but in the box, it is
+;; agent-shell's compose buffer again: RET breaks the line, C-c C-c sends,
+;; C-c C-k cancels, as the header says (like org-edit-special).
+(declare-function agent-shell-viewport--update-header "ext:agent-shell-viewport")
+
+(defun +agent--prompt-box-leave-a (&rest _)
+  "After the viewport is shown: box mode only in the box's window."
+  (when (and (bound-and-true-p +agent-prompt-box-mode)
+             (not (window-dedicated-p (selected-window))))
+    (+agent-prompt-box-mode -1)))
+
+(with-eval-after-load 'agent-shell-viewport
+  (advice-add 'agent-shell-viewport--show-buffer :after #'+agent--prompt-box-leave-a))
 
 (defun +agent--prompt-box-header-a (&rest _)
   "Keep the prompt box free of the viewport's header."
@@ -275,6 +296,38 @@ It takes the bottom of the shell's window, as wide as the shell."
     (bury-buffer))
   (when-let* ((shell (ignore-errors (agent-shell--shell-buffer :no-create t))))
     (with-current-buffer shell (+agent--prompt-box-sync))))
+
+;;;; Markdown faces while composing ──────────────────────────────────────────
+;;
+;; The viewport's view mode renders markdown itself; its edit mode (the
+;; prompt box, `g c') is plain text-mode.  markdown-mode's own font-lock
+;; can't be borrowed alone (it leans on its syntax properties and many of
+;; its variables), so here the parts a prompt has: headings, emphasis,
+;; inline code and fenced blocks, lists, quotes, links, and agent-shell's
+;; @file mentions and /commands at the start.
+
+(defconst +agent-compose-font-lock-keywords
+  `(("^```.*\\(?:\n.*\\)*?\n```$" 0 'markdown-pre-face t)
+    ("^#+ .*$" 0 'markdown-header-face-1)
+    ("`[^`\n]+`" 0 'markdown-inline-code-face)
+    ("\\*\\*[^*\n]+\\*\\*" 0 'markdown-bold-face)
+    ("\\(?:^\\|[^*]\\)\\(\\*[^*\n ][^*\n]*\\*\\)" 1 'markdown-italic-face)
+    ("^ *\\([-*+]\\|[0-9]+[.)]\\) " 1 'markdown-list-face)
+    ("^>.*$" 0 'markdown-blockquote-face)
+    ("\\[[^]\n]+\\]([^)\n]+)" 0 'markdown-link-face)
+    ("\\(?:^\\|[ \t]\\)\\(@[^ \t\n]+\\)" 1 'font-lock-constant-face)
+    ("\\`/[^ \t\n]+" 0 'font-lock-keyword-face))
+  "Markdown faces for the viewport's edit mode.")
+
+(defun +agent-compose-font-lock-h ()
+  "Highlight markdown in a prompt being composed."
+  (require 'markdown-mode nil t)
+  (setq-local font-lock-multiline t)
+  (font-lock-add-keywords nil +agent-compose-font-lock-keywords)
+  (font-lock-mode 1)
+  (font-lock-flush))
+
+(add-hook 'agent-shell-viewport-edit-mode-hook #'+agent-compose-font-lock-h)
 
 ;;;; The prompt queue, listed ────────────────────────────────────────────────
 ;;

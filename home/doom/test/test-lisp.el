@@ -4427,3 +4427,43 @@ lighter on a dark background, darker on a light one; readable ones stay."
             (should (string-match-p "1 queued" (buffer-string)))))
       (kill-buffer shell)
       (kill-buffer list))))
+
+(ert-deftest agent/compose-outside-the-box-is-plain-compose ()
+  ;; The box and `g c' share the viewport buffer: shown in an ordinary
+  ;; window, RET must not send and the legend must come back.
+  (test-agent--load)
+  (let ((viewport (generate-new-buffer "viewport"))
+        (window (selected-window))
+        (old (window-buffer (selected-window))))
+    (unwind-protect
+        (progn
+          (set-window-buffer window viewport)
+          (with-current-buffer viewport
+            (+agent-prompt-box-mode 1)
+            (should-not header-line-format)
+            (set-window-dedicated-p window nil)
+            (+agent--prompt-box-leave-a)
+            (should-not +agent-prompt-box-mode)
+            (should-not (local-variable-p 'header-line-format))
+            ;; In the box (a dedicated window) it stays.
+            (+agent-prompt-box-mode 1)
+            (set-window-dedicated-p window t)
+            (+agent--prompt-box-leave-a)
+            (should +agent-prompt-box-mode)))
+      (set-window-dedicated-p window nil)
+      (set-window-buffer window old)
+      (kill-buffer viewport))))
+
+(ert-deftest agent/compose-highlights-markdown ()
+  (test-agent--load)
+  (with-temp-buffer
+    (text-mode)
+    (insert "# Title\nsee `code` and **bold** in @file.el\n")
+    (+agent-compose-font-lock-h)
+    (font-lock-ensure)
+    (should (eq (get-text-property 3 'face) 'markdown-header-face-1))
+    (goto-char (point-min))
+    (search-forward "`code")
+    (should (eq (get-text-property (1- (point)) 'face) 'markdown-inline-code-face))
+    (search-forward "@fi")
+    (should (eq (get-text-property (1- (point)) 'face) 'font-lock-constant-face))))
