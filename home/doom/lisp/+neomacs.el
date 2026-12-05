@@ -96,7 +96,34 @@ then scale it by `+neomacs-scroll-speed'."
   "Around `diff-hl-flydiff-mode': keep it off under neomacs (FN, ARGS)."
   (if +neomacs-p (funcall fn -1) (apply fn args)))
 
+;; Motion  neomacs animates by default: the cursor glides to where it goes
+;;        (60 ms, a neovide-style trail), windows and child frames (corfu,
+;;        posframes) take 150 ms to open, close, move and resize, and the
+;;        cursor cycles its color at 24 fps.  Each keystroke's result shows
+;;        when the animation ends, not when Emacs is done, and while window
+;;        animations are on every frame is composed offscreen twice (neomacs'
+;;        own docstring).  Here all of it is off, so things appear when they
+;;        are ready, as in GNU Emacs.  `+neomacs-animations' t keeps them.
+(defvar +neomacs-animations nil
+  "Non-nil keeps neomacs' animations (cursor motion, windows, popups, color).")
+
+(defun +neomacs-calm ()
+  "Turn off neomacs' animations, unless `+neomacs-animations'."
+  (unless +neomacs-animations
+    (dolist (setting '((neomacs-cursor-motion-enabled . nil)
+                       (neomacs-window-animations-off . t)
+                       (neomacs-child-frame-animations-off . t)))
+      (when (boundp (car setting))
+        (customize-set-variable (car setting) (cdr setting))))
+    (when (boundp 'neomacs-effect-cursor-color-cycle)
+      (customize-set-variable 'neomacs-effect-cursor-color-cycle
+                              (plist-put (copy-sequence (symbol-value 'neomacs-effect-cursor-color-cycle))
+                                         :enabled nil)))))
+
 (when +neomacs-p
+  (if (featurep 'neomacs-effects)
+      (+neomacs-calm)
+    (with-eval-after-load 'neomacs-effects (+neomacs-calm)))
   (advice-add 'diff-hl-flydiff-mode :around #'+neomacs-no-flydiff-a)
   (with-eval-after-load 'diff-hl-flydiff (diff-hl-flydiff-mode -1))
   (advice-add 'doom-adjust-font-size :around #'+neomacs-adjust-font-size-a)
