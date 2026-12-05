@@ -7,6 +7,7 @@
 ;;
 ;;   M-x +usage-mode     start/stop counting (off by default)
 ;;   M-x +usage/report   commands by frequency, with keys used and keys bound
+;;   M-x +usage/analytics  the same as charts: per day, heatmap, modes, projects (C-ß %)
 ;;   M-x +usage/suggest  familiar reads the counts and suggests keys and shortcuts
 ;;   M-x +usage/tip      one tip, the one that helps most now (C-ß 1; C-u: all so far)
 ;;   M-x +usage/time     time per mode, cancelled prompts and key prefixes

@@ -4604,3 +4604,63 @@ lighter on a dark background, darker on a light one; readable ones stay."
     (should-not (local-variable-p 'line-spacing))
     (should-not (local-variable-p 'org-hide-emphasis-markers))
     (should-not visual-line-mode)))
+
+;;; +usage-analytics
+
+(ert-deftest usage-analytics/data ()
+  "Active time, invocation kinds, days, the heatmap grid, keys to learn."
+  (load (expand-file-name "+usage" test-lisp-dir) nil t)
+  (load (expand-file-name "+usage-flows" test-lisp-dir) nil t)
+  (load (expand-file-name "+usage-analytics" test-lisp-dir) nil t)
+  (should (equal (mapcar #'+usage-analytics-invoked-by '(nil "M-x" "SPC f f" "<mouse-1>" "C-x C-s" "SPC"))
+                 '("other" "M-x" "leader (SPC)" "mouse" "keys" "leader (SPC)")))
+  (let* ((t0 (float-time (encode-time (list 0 0 10 2 12 2026 nil -1 nil)))) ; Wed 10:00
+         ;; (START END COMMAND COUNT KEYS MODE PROJECT EDITED)
+         (events (list (list t0 t0 'find-file 1 "SPC f f" 'org-mode "vault" nil)
+                       (list (+ t0 10) (+ t0 40) 'self-insert-command 30 "a" 'org-mode "vault" t)
+                       (list (+ t0 1000) (+ t0 1000) 'save-buffer 1 "M-x" 'org-mode "vault" nil)
+                       (list (+ t0 1010) (+ t0 1010) 'test-ua-unbound 3 "M-x" 'text-mode nil nil)
+                       (list (+ t0 86400 86400) (+ t0 86400 86400) 'save-buffer 1 "C-x C-s" 'org-mode "x" nil)))
+         (+usage-idle-gap 300)
+         (active (+usage-analytics-active events)))
+    ;; The pause before counts when under the gap: 10 s, then 30 s typing;
+    ;; 960 s and two days are away.
+    (should (equal (mapcar #'cdr active) '(0 40.0 0 10.0 0)))
+    (should (equal (+usage-analytics-sum-by (lambda (e) (nth 5 e)) active)
+                   '((org-mode . 40.0) (text-mode . 10.0))))
+    ;; Days: the empty one between is filled in; typing is not a command.
+    (should (equal (mapcar (lambda (d) (list (car d) (caddr d))) (+usage-analytics-days active))
+                   '(("2026-12-02" 5) ("2026-12-03" 0) ("2026-12-04" 1))))
+    (should (equal (mapcar #'+usage-analytics--n '(5 1234 252622 1234567)) '("5" "1 234" "252 622" "1 234 567")))
+    ;; Wednesday 10:00 is row 2, column 10.
+    (should (= (aref (+usage-analytics-grid active) (+ (* 24 2) 10)) 50.0))
+    (cl-letf (((symbol-function 'where-is-internal)
+               (lambda (cmd &rest _) (and (eq cmd 'save-buffer) [24 19]))))
+      (should (equal (+usage-analytics-keys-to-learn events)
+                     '(((save-buffer 1 "C-x C-s")) nil)))
+      ;; An M-x left with C-g records M-x itself: not a key to learn.
+      (should (equal (+usage-analytics-keys-to-learn
+                      (list (list t0 t0 (quote execute-extended-command) 1 "M-x" (quote org-mode) nil nil)))
+                     (quote (nil nil))))
+      ;; Only one M-x of test-ua-unbound per event: under three is not worth a key.
+      (setf (nth 3 (nth 3 events)) 1)
+      (let ((events (append events (list (nth 3 events) (nth 3 events)))))
+        (should (equal (cadr (+usage-analytics-keys-to-learn events)) '((test-ua-unbound 3 nil))))))))
+
+(ert-deftest usage-analytics/renders-as-text ()
+  "Without SVG (batch) every section renders as text."
+  (load (expand-file-name "+usage-analytics" test-lisp-dir) nil t)
+  (let ((t0 (- (float-time) 3600)))
+    (cl-letf (((symbol-function '+usage-analytics--events)
+               (lambda () (list (list t0 t0 'find-file 1 "SPC f f" 'org-mode "vault" nil)
+                                (list (+ t0 5) (+ t0 9) 'self-insert-command 12 "a" 'org-mode "vault" t)
+                                (list (+ t0 20) (+ t0 20) 'test-ua-x 1 "M-x" 'text-mode nil nil))))
+              ((symbol-function '+usage--merged) (lambda () '((find-file ("SPC f f" . 5) ("C-x C-f" . 2)))))
+              ((symbol-function '+usage--events-merged)
+               (lambda () '(:time nil :cancelled (((prefix . "SPC g") . 4) ((minibuffer . "x") . 1))))))
+      (with-temp-buffer
+        (+usage-analytics--render)
+        (let ((text (buffer-string)))
+          (dolist (s '("Usage analytics" "Figures" "Per day" "When" "Invoked by" "Most used commands"
+                       "SPC f f ×5" "modes" "projects" "no project" "Keys to learn" "SPC g"))
+            (should (string-match-p (regexp-quote s) text))))))))

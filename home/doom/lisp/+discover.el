@@ -769,7 +769,8 @@ A complete key instead: what it does."
     ("u" "What to learn next"         +usage/suggest)
     ("1" "One tip (C-u: the ones so far)" +usage/tip)
     ("g" "M-x searches given up"      +usage/mx-gave-up)
-    ("U" "What I use (report)"        +usage/report)]])
+    ("U" "What I use (report)"        +usage/report)
+    ("%" "How I use it (analytics)"   +usage/analytics)]])
 
 ;;;###autoload
 (defun +discover ()
