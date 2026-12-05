@@ -18,6 +18,10 @@ configuration {
     kb-remove-char-back: "BackSpace,Shift+BackSpace";
     kb-clear-line:       "Control+w";
     kb-mode-complete:    "";
+    /* Alt like in Emacs and the shell: Alt+b / Alt+f move by word (rofi's
+     * default), Alt+Backspace and Alt+d delete one. */
+    kb-remove-word-back:    "Control+Alt+h,Control+BackSpace,Alt+BackSpace";
+    kb-remove-word-forward: "Control+Alt+d,Alt+d";
 }
 
 * {
