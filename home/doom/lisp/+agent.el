@@ -216,6 +216,8 @@ moved the end without new output (a fold closed, leaving space below)."
                (window-parameters (no-other-window . nil)
                                   (no-delete-other-windows . t)))))
         (agent-shell-viewport--show-buffer :shell-buffer shell :edit t))
+      ;; Strongly: other buffers open elsewhere, not in the box.
+      (set-window-dedicated-p (selected-window) t)
       (+agent-prompt-box-mode 1)
       (when (fboundp 'evil-insert-state) (evil-insert-state)))))
 
