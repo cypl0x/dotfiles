@@ -30,9 +30,10 @@
 ;; (normal state is the initial one, above) moves point a character back, so
 ;; does a click on a fold or moving inside a draft: following stops, without
 ;; anything on screen saying why.  One window elsewhere not at the bottom
-;; stops it everywhere.  And Doom's `make-cursor-line-fully-visible' nil lets
-;; the line being typed sit half under the mode line, while
-;; `scroll-conservatively' 10 recenters when the end runs further away.
+;; stops it everywhere.  And `make-cursor-line-fully-visible' nil (set
+;; globally by ultra-scroll, for pixel scrolling) lets the line being typed
+;; sit half under the mode line, while Doom's `scroll-conservatively' 10
+;; recenters when the end runs further away.
 ;;
 ;; Here a window follows the output until you scroll it away from the end, and
 ;; again once you bring the end back into view; where point is doesn't matter.
@@ -117,7 +118,8 @@ moved the end without new output (a fold closed, leaving space below)."
       (when (buffer-local-value '+agent-follow-mode buffer)
         (with-current-buffer buffer
           (let ((state (+agent-follow--state window)))
-            (unless (and state (+agent-follow--resized-p window state))
+            ;; No state yet: newly shown, the next redisplay places it.
+            (unless (or (null state) (+agent-follow--resized-p window state))
               (let* ((end (min (or (nth 1 state) (point-max)) (point-max)))
                      (following
                       ;; Point moved above the window: you go up, it scrolls.
@@ -142,6 +144,93 @@ moved the end without new output (a fold closed, leaving space below)."
     (kill-local-variable 'scroll-margin)))
 
 (add-hook 'agent-shell-mode-hook #'+agent-follow-mode)
+
+;;;; A prompt box under the output, like Claude Code's ──────────────────────
+;;
+;; agent-shell's viewport is a buffer of its own for composing a prompt
+;; (edit mode) and reading one turn at a time (view mode).  Here its edit
+;; buffer is pinned in a small window at the bottom, under the shell: the
+;; output scrolls above (following, see above), the box stays where it is.
+;; RET sends and leaves the box open and empty (queued while a turn runs),
+;; S-RET or C-j starts a new line, C-c C-k closes the box.
+
+(defvar agent-shell-display-action)
+(declare-function agent-shell--shell-buffer "ext:agent-shell")
+(declare-function agent-shell-viewport--show-buffer "ext:agent-shell-viewport")
+(declare-function agent-shell-viewport--buffer "ext:agent-shell-viewport")
+(declare-function agent-shell-viewport-compose-send "ext:agent-shell-viewport")
+(declare-function evil-make-overriding-map "ext:evil-core")
+(declare-function evil-normalize-keymaps "ext:evil-core")
+(declare-function evil-insert-state "ext:evil-states")
+
+(defcustom +agent-prompt-box-height 6
+  "Lines of the prompt box at the bottom of the frame."
+  :type 'natnum
+  :group 'agent-shell)
+
+(defvar-keymap +agent-prompt-box-mode-map
+  :doc "Keys of the prompt box: RET sends, S-RET and C-j break the line."
+  "RET" #'+agent/prompt-box-send
+  "<return>" #'+agent/prompt-box-send
+  "S-<return>" #'newline
+  "C-j" #'newline
+  "C-c C-k" #'+agent/prompt-box-close)
+
+(define-minor-mode +agent-prompt-box-mode
+  "A viewport edit buffer used as the prompt box under an agent-shell."
+  :lighter " Box"
+  :keymap +agent-prompt-box-mode-map
+  (setq-local header-line-format nil)  ; the shell above shows it
+  (when (bound-and-true-p evil-local-mode)
+    (evil-make-overriding-map +agent-prompt-box-mode-map 'insert)
+    (evil-normalize-keymaps)))
+
+(defun +agent--prompt-box-header-a (&rest _)
+  "Keep the prompt box free of the viewport's header."
+  (when (bound-and-true-p +agent-prompt-box-mode)
+    (setq-local header-line-format nil)))
+
+(with-eval-after-load 'agent-shell-viewport
+  (advice-add 'agent-shell-viewport--update-header :after
+              #'+agent--prompt-box-header-a))
+
+(defun +agent--prompt-box-window (shell)
+  "The window showing SHELL's prompt box, or nil."
+  (when-let* ((viewport (agent-shell-viewport--buffer
+                         :shell-buffer shell :existing-only t)))
+    (get-buffer-window viewport)))
+
+(defun +agent/prompt-box ()
+  "Toggle a prompt box under this agent-shell, like Claude Code's prompt."
+  (interactive)
+  (require 'agent-shell-viewport)
+  (let ((shell (or (agent-shell--shell-buffer)
+                   (user-error "No agent-shell here"))))
+    (if-let* ((window (+agent--prompt-box-window shell)))
+        (delete-window window)
+      (let ((agent-shell-display-action
+             `((display-buffer-in-side-window)
+               (side . bottom) (slot . 0)
+               (window-height . ,+agent-prompt-box-height)
+               (preserve-size . (nil . t))
+               (window-parameters (no-other-window . nil)
+                                  (no-delete-other-windows . t)))))
+        (agent-shell-viewport--show-buffer :shell-buffer shell :edit t))
+      (+agent-prompt-box-mode 1)
+      (when (fboundp 'evil-insert-state) (evil-insert-state)))))
+
+(defun +agent/prompt-box-send ()
+  "Send the box's prompt and keep the box, empty, for the next one."
+  (interactive)
+  (agent-shell-viewport-compose-send t)
+  (+agent-prompt-box-mode 1))
+
+(defun +agent/prompt-box-close ()
+  "Close the prompt box, keeping its draft for next time."
+  (interactive)
+  (if-let* ((window (get-buffer-window (current-buffer))))
+      (delete-window window)
+    (bury-buffer)))
 
 ;;;; Quick-ask — minibuffer prompt without context switch ────────────────────
 
@@ -290,6 +379,7 @@ A started shell lives until you kill its buffer."
       ("n" "New (pick agent)" agent-shell)
       ("l" "List sessions"    +agent/list-sessions)
       ("h" "Help menu"        +agent/help)
+      ("i" "Prompt box"       +agent/prompt-box)
       ("q" "Quit"             transient-quit-one)]
      ["Quick Actions"
       ("a" "Ask (minibuffer)" +agent/quick-ask)
