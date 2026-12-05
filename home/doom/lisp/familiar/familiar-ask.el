@@ -307,6 +307,9 @@ nil: only when the subscription itself warns or refuses."
        (format "First candidates: %s\n"
                (string-join (seq-take vertico--candidates 15) ", "))))))
 
+(declare-function org-element-type "org-element-ast" (node &optional anonymous))
+(declare-function org-element-context "org-element" (&optional element))
+(declare-function org-in-block-p "org" (names))
 (defvar familiar-agent-image-types)
 (defvar gptel-track-media)
 
@@ -1790,6 +1793,7 @@ or `ignore' for what a later API turn shouldn't be sent."
 For an answer written from START.  gptel's, begun after a line break: at
 the very start of a text its converter (0.9.9) leaves the opening ** of a
 bold word, so an answer beginning \"**Sum:** 8\" read \"**Sum:* 8\"."
+  (require 'gptel-org)
   (let ((convert (gptel--stream-convert-markdown->org start))
         ;; t: nothing sent yet.  `sent': the line break put first hasn't
         ;; come back yet (the converter holds text back).  nil: it has.

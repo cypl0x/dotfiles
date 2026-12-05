@@ -235,6 +235,10 @@ focus box frames only the word at point, not an entire sentence."
 
 (defvar +diagnostics--cycle-index 0 "Current index in the diagnostic cycle.")
 (defvar +diagnostics--cycle-pos nil "Position where cycling started.")
+(defvar +diagnostics-focus-map)         ; defined below, with its commands
+(defvar +diagnostics-focus-mode)        ; the minor mode, below
+(declare-function flymake-show-diagnostic "flymake" (pos &optional other-window))
+(declare-function flycheck-display-error-at-point "ext:flycheck" ())
 
 (defun +diagnostics/cycle ()
   "Cycle the focus box through overlapping diagnostics at point.
@@ -418,7 +422,7 @@ so it isn't drowned out by org heading breadcrumbs."
 
 (define-minor-mode +diagnostics-focus-mode
   "Box the diagnostic at point and under the mouse."
-  :global t
+  :global t :group 'flymake
   (if +diagnostics-focus-mode
       (progn
         (add-hook 'post-command-hook #'+diagnostics--focus-cursor-h)

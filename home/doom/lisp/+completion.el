@@ -29,6 +29,7 @@
 (declare-function org-back-to-heading "org" (&optional invisible-ok))
 (declare-function org-roam-complete-link-at-point "ext:org-roam-mode" ())
 (declare-function pcomplete-completions-at-point "pcomplete" ())
+(require 'cl-lib)
 (require 'map)
 (declare-function doom-color "ext:doom-themes" (name &optional type))
 (declare-function doom-blend "ext:doom-themes" (color1 color2 alpha))
@@ -503,6 +504,7 @@ after the path completion, which recognizes a path wherever it is."
 ;; color; the selection is bold.
 (defvar corfu-border-width) (defvar corfu-left-margin-width) (defvar corfu-right-margin-width)
 (defvar corfu-bar-width) (defvar corfu-min-width) (defvar corfu-max-width) (defvar corfu-count)
+(defvar corfu-popupinfo-delay)
 (setq corfu-border-width 4
       corfu-left-margin-width 1.0
       corfu-right-margin-width 1.0
@@ -524,6 +526,8 @@ after the path completion, which recognizes a path wherever it is."
 ;; conflicts with evil-delete-backward-word in some states).
 (with-eval-after-load 'corfu-popupinfo
   (defvar corfu-popupinfo-map)
+  (declare-function corfu-popupinfo-toggle "ext:corfu-popupinfo" ())
+  (declare-function corfu-popupinfo-mode "ext:corfu-popupinfo" (&optional arg))
   (define-key corfu-popupinfo-map (kbd "M-h") #'corfu-popupinfo-toggle))
 
 (custom-set-faces!

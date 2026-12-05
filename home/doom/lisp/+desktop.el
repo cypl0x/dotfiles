@@ -21,6 +21,8 @@
 (require 'ansi-color)
 
 (declare-function evil-make-overriding-map "ext:evil" (keymap &optional state copy))
+(declare-function evil-define-key* "ext:evil" (state keymap key def &rest bindings))
+(declare-function evil-set-initial-state "ext:evil" (mode state))
 
 (defun +desktop--lines (program &rest args)
   (with-temp-buffer
@@ -448,6 +450,7 @@ function), and KEYS: (KEY COMMAND) pairs."
 
 ;;;; The dashboard ────────────────────────────────────────────────────────────
 
+(require 'svg)
 (defvar +datapass-svg-p (and (display-graphic-p) (image-type-available-p 'svg))
   "Whether SVG charts can be rendered.")
 
@@ -716,7 +719,8 @@ function), and KEYS: (KEY COMMAND) pairs."
 
 (when (fboundp 'evil-set-initial-state)
   (evil-set-initial-state '+datapass-dashboard-mode 'normal)
-  (evil-define-key 'normal +datapass-dashboard-mode-map
+  ;; The function, not the macro: this file compiles without evil.
+  (evil-define-key* 'normal +datapass-dashboard-mode-map
     "gr" (lambda () (interactive) (+datapass/dashboard))
     "q" #'quit-window))
 

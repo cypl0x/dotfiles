@@ -6,6 +6,7 @@
 ;;; Code:
 
 (defvar doom-emacs-dir (expand-file-name "~/.config/emacs/"))
+(defvar doom-user-dir (expand-file-name "~/.config/doom/"))
 (defvar org-directory (make-temp-file "doom-test-org" t))
 
 (unless (fboundp 'map!)

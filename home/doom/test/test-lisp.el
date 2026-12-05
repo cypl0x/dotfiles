@@ -2308,7 +2308,8 @@ findings stand, following the text; once saved it runs again."
     (puthash "org-todo" 5 scores)
     (puthash "org-refile" 9 scores)
     ;; Ranked ones first, highest first; the rest in vertico's order.
-    (should (equal (funcall (+usage--mx-sort scores)
+    ;; A list of tiers since cdcd4f0; one tier here.
+    (should (equal (funcall (+usage--mx-sort (list scores))
                             (list "zap-to-char" "org-todo" "find-file" "org-refile"))
                    '("org-refile" "org-todo" "find-file" "zap-to-char"))))
   ;; Set up only in M-x's minibuffer, from this mode's evidence.
