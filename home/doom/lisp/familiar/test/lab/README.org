@@ -29,6 +29,15 @@ test/lab/lab.sh stop
 
 =LAB= is the directory it works in (default =$TMPDIR/familiar-lab=).
 
+* A walk in your own Emacs
+
+=test/lab/demo.sh= is not the lab: it types into your running Emacs, for you
+to watch (Hyprland; two minutes; the agent on your subscription).  It opens
+a frame titled =claude-demo= and starts when that frame has the focus; every
+key is sent only while it still has it.  The menu, an answer of the agent,
+an answer that arrives out of sight with the mode line and the jump, the
+picker.  Your =*familiar-ask*= conversation is replaced by a new one.
+
 * What it needs
 
 - =cage=, =wtype=, =grim=; found on =PATH=, cage also in the Nix store.
