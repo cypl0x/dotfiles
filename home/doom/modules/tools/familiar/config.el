@@ -98,6 +98,9 @@
       ;; rename-buffer, plus a name suggested from the contents.
       :leader :desc "Rename buffer (suggests)" "b R" #'familiar-rename-buffer)
 (set-popup-rule! "^\\*familiar-ask\\*$" :side 'right :size 0.45 :select nil :quit nil :ttl nil
+  ;; Closed while an answer is being written, it is a modified file: no
+  ;; "Save it?" in the way; the buffer lives on and each answer saves it.
+  :autosave 'ignore
   ;; Doom popups skip other-window; this one is a conversation: SPC w w reaches it.
   :parameters '((no-other-window . nil)))
 (set-popup-rule! "^\\*familiar-ask prompt\\*$" :size 0.3 :select t :quit nil)

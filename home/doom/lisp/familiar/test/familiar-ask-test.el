@@ -971,6 +971,11 @@ shown, until `completion-in-region-mode' is set to nil."
                        :function (lambda (cb &rest _) (push tool ran) (funcall cb "ok")))))
               ((symbol-function 'y-or-n-p) (lambda (p) (push p asked) nil)))
       (should-not (familiar-mcp-client-turn-tools '(echo) nil))
+      ;; A fresh conversation asked from the old one: its buffer is gone.
+      (let ((dead (generate-new-buffer "gone")))
+        (kill-buffer dead)
+        (should (= 2 (length (familiar-mcp-client-turn-tools
+                              '(github) (list :buffer dead))))))
       (let* ((tools (familiar-mcp-client-turn-tools '(github) nil))
              (call (lambda (name)
                      (let (out)

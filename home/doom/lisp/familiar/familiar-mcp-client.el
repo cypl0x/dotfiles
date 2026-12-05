@@ -150,7 +150,11 @@ NAME is its server's, for the question and the tool's category."
 
 (defun familiar-mcp-client-turn-tools (keywords origin)
   "The tools of the servers named in KEYWORDS, for ORIGIN's project."
-  (let ((servers (with-current-buffer (or (plist-get origin :buffer) (current-buffer))
+  (let ((servers (with-current-buffer
+                     ;; Asked from the conversation itself, a fresh one has
+                     ;; replaced (killed) the buffer the question came from.
+                     (let ((buf (plist-get origin :buffer)))
+                       (if (buffer-live-p buf) buf (current-buffer)))
                    (familiar-mcp-client-servers))))
     (cl-loop for (name . spec) in servers
              when (memq (intern name) keywords)
