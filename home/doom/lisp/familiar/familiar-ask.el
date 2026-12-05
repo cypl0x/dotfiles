@@ -863,6 +863,7 @@ gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
                          (when (buffer-live-p buf)
                            (with-current-buffer buf
                              (familiar-ask--align-tables)
+                             (familiar-ask--mend-emphasis)
                              ;; Who answered, for when it is reopened.
                              (when-let* ((backend familiar-ask--backend)
                                          (name (symbol-name backend))
@@ -925,6 +926,33 @@ row); aligned they read as tables.  The rows stay part of the answer
               (ignore-errors (org-table-align))
               (goto-char (org-table-end))
               (when prop (put-text-property beg (point) 'gptel prop)))))
+        (set-marker end nil)))))
+
+(defun familiar-ask--mend-emphasis ()
+  "Close the italics of the latest answer that gptel's converter left open.
+Its streaming converter (0.9.9, 9fdb902) takes an opening * for emphasis
+only after whitespace, a closing one after anything: \"(*Prunus avium*)\"
+arrived as \"(*Prunus avium/)\", which Org reads as bold from there to the
+next star.  The opening star after a bracket or a quotation mark becomes
+the slash it was meant to be; source blocks and code are left alone."
+  (when-let* ((bounds (familiar-ask--last-answer-bounds)))
+    (save-excursion
+      (goto-char (car bounds))
+      (let ((end (copy-marker (cdr bounds) t)))
+        (while (re-search-forward
+                "[([{\"'“„‘«]\\(\\*\\)[^*/ \t\n]\\(?:[^*/\n]*[^*/ \t\n]\\)?/\\(?:[^[:alnum:]/]\\|$\\)"
+                end t)
+          (let ((star (match-beginning 1)) (after (match-end 1)))
+            (goto-char after)
+            (unless (or (org-in-block-p '("src" "example"))
+                        (save-match-data
+                          (memq (org-element-type (org-element-context))
+                                '(code verbatim inline-src-block))))
+              (goto-char star)
+              (let ((props (text-properties-at star)))
+                (delete-char 1)
+                (insert (apply #'propertize "/" props)))
+              (goto-char after))))
         (set-marker end nil)))))
 
 (defun familiar-ask--echo-label ()

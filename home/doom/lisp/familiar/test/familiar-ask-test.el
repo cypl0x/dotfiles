@@ -1875,6 +1875,27 @@ prompt turns and the callback)."
     (should (equal (car (plist-get (familiar-ask--last-turn) :answer))
                    (save-excursion (goto-char (point-min)) (forward-line 1) (point))))))
 
+(ert-deftest familiar-ask/italics-in-brackets-are-closed ()
+  ;; gptel's streaming converter: "(*Prunus avium*)" → "(*Prunus avium/)".
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (org-mode)
+    (insert "** q  [2026-12-05 Sat 01:30]\n")
+    (insert (propertize (concat "*Sweet* (*Prunus avium/) and \"*sour/\" ones, (*a/b) not,\n"
+                                "=(*args/)= neither.\n"
+                                "#+begin_src c\n(*p/) x;\n#+end_src\n")
+                        'gptel 'response))
+    (insert "\n** ")
+    (familiar-ask--mend-emphasis)
+    (should (string-search "*Sweet* (/Prunus avium/) and \"/sour/\" ones, (*a/b) not,\n"
+                           (buffer-string)))
+    (should (string-search "=(*args/)= neither." (buffer-string)))
+    (should (string-search "(*p/) x;" (buffer-string)))
+    ;; Still the answer.
+    (goto-char (point-min))
+    (search-forward "(/")
+    (should (eq (get-text-property (1- (point)) 'gptel) 'response))))
+
 (ert-deftest familiar-ask/raise-shows-the-conversation-in-a-window ()
   (skip-unless test-familiar-available)
   (test-familiar-ask--asking
