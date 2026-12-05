@@ -153,6 +153,20 @@
      "&&" "::" ":::" ":=" "=:=" ".." "..." "..<"
      "<*>" "<+>" "<$>" "?:" "??" "!!" ";;")))
 
+;; agent-shell (a comint buffer, neither prog- nor text-mode) shows prose,
+;; code and paths: the code ligatures, less those that land in Markdown or
+;; paths.  Left out: ** __ (bold), // /* */ (paths, globs like **/*.el),
+;; :// www (links), #_ #( #[ (shell and Lisp text).
+(after! ligature
+  (ligature-set-ligatures
+   'agent-shell-mode
+   '("==" "!=" "===" "!==" "=/=" ">=" "<=" "<=>"
+     "->" "<-" "=>" "->>" "=>>" "<<-" "<->" "<--" "-->"
+     "<~" "~>" "<~~" "~~>" "<~>" "==>" "<=="
+     "|>" "<|" "<|>" "&&" "||" ">>=" "<<=" "++"
+     "::" ":::" ":=" "=:=" ".." "..." "..<"
+     "<*>" "<+>" "<$>" "?:" "??" "!!" ";;" "</>" "<!--")))
+
 
 ;; Inside Org's inline markup, characters show as typed: in ~a->b~ the ->
 ;; had become an arrow, in =x==y= the == one long bar, as if the text said
