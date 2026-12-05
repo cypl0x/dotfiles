@@ -149,6 +149,14 @@
             (defun +familiar-ask-corfu-h ()
               (when (fboundp 'corfu-mode) (corfu-mode 1)))))
 
+;; straight links each file of familiar into its build directory when the
+;; package is built, so a file added since (familiar-mcp-rpc.el and
+;; familiar-mcp-socket.el on 2026-12-05) can't be loaded until the next
+;; `doom sync': after a daemon restart the MCP socket and HTTP server failed
+;; with "Cannot open load file".  The checkout last in `load-path' finds
+;; such files; everything built is still found first.
+(add-to-list 'load-path (expand-file-name "lisp/familiar" doom-user-dir) t)
+
 ;; MCP bridge for agents (claude mcp add ... emacs-mcp-stdio.sh
 ;; --init-function=familiar-mcp-start); see familiar-mcp.el.
 (autoload 'familiar-mcp-start "familiar-mcp")
