@@ -12,7 +12,8 @@
 ;;
 ;; Scroll  one trackpad gesture kept scrolling for 20+ s and felt sluggish.
 ;;        neomacs scrolls in its compositor only when pre-command-hook holds
-;;        nothing but a few whitelisted functions (display/neo/scroll.rs);
+;;        nothing but a few whitelisted functions (see crates/neovm-display/
+;;        src/emacs_core/display/neo/scroll.rs);
 ;;        Doom always has more (Evil, which-key, magit …), so every scroll
 ;;        event goes through the evaluator, one by one, and a gesture's 60–120
 ;;        events a second pile up.  Here the scroll command folds every scroll
