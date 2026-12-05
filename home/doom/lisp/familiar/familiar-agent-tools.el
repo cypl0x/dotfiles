@@ -82,7 +82,8 @@ Called with NAME, ARGUMENTS (a plist) and a function to call with t or nil.")
              (make-network-process :name "familiar-mcp-http" :server t
                                    :host "127.0.0.1" :service t
                                    :family 'ipv4 :coding 'binary :noquery t
-                                   :filter #'familiar-mcp-http--filter)))))
+                                   :filter #'familiar-mcp-http--filter
+                                   :sentinel #'familiar-mcp-http--sentinel)))))
   (format "http://127.0.0.1:%d" (process-contact familiar-mcp-http--server :service)))
 
 (cl-defun familiar-agent-tools-offer (tools &key (confirm 'auto))

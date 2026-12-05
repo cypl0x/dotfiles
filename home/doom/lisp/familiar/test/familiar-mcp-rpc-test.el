@@ -3,7 +3,8 @@
 ;;; Commentary:
 ;; The protocol engine (`familiar-mcp-rpc'): both eras, the tools' input
 ;; checks, asynchronous calls, cancellation, progress, subscriptions; and
-;; the Unix socket (`familiar-mcp-socket') with a real client connection.
+;; the Unix socket (`familiar-mcp-socket') with a real client connection;
+;; HTTP (`familiar-mcp-http'): sessions, event streams, a real TCP client.
 
 ;;; Code:
 
@@ -330,6 +331,175 @@ Received while a call runs: answered after it, in order."
         (should (eq (familiar-mcp-rpc-test--get r 'result 'isError) t))
         (should (equal (alist-get 'text (aref (familiar-mcp-rpc-test--get r 'result 'content) 0))
                        "No form to evaluate"))))))
+
+;;;; HTTP (`familiar-mcp-http'): the same engine over Streamable HTTP
+
+(require 'familiar-mcp-http)
+
+(defmacro familiar-mcp-rpc-test--http (&rest body)
+  "BODY with a throwaway token, the test tools, no connections or sessions."
+  (declare (indent 0))
+  `(let* ((familiar-mcp-http-token-file (make-temp-file "mcp-token"))
+          (familiar-mcp-rpc--conns nil)
+          (familiar-mcp-http--sessions (make-hash-table :test 'equal))
+          (familiar-mcp-rpc-tools-function (lambda () familiar-mcp-rpc-test--tools))
+          (familiar-mcp-rpc-instructions-function nil))
+     (delete-file familiar-mcp-http-token-file)   ; created on first use
+     (unwind-protect (progn ,@body)
+       (ignore-errors (delete-file familiar-mcp-http-token-file)))))
+
+(defun familiar-mcp-rpc-test--auth (&rest more)
+  (append (list (cons "authorization" (concat "Bearer " (familiar-mcp-http-token)))) more))
+
+(defvar familiar-mcp-rpc-test--gone nil "The last request's on-close function.")
+
+(defun familiar-mcp-rpc-test--http-answer (method headers body &optional path)
+  "The answer to an HTTP request, as (STATUS HEADERS BODY), or for an event
+stream (:sse EVENTS CLOSED), EVENTS parsed, oldest first."
+  (let ((answer (familiar-mcp-http-respond method (or path "/mcp") headers body))
+        (familiar-mcp-http--on-close (lambda (f) (setq familiar-mcp-rpc-test--gone f))))
+    (pcase answer
+      (`(:async ,fn)
+       (let (got) (funcall fn (lambda (&rest a) (setq got a))) got))
+      (`(:sse ,fn)
+       (let (events closed)
+         (funcall fn (lambda (data &optional _) (push (familiar-mcp-rpc--parse data) events))
+                  (lambda () (setq closed t)))
+         (list :sse (reverse events) closed)))
+      (_ answer))))
+
+(defconst familiar-mcp-rpc-test--init
+  "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}")
+
+(ert-deftest familiar-mcp-rpc-test-http-legacy-session ()
+  "initialize opens a session; its id carries the legacy state; DELETE ends it."
+  (familiar-mcp-rpc-test--http
+    (pcase-let* ((`(,status ,headers ,body)
+                  (familiar-mcp-rpc-test--http-answer "POST" (familiar-mcp-rpc-test--auth) familiar-mcp-rpc-test--init))
+                 (session (cdr (assoc "Mcp-Session-Id" headers)))
+                 (auth (familiar-mcp-rpc-test--auth (cons "mcp-session-id" session))))
+      (should (= status 200))
+      (should (equal (cdr (assoc "Content-Type" headers)) "application/json"))
+      (should (string-match-p "\"protocolVersion\":\"2025-06-18\"" body))
+      (should (stringp session))
+      ;; A notification: 202, no body.
+      (should (equal (familiar-mcp-rpc-test--http-answer
+                      "POST" auth "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+                     '(202 nil "")))
+      ;; Calls in the session, without version metadata.
+      (pcase-let ((`(,status ,_ ,body)
+                   (familiar-mcp-rpc-test--http-answer
+                    "POST" auth "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"add\",\"arguments\":{\"a\":1,\"b\":2}}}")))
+        (should (= status 200))
+        (should (equal (familiar-mcp-rpc-test--get (familiar-mcp-rpc--parse body) 'result 'content)
+                       [((type . "text") (text . "3"))])))
+      (should (= 1 (length familiar-mcp-rpc--conns)))
+      ;; Ended: the connection goes, the id is unknown.
+      (should (= 200 (car (familiar-mcp-rpc-test--http-answer "DELETE" auth ""))))
+      (should (null familiar-mcp-rpc--conns))
+      (should (= 404 (car (familiar-mcp-rpc-test--http-answer
+                           "POST" auth "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}")))))))
+
+(ert-deftest familiar-mcp-rpc-test-http-modern-stateless ()
+  "A modern request needs no session; its connection lasts while it is answered."
+  (familiar-mcp-rpc-test--http
+    (pcase-let ((`(,status ,headers ,body)
+                 (familiar-mcp-rpc-test--http-answer
+                  "POST" (familiar-mcp-rpc-test--auth '("mcp-protocol-version" . "2026-07-28"))
+                  (familiar-mcp-rpc-test--modern 1 "tools/list"))))
+      (should (= status 200))
+      (should-not (assoc "Mcp-Session-Id" headers))
+      (should (equal (familiar-mcp-rpc-test--get (familiar-mcp-rpc--parse body) 'result 'resultType) "complete"))
+      (should (null familiar-mcp-rpc--conns)))
+    ;; Without metadata and without a session: the engine says what it speaks.
+    (pcase-let ((`(,_ ,_ ,body)
+                 (familiar-mcp-rpc-test--http-answer
+                  "POST" (familiar-mcp-rpc-test--auth) "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")))
+      (should (= -32602 (familiar-mcp-rpc-test--get (familiar-mcp-rpc--parse body) 'error 'code))))))
+
+(ert-deftest familiar-mcp-rpc-test-http-refusals ()
+  "Methods, versions, bad JSON, paths, the token and the origin."
+  (familiar-mcp-rpc-test--http
+    (let ((req (familiar-mcp-rpc-test--modern 1 "tools/list")))
+      (should (= 405 (car (familiar-mcp-rpc-test--http-answer "GET" (familiar-mcp-rpc-test--auth) ""))))
+      (should (= 400 (car (familiar-mcp-rpc-test--http-answer "DELETE" (familiar-mcp-rpc-test--auth) ""))))
+      (should (= 400 (car (familiar-mcp-rpc-test--http-answer
+                           "POST" (familiar-mcp-rpc-test--auth '("mcp-protocol-version" . "1999-01-01")) req))))
+      (should (= 400 (car (familiar-mcp-rpc-test--http-answer "POST" (familiar-mcp-rpc-test--auth) "{not json"))))
+      (should (= 404 (car (familiar-mcp-rpc-test--http-answer "POST" (familiar-mcp-rpc-test--auth) req "/other"))))
+      (should (= 404 (car (familiar-mcp-rpc-test--http-answer
+                           "POST" (familiar-mcp-rpc-test--auth '("mcp-session-id" . "nope")) req))))
+      (should (= 401 (car (familiar-mcp-rpc-test--http-answer "POST" nil req))))
+      (should (= 401 (car (familiar-mcp-rpc-test--http-answer "POST" '(("authorization" . "Bearer wrong")) req))))
+      ;; DNS rebinding: a web page's origin, even with the token.
+      (should (= 403 (car (familiar-mcp-rpc-test--http-answer
+                           "POST" (familiar-mcp-rpc-test--auth '("origin" . "https://evil.example")) req))))
+      (should (= 200 (car (familiar-mcp-rpc-test--http-answer
+                           "POST" (familiar-mcp-rpc-test--auth '("origin" . "http://localhost:3000")) req))))
+      ;; The token file is private and stable.
+      (should (= #o600 (file-modes familiar-mcp-http-token-file)))
+      (should (equal (familiar-mcp-http-token) (familiar-mcp-http-token))))))
+
+(ert-deftest familiar-mcp-rpc-test-http-progress-streams ()
+  "A call that asked for progress is answered with an event stream."
+  (familiar-mcp-rpc-test--http
+    (pcase-let ((`(:sse ,events ,closed)
+                 (familiar-mcp-rpc-test--http-answer
+                  "POST" (familiar-mcp-rpc-test--auth)
+                  (concat "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"steps\",\"arguments\":{},"
+                          (string-replace "\"_meta\":{" "\"_meta\":{\"progressToken\":\"p\"," familiar-mcp-rpc-test--meta)
+                          "}}"))))
+      (should (equal (mapcar (lambda (e) (alist-get 'method e)) events)
+                     '("notifications/progress" "notifications/progress" nil)))
+      (should (equal (familiar-mcp-rpc-test--get (car (last events)) 'result 'content)
+                     [((type . "text") (text . "done"))]))
+      (should closed)
+      (should (null familiar-mcp-rpc--conns)))))
+
+(ert-deftest familiar-mcp-rpc-test-http-client-gone-cancels ()
+  "A client that stops waiting cancels its call; its connection goes."
+  (familiar-mcp-rpc-test--http
+    (setq familiar-mcp-rpc-test--later nil familiar-mcp-rpc-test--gone nil)
+    (should (null (familiar-mcp-rpc-test--http-answer
+                   "POST" (familiar-mcp-rpc-test--auth)
+                   (familiar-mcp-rpc-test--modern 1 "tools/call" "\"name\":\"later\",\"arguments\":{}"))))
+    (should familiar-mcp-rpc-test--later)
+    (should (= 1 (length familiar-mcp-rpc--conns)))
+    (funcall familiar-mcp-rpc-test--gone)
+    (should (null familiar-mcp-rpc--conns))
+    ;; Answering after that sends nothing anywhere.
+    (funcall familiar-mcp-rpc-test--later "late")))
+
+(ert-deftest familiar-mcp-rpc-test-http-parses-a-body-that-arrives-in-pieces ()
+  (let ((raw "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 7\r\n\r\n{\"a\":"))
+    (should-not (familiar-mcp-http--parse raw))
+    (should (equal (familiar-mcp-http--parse (concat raw "1}"))
+                   '("POST" "/mcp" (("host" . "x") ("content-length" . "7")) "{\"a\":1}")))
+    (should (eq (familiar-mcp-http--parse "garbage\r\n\r\n") :bad))))
+
+(ert-deftest familiar-mcp-rpc-test-http-round-trip-over-a-socket ()
+  "A real TCP client: UTF-8 in, one JSON answer out."
+  (familiar-mcp-rpc-test--http
+    (let* ((url (familiar-mcp-http-start 0))
+           (port (string-to-number (car (last (split-string (string-remove-suffix "/mcp" url) ":")))))
+           (out "")
+           (body (encode-coding-string
+                  (familiar-mcp-rpc-test--modern 7 "tools/call" "\"name\":\"add\",\"arguments\":{\"a\":40,\"b\":2}") 'utf-8))
+           (client (make-network-process :name "test-mcp-client" :host "127.0.0.1" :service port
+                                         :coding 'binary
+                                         :filter (lambda (_ s) (setq out (concat out s))))))
+      (unwind-protect
+          (progn
+            (process-send-string client (format "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer %s\r\nContent-Length: %d\r\n\r\n%s"
+                                                (familiar-mcp-http-token) (length body) body))
+            (with-timeout (5 (error "No answer"))
+              (while (not (string-match-p "\r\n\r\n.*}" out))
+                (accept-process-output nil 0.05)))
+            (should (string-prefix-p "HTTP/1.1 200 OK\r\n" out))
+            (should (string-match-p "\"id\":7" out))
+            (should (string-match-p "\"text\":\"42\"" out)))
+        (delete-process client)
+        (familiar-mcp-http-stop)))))
 
 (provide 'familiar-mcp-rpc-test)
 ;;; familiar-mcp-rpc-test.el ends here

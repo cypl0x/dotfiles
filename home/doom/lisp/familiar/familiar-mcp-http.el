@@ -7,21 +7,33 @@
 ;;
 ;;; Commentary:
 ;;
-;; The MCP Streamable HTTP transport (spec 2025-06-18), served by Emacs
-;; itself: an agent attaches with a URL instead of the stdio script, which
-;; starts an emacsclient for every message.  The tools are the ones
-;; mcp-server-lib serves for familiar (`familiar-mcp-start').
+;; The MCP Streamable HTTP transport, served by Emacs itself: an agent
+;; attaches with a URL instead of a stdio program.  The protocol is
+;; `familiar-mcp-rpc', the same engine the Unix socket uses
+;; (`familiar-mcp-socket'): both eras, asynchronous tools, cancellation,
+;; progress, the traffic log and `familiar-mcp-connections'.  This file
+;; only carries its messages over HTTP.
 ;;
 ;;   M-x familiar-mcp-http-start   serve on 127.0.0.1:`familiar-mcp-http-port'
 ;;   M-x familiar-mcp-http-stop
 ;;   claude mcp add --transport http "emacs" http://127.0.0.1:PORT/mcp \
 ;;     --header "Authorization: Bearer $(cat ~/.local/state/emacs/familiar-mcp-http-token)"
 ;;
-;; What the spec asks of a minimal server, and this does:
-;; - one endpoint, /mcp; POST carries one JSON-RPC message
-;; - a request is answered with one application/json object; a notification
-;;   or response with 202 and no body
-;; - GET and DELETE: 405 (no server-initiated stream, no sessions to end)
+;; How HTTP's requests map onto the engine's connections:
+;; - one endpoint, /mcp; each POST carries one JSON-RPC message
+;; - legacy era: `initialize' opens a session, a connection of its own; its
+;;   id comes back in the Mcp-Session-Id header and the client sends it
+;;   with every later request.  An unknown session id: 404 (the client then
+;;   starts again).  DELETE with the id ends the session.
+;; - modern era (version metadata on every request): no session; each
+;;   request gets a connection for as long as it is answered
+;; - a request is answered with one application/json object, or with an
+;;   event stream when there is more to say first: `subscriptions/listen'
+;;   (its notifications, as long as the client listens) and a `tools/call'
+;;   that asked for progress
+;; - a notification or response: 202, no body
+;; - GET: 405 (no stream opened by the server, so a legacy session doesn't
+;;   hear that the tools changed; the modern era listens instead)
 ;; - an unknown MCP-Protocol-Version header: 400
 ;; - the Origin header is checked (DNS rebinding): only localhost passes
 ;; - bound to 127.0.0.1; every request needs the bearer token, kept in a
@@ -31,9 +43,9 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'familiar-mcp-rpc)
 
-(declare-function mcp-server-lib-process-jsonrpc "ext:mcp-server-lib" (json-string server-id))
-(declare-function familiar-mcp-start "familiar-mcp" ())
+(declare-function familiar-mcp-use-rpc "familiar-mcp" ())
 
 (defgroup familiar-mcp-http nil
   "Familiar's MCP server over HTTP."
@@ -49,17 +61,9 @@
   "Where the bearer token is kept (mode 0600)."
   :type 'file)
 
-(defcustom familiar-mcp-http-server-id "familiar"
-  "The mcp-server-lib server whose tools are served."
-  :type 'string)
-
-(defvar familiar-mcp-http-protocol-versions '("2024-11-05" "2025-03-26" "2025-06-18" "2025-11-25")
+(defvar familiar-mcp-http-protocol-versions
+  (append familiar-mcp-rpc-modern-versions familiar-mcp-rpc-legacy-versions)
   "MCP-Protocol-Version values accepted; others get 400.")
-
-(defvar familiar-mcp-http-process-function #'mcp-server-lib-process-jsonrpc
-  "Function answering a JSON-RPC message.
-Called with the message (a string) and the server id; returns the
-response string, or nil/\"\" for notifications.")
 
 (defvar familiar-mcp-http--server nil "The listening process.")
 
@@ -73,6 +77,10 @@ HANDLER is called with METHOD PATH HEADERS BODY and returns
 function taking those three, or (:sse FN) where FN is called with SEND
 \(one event's data, and optionally its name) and CLOSE.  nil passes the
 request on.")
+
+(defvar familiar-mcp-http--on-close nil
+  "While a handler's (:async FN) or (:sse FN) is called: a function taking a
+function to call when the client's connection closes.")
 
 (defvar familiar-mcp-http-waiting-p nil
   "While an (:async FN) handler is called: says whether its client still waits.
@@ -127,8 +135,138 @@ is an alist with downcased names; BODY is decoded UTF-8."
   (or (null origin)
       (string-match-p "\\`https?://\\(?:localhost\\|127\\.0\\.0\\.1\\|\\[::1\\]\\)\\(?::[0-9]+\\)?\\'" origin)))
 
+;;;; MCP: HTTP requests onto the engine's connections
+
+(cl-defstruct (familiar-mcp-http--link (:constructor familiar-mcp-http--link-make) (:copier nil))
+  "What the engine's connection CONN needs to answer over HTTP."
+  conn
+  session                               ; its Mcp-Session-Id, or nil: one request's
+  (waiting (make-hash-table :test 'equal)) ; request id → (SEND . STREAM-P)
+  stream)                               ; the newest open event stream: (SEND . CLOSE)
+
+(defvar familiar-mcp-http--sessions (make-hash-table :test 'equal)
+  "Mcp-Session-Id → its `familiar-mcp-http--link'.")
+
+(defun familiar-mcp-http--link (session)
+  "A new link and engine connection; SESSION is its id, or nil."
+  (let ((link (familiar-mcp-http--link-make :session session)))
+    (setf (familiar-mcp-http--link-conn link)
+          (familiar-mcp-rpc-connect (lambda (bytes) (familiar-mcp-http--deliver link bytes))
+                                    :label (if session (format "http %s" (substring session 0 8)) "http")))
+    (when session (puthash session link familiar-mcp-http--sessions))
+    link))
+
+(defun familiar-mcp-http--end (link)
+  "Forget LINK and its connection."
+  (when-let* ((session (familiar-mcp-http--link-session link)))
+    (remhash session familiar-mcp-http--sessions))
+  (when-let* ((stream (familiar-mcp-http--link-stream link)))
+    (setf (familiar-mcp-http--link-stream link) nil)
+    (funcall (cdr stream)))
+  (familiar-mcp-rpc-disconnected (familiar-mcp-http--link-conn link)))
+
+(defun familiar-mcp-http--deliver (link bytes)
+  "Send BYTES, one message from LINK's connection, to whoever waits for it.
+A response goes to its request; a notification to the newest open event
+stream, or nowhere."
+  (let* ((message (json-parse-string bytes :object-type 'alist :null-object :null :false-object :false))
+         (id (alist-get 'id message))
+         (waiter (and (assq 'id message) (not (assq 'method message))
+                      (gethash id (familiar-mcp-http--link-waiting link)))))
+    (cond
+     (waiter
+      (remhash id (familiar-mcp-http--link-waiting link))
+      (funcall (car waiter) bytes)
+      (when (and (null (familiar-mcp-http--link-session link))
+                 (zerop (hash-table-count (familiar-mcp-http--link-waiting link))))
+        (familiar-mcp-http--end link)))
+     ((familiar-mcp-http--link-stream link)
+      (funcall (car (familiar-mcp-http--link-stream link)) bytes)))))
+
+(defun familiar-mcp-http--when-gone (link id)
+  "When the client waiting for LINK's request ID goes away: cancel the request.
+A tool still running for it is told (`familiar-mcp-rpc-cancelled-p'), a
+subscription ends, and a connection made for that request alone closes."
+  (when familiar-mcp-http--on-close
+    (funcall familiar-mcp-http--on-close
+             (lambda ()
+               (remhash id (familiar-mcp-http--link-waiting link))
+               (familiar-mcp-rpc--cancel (familiar-mcp-http--link-conn link) id)
+               (when (and (familiar-mcp-http--link-stream link)
+                          (zerop (hash-table-count (familiar-mcp-http--link-waiting link))))
+                 (setf (familiar-mcp-http--link-stream link) nil))
+               (when (and (null (familiar-mcp-http--link-session link))
+                          (zerop (hash-table-count (familiar-mcp-http--link-waiting link))))
+                 (familiar-mcp-http--end link))))))
+
+(defun familiar-mcp-http--stream-p (message)
+  "Whether MESSAGE (a request) is answered with an event stream."
+  (let ((params (alist-get 'params message)))
+    (or (equal (alist-get 'method message) "subscriptions/listen")
+        (and (equal (alist-get 'method message) "tools/call") (listp params)
+             (let ((meta (alist-get '_meta params)))
+               (and (listp meta) (alist-get 'progressToken meta)))))))
+
+(defun familiar-mcp-http--mcp (method headers body)
+  "Answer a request to /mcp: METHOD, HEADERS, BODY as parsed."
+  (let* ((header (lambda (name) (alist-get name headers nil nil #'equal)))
+         (session (funcall header "mcp-session-id"))
+         (link (and session (gethash session familiar-mcp-http--sessions)))
+         (version (funcall header "mcp-protocol-version")))
+    (cond
+     ((and session (not link)) (list 404 nil "Unknown session"))
+     ((equal method "DELETE")
+      (if link (progn (familiar-mcp-http--end link) (list 200 nil ""))
+        (list 400 nil "No session")))
+     ((not (equal method "POST")) (list 405 '(("Allow" . "POST, DELETE")) ""))
+     ((and version (not (member version familiar-mcp-http-protocol-versions)))
+      (list 400 nil "Unsupported MCP-Protocol-Version"))
+     (t
+      (let ((message (ignore-errors (json-parse-string body :object-type 'alist))))
+        (cond
+         ((not (and (consp message) (consp (car message))))
+          (list 400 '(("Content-Type" . "application/json"))
+                "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}"))
+         ;; A notification or a response: for the session, if any.
+         ((not (and (assq 'method message) (assq 'id message)))
+          (when link (familiar-mcp-rpc-receive (familiar-mcp-http--link-conn link) body))
+          (list 202 nil ""))
+         (t
+          (let* ((initialize (equal (alist-get 'method message) "initialize"))
+                 (link (cond (link)
+                             (initialize (familiar-mcp-http--link
+                                          (secure-hash 'sha256 (format "%s%s" (random t) (float-time)))))
+                             (t (familiar-mcp-http--link nil))))
+                 (id (alist-get 'id message))
+                 (extra (when initialize `(("Mcp-Session-Id" . ,(familiar-mcp-http--link-session link)))))
+                 (go (lambda () (familiar-mcp-rpc-receive (familiar-mcp-http--link-conn link) body))))
+            (if (familiar-mcp-http--stream-p message)
+                (list :sse
+                      (lambda (send close)
+                        (setf (familiar-mcp-http--link-stream link) (cons send close))
+                        (puthash id (cons (lambda (bytes)
+                                            (funcall send bytes)
+                                            (unless (equal (alist-get 'method message) "subscriptions/listen")
+                                              (when (eq (car (familiar-mcp-http--link-stream link)) send)
+                                                (setf (familiar-mcp-http--link-stream link) nil))
+                                              (funcall close)))
+                                          t)
+                                 (familiar-mcp-http--link-waiting link))
+                        (familiar-mcp-http--when-gone link id)
+                        (funcall go)))
+              (list :async
+                    (lambda (respond)
+                      (puthash id (cons (lambda (bytes)
+                                          (funcall respond 200 (cons '("Content-Type" . "application/json") extra)
+                                                   bytes))
+                                        nil)
+                               (familiar-mcp-http--link-waiting link))
+                      (familiar-mcp-http--when-gone link id)
+                      (funcall go))))))))))))
+
 (defun familiar-mcp-http-respond (method path headers body)
-  "The response to an HTTP request: (STATUS EXTRA-HEADERS BODY-STRING).
+  "The response to an HTTP request: (STATUS EXTRA-HEADERS BODY-STRING),
+\(:async FN) or (:sse FN), as for `familiar-mcp-http-routes'.
 METHOD, PATH, HEADERS and BODY are the request's, as parsed."
   (let ((header (lambda (name) (alist-get name headers nil nil #'equal))))
     (cond
@@ -142,27 +280,7 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
         (funcall (cdr route) method path headers body)))
      ((not (equal (car (split-string path "?")) "/mcp"))
       (list 404 nil "Not found"))
-     ((member method '("GET" "DELETE"))
-      (list 405 '(("Allow" . "POST")) ""))
-     ((not (equal method "POST"))
-      (list 405 '(("Allow" . "POST")) ""))
-     ((let ((v (funcall header "mcp-protocol-version")))
-        (and v (not (member v familiar-mcp-http-protocol-versions))))
-      (list 400 nil "Unsupported MCP-Protocol-Version"))
-     (t
-      (let ((message (ignore-errors (json-parse-string body :object-type 'alist))))
-        (cond
-         ((not (consp message))
-          (list 400 '(("Content-Type" . "application/json"))
-                "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}"))
-         ;; A notification or a response: accepted, nothing to say.
-         ((not (and (assq 'method message) (assq 'id message)))
-          (funcall familiar-mcp-http-process-function body familiar-mcp-http-server-id)
-          (list 202 nil ""))
-         (t
-          (list 200 '(("Content-Type" . "application/json"))
-                (or (funcall familiar-mcp-http-process-function body familiar-mcp-http-server-id)
-                    "")))))))))
+     (t (familiar-mcp-http--mcp method headers body)))))
 
 (defun familiar-mcp-http--reason (status)
   "The reason phrase for HTTP STATUS."
@@ -185,6 +303,13 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
              bytes))
     (process-send-eof proc)))
 
+(defun familiar-mcp-http--sentinel (proc _event)
+  "When PROC, a client's connection, has closed: run its :on-close."
+  (unless (process-live-p proc)
+    (when-let* ((f (process-get proc :on-close)))
+      (process-put proc :on-close nil)
+      (funcall f))))
+
 (defun familiar-mcp-http--filter (proc chunk)
   "Add CHUNK to PROC's request and answer it once it is complete."
   (let ((raw (concat (or (process-get proc :raw) "") chunk)))
@@ -197,19 +322,21 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
        (pcase (condition-case err (familiar-mcp-http-respond method path headers body)
                 (error (list 500 nil (error-message-string err))))
          (`(:async ,fn)
-          (let ((familiar-mcp-http-waiting-p (lambda () (process-live-p proc))))
+          (let ((familiar-mcp-http-waiting-p (lambda () (process-live-p proc)))
+                (familiar-mcp-http--on-close (lambda (f) (process-put proc :on-close f))))
             (funcall fn (lambda (status extra out)
                           (when (process-live-p proc)
                             (familiar-mcp-http--send proc status extra out))))))
          (`(:sse ,fn)
           (process-send-string proc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
-          (funcall fn
+          (let ((familiar-mcp-http--on-close (lambda (f) (process-put proc :on-close f))))
+           (funcall fn
                    (lambda (data &optional event)
                      (when (process-live-p proc)
                        (process-send-string
                         proc (concat (if event (format "event: %s\n" event) "")
                                      "data: " (familiar-mcp-http--bytes data) "\n\n"))))
-                   (lambda () (when (process-live-p proc) (process-send-eof proc)))))
+                   (lambda () (when (process-live-p proc) (process-send-eof proc))))))
          (`(,status ,extra ,out) (familiar-mcp-http--send proc status extra out)))))))
 
 ;;;; Commands
@@ -219,15 +346,16 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
   "Serve familiar's MCP tools at http://127.0.0.1:PORT/mcp."
   (interactive)
   (familiar-mcp-http-stop)
-  (when (eq familiar-mcp-http-process-function #'mcp-server-lib-process-jsonrpc)
+  (unless familiar-mcp-rpc-tools-function
     (require 'familiar-mcp)
-    (familiar-mcp-start))
+    (familiar-mcp-use-rpc))
   (familiar-mcp-http-token)
   (setq familiar-mcp-http--server
         (make-network-process :name "familiar-mcp-http" :server t
                               :host "127.0.0.1" :service (or port familiar-mcp-http-port)
                               :family 'ipv4 :coding 'binary :noquery t
-                              :filter #'familiar-mcp-http--filter))
+                              :filter #'familiar-mcp-http--filter
+                              :sentinel #'familiar-mcp-http--sentinel))
   (let ((url (familiar-mcp-http-url)))
     (when (called-interactively-p 'interactive)
       (message "familiar MCP at %s (token in %s)" url
@@ -236,11 +364,13 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
 
 ;;;###autoload
 (defun familiar-mcp-http-stop ()
-  "Stop serving MCP over HTTP."
+  "Stop serving MCP over HTTP; end its sessions."
   (interactive)
   (when (process-live-p familiar-mcp-http--server)
     (delete-process familiar-mcp-http--server))
-  (setq familiar-mcp-http--server nil))
+  (setq familiar-mcp-http--server nil)
+  (dolist (link (hash-table-values familiar-mcp-http--sessions))
+    (familiar-mcp-http--end link)))
 
 (defun familiar-mcp-http-url ()
   "The endpoint, while serving."
