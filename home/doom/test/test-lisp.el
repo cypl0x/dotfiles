@@ -4339,3 +4339,25 @@ lighter on a dark background, darker on a light one; readable ones stay."
         (+kill-ring-times (make-hash-table :test #'equal)))
     (kill-new "secret sk-ant-something")
     (should-not (string-match-p "secret" (prin1-to-string +kill-ring-times)))))
+
+;;;; +suggest: completions that talk about the task are dropped
+
+;; +suggest.el needs Doom (use-package!, map!): only its filter is loaded.
+(with-temp-buffer
+  (insert-file-contents (expand-file-name "+suggest.el" test-lisp-dir))
+  (goto-char (point-min))
+  (while (re-search-forward "^(def\\(?:const\\|un\\) \\+suggest-\\(?:reasoning\\|drop\\)" nil t)
+    (goto-char (match-beginning 0))
+    (eval (read (current-buffer)) t)))
+
+(ert-deftest suggest/drops-thinking-aloud ()
+  (should (equal (+suggest-drop-reasoning-a
+                  '("Looking at the context, the user is writing a note about"
+                    " and then the rest of the sentence."
+                    "I'll continue the list: third"
+                    "<cursorPosition> x"
+                    "Looking at the stars tonight, we saw three comets."
+                    "The user manual says to restart."))
+                 '(" and then the rest of the sentence."
+                   "Looking at the stars tonight, we saw three comets."
+                   "The user manual says to restart."))))

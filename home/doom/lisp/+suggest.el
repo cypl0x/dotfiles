@@ -62,6 +62,38 @@ asks before every request)."
         "C-g"   #'minuet-dismiss-suggestion))
 
 
+;;;; No thinking aloud ──────────────────────────────────────────────────────
+
+;; Sometimes the model answers about the task instead of continuing the
+;; text, despite the guidelines: "Looking at the context, the user is
+;; writing…" showed as ghost text (2026-12-05).  Such a completion is
+;; dropped before it is shown: one that names the prompt's markers, or
+;; opens the way a remark about the task does and mentions the cursor, the
+;; context or the completion.
+
+(defconst +suggest-reasoning-opening
+  (concat "\\`[ \t\n]*\\(?:Looking at\\|Based on\\|Given\\|I'll\\|I will\\|I need\\|"
+          "I see\\|Let me\\|Okay\\|OK,\\|Sure\\|Here's\\|Here is\\|The user\\|The cursor\\|"
+          "It looks like\\|It seems\\|This \\(?:is\\|looks\\|appears\\)\\)")
+  "How a completion that talks about the task begins.")
+
+(defun +suggest-reasoning-p (item)
+  "Whether ITEM, a completion, is the model talking about the task."
+  (let ((case-fold-search nil))
+    (or (string-match-p "<\\(?:cursorPosition\\|contextBeforeCursor\\|contextAfterCursor\\|endCompletion\\)>" item)
+        (and (string-match-p +suggest-reasoning-opening item)
+             (let ((case-fold-search t))
+               (string-match-p "\\<\\(?:cursor\\|context\\|completion\\|continu\\w*\\)\\>"
+                               (substring item 0 (min 300 (length item)))))))))
+
+(defun +suggest-drop-reasoning-a (items)
+  "Filter for minuet's parsed completion ITEMS: without remarks about the task."
+  (seq-remove (lambda (item) (and (stringp item) (+suggest-reasoning-p item))) items))
+
+(with-eval-after-load 'minuet
+  (advice-add 'minuet--parse-completion-itmes-default :filter-return #'+suggest-drop-reasoning-a))
+
+
 ;;;; Prose: Org and Markdown ─────────────────────────────────────────────────
 
 ;; In Org and Markdown too, the way VS Code's Copilot suggests inline: the
