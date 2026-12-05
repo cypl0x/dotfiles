@@ -6,7 +6,7 @@
 ;;
 ;;   SPC i S    link the newest screenshot right away, no prompt (C-u N:
 ;;              the Nth newest); also SPC m l p in Org and Markdown
-;;   M-Y        insert a screenshot: the clipboard image (as a pasted
+;;   M-Y, SPC i P  insert a screenshot: the clipboard image (as a pasted
 ;;              attachment, Org's yank-media) or a saved one, newest first,
 ;;              previewed while you move; Org gets a link, Markdown an image
 ;;   SPC o S    browse them in dirvish, newest first, preview at point
@@ -106,6 +106,7 @@
 (map! "M-Y" #'+screenshot/insert
       :leader
       :desc "Latest screenshot"      "i S"   #'+screenshot/insert-latest
+      :desc "Pick screenshot"        "i P"   #'+screenshot/insert
       :desc "Screenshots"            "o S"   #'+screenshot/browse
       :desc "Screenshot thumbnails"  "o C-s" #'+screenshot/thumbnails)
 
