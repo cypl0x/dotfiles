@@ -4548,3 +4548,24 @@ lighter on a dark background, darker on a light one; readable ones stay."
             (+perf--undo-save-now (current-buffer))
             (should (= writes 1)))
         (advice-remove 'undo-tree-save-history-from-hook #'+perf-undo-save-later-a)))))
+
+;;; +prose: reading mode
+
+(ert-deftest prose/reading-mode-lays-out-and-restores-exactly ()
+  (load (expand-file-name "+prose" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (let ((org-mode-hook nil)) (org-mode))
+    (setq-local header-line-format "where")
+    (display-line-numbers-mode 1)
+    (+prose/reading-mode 1)
+    (should-not display-line-numbers-mode)
+    (should-not header-line-format)
+    (should (equal line-spacing 0.25))
+    (should org-hide-emphasis-markers)
+    (should visual-line-mode)
+    (+prose/reading-mode -1)
+    (should display-line-numbers-mode)
+    (should (equal header-line-format "where"))
+    (should-not (local-variable-p 'line-spacing))
+    (should-not (local-variable-p 'org-hide-emphasis-markers))
+    (should-not visual-line-mode)))

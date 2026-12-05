@@ -419,34 +419,92 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
       (funcall fn prefix default-input)))
   (advice-add 'leo-translate-word :around #'+prose-leo-read-with-completion-a))
 
-;;;; org-reading-mode — Distraction-free reading ─────────────────────────────
+;;;; Reading mode: marks off, the page laid out for reading ─────────────────
+;;
+;; SPC P r / SPC t m.  It used to turn off the marks only (squiggles,
+;; spelling, findings, line numbers), which left the screen as busy as
+;; before.  Now it also lays the page out for reading, Org and prose alike:
+;; a centered column of `+prose-reading-width' characters, proportional
+;; type for the prose (code, tables and Org's structure stay fixed:
+;; mixed-pitch), a little more air between lines, and nothing at the edges:
+;; no git gutter, fringes, current-line highlight or header line.  In Org,
+;; emphasis markers and entities show as what they mean (`*bold*' bold,
+;; `\alpha' α), revealed at point while you edit (org-appear), and
+;; org-modern draws headings, lists and blocks.  Off again: exactly the
+;; state before, mode by mode and variable by variable.
 
 (defvar +prose-reading-modes
   '(flycheck-mode flymake-mode flyspell-mode jinx-mode well-formed-mode
-    minuet-auto-suggestion-mode sideline-mode eglot-inlay-hints-mode display-line-numbers-mode)
+    minuet-auto-suggestion-mode sideline-mode eglot-inlay-hints-mode display-line-numbers-mode
+    diff-hl-mode diff-hl-flydiff-mode hl-line-mode)
   "Modes `+prose/reading-mode' turns off, and back on afterwards.")
 
+(defvar +prose-reading-on-modes
+  '(visual-line-mode visual-fill-column-mode mixed-pitch-mode)
+  "Modes `+prose/reading-mode' turns on (where they exist), and off afterwards.")
+
+(defvar +prose-reading-org-modes '(org-modern-mode org-appear-mode)
+  "Modes turned on in Org buffers too.")
+
+(defvar +prose-reading-width 78 "Characters per line while reading.")
+
+(defun +prose--reading-variables ()
+  "Buffer-local settings while reading: (VARIABLE . VALUE)."
+  (append
+   `((visual-fill-column-width . ,+prose-reading-width)
+     (visual-fill-column-center-text . t)
+     (line-spacing . 0.25)
+     (header-line-format . nil)
+     (left-fringe-width . 0)
+     (right-fringe-width . 0)
+     (cursor-type . bar))
+   (when (derived-mode-p 'org-mode)
+     '((org-hide-emphasis-markers . t)
+       (org-pretty-entities . t)
+       (org-appear-autoemphasis . t)
+       (org-appear-autoentities . t)))))
+
 (defvar-local +prose--reading-restore nil
-  "The modes reading mode turned off here, to turn back on.")
+  "What reading mode changed here: (:off MODES :on MODES :vars ((VAR LOCAL-P . OLD)…)).")
+
+(defun +prose--reading-refresh ()
+  "Redraw windows showing this buffer (fringes) and refontify (Org markers)."
+  (dolist (w (get-buffer-window-list nil nil t))
+    (set-window-buffer w (current-buffer)))
+  (when (derived-mode-p 'org-mode)
+    (when (fboundp 'org-restart-font-lock) (org-restart-font-lock))))
 
 (define-minor-mode +prose/reading-mode
-  "Read without marks: no squiggles, spelling, lint, writing findings,
-inline suggestions, sideline or line numbers.  Off again, exactly the
-modes that were on come back (it used to bring back flymake under
-flycheck, and never flycheck itself)."
+  "Read: no marks, a centered column of proportional type, air between lines.
+See the commentary above.  Off again, everything is as it was."
   :lighter " 📖"
   :global nil
   (if +prose/reading-mode
-      (progn
-        (setq +prose--reading-restore
-              (seq-filter (lambda (m) (and (boundp m) (symbol-value m))) +prose-reading-modes))
-        (dolist (m +prose--reading-restore) (funcall m -1))
+      (let* ((off (seq-filter (lambda (m) (and (boundp m) (symbol-value m))) +prose-reading-modes))
+             (on (seq-filter (lambda (m) (and (fboundp m) (not (and (boundp m) (symbol-value m)))))
+                             (append +prose-reading-on-modes
+                                     (and (derived-mode-p 'org-mode) +prose-reading-org-modes))))
+             (vars (mapcar (lambda (cell)
+                             (cons (car cell)
+                                   (cons (local-variable-p (car cell))
+                                         (and (boundp (car cell)) (symbol-value (car cell))))))
+                           (+prose--reading-variables))))
+        (setq +prose--reading-restore (list :off off :on on :vars vars))
+        (dolist (m off) (funcall m -1))
         (when (fboundp '+diagnostics-hide) (+diagnostics-hide))
-        (message "Reading mode: marks hidden (SPC P r again shows them)"))
-    (dolist (m +prose--reading-restore)
-      (when (fboundp m) (funcall m 1)))
-    (setq +prose--reading-restore nil)
-    (message "Reading mode off: marks back")))
+        (pcase-dolist (`(,var . ,value) (+prose--reading-variables))
+          (set (make-local-variable var) value))
+        (dolist (m on) (ignore-errors (funcall m 1)))
+        (+prose--reading-refresh)
+        (message "Reading mode (SPC P r again: back as it was)"))
+    (let ((saved +prose--reading-restore))
+      (dolist (m (plist-get saved :on)) (when (fboundp m) (ignore-errors (funcall m -1))))
+      (pcase-dolist (`(,var ,local-p . ,old) (plist-get saved :vars))
+        (if local-p (set (make-local-variable var) old) (kill-local-variable var)))
+      (dolist (m (plist-get saved :off)) (when (fboundp m) (funcall m 1)))
+      (setq +prose--reading-restore nil)
+      (+prose--reading-refresh)
+      (message "Reading mode off"))))
 
 ;;;; Keybindings ─────────────────────────────────────────────────────────────
 
