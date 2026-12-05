@@ -161,6 +161,19 @@
     (setq familiar-mcp-edit-function #'+merge-edit-file)))
 (autoload 'familiar-mcp-stop "familiar-mcp")
 
+;; The same tools on a Unix socket beside emacsclient's,
+;; $XDG_RUNTIME_DIR/emacs/NAME.mcp (familiar-mcp-socket.el), for the
+;; familiar-mcp bridge (lean/, `familiar-mcp setup claude'): one connection
+;; per agent session instead of an emacsclient per message.  Every daemon
+;; listens on its own name's socket, so test daemons don't collide.
+(autoload 'familiar-mcp-socket-mode "familiar-mcp-socket" nil t)
+(when (daemonp)
+  (run-with-idle-timer
+   1 nil (lambda ()
+           (condition-case err
+               (familiar-mcp-socket-mode 1)
+             (error (message "familiar MCP socket not started: %s" (error-message-string err)))))))
+
 ;; The same tools over HTTP, served by this Emacs (familiar-mcp-http.el):
 ;; http://127.0.0.1:39391/mcp with a bearer token, no emacsclient per
 ;; message.  Only the main daemon serves: test daemons would take the port.

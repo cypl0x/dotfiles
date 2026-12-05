@@ -152,6 +152,7 @@
               sharedModules = [
                 ./home/vellumory.nix
                 ./home/slender.nix
+                ./home/familiar-mcp.nix
                 ./home/neomacs.nix
                 ./home/kitty-thinkpad.nix
                 ./home/terminals.nix
