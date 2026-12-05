@@ -7,7 +7,8 @@
 ;;   SPC i S    link the newest screenshot right away, no prompt (C-u N:
 ;;              the Nth newest); also SPC m l p in Org and Markdown
 ;;   M-Y, SPC i P  insert a screenshot: the clipboard image (as a pasted
-;;              attachment, Org's yank-media) or a saved one, newest first,
+;;              attachment, Org's yank-media), a saved one or an image from the
+;;              clipboard history (cliphist), newest first,
 ;;              previewed while you move; Org gets a link, Markdown an image
 ;;   SPC o S    browse them in dirvish, newest first, preview at point
 ;;   SPC o C-s  the same as thumbnails (image-dired)
@@ -62,16 +63,75 @@
 
 (defconst +screenshot--clipboard "⎘ Clipboard image (paste it)")
 
+;; Images from the clipboard history too (cliphist, what Win+y shows): an
+;; image copied from a browser is in no folder.  The newest
+;; `+screenshot-history-max' are decoded to files for the preview; picked,
+;; one is kept in `+screenshot-dir' as clip-ID.EXT and linked.
+(defvar +screenshot-history-max 20 "Clipboard history images offered at most.")
+
+(defun +screenshot--history-dir ()
+  (expand-file-name "emacs-clip-images/" (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
+
+(defun +screenshot--history-images ()
+  "Images in the clipboard history, newest first, as decoded files."
+  (when (executable-find "cliphist")
+    (let ((dir (+screenshot--history-dir)) out)
+      (make-directory dir t)
+      (catch 'done
+        (dolist (line (ignore-errors (process-lines "cliphist" "list")))
+          (when (string-match "\\`\\([0-9]+\\)\t\\[\\[ binary data .* \\(png\\|jpe?g\\|webp\\|bmp\\) [0-9]+x[0-9]+ ]]" line)
+            (let* ((id (match-string 1 line))
+                   (file (expand-file-name (format "%s.%s" id (match-string 2 line)) dir)))
+              (unless (file-exists-p file)
+                (with-temp-buffer
+                  (set-buffer-multibyte nil)
+                  (insert id "\t")
+                  (let ((coding-system-for-read 'binary) (coding-system-for-write 'binary))
+                    (call-process-region (point-min) (point-max) "cliphist" t t nil "decode"))
+                  (write-region nil nil file nil 'silent)))
+              (push file out)
+              (when (>= (length out) +screenshot-history-max) (throw 'done nil))))))
+      (nreverse out))))
+
+(defun +screenshot--saved-twin (file saved)
+  "The file in SAVED with FILE's bytes (Print copies a shot and saves it), or FILE.
+Only the newest 100 of SAVED are compared, and only those of FILE's size."
+  (let ((size (file-attribute-size (file-attributes file))))
+    (or (seq-find (lambda (s)
+                    (and (eql size (file-attribute-size (file-attributes s)))
+                         (equal (with-temp-buffer (set-buffer-multibyte nil)
+                                                  (insert-file-contents-literally file)
+                                                  (buffer-string))
+                                (with-temp-buffer (set-buffer-multibyte nil)
+                                                  (insert-file-contents-literally s)
+                                                  (buffer-string)))))
+                  (seq-take saved 100))
+        file)))
+
+(defun +screenshot--keep (file)
+  "FILE itself, or for a clipboard history image a copy in `+screenshot-dir'."
+  (if (string-prefix-p (+screenshot--history-dir) file)
+      (let ((kept (expand-file-name (concat "clip-" (file-name-nondirectory file)) +screenshot-dir)))
+        (copy-file file kept t)
+        kept)
+    file))
+
 ;;;###autoload
 (defun +screenshot/insert ()
   "Insert the clipboard image or a saved screenshot, newest first."
   (interactive)
   (let* ((files (+screenshot-files))
+         (history (delete-dups (mapcar (lambda (f) (+screenshot--saved-twin f files))
+                                       (+screenshot--history-images))))
          (cands (append (and (+screenshot--clipboard-image-p) (list +screenshot--clipboard))
-                        (mapcar #'abbreviate-file-name files)))
-         (annotate (lambda (c) (unless (equal c +screenshot--clipboard)
-                                 (concat "  " (+screenshot--age (expand-file-name c))))))
-         (pick (if (fboundp 'consult--read)
+                        (mapcar #'abbreviate-file-name history)
+                        (mapcar #'abbreviate-file-name (seq-difference files history))))
+         (history (seq-difference history files))
+         (annotate (lambda (c)
+                     (cond ((equal c +screenshot--clipboard) nil)
+                           ((member (expand-file-name c) history) "  clipboard history")
+                           (t (concat "  " (+screenshot--age (expand-file-name c)))))))
+         (pick (if (require 'consult nil t)
                    (consult--read cands :prompt "Screenshot: " :sort nil :require-match t
                                   :category 'file :annotate annotate
                                   :state (consult--file-preview))
@@ -79,7 +139,7 @@
                    (completing-read "Screenshot: " cands nil t)))))
     (if (equal pick +screenshot--clipboard)
         (yank-media)
-      (+screenshot-insert-file (expand-file-name pick)))))
+      (+screenshot-insert-file (+screenshot--keep (expand-file-name pick))))))
 
 ;;;###autoload
 (defun +screenshot/insert-latest (&optional n)

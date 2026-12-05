@@ -1353,6 +1353,41 @@ and meanings learned before that are dropped."
           (should-error (with-temp-buffer (+screenshot/insert-latest 3)) :type 'user-error))
       (delete-directory +screenshot-dir t))))
 
+(ert-deftest screenshot/clipboard-history-images ()
+  "Images in cliphist are decoded once, text skipped; a picked one is kept."
+  (let* ((run (make-temp-file "run" t))
+         (process-environment (cons (concat "XDG_RUNTIME_DIR=" run) process-environment))
+         (+screenshot-dir (file-name-as-directory (make-temp-file "shots" t)))
+         (decoded nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'executable-find) (lambda (_) t))
+                  ((symbol-function 'process-lines)
+                   (lambda (&rest _) '("9\tsome text" "8\t[[ binary data 39 KiB png 944x1016 ]]"
+                                       "7\t[[ binary data 2 KiB jpeg 10x10 ]]")))
+                  ((symbol-function 'call-process-region)
+                   (lambda (beg end &rest _)
+                     (let ((id (string-trim (buffer-substring beg end))))
+                       (push id decoded)
+                       (delete-region beg end)
+                       (insert "IMG" id)))))
+          (let ((files (+screenshot--history-images)))
+            (should (equal (mapcar #'file-name-nondirectory files) '("8.png" "7.jpeg")))
+            (should (equal (with-temp-buffer (insert-file-contents (car files)) (buffer-string)) "IMG8"))
+            (+screenshot--history-images)
+            (should (equal decoded '("7" "8")))
+            (let ((kept (+screenshot--keep (car files))))
+              (should (equal kept (expand-file-name "clip-8.png" +screenshot-dir)))
+              (should (file-exists-p kept)))
+            (should (equal (+screenshot--keep "/x/shot.png") "/x/shot.png"))
+            ;; The same bytes saved as a screenshot: that file stands in.
+            (let ((same (expand-file-name "s1.png" +screenshot-dir))
+                  (other (expand-file-name "s2.png" +screenshot-dir)))
+              (write-region "IMG7" nil other) (write-region "IMG8" nil same)
+              (should (equal (+screenshot--saved-twin (car files) (list other same)) same))
+              (should (equal (+screenshot--saved-twin (cadr files) (list same)) (cadr files))))))
+      (delete-directory run t)
+      (delete-directory +screenshot-dir t))))
+
 ;;; +format
 
 (load (expand-file-name "../lisp/+format" (file-name-directory (or load-file-name buffer-file-name))) nil t)
