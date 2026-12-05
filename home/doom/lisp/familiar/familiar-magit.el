@@ -12,11 +12,17 @@
 ;;   c g     (magit-commit)  commit; familiar writes the message.  The commit
 ;;           buffer opens at once, as for a plain commit, and the message
 ;;           arrives in it: nothing waits, and you edit it as any other.
-;;   c G     the same after you said why (one line): what a diff can't show.
+;;   c G     the same as you say, in a menu of its own: why the change was
+;;           made (what a diff can't show), how the message is to be written
+;;           ("with a Co-Authored-By trailer", "a long body"), and whether
+;;           thoroughly: then a model one tier higher is shown recent
+;;           messages whole and looks into earlier commits and the files
+;;           itself before it writes.  `familiar-commit-instructions' holds
+;;           what you would say every time.
 ;;   d x     (magit-diff)  explain the commit at point, the diff shown, or
 ;;           what is staged
 ;;   d v     review what is staged (or the unstaged changes)
-;;   M-g, M-r   in a commit message buffer: write the message; say why first
+;;   M-g, M-r   in a commit message buffer: write the message; the menu
 ;;
 ;; Who writes: `familiar-via' for the tasks `commit', `explain', `review' —
 ;; with `familiar-request-via' (or `familiar-task-via') set to `agent', the
@@ -43,7 +49,8 @@
   :prefix "familiar-magit-")
 
 (defcustom familiar-magit-commit-keys '("M-g" . "M-r")
-  "Keys in commit message buffers: (WRITE . WRITE-AFTER-SAYING-WHY).
+  "Keys in commit message buffers: (WRITE . WRITE-AS-YOU-SAY).
+The second opens `familiar-magit-commit-menu': why, how, how thoroughly.
 nil: none.  Takes effect when `familiar-magit-mode' is turned on."
   :type '(choice (const :tag "None" nil) (cons string string)))
 
@@ -61,9 +68,10 @@ Concise Markdown, no preamble."
 
 ;;;; Commit
 
-(defun familiar-magit--commit (args rationale)
+(defun familiar-magit--commit (args rationale &optional instructions thorough escalate)
   "Commit with ARGS; the message is written into the buffer that opens.
-RATIONALE, if any, is why the change was made."
+RATIONALE, if any, is why the change was made; INSTRUCTIONS, THOROUGH and
+ESCALATE as for `familiar-commit-message'."
   ;; With --all nothing need be staged: the message is about all of it.
   (let* ((all (seq-some (lambda (a) (member a '("--all" "-a"))) args))
          (dir default-directory)
@@ -77,7 +85,7 @@ RATIONALE, if any, is why the change was made."
                                 (or (magit-toplevel dir) dir))
               (let ((familiar-commit-diff-args (if all '("HEAD") '("--cached"))))
                 (condition-case err
-                    (familiar-commit-message nil rationale)
+                    (familiar-commit-message escalate rationale instructions thorough)
                   (user-error (message "familiar: %s" (error-message-string err))))))))
     (add-hook 'git-commit-setup-hook write 90)
     (condition-case err
@@ -105,6 +113,63 @@ RATIONALE, if any, is why the change was made."
 With prefix arg ESCALATE, use the next model tier."
   (interactive (list (read-string "Why this change: ") current-prefix-arg))
   (familiar-commit-message escalate (unless (string-blank-p rationale) rationale)))
+
+;;;;; As you say: why, how, thoroughly
+
+(defvar git-commit-mode)
+(defvar familiar-magit--commit-args nil
+  "Magit's commit arguments while `familiar-magit-commit-menu' is open.")
+
+(defun familiar-magit--standing ()
+  "A line saying what `familiar-commit-instructions' hold here, or that none do."
+  (if (and familiar-commit-instructions (not (string-blank-p familiar-commit-instructions)))
+      (concat "Always: "
+              (propertize (truncate-string-to-width
+                           (replace-regexp-in-string "[ \t]*\n[ \t]*" " " familiar-commit-instructions)
+                           70 nil nil "…")
+                          'face 'transient-value))
+    (propertize "No standing instructions (familiar-commit-instructions)"
+                'face 'transient-inactive-value)))
+
+(defun familiar-magit-commit-as-said (&optional said)
+  "Commit, or write this buffer's message, as SAID in `familiar-magit-commit-menu'.
+SAID is that menu's arguments."
+  (interactive (list (transient-args 'familiar-magit-commit-menu)))
+  (let ((why (transient-arg-value "--why=" said))
+        (how (transient-arg-value "--how=" said))
+        (thorough (and (member "--thorough" said) t))
+        (escalate (and (member "--tier-up" said) t)))
+    (if (bound-and-true-p git-commit-mode)
+        (familiar-commit-message escalate why how thorough)
+      (familiar-magit--commit familiar-magit--commit-args why how thorough escalate))))
+
+;;;###autoload (autoload 'familiar-magit-commit-menu "familiar-magit" nil t)
+(transient-define-prefix familiar-magit-commit-menu (&optional args)
+  "Commit with a message written as you say: why, how, how thoroughly.
+In a commit message buffer the message is written there.  ARGS are Magit's
+commit arguments.  What you say holds for this one message; \\[transient-set]
+keeps it for the session and \\[transient-save] for good, as in any such menu."
+  [:description familiar-magit--standing
+   ("-w" "Why the change was made" "--why="
+    :class transient-option :reader familiar-magit--read-said)
+   ("-i" "How to write it (instructions)" "--how="
+    :class transient-option :reader familiar-magit--read-said)
+   ("-t" "Thoroughly: earlier commits and the files are read" "--thorough")
+   ("-m" "A model tier higher" "--tier-up")]
+  [("g" familiar-magit-commit-as-said
+    :description (lambda () (if (bound-and-true-p git-commit-mode)
+                                "Write the message here"
+                              "Commit")))]
+  (interactive (list (and (not (bound-and-true-p git-commit-mode))
+                          (fboundp 'magit-commit-arguments)
+                          (ignore-errors (magit-commit-arguments)))))
+  (setq familiar-magit--commit-args args)
+  (transient-setup 'familiar-magit-commit-menu))
+
+(defun familiar-magit--read-said (prompt initial history)
+  "Read a line for `familiar-magit-commit-menu' with PROMPT, INITIAL and HISTORY."
+  (let ((said (read-string prompt initial history)))
+    (and (not (string-blank-p said)) said)))
 
 ;;;; Explain
 
@@ -150,7 +215,7 @@ With prefix arg ESCALATE, use the next model tier."
 (defconst familiar-magit--suffixes
   '((magit-commit "c"
                   ("g" "Commit, familiar writes the message" familiar-magit-commit)
-                  ("G" "… after you said why" familiar-magit-commit-with-rationale))
+                  ("G" "… as you say: why, how, thoroughly" familiar-magit-commit-menu))
     (magit-diff "t"
                 ("x" "Explain (familiar)" familiar-magit-explain)
                 ("v" "Review changes (familiar)" familiar-review)))
@@ -174,7 +239,7 @@ With prefix arg ESCALATE, use the next model tier."
   (when (and familiar-magit-commit-keys (boundp 'git-commit-mode-map))
     (pcase-dolist (`(,key . ,command)
                    `((,(car familiar-magit-commit-keys) . familiar-commit-message)
-                     (,(cdr familiar-magit-commit-keys) . familiar-commit-message-with-rationale)))
+                     (,(cdr familiar-magit-commit-keys) . familiar-magit-commit-menu)))
       (when (or add (eq (keymap-lookup git-commit-mode-map key) command))
         (keymap-set git-commit-mode-map key (and add command))))))
 

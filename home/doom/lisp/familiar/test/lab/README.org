@@ -41,6 +41,9 @@ test/lab/lab.sh stop
 - The frame is drawn by software and a little late: wait two seconds
   before a screenshot.
 - =lab.sh key ' '= sends nothing; a space is =-k space=.
+- After a key that should open something (Magit, a menu), check that it
+  did before typing on: =lab.sh e '(buffer-name (window-buffer (frame-selected-window (car (last (frame-list) 2)))))'=.
+  Keys typed into the wrong place are text in a buffer.
 - =lab.sh e= evaluates outside the selected window: read a window's point
   with =window-point=, the minibuffer with
   =(window-buffer (active-minibuffer-window))=.

@@ -137,13 +137,13 @@
         (progn
           (familiar-magit-mode 1)
           (should (eq (test-familiar-magit--key 'magit-commit "g") 'familiar-magit-commit))
-          (should (eq (test-familiar-magit--key 'magit-commit "G") 'familiar-magit-commit-with-rationale))
+          (should (eq (test-familiar-magit--key 'magit-commit "G") 'familiar-magit-commit-menu))
           (should (eq (test-familiar-magit--key 'magit-diff "x") 'familiar-magit-explain))
           (should (eq (test-familiar-magit--key 'magit-diff "v") 'familiar-review))
           ;; Magit's own are where they were.
           (should (eq (test-familiar-magit--key 'magit-commit "c") 'magit-commit-create))
           (should (eq (keymap-lookup git-commit-mode-map "M-g") 'familiar-commit-message))
-          (should (eq (keymap-lookup git-commit-mode-map "M-r") 'familiar-commit-message-with-rationale))
+          (should (eq (keymap-lookup git-commit-mode-map "M-r") 'familiar-magit-commit-menu))
           ;; On twice: each entry once.
           (familiar-magit-mode 1)
           (should (eq (test-familiar-magit--key 'magit-commit "g") 'familiar-magit-commit))
@@ -179,7 +179,7 @@
             (gptel-magit-install)
             (should (eq (test-familiar-magit--key 'magit-commit "g") 'familiar-magit-commit))
             (should (eq (test-familiar-magit--key 'magit-commit "G")
-                        'familiar-magit-commit-with-rationale))
+                        'familiar-magit-commit-menu))
             (should-not (test-familiar-magit--key 'magit-commit "r"))
             (should (eq (keymap-lookup git-commit-mode-map "M-g") 'familiar-commit-message))
             ;; Off: gptel-magit's are back.
@@ -195,5 +195,192 @@
         (unless had (setq features (delq 'gptel-magit features))))
       (familiar-magit-mode (if was 1 -1)))))
 
+;;;; As you say: instructions, thoroughly
+
+(ert-deftest familiar-magit/instructions-standing-and-for-once ()
+  "How to write it goes to the model: what always holds, and what was said now."
+  (test-familiar--with "feat: x"
+    (test-familiar-magit--in-repo
+     (with-temp-buffer
+       (let ((familiar-commit-instructions "Conventional Commits.  A body that says why."))
+         (familiar-commit-message nil nil "End with Co-Authored-By: Claude <c@example.org>")
+         (let ((prompt (car (car requests))))
+           (should (string-match-p "Instructions from the author" prompt))
+           (should (string-match-p "Conventional Commits\\.  A body that says why\\.\nEnd with Co-Authored-By"
+                                   prompt))
+           ;; Before the diff, after the house style.
+           (should (< (string-match "Recent commit subjects" prompt)
+                      (string-match "Instructions from the author" prompt)
+                      (string-match "Staged diff" prompt))))
+         ;; Only what always holds.
+         (familiar-commit-message)
+         (should (string-match-p "A body that says why\\.\n\nStaged diff" (car (car requests)))))
+       ;; None: not mentioned.
+       (let ((familiar-commit-instructions nil))
+         (familiar-commit-message)
+         (should-not (string-match-p "Instructions from the author" (car (car requests)))))))))
+
+(ert-deftest familiar-magit/a-long-diff-is-cut-its-summary-kept ()
+  (let ((familiar-commit-max-diff-chars 30))
+    (let ((prompt (familiar--commit-prompt (concat " a.txt | 1 +\n" (make-string 100 ?x)) "feat: a")))
+      (should (string-match-p "a\\.txt | 1 \\+" prompt))
+      (should (string-match-p "the diff is cut here" prompt))
+      (should (< (length prompt) 250)))))
+
+(ert-deftest familiar-magit/thoroughly ()
+  "A thorough message: recent messages whole, a tier higher, tools to look with."
+  (skip-unless test-familiar-available)
+  (test-familiar-magit--in-repo
+   (process-file "git" nil nil nil "-c" "user.name=t" "-c" "user.email=t@t"
+                 "commit" "-q" "-m" "feat: a file" "-m" "Because one was needed.")
+   (write-region "hello\nworld\n" nil "a.txt")
+   (process-file "git" nil nil nil "add" "a.txt")
+   (let (asked)
+     (cl-letf (((symbol-function 'familiar-request)
+                (lambda (prompt &rest args) (setq asked (cons prompt args)))))
+       (with-temp-buffer
+         (familiar-commit-message nil nil nil t)))
+     (let ((prompt (car asked)) (args (cdr asked)))
+       (should (string-match-p "The last commit messages, whole" prompt))
+       (should (string-match-p "Because one was needed\\." prompt))
+       (should (eq (plist-get args :escalate) t))
+       (should (equal (plist-get args :system) familiar--commit-system-thorough))
+       (should (equal (mapcar #'gptel-tool-name (plist-get args :reads))
+                      '("git_log" "git_show" "read_file"))))
+     ;; Not thorough: none of it.
+     (cl-letf (((symbol-function 'familiar-request)
+                (lambda (prompt &rest args) (setq asked (cons prompt args)))))
+       (with-temp-buffer (familiar-commit-message)))
+     (should-not (plist-get (cdr asked) :reads))
+     (should-not (string-match-p "The last commit messages" (car asked))))))
+
+(ert-deftest familiar-magit/look-ups-stay-inside-the-repository ()
+  "The tools read commits and files of this repository, and nothing else."
+  (skip-unless test-familiar-available)
+  (test-familiar-magit--in-repo
+   (process-file "git" nil nil nil "-c" "user.name=t" "-c" "user.email=t@t"
+                 "commit" "-q" "-m" "feat: a file")
+   (write-region "hello\nworld\nagain\n" nil "a.txt")
+   (process-file "git" nil nil nil "add" "a.txt")
+   (write-region "not staged\n" nil "a.txt")
+   (let* ((root (file-name-as-directory (file-truename default-directory)))
+          (tools (familiar--commit-tools root t))
+          (worktree (familiar--commit-tools root nil))
+          (call (lambda (name &rest args)
+                  ;; From elsewhere: the tools know their repository.
+                  (let ((default-directory temporary-file-directory))
+                    (apply (gptel-tool-function
+                            (seq-find (lambda (tool) (equal (gptel-tool-name tool) name)) tools))
+                           args)))))
+     (should (string-match-p "feat: a file" (funcall call "git_log")))
+     (should (string-match-p "chore: start" (funcall call "git_log" 5)))
+     (should-not (string-match-p "chore: start" (funcall call "git_log" 5 "a.txt")))
+     (should (string-match-p "\\+hello" (funcall call "git_show" "HEAD")))
+     (should (string-match-p "\\+hello" (funcall call "git_show" "HEAD~0" "a.txt")))
+     ;; As staged, not as the working tree has it.
+     (should (equal (funcall call "read_file" "a.txt") "hello\nworld\nagain\n"))
+     (should (equal (funcall call "read_file" "a.txt" 2 2) "world"))
+     ;; As the working tree has it, for a commit of everything.
+     (setq tools worktree)
+     (should (equal (funcall call "read_file" "a.txt") "not staged\n"))
+     ;; Not out of the repository, and no options in disguise.
+     (dolist (bad '("../x" "/etc/passwd" "-o/tmp/x" "a/../../x" ""))
+       (should (string-prefix-p "Error" (funcall call "read_file" bad))))
+     (should (string-prefix-p "Error" (funcall call "git_log" 3 "--output=/tmp/x")))
+     (dolist (bad '("--output=/tmp/x" "HEAD; rm -rf x" "main" "-p" ""))
+       (should (string-prefix-p "Error" (funcall call "git_show" bad))))
+     (should (string-prefix-p "Error" (funcall call "git_show" "HEAD" "../x")))
+     ;; A link out of the repository isn't followed.
+     (make-symbolic-link "/etc/hostname" "out")
+     (should (string-prefix-p "Error" (funcall call "read_file" "out"))))))
+
+(ert-deftest familiar-magit/the-menu-says-why-how-and-how-thoroughly ()
+  (skip-unless test-familiar-magit--has-magit)
+  (let (wrote committed)
+    (cl-letf (((symbol-function 'familiar-commit-message)
+               (lambda (&rest args) (setq wrote args)))
+              ((symbol-function 'familiar-magit--commit)
+               (lambda (&rest args) (setq committed args))))
+      ;; From Magit's commit menu: a commit, with its arguments.
+      (let ((familiar-magit--commit-args '("--all")))
+        (familiar-magit-commit-as-said
+         '("--why=the cache grew" "--how=a long body; Co-Authored-By: Claude" "--thorough"))
+        (should (equal committed
+                       '(("--all") "the cache grew" "a long body; Co-Authored-By: Claude" t nil)))
+        (should-not wrote))
+      ;; In a commit message buffer: written there.
+      (with-temp-buffer
+        (setq-local git-commit-mode t)
+        (familiar-magit-commit-as-said '("--tier-up"))
+        (should (equal wrote '(t nil nil nil)))))
+    ;; The menu's heading says what always holds.
+    (let ((familiar-commit-instructions "Conventional Commits"))
+      (should (string-match-p "Always: Conventional Commits" (familiar-magit--standing))))
+    (let ((familiar-commit-instructions nil))
+      (should (string-match-p "No standing instructions" (familiar-magit--standing))))))
+
+(ert-deftest familiar/reads-pass-on-the-answer-only ()
+  "With tools to look things up, the callback gets the answer, not the way to it."
+  (skip-unless test-familiar-available)
+  (let* ((familiar-backend test-familiar-backend)
+         (familiar-ledger-file (make-temp-file "familiar-ledger"))
+         (familiar--spent nil)
+         (familiar-request-via 'api)
+         (familiar-task-via nil)
+         (tool (gptel-make-tool :name "look" :description "Look" :args nil
+                                :function (lambda () "seen") :category "test"))
+         got offered)
+    (unwind-protect
+        (cl-letf (((symbol-function 'gptel-request)
+                   (cl-function
+                    (lambda (_prompt &key callback &allow-other-keys)
+                      (setq offered gptel-tools)
+                      (let ((info (list :tokens (list :input 10 :output 5 :cached 0))))
+                        ;; Said before looking; the calls; their results; the answer.
+                        (plist-put info :tool-use '((:name "look")))
+                        (funcall callback "Let me look first." info)
+                        (funcall callback '(tool-result . nil) info)
+                        (plist-put info :tool-use nil)
+                        (funcall callback "feat: the answer" info))))))
+          (familiar-request "p" :task 'commit :reads (list tool)
+                            :callback (lambda (response _info) (push response got)))
+          (should (equal got '("feat: the answer")))
+          (should (equal offered (list tool))))
+      (delete-file familiar-ledger-file))))
+
+(ert-deftest familiar/reads-are-served-to-the-agent-and-withdrawn ()
+  (skip-unless test-familiar-available)
+  (require 'familiar-agent)
+  (require 'familiar-agent-tools)
+  (let* ((familiar-ledger-file (make-temp-file "familiar-ledger"))
+         (familiar--spent nil)
+         (familiar-mcp-http--server nil)
+         (familiar-mcp-http-port 0)
+         (tool (gptel-make-tool :name "look" :description "Look" :args nil
+                                :function (lambda () "seen") :category "test"))
+         options finish got)
+    (unwind-protect
+        (cl-letf (((symbol-function 'familiar-agent-available-p) (lambda (&rest _) t))
+                  ((symbol-function 'familiar-agent-request)
+                   (lambda (_prompt &rest args)
+                     (setq options (plist-get args :options)
+                           finish (plist-get args :callback)))))
+          (familiar-request "p" :task 'commit :via 'agent :reads (list tool) :silent t
+                            :callback (lambda (response _info) (push response got)))
+          ;; Its tools, run unasked, where the agent finds them.
+          (should (equal (plist-get options :allowed-tools) '("mcp__emacs__look")))
+          (should (file-readable-p (plist-get options :mcp-config)))
+          (should (= (hash-table-count familiar-agent-tools--offers) 1))
+          (funcall finish "feat: the answer"
+                   (list :tokens '(:input 1 :output 1 :cached 0) :model "claude-haiku-5-5"))
+          (should (equal got '("feat: the answer")))
+          ;; Answered: no longer served, the token's file gone.
+          (should (= (hash-table-count familiar-agent-tools--offers) 0))
+          (should-not (file-exists-p (plist-get options :mcp-config))))
+      (clrhash familiar-agent-tools--offers)
+      (when (process-live-p familiar-mcp-http--server) (delete-process familiar-mcp-http--server))
+      (delete-file familiar-ledger-file))))
+
 (provide 'familiar-magit-test)
+
 ;;; familiar-magit-test.el ends here

@@ -604,15 +604,50 @@ File: familiar.info,  Node: Magit,  Next: The menu,  Prev: Org source blocks,  U
 Keys    Where              What
 --------------------------------------------------------------------------------------------
 ‘c g’   the commit menu    commit; familiar writes the message
-‘c G’   the commit menu    the same, after you said why
+‘c G’   the commit menu    the same as you say: why, how, thoroughly
 ‘d x’   the diff menu      explain the commit at point, the diff shown, or what is staged
 ‘d v’   the diff menu      review what is staged
 ‘M-g’   a commit message   write the message
-‘M-r’   a commit message   write it after you said why
+‘M-r’   a commit message   write it as you say (the same menu)
 
    The commit buffer opens at once, as for a plain commit, and the
 message arrives in it.  ‘familiar-magit-commit-keys’ changes the two
 keys of commit message buffers.  Without Magit only those two are bound.
+
+   ‘c g’ writes from the staged diff and the repository's recent
+subjects: a subject, and a body only where the why isn't obvious.  ‘c G’
+opens a menu for a message written as you say:
+
+Key    What you say
+---------------------------------------------------------------------------------------------------------
+‘-w’   why the change was made: what a diff can't show
+‘-i’   how to write this message: "a long body", "mention the migration", "end with Co-Authored-By: …"
+‘-t’   thoroughly
+‘-m’   a model tier higher
+‘g’    commit (in a commit message buffer: write the message there)
+
+   What you say holds for that one message; ‘C-x s’ in the menu keeps it
+for the session, ‘C-x C-s’ for good.
+
+   Thoroughly, the message is elaborate: what changes and why, by
+concern and not by file, and what a reader has to know.  A model one
+tier higher writes it; it is shown the last messages whole
+(‘familiar-commit-style-messages’, 5) for their tone, length and
+trailers, and it may look before it writes: at earlier commits, also
+those of one file (‘git_log’, ‘git_show’), and at the files as they will
+be committed (‘read_file’).  These three read this repository and
+nothing else, on the agent and on the API alike.
+
+   What you would say every time goes into
+‘familiar-commit-instructions’ ("Conventional Commits.  A body that says
+why.  End with Co-Authored-By: Claude <noreply@anthropic.com>"); ‘c g’
+follows it too, and the menu's heading shows it.  For one repository,
+set it in its ‘.dir-locals.el’:
+
+     ((nil . ((familiar-commit-instructions . "Conventional Commits, scope = the directory."))))
+
+   A diff longer than ‘familiar-commit-max-diff-chars’ (120000) is cut;
+its summary of files stays whole.
 
    gptel-magit (Doom's ‘:tools llm’ has it) uses the same keys.  While
 the mode is on they are familiar's, which asks whoever you set (the
@@ -803,12 +838,12 @@ Node: Tasks19225
 Node: Completion20208
 Node: Org source blocks21312
 Node: Magit22757
-Node: The menu23887
-Node: Cost and analytics25458
-Node: History and prompts26209
-Node: Bridges26880
-Node: Writing a transport27753
-Node: Development29500
+Node: The menu25685
+Node: Cost and analytics27256
+Node: History and prompts28007
+Node: Bridges28678
+Node: Writing a transport29551
+Node: Development31298
 
 End Tag Table
 

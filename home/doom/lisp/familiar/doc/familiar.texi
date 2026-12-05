@@ -612,7 +612,7 @@ like every request.  Blocks are not asked again when the file is exported
 @tab commit; familiar writes the message
 @item @samp{c G}
 @tab the commit menu
-@tab the same@comma{} after you said why
+@tab the same as you say: why@comma{} how@comma{} thoroughly
 @item @samp{d x}
 @tab the diff menu
 @tab explain the commit at point@comma{} the diff shown@comma{} or what is staged
@@ -624,12 +624,55 @@ like every request.  Blocks are not asked again when the file is exported
 @tab write the message
 @item @samp{M-r}
 @tab a commit message
-@tab write it after you said why
+@tab write it as you say (the same menu)
 @end multitable
 
 The commit buffer opens at once@comma{} as for a plain commit@comma{} and the message
 arrives in it.  @samp{familiar-magit-commit-keys} changes the two keys of
 commit message buffers.  Without Magit only those two are bound.
+
+@samp{c g} writes from the staged diff and the repository's recent subjects: a
+subject@comma{} and a body only where the why isn't obvious.  @samp{c G} opens a menu
+for a message written as you say:
+
+@multitable {aaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Key
+@tab What you say
+@item @samp{-w}
+@tab why the change was made: what a diff can't show
+@item @samp{-i}
+@tab how to write this message: ``a long body''@comma{} ``mention the migration''@comma{} ``end with Co-Authored-By: …''
+@item @samp{-t}
+@tab thoroughly
+@item @samp{-m}
+@tab a model tier higher
+@item @samp{g}
+@tab commit (in a commit message buffer: write the message there)
+@end multitable
+
+What you say holds for that one message; @samp{C-x s} in the menu keeps it for
+the session@comma{} @samp{C-x C-s} for good.
+
+Thoroughly@comma{} the message is elaborate: what changes and why@comma{} by concern
+and not by file@comma{} and what a reader has to know.  A model one tier higher
+writes it; it is shown the last messages whole
+(@samp{familiar-commit-style-messages}@comma{} 5) for their tone@comma{} length and trailers@comma{}
+and it may look before it writes: at earlier commits@comma{} also those of one
+file (@samp{git_log}@comma{} @samp{git_show})@comma{} and at the files as they will be committed
+(@samp{read_file}).  These three read this repository and nothing else@comma{} on the
+agent and on the API alike.
+
+What you would say every time goes into @samp{familiar-commit-instructions}
+(``Conventional Commits.  A body that says why.  End with Co-Authored-By:
+Claude <noreply@@anthropic.com>''); @samp{c g} follows it too@comma{} and the menu's
+heading shows it.  For one repository@comma{} set it in its @samp{.dir-locals.el}:
+
+@lisp
+((nil . ((familiar-commit-instructions . "Conventional Commits@comma{} scope = the directory."))))
+@end lisp
+
+A diff longer than @samp{familiar-commit-max-diff-chars} (120000) is cut; its
+summary of files stays whole.
 
 gptel-magit (Doom's @samp{:tools llm} has it) uses the same keys.  While the
 mode is on they are familiar's@comma{} which asks whoever you set (the agent on

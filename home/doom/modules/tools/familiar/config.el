@@ -233,14 +233,14 @@
 ;; In Magit's menus (familiar-magit.el): c g / c G commit with the message
 ;; written, d x / d v explain and review; M-g / M-r in a commit message buffer.
 (autoload 'familiar-magit-mode "familiar-magit" nil t)
-(autoload 'familiar-commit-message-with-rationale "familiar-magit" nil t)
+(autoload 'familiar-magit-commit-menu "familiar-magit" nil t)
 (after! (:any magit git-commit)
   (familiar-magit-mode 1))
 (after! git-commit
   (map! :map git-commit-mode-map
         :localleader
         :desc "Write message (familiar)" "g" #'familiar-commit-message
-        :desc "… after saying why" "G" #'familiar-commit-message-with-rationale))
+        :desc "… as you say (why, how, thoroughly)" "G" #'familiar-magit-commit-menu))
 
 (after! embark
   (map! :map (embark-region-map embark-defun-map embark-identifier-map)

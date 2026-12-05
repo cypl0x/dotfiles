@@ -94,6 +94,25 @@
   "Recent commit subjects shown to the model as the house style."
   :type 'integer)
 
+(defcustom familiar-commit-style-messages 5
+  "Recent commit messages shown whole for a thorough commit message.
+Their tone, length and trailers, which subjects don't show."
+  :type 'integer)
+
+(defcustom familiar-commit-instructions nil
+  "How commit messages are to be written, in your words; nil: as the house style.
+For instance \"Conventional Commits.  A body that says why.  End with
+Co-Authored-By: Claude <noreply@anthropic.com>\".  Where they differ from
+the repository's style, they hold.  For one repository, set it in its
+.dir-locals.el; what a message is told for once only is asked for by
+`familiar-magit-commit-menu'."
+  :type '(choice (const :tag "As the house style" nil) string))
+
+(defcustom familiar-commit-max-diff-chars 120000
+  "A diff longer than this is cut before a commit message is written for it.
+Its summary of files and line counts stays whole."
+  :type 'integer)
+
 (defcustom familiar-notify-function #'familiar-notify-desktop
   "Function called with TITLE and BODY for alerts (budget, failures)."
   :type 'function)
@@ -312,13 +331,25 @@ completion's first candidate came after 6.7 s by default."
 (declare-function familiar-agent-request "familiar-agent" (prompt &rest args))
 (declare-function familiar-agent-available-p "familiar-agent" (&optional transport))
 
+(declare-function familiar-agent-tools-offer "familiar-agent-tools" (tools &rest args))
+(declare-function familiar-agent-tools-withdraw "familiar-agent-tools" (offer))
+(declare-function familiar-agent-tools-options "familiar-agent-tools" (transport offer))
+(declare-function familiar-agent-tools-names "familiar-agent-tools" (offer))
+(defvar familiar-agent-transport)
+
 (defun familiar--request-agent (prompt model task system stream callback silent
-                                       &optional effort)
+                                       &optional effort reads)
   "Ask the agent PROMPT for TASK on MODEL; ledger and history as for the API.
 SYSTEM, STREAM, CALLBACK and SILENT as in `familiar-request'; EFFORT is
-how hard it thinks (nil: as it does by default)."
-  (let ((started (float-time))
-        (project (familiar--ledger-project))
+how hard it thinks (nil: as it does by default).  READS (gptel tools) are
+served to it over MCP while it answers, run unasked."
+  (let* ((started (float-time))
+         (project (familiar--ledger-project))
+         (offer (and reads (require 'familiar-agent-tools nil t)
+                     (familiar-agent-tools-offer reads :confirm nil)))
+         (options (and offer
+                       (append (familiar-agent-tools-options familiar-agent-transport offer)
+                               (list :allowed-tools (familiar-agent-tools-names offer)))))
         (text (if (stringp prompt) prompt
                 ;; Turns, as `gptel-request' takes them: said by the user,
                 ;; the model, the user…  An agent takes one text.
@@ -326,9 +357,12 @@ how hard it thinks (nil: as it does by default)."
                          concat (format "%s: %s\n\n" (if (cl-evenp i) "User" "Assistant") turn)))))
     (familiar-agent-request
      text :system system :model (and model (format "%s" model)) :stream stream
-     :effort effort
+     :effort effort :options options
      :callback
      (lambda (response info)
+       ;; Answered or failed: its tools are no longer served.
+       (when (and offer (or (null response) (eq response t) (not stream)))
+         (familiar-agent-tools-withdraw offer))
        (cond
         ((null response)
          (familiar--record model task nil (- (float-time) started) project 'error 'agent 0.0)
@@ -349,7 +383,7 @@ how hard it thinks (nil: as it does by default)."
               :task task :model (format "%s (agent)" answered) :tokens tokens :cost cost)))))
        (funcall callback response info)))))
 
-(cl-defun familiar-request (prompt &key task system escalate stream callback tools model backend silent via effort)
+(cl-defun familiar-request (prompt &key task system escalate stream callback tools model backend silent via effort reads)
   "Send PROMPT for TASK with SYSTEM prompt; call CALLBACK like `gptel-request'.
 The model comes from TASK's tier (one higher when ESCALATE), unless MODEL
 \(on BACKEND) is given.  STREAM gets the answer in pieces as it arrives.
@@ -361,6 +395,10 @@ background request, priced but not kept in the history, failing quietly.
 VIA, `api' or `agent', says who answers; without it `familiar-via' does.
 EFFORT (low, medium, high, xhigh, max) is how hard an agent thinks.
 An agent answers only what needs neither TOOLS nor a certain BACKEND.
+READS are gptel tools the model may look things up with, on either
+backend; read-only ones, for they run unasked.  It goes on by itself, and
+CALLBACK gets the answer only, nothing of what was said or called on the
+way.
 Returns the model used."
   (let* ((model (or model (familiar--model task escalate)))
          ;; The request runs curl here; a directory deleted since (a test
@@ -369,8 +407,8 @@ Returns the model used."
                               (expand-file-name "~/")))
          (gptel-backend (or backend familiar-backend gptel-backend))
          (gptel-model model)
-         (gptel-tools tools)
-         (gptel-use-tools (and tools t))
+         (gptel-tools (or tools reads))
+         (gptel-use-tools (and (or tools reads) t))
          (gptel-use-context nil)
          (started (float-time))
          (project (familiar--ledger-project)))
@@ -379,7 +417,8 @@ Returns the model used."
              (require 'familiar-agent nil t)
              (familiar-agent-available-p))
         (familiar--request-agent prompt model task system stream callback silent
-                                 (or effort (alist-get task familiar-task-effort)))
+                                 (or effort (alist-get task familiar-task-effort))
+                                 reads)
      (gptel-request prompt
       :system system
       :stream stream
@@ -404,7 +443,13 @@ Returns the model used."
           (when (and (null response) (not silent))
             (funcall familiar-notify-function "familiar: request failed"
                      (or (plist-get info :status) "no response")))
-          (funcall callback response info)))))
+          ;; With READS only the answer is passed on: not what was said
+          ;; before a look-up (that response has calls pending), nor the
+          ;; calls and their results.
+          (unless (and reads
+                       (or (consp response)
+                           (and (stringp response) (plist-get info :tool-use))))
+            (funcall callback response info))))))
     model))
 
 
@@ -834,8 +879,23 @@ then offer to save it under a suggested path."
   "You write git commit messages. Follow the repository's style exactly as \
 shown by its recent subjects (e.g. Conventional Commits, scopes, casing, \
 language). Subject at most 72 characters, imperative. Add a body, wrapped at \
-72, only when the why is not obvious from the subject. Reply with only the \
+72, only when the why is not obvious from the subject. Instructions from the \
+author, if there are any, come before all of this. Reply with only the \
 message.")
+
+(defconst familiar--commit-system-thorough
+  "You write git commit messages, thoroughly. Follow the repository's style \
+as its recent subjects and messages show it (e.g. Conventional Commits, \
+scopes, casing, language, trailers). A subject of at most 72 characters, \
+imperative; then a body wrapped at 72 that says what changes and why, \
+grouped by concern and not by file, and what a reviewer or a later reader \
+has to know: changed behaviour, migrations, risks, what was left out. Write \
+from what the changes do, not from the names of the files; don't retell the \
+diff line by line. Look before you write, where the diff alone doesn't say \
+what a change is for or how this repository words such a change: git_log \
+shows earlier commits (also of one file), git_show one commit, read_file a \
+file as it will be committed. Instructions from the author, if there are \
+any, come before all of this. Reply with only the message.")
 
 (defun familiar--git (&rest args)
   "Output of git with ARGS, or nil if it fails."
@@ -847,30 +907,175 @@ message.")
   "What `git diff' is given to see what a commit message is about.
 What is staged; let-bound to (\"HEAD\") for a commit of everything changed.")
 
+;;;;; What a thorough message's model may look up
+
+(defconst familiar--commit-lookup-max 40000
+  "Characters one look-up returns at most.")
+
+(defun familiar--commit-path (path)
+  "PATH if it names something inside the repository, relative to its root.
+Else an error: absolute, leading out of it, or an option in disguise."
+  (if (and (stringp path) (not (string-empty-p path))
+           (not (file-name-absolute-p path))
+           (not (string-prefix-p "-" path))
+           (not (member ".." (split-string path "/"))))
+      path
+    (error "Not a path inside the repository: %s" path)))
+
+(defun familiar--commit-cut (text)
+  "TEXT, cut at `familiar--commit-lookup-max' characters, saying so."
+  (cond ((null text) "Error: git could not show that")
+        ((> (length text) familiar--commit-lookup-max)
+         (concat (substring text 0 familiar--commit-lookup-max) "\n[… cut]"))
+        (t text)))
+
+(declare-function gptel-make-tool "gptel-request" (&rest slots))
+
+(defun familiar--commit-tools (root staged)
+  "Tools to look into the repository at ROOT with, read-only: a list.
+STAGED: files are read as staged (what a plain commit takes); else as they
+are in the working tree."
+  (let ((in-root (lambda (function)
+                   (lambda (&rest args)
+                     (let ((default-directory root))
+                       (condition-case err (apply function args)
+                         (error (format "Error: %s" (error-message-string err)))))))))
+    (list
+     (gptel-make-tool
+      :name "git_log"
+      :description "Earlier commits, newest first: hash, date, author and the whole message of each. With a path, those that touched it."
+      :args '((:name "count" :type integer :optional t
+               :description "How many (default 10, at most 50)")
+              (:name "path" :type string :optional t
+               :description "A file or directory, relative to the repository's root"))
+      :category "familiar-commit"
+      :function
+      (funcall in-root
+               (lambda (&optional count path)
+                 (familiar--commit-cut
+                  (apply #'familiar--git "log" "--no-color" "--date=short"
+                         "-n" (number-to-string
+                               (max 1 (min 50 (if (integerp count) count 10))))
+                         "--format=commit %h  %ad  %an%n%B"
+                         (and path (not (equal path ""))
+                              (list "--" (familiar--commit-path path))))))))
+     (gptel-make-tool
+      :name "git_show"
+      :description "One earlier commit: its message, the files it changed and its diff. With a path, only that file's part."
+      :args '((:name "commit" :type string
+               :description "A hash (4 to 40 hex digits) as git_log shows it, or HEAD, HEAD~1, …")
+              (:name "path" :type string :optional t
+               :description "A file, relative to the repository's root"))
+      :category "familiar-commit"
+      :function
+      (funcall in-root
+               (lambda (commit &optional path)
+                 (unless (and (stringp commit)
+                              (string-match-p
+                               "\\`\\(?:[0-9a-fA-F]\\{4,40\\}\\|HEAD\\(?:~[0-9]\\{1,4\\}\\)?\\)\\'"
+                               commit))
+                   (error "Not a commit: a hash, HEAD or HEAD~N"))
+                 (familiar--commit-cut
+                  (apply #'familiar--git "show" "--no-color" "--no-ext-diff" "--stat" "--patch"
+                         commit
+                         (and path (not (equal path ""))
+                              (list "--" (familiar--commit-path path))))))))
+     (gptel-make-tool
+      :name "read_file"
+      :description "A file of the repository as it will be committed, whole or some lines of it."
+      :args '((:name "path" :type string
+               :description "The file, relative to the repository's root")
+              (:name "start" :type integer :optional t :description "First line (default 1)")
+              (:name "end" :type integer :optional t :description "Last line (default: the last)"))
+      :category "familiar-commit"
+      :function
+      (funcall in-root
+               (lambda (path &optional start end)
+                 (let* ((path (familiar--commit-path path))
+                        (text (if staged
+                                  (familiar--git "show" (concat ":" path))
+                                (and (file-regular-p path)
+                                     ;; A link may lead out of the repository.
+                                     (file-in-directory-p (file-truename path) root)
+                                     (with-temp-buffer
+                                       (insert-file-contents path)
+                                       (buffer-string))))))
+                   (unless text (error "No such file in the repository: %s" path))
+                   (when (or (integerp start) (integerp end))
+                     (let ((lines (split-string text "\n")))
+                       (setq text (string-join
+                                   (seq-subseq lines
+                                               (max 0 (1- (or start 1)))
+                                               (min (length lines) (or end (length lines))))
+                                   "\n"))))
+                   (familiar--commit-cut text))))))))
+
+(defun familiar--commit-prompt (diff style &optional rationale instructions messages)
+  "What a commit message's model is given.
+DIFF is what is committed and STYLE the recent subjects.  RATIONALE is why
+the change was made and INSTRUCTIONS how the message is to be written,
+both in the author's words; MESSAGES are recent messages, whole."
+  (concat
+   (format "Recent commit subjects (house style):\n%s\n" (or style ""))
+   (if (and messages (not (string-blank-p messages)))
+       (format "The last commit messages, whole (their tone, length and trailers):\n%s\n"
+               messages)
+     "")
+   (if instructions
+       (format "Instructions from the author for this message (where they differ from \
+the house style, they hold):\n%s\n\n" instructions)
+     "")
+   (if rationale
+       (format "Why the change was made, from its author (the message says so, \
+in the house style):\n%s\n\n" rationale)
+     "")
+   "Staged diff:\n"
+   (if (> (length diff) familiar-commit-max-diff-chars)
+       (concat (substring diff 0 familiar-commit-max-diff-chars)
+               "\n[… the diff is cut here; the summary of files above it is whole]")
+     diff)))
+
+(defun familiar--commit-instructions (&optional once)
+  "The standing `familiar-commit-instructions' and those given ONCE, or nil."
+  (let ((all (seq-remove (lambda (text) (or (null text) (string-blank-p text)))
+                         (list familiar-commit-instructions once))))
+    (and all (mapconcat #'string-trim all "\n"))))
+
 ;;;###autoload
-(defun familiar-commit-message (&optional escalate rationale)
+(defun familiar-commit-message (&optional escalate rationale instructions thorough)
   "Write the commit message for what is staged into this buffer.
 Meant for git-commit buffers (magit's COMMIT_EDITMSG).  With prefix arg
 ESCALATE, use the next model tier.  RATIONALE (a string) is why the change
-was made, in your words: what the diff can't show."
+was made, in your words: what the diff can't show.  INSTRUCTIONS (a
+string) say how to write this one message, on top of
+`familiar-commit-instructions'.  THOROUGH: an elaborate message, from a
+model one tier higher that is shown recent messages whole and may look
+into earlier commits and the files themselves before it writes."
   (interactive "P")
-  (let ((diff (apply #'familiar--git "diff" "--stat" "--patch" "--no-color"
-                     "--no-ext-diff" familiar-commit-diff-args))
-        (style (familiar--git "log" "-n" (number-to-string familiar-commit-style-samples)
-                              "--format=%s"))
-        (buf (current-buffer)))
+  (let* ((diff (apply #'familiar--git "diff" "--stat" "--patch" "--no-color"
+                      "--no-ext-diff" familiar-commit-diff-args))
+         (style (familiar--git "log" "-n" (number-to-string familiar-commit-style-samples)
+                               "--format=%s"))
+         (messages (and thorough (> familiar-commit-style-messages 0)
+                        (familiar--git "log" "-n"
+                                       (number-to-string familiar-commit-style-messages)
+                                       "--format=%B%n----")))
+         (root (and thorough
+                    (when-let* ((top (familiar--git "rev-parse" "--show-toplevel")))
+                      (file-name-as-directory (string-trim top)))))
+         (buf (current-buffer)))
     (when (string-empty-p (string-trim (or diff "")))
       (user-error "Nothing staged"))
-    (message "familiar: writing commit message…")
+    (message (if thorough "familiar: reading the changes; the message takes a moment…"
+               "familiar: writing commit message…"))
     (familiar-request
-     (format "Recent commit subjects (house style):\n%s\n%sStaged diff:\n%s"
-             (or style "")
-             (if rationale
-                 (format "Why the change was made, from its author (the message says so, \
-in the house style):\n%s\n\n" rationale)
-               "")
-             diff)
-     :task 'commit :escalate escalate :system familiar--commit-system
+     (familiar--commit-prompt diff style rationale
+                              (familiar--commit-instructions instructions) messages)
+     :task 'commit :escalate (or escalate thorough)
+     :system (if thorough familiar--commit-system-thorough familiar--commit-system)
+     :effort (and thorough 'medium)
+     :reads (and root (require 'gptel nil t)
+                 (familiar--commit-tools root (equal familiar-commit-diff-args '("--cached"))))
      :callback (lambda (response _info)
                  (when (and (stringp response) (buffer-live-p buf))
                    (with-current-buffer buf
