@@ -28,6 +28,16 @@ test/lab/lab.sh stop
 #+end_src
 
 =LAB= is the directory it works in (default =$TMPDIR/familiar-lab=).
+=LAB_SERVER= names its server (default =familiar-lab=).  =LAB_EMACS= runs
+another Emacs instead of a GNU Emacs daemon, as a plain Emacs with one frame:
+
+#+begin_src sh
+LAB=/tmp/neo-lab LAB_SERVER=neo-lab LAB_EMACS=neomacs test/lab/lab.sh start
+#+end_src
+
+Keep the three set for every later command.  Don't evaluate anything
+that leaves the command loop (=abort-recursive-edit=, =top-level=): the
+client then never gets its answer and waits forever.
 
 * A walk in your own Emacs
 
