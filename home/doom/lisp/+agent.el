@@ -19,6 +19,107 @@
   ;; prompt — consistent with other special buffers (magit, dired).
   (evil-set-initial-state 'agent-shell-mode 'normal))
 
+;;;; Follow the output, per window ────────────────────────────────────────────
+;;
+;; shell-maker follows the output only while point is exactly at the end of
+;; the buffer and the end is visible in every window showing it.  Evil's ESC
+;; (normal state is the initial one, above) moves point a character back, so
+;; does a click on a fold or moving inside a draft: following stops, without
+;; anything on screen saying why.  One window elsewhere not at the bottom
+;; stops it everywhere.  And Doom's `make-cursor-line-fully-visible' nil lets
+;; the line being typed sit half under the mode line, while
+;; `scroll-conservatively' 10 recenters when the end runs further away.
+;;
+;; Here a window follows the output until you scroll it away from the end, and
+;; again once you bring the end back into view; where point is doesn't matter.
+;; A following window keeps the end of the buffer on its last line, so a
+;; prompt being typed stays whole above the mode line.
+
+(defvar +agent-follow-mode)
+
+(defun +agent-follow--end-start (window)
+  "The window start that puts the buffer's end on WINDOW's last line.
+Measured in pixels: lines aren't all one height (the boxed headers)."
+  (let ((height (window-body-height window t)))
+    (save-excursion
+      (goto-char (point-max))
+      (vertical-motion (- 1 (window-body-height window)) window)
+      (while (and (< (point) (point-max))
+                  (> (cdr (window-text-pixel-size window (point) (point-max)))
+                     height))
+        (vertical-motion 1 window))
+      (point))))
+
+(defun +agent-follow--state (window)
+  "WINDOW's follow state for its buffer: (BUFFER END . FOLLOWING), or nil.
+END is the buffer end WINDOW was last kept showing."
+  (let ((state (window-parameter window '+agent-follow)))
+    (and (eq (car state) (window-buffer window)) state)))
+
+(defun +agent-follow--set (window end following)
+  "Remember that WINDOW showed END and whether it is FOLLOWING."
+  (set-window-parameter window '+agent-follow
+                        (cons (window-buffer window) (cons end following))))
+
+(defun +agent-follow--pre-redisplay (window)
+  "Keep WINDOW at the end of its agent-shell buffer while it follows."
+  (let ((buffer (window-buffer window)))
+    (when (buffer-local-value '+agent-follow-mode buffer)
+      (with-current-buffer buffer
+        (let ((state (+agent-follow--state window)))
+          (cond
+           ((null state)                ; newly shown here: follow if it shows the end
+            (+agent-follow--set window (point-max)
+                                (pos-visible-in-window-p (point-max) window)))
+           ((and (cddr state) (/= (cadr state) (point-max)))
+            ;; Also when the end shows but higher up, scrolled past it.  Point
+            ;; the window leaves behind (a fold just clicked) goes to the end
+            ;; rather than holding the window back.
+            (let ((start (+agent-follow--end-start window)))
+              (unless (= start (window-start window))
+                (when (< (window-point window) start)
+                  (set-window-point window (point-max)))
+                (set-window-start window start)))
+            (+agent-follow--set window (point-max) t))))))))
+
+(defun +agent-follow--windows ()
+  "The windows the last command may have scrolled: the selected one, the wheel's."
+  (let* ((posn (and (consp last-input-event) (cadr last-input-event)))
+         (event-window (and (consp posn) (car posn))))
+    (delete-dups (seq-filter #'window-live-p
+                             (list (selected-window)
+                                   (and (windowp event-window) event-window))))))
+
+(defun +agent-follow--post-command ()
+  "Did the last command scroll an agent-shell window away from the end, or back?
+Asked of the end the window last showed, not the buffer's end now: output that
+arrived since isn't drawn yet, and doesn't count as scrolling away."
+  (dolist (window (+agent-follow--windows))
+    (let ((buffer (window-buffer window)))
+      (when (buffer-local-value '+agent-follow-mode buffer)
+        (with-current-buffer buffer
+          (let* ((state (+agent-follow--state window))
+                 (end (min (or (cadr state) (point-max)) (point-max))))
+            (+agent-follow--set window end
+                                (or (pos-visible-in-window-p end window)
+                                    (pos-visible-in-window-p (point-max) window)))))))))
+
+(define-minor-mode +agent-follow-mode
+  "Follow agent output per window, by what the window shows, not by point."
+  :lighter nil
+  (if +agent-follow-mode
+      (progn
+        (setq-local make-cursor-line-fully-visible t
+                    scroll-conservatively 101
+                    scroll-margin 0)
+        (add-hook 'post-command-hook #'+agent-follow--post-command)
+        (add-hook 'pre-redisplay-functions #'+agent-follow--pre-redisplay))
+    (kill-local-variable 'make-cursor-line-fully-visible)
+    (kill-local-variable 'scroll-conservatively)
+    (kill-local-variable 'scroll-margin)))
+
+(add-hook 'agent-shell-mode-hook #'+agent-follow-mode)
+
 ;;;; Quick-ask — minibuffer prompt without context switch ────────────────────
 
 (defun +agent/quick-ask (prompt)
