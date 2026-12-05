@@ -4523,3 +4523,28 @@ lighter on a dark background, darker on a light one; readable ones stay."
             (while +datapass--error (accept-process-output nil 0.05)))
           (should (equal (substring-no-properties (+datapass-modeline)) " 5GB")))
       (delete-directory dir t))))
+
+;;; +perf: undo history written when idle
+
+(ert-deftest perf/undo-history-is-written-later-and-only-if-unchanged ()
+  (load (expand-file-name "+perf" test-lisp-dir) nil t)
+  (let ((writes 0))
+    (cl-letf (((symbol-function 'undo-tree-save-history-from-hook)
+               (lambda () (cl-incf writes) nil)))
+      (advice-add 'undo-tree-save-history-from-hook :around #'+perf-undo-save-later-a)
+      (unwind-protect
+          (with-temp-buffer
+            ;; At save: nothing written, a write pending, the file still written (nil).
+            (should-not (undo-tree-save-history-from-hook))
+            (should (= writes 0))
+            (should (timerp +perf--undo-save-timer))
+            ;; Idle, buffer as saved: written.
+            (+perf--undo-save-now (current-buffer))
+            (should (= writes 1))
+            (should-not +perf--undo-save-timer)
+            ;; Changed since the save: its hash wouldn't match the file; skipped.
+            (undo-tree-save-history-from-hook)
+            (insert "x")
+            (+perf--undo-save-now (current-buffer))
+            (should (= writes 1)))
+        (advice-remove 'undo-tree-save-history-from-hook #'+perf-undo-save-later-a)))))

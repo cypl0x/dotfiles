@@ -813,5 +813,59 @@ Under a remap, the remapped commands count as well."
 (advice-add 'command-completion--command-for-this-buffer-function
             :override #'+perf-command-for-buffer-a)
 
+;;;; Undo history: written when idle, not inside every save
+;;
+;; Saving vault/backlog.org (90 KB) took 0.6 s.  The disk write was 3 ms;
+;; undo-tree rewriting the file's whole undo history (360 KB of zstd,
+;; through a zstd process) took 0.2 s of it, at every save, and
+;; well-formed checking again what it had just checked most of the rest
+;; (fixed in well-formed.el).  Here the history is written a second after
+;; the save, once Emacs is idle, and only if the buffer still matches the
+;; file: undo-tree stores a hash of the text and drops a history whose
+;; hash doesn't match the file when it is loaded.  Changed again before
+;; then: the next save writes it.  Killing the buffer or Emacs writes a
+;; pending one at once.
+(declare-function undo-tree-save-history-from-hook "ext:undo-tree" ())
+
+(defvar-local +perf--undo-save-timer nil "This buffer's pending history write.")
+(defvar +perf--undo-save-direct nil "Non-nil: write the history now.")
+
+(defun +perf--undo-save-now (buffer)
+  "Write BUFFER's undo history if it still matches its file."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (timerp +perf--undo-save-timer) (cancel-timer +perf--undo-save-timer))
+      (setq +perf--undo-save-timer nil)
+      (unless (buffer-modified-p)
+        (let ((+perf--undo-save-direct t))
+          (undo-tree-save-history-from-hook))))))
+
+
+(defun +perf-undo-save-later-a (fn)
+  "Around `undo-tree-save-history-from-hook' (FN): write it when idle.
+Returns nil like FN, so the file itself is still written."
+  (if +perf--undo-save-direct
+      (funcall fn)
+    (when (timerp +perf--undo-save-timer) (cancel-timer +perf--undo-save-timer))
+    (setq +perf--undo-save-timer
+          (run-with-idle-timer 1 nil #'+perf--undo-save-now (current-buffer)))
+    nil))
+
+(defun +perf-undo-save-pending-h ()
+  "Write this buffer's pending undo history (it is being killed)."
+  (when (timerp +perf--undo-save-timer)
+    (+perf--undo-save-now (current-buffer))))
+
+(defun +perf-undo-save-all-pending-h ()
+  "Write every pending undo history (Emacs is exiting)."
+  (dolist (buffer (buffer-list))
+    (when (timerp (buffer-local-value '+perf--undo-save-timer buffer))
+      (+perf--undo-save-now buffer))))
+
+(with-eval-after-load 'undo-tree
+  (advice-add 'undo-tree-save-history-from-hook :around #'+perf-undo-save-later-a)
+  (add-hook 'kill-buffer-hook #'+perf-undo-save-pending-h)
+  (add-hook 'kill-emacs-hook #'+perf-undo-save-all-pending-h))
+
 (provide '+perf)
 ;;; +perf.el ends here
