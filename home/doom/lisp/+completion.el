@@ -22,6 +22,7 @@
 (declare-function cape-file "ext:cape" (&optional interactive))
 (declare-function cape-elisp-block "ext:cape" (&optional interactive))
 (declare-function cape-capf-super "ext:cape" (&rest capfs))
+(declare-function cape-wrap-super "ext:cape" (&rest capfs))
 (declare-function org-in-src-block-p "org" (&optional inside element))
 (declare-function +org-slash-empty-capf "+org-slash" ())
 (declare-function org-at-heading-p "org" (&optional invisible-not-ok))
@@ -392,8 +393,37 @@ Near: this Org section (or paragraph) and the window; buffer: up to
 ;; capfs are keywords, tags and src blocks only.
 (add-hook 'text-mode-hook
           (defun +completion-prose-h ()
-            (add-hook 'completion-at-point-functions #'+completion-prose-capf 90 t)
+            ;; Before Doom's cape-dabbrev (depth 20): these words include its own.
+            (add-hook 'completion-at-point-functions #'+completion-prose-roam-capf 19 t)
             (add-hook 'completion-at-point-functions #'+completion-code-capf 80 t)))
+
+;; org-roam completes note titles everywhere (`org-roam-completion-everywhere',
+;; a link on RET) with a capf of its own, ahead of the words: corfu shows
+;; only the first capf that answers, so titles hid buffer words and the
+;; dictionaries.  One popup instead: the words, then the titles.
+(declare-function org-roam-complete-everywhere "ext:org-roam-node")
+(declare-function org-roam-file-p "ext:org-roam")
+(defvar org-roam-completion-functions)
+(defvar org-roam-completion-everywhere)
+
+(defun +completion-prose-roam-capf ()
+  "Words in prose and, in an org-roam file, the titles of notes."
+  (if (and (bound-and-true-p org-roam-completion-everywhere)
+           (derived-mode-p 'org-mode)
+           (fboundp 'org-roam-file-p)
+           (org-roam-file-p))
+      (cape-wrap-super #'+completion-prose-capf #'+completion--roam-titles-capf)
+    (+completion-prose-capf)))
+
+(defun +completion--roam-titles-capf ()
+  "`org-roam-complete-everywhere', its titles marked as notes in the popup."
+  (when-let* ((result (org-roam-complete-everywhere)))
+    (append result (list :annotation-function (lambda (_) "  note")
+                         :company-kind (lambda (_) 'reference)))))
+
+(with-eval-after-load 'org-roam-node
+  (setq org-roam-completion-functions
+        (remq #'org-roam-complete-everywhere org-roam-completion-functions)))
 
 ;; Inline code in prose, Org ~code~ / =verbatim= or Markdown `code`, is
 ;; mostly Emacs Lisp names here: complete those, commands first.
