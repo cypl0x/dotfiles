@@ -307,7 +307,7 @@ function), and KEYS: (KEY COMMAND) pairs."
    ["Desktop"
     ("h" "Hyprland windows" +hyprland/windows) ("t" "Tailscale" +tailscale/peers)
     ("m" "mobile data (datapass)" +datapass/dashboard)
-    ("M" "mobile analytics (full)" +datapass/report)]])
+    ("M" "mobile data analytics" +datapass/analytics)]])
 
 (map! :leader :desc "System" "o y" #'+desktop-menu)
 
@@ -766,8 +766,12 @@ datapass then fails, so the old number would otherwise claim data left."
   (unless (member '(:eval (+datapass-modeline)) global-mode-string)
     (push '(:eval (+datapass-modeline)) global-mode-string)))
 
-(autoload '+datapass/report (expand-file-name "lisp/+datapass-report" doom-user-dir) nil t)
-(autoload '+prompt-analytics/report (expand-file-name "lisp/+prompt-analytics" doom-user-dir) nil t)
+(autoload '+datapass/analytics (expand-file-name "lisp/+datapass-analytics" doom-user-dir) nil t)
+(autoload '+prompt/analytics (expand-file-name "lisp/+prompt-analytics" doom-user-dir) nil t)
+(map! :leader :desc "Prompt analytics" "o l p" #'+prompt/analytics)
+;; "analytics" is the illustrated kind (charts, figures), "report" the plain one.
+(define-obsolete-function-alias '+datapass/report #'+datapass/analytics "2026-12-05")
+(define-obsolete-function-alias '+prompt-analytics/report #'+prompt/analytics "2026-12-05")
 
 (provide '+desktop)
 ;;; +desktop.el ends here

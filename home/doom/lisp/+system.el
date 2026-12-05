@@ -235,7 +235,7 @@
     ["More"
      ("c" "containers" +desktop/containers) ("o" "listening ports" +desktop/ports)
      ("u" "USB" +desktop/usb) ("P" "PCI" +desktop/pci) ("T" "temperatures, fans" +desktop/sensors)
-     ("m" "kernel modules" +desktop/modules) ("U" "users, groups" +desktop/users)
+     ("K" "kernel modules" +desktop/modules) ("U" "users, groups" +desktop/users)
      ("i" "this machine" +desktop/machine)]))
 
 (provide '+system)

@@ -1,4 +1,4 @@
-;;; lisp/+datapass-report.el --- Full datapass analytics dashboard -*- lexical-binding: t; -*-
+;;; lisp/+datapass-analytics.el --- Full datapass analytics dashboard -*- lexical-binding: t; -*-
 ;;
 ;; Modeled after familiar-analytics: SVG charts, heatmaps, strips,
 ;; statistics tables, insights, projections, AI analysis.
@@ -57,12 +57,12 @@
 (defvar +datapass-history-file)
 (defvar +datapass-svg-p)
 
-(defvar-local +datapass-report--days nil
+(defvar-local +datapass-analytics--days nil
   "Range: nil (all), 0 (today), or N days.")
 
 ;;;; Data collection ──────────────────────────────────────────────────────────
 
-(defun +datapass-report--vnstat-json (period)
+(defun +datapass-analytics--vnstat-json (period)
   "vnstat JSON for PERIOD (\"d\" daily, \"h\" hourly, \"m\" monthly), or nil."
   (when (executable-find "vnstat")
     (condition-case nil
@@ -71,9 +71,9 @@
          :object-type 'alist)
       (error nil))))
 
-(defun +datapass-report--vnstat-days ()
+(defun +datapass-analytics--vnstat-days ()
   "Daily traffic from vnstat → list of (DATE-STRING RX-BYTES TX-BYTES), newest first."
-  (when-let* ((json (+datapass-report--vnstat-json "d"))
+  (when-let* ((json (+datapass-analytics--vnstat-json "d"))
               (ifaces (alist-get 'interfaces json))
               (iface (seq-find (lambda (i) (equal (alist-get 'name i) +datapass-net-interface)) ifaces))
               (days (alist-get 'day (alist-get 'traffic iface))))
@@ -84,9 +84,9 @@
                        .rx .tx)))
              (append days nil)))))
 
-(defun +datapass-report--vnstat-hours ()
+(defun +datapass-analytics--vnstat-hours ()
   "Hourly traffic from vnstat → list of (DATE-STRING HOUR RX TX), newest first."
-  (when-let* ((json (+datapass-report--vnstat-json "h"))
+  (when-let* ((json (+datapass-analytics--vnstat-json "h"))
               (ifaces (alist-get 'interfaces json))
               (iface (seq-find (lambda (i) (equal (alist-get 'name i) +datapass-net-interface)) ifaces))
               (hours (alist-get 'hour (alist-get 'traffic iface))))
@@ -97,7 +97,7 @@
                        .time.hour .rx .tx)))
              (append hours nil)))))
 
-(defun +datapass-report--proc-net-dev ()
+(defun +datapass-analytics--proc-net-dev ()
   "All interfaces from /proc/net/dev → alist (NAME . (RX-BYTES TX-BYTES PACKETS-RX PACKETS-TX))."
   (let (result)
     (with-temp-buffer
@@ -120,7 +120,7 @@
                   result)))))
     (nreverse result)))
 
-(defun +datapass-report--wifi-info ()
+(defun +datapass-analytics--wifi-info ()
   "Wifi info: (SSID SIGNAL-DBM LINK-QUALITY FREQ RATE), or nil."
   (let ((ssid (string-trim (shell-command-to-string
                             (format "nmcli -t -f active,ssid dev wifi | grep '^yes' | cut -d: -f2"))))
@@ -138,7 +138,7 @@
             (string-trim (shell-command-to-string
                           (format "nmcli -t -f rate dev wifi list | head -1")))))))
 
-(defun +datapass-report--connections ()
+(defun +datapass-analytics--connections ()
   "Active TCP connections → list of (STATE LOCAL REMOTE PROCESS)."
   (let (result)
     (dolist (line (cdr (split-string (shell-command-to-string "ss -tpn") "\n" t)))
@@ -150,7 +150,7 @@
 
 ;;;; Charts ───────────────────────────────────────────────────────────────────
 
-(defun +datapass-report--daily-chart (days)
+(defun +datapass-analytics--daily-chart (days)
   "SVG chart: RX+TX per day from vnstat DAYS, with cumulative line."
   (when (and +datapass-svg-p (>= (length days) 2))
     (let* ((p (+datapass--palette))
@@ -187,7 +187,7 @@
       (when (car (last days)) (svg-text svg (car (car (last days))) :x (- w 80) :y (- h 4) :fill (plist-get p :dim) :font-size 10))
       (+datapass--insert-svg svg "[traffic per day + cumulative]"))))
 
-(defun +datapass-report--rxtx-chart (days)
+(defun +datapass-analytics--rxtx-chart (days)
   "SVG chart: RX (up) and TX (down) per day, mirrored."
   (when (and +datapass-svg-p (>= (length days) 2))
     (let* ((p (+datapass--palette))
@@ -217,7 +217,7 @@
       (svg-text svg (+datapass--human-bytes mx) :x 2 :y (- mid half -4) :fill (plist-get p :dim) :font-size 10)
       (+datapass--insert-svg svg "[RX up / TX down per day]"))))
 
-(defun +datapass-report--heatmap (hours)
+(defun +datapass-analytics--heatmap (hours)
   "Weekday × hour heatmap from vnstat HOURS data."
   (when +datapass-svg-p
     (let ((grid (make-vector 168 0))
@@ -254,9 +254,9 @@
                                  :rx 3))))
             (+datapass--insert-svg svg "[traffic by weekday and hour]")))))))
 
-(defun +datapass-report--interface-bars ()
+(defun +datapass-analytics--interface-bars ()
   "SVG bars: traffic per interface from /proc/net/dev."
-  (let* ((devs (+datapass-report--proc-net-dev))
+  (let* ((devs (+datapass-analytics--proc-net-dev))
          (devs (seq-remove (lambda (d) (equal (car d) "lo")) devs))
          (totals (mapcar (lambda (d) (cons (car d) (+ (nth 1 d) (nth 2 d)))) devs))
          (grand (max 1 (apply #'+ (mapcar #'cdr totals)))))
@@ -279,7 +279,7 @@
 
 ;;;; Insights ─────────────────────────────────────────────────────────────────
 
-(defun +datapass-report--insights (data history days-data)
+(defun +datapass-analytics--insights (data history days-data)
   "Insights from DATA (current), HISTORY (readings), DAYS-DATA (vnstat daily)."
   (let (out)
     ;; Depletion forecast
@@ -326,7 +326,7 @@
                               (+datapass--human-bytes worst) (/ worst avg) (+datapass--human-bytes (round avg))))
                 out))))
     ;; Wifi signal quality
-    (when-let* ((wifi (+datapass-report--wifi-info)))
+    (when-let* ((wifi (+datapass-analytics--wifi-info)))
       (let ((dbm (nth 1 wifi)) (link (nth 2 wifi)))
         (when (< link 40)
           (push (list 'warning (format "Weak wifi signal: %d/70 (%d dBm)" link dbm)
@@ -334,7 +334,7 @@
                               (car wifi)))
                 out))))
     ;; Many active connections
-    (let ((conns (+datapass-report--connections)))
+    (let ((conns (+datapass-analytics--connections)))
       (when (> (length conns) 50)
         (push (list 'info (format "%d active TCP connections" (length conns))
                     (format "Top processes: %s. Many connections = many keep-alives = background data."
@@ -348,12 +348,12 @@
 
 ;;;; AI analysis ──────────────────────────────────────────────────────────────
 
-(defun +datapass-report--ai-analyze ()
+(defun +datapass-analytics--ai-analyze ()
   "Ask familiar/gptel to analyze the datapass dashboard data."
   (interactive)
   (let* ((data +datapass--cache)
          (history (+datapass--history))
-         (days-data (+datapass-report--vnstat-days))
+         (days-data (+datapass-analytics--vnstat-days))
          (prompt (format "Analyze this mobile data usage:\n\nPlan: %s, %s used of %s (%.1f%%), %s remaining, valid until %s.\n\n%s\n\n%s\n\nProvide: 1) trend assessment 2) anomalies 3) optimization recommendations 4) forecast accuracy. Be concise."
                          (alist-get 'plan_name data)
                          (+datapass--human-bytes (round (* (alist-get 'used_gb data) 1024 1024 1024)))
@@ -376,11 +376,11 @@
 
 ;;;; Export ────────────────────────────────────────────────────────────────────
 
-(defun +datapass-report--export-csv (file)
+(defun +datapass-analytics--export-csv (file)
   "Export datapass history + vnstat data to CSV FILE."
-  (interactive (list (read-file-name "CSV file: " nil nil nil "datapass-report.csv")))
+  (interactive (list (read-file-name "CSV file: " nil nil nil "datapass-analytics.csv")))
   (let ((history (+datapass--history))
-        (days (+datapass-report--vnstat-days)))
+        (days (+datapass-analytics--vnstat-days)))
     (with-temp-file file
       (insert "source,timestamp,used_gb,remaining_gb,percentage,rx_bytes,tx_bytes\n")
       (dolist (entry history)
@@ -392,36 +392,36 @@
     (message "Exported to %s (%d datapass readings, %d vnstat days)"
              file (length history) (length days))))
 
-;;;; The report buffer ────────────────────────────────────────────────────────
+;;;; The analytics buffer ─────────────────────────────────────────────────────
 
-(defun +datapass-report--heading (title)
+(defun +datapass-analytics--heading (title)
   "Insert TITLE as a section heading."
   (insert "\n" (propertize title 'face '(:weight bold :height 1.2)) "\n\n"))
 
-(defun +datapass-report--render ()
-  "Full analytics report."
+(defun +datapass-analytics--render ()
+  "Full datapass analytics."
   (let* ((inhibit-read-only t)
          (data +datapass--cache)
          (history (+datapass--history))
          (net (+datapass--net-bytes))
          (baseline +datapass--net-baseline)
-         (days-data (+datapass-report--vnstat-days))
-         (hours-data (+datapass-report--vnstat-hours))
-         (wifi (+datapass-report--wifi-info))
-         (conns (+datapass-report--connections)))
+         (days-data (+datapass-analytics--vnstat-days))
+         (hours-data (+datapass-analytics--vnstat-hours))
+         (wifi (+datapass-analytics--wifi-info))
+         (conns (+datapass-analytics--connections)))
     (erase-buffer)
 
     ;; 1. Title
     (insert (propertize "datapass: analytics" 'face '(:weight bold :height 1.4 :foreground "#89b4fa"))
             (propertize (format "   %s · r range · gr refresh · a AI · e CSV · q close\n"
-                                (pcase +datapass-report--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
+                                (pcase +datapass-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
                         'face 'shadow))
 
     (if (null data)
         (insert "\nNo data yet. Run datapass first.\n")
 
       ;; 2. Figures
-      (+datapass-report--heading "Figures")
+      (+datapass-analytics--heading "Figures")
       (let-alist data
         (insert (format "  %s  ·  %.1f of %.0f GB used  ·  "
                         (or .plan_name "?") .used_gb .total_gb)
@@ -447,36 +447,36 @@
                           (nth 0 wifi) (nth 1 wifi) (nth 2 wifi) (nth 3 wifi) (nth 4 wifi)))))
 
       ;; 3. Plan usage strip
-      (+datapass-report--heading "Plan usage")
+      (+datapass-analytics--heading "Plan usage")
       (+datapass--usage-strip data)
 
       ;; 4. Traffic per day + cumulative
       (when (and days-data (>= (length days-data) 2))
-        (+datapass-report--heading "Traffic per day, and in total")
-        (+datapass-report--daily-chart days-data))
+        (+datapass-analytics--heading "Traffic per day, and in total")
+        (+datapass-analytics--daily-chart days-data))
 
       ;; 5. RX/TX per day mirrored
       (when (and days-data (>= (length days-data) 2))
-        (+datapass-report--heading "Download and upload per day")
-        (+datapass-report--rxtx-chart days-data))
+        (+datapass-analytics--heading "Download and upload per day")
+        (+datapass-analytics--rxtx-chart days-data))
 
       ;; 6. Heatmap
       (when (and hours-data (>= (length hours-data) 24))
-        (+datapass-report--heading "When you consume data")
-        (+datapass-report--heatmap hours-data))
+        (+datapass-analytics--heading "When you consume data")
+        (+datapass-analytics--heatmap hours-data))
 
       ;; 7. Interface breakdown
-      (+datapass-report--heading "Traffic per interface")
-      (+datapass-report--interface-bars)
+      (+datapass-analytics--heading "Traffic per interface")
+      (+datapass-analytics--interface-bars)
 
       ;; 8. Network strip
       (when net
-        (+datapass-report--heading "Download vs upload")
+        (+datapass-analytics--heading "Download vs upload")
         (+datapass--net-strip net baseline))
 
       ;; 9. Wifi signal
       (when wifi
-        (+datapass-report--heading "Connection")
+        (+datapass-analytics--heading "Connection")
         (insert (format "  SSID:     %s\n" (nth 0 wifi)))
         (insert (format "  Signal:   %d dBm  (link quality %d/70)\n" (nth 1 wifi) (nth 2 wifi)))
         (insert "  Quality:  " (+datapass--bar (/ (nth 2 wifi) 70.0) 30
@@ -489,7 +489,7 @@
 
       ;; 10. Daily stats table
       (when (and days-data (>= (length days-data) 1))
-        (+datapass-report--heading "Daily statistics")
+        (+datapass-analytics--heading "Daily statistics")
         (insert "  Date         Download      Upload        Total         Spark\n")
         (insert "  ──────────   ──────────    ──────────    ──────────    ─────\n")
         (let ((totals (mapcar (lambda (d) (+ (nth 1 d) (nth 2 d))) (seq-take days-data 14))))
@@ -503,7 +503,7 @@
 
       ;; 11. Projections
       (when (> (length history) 1)
-        (+datapass-report--heading "Projections")
+        (+datapass-analytics--heading "Projections")
         (let-alist data
           (let* ((entries (reverse history))
                  (r0 (or (alist-get 'remaining_gb (cdar entries)) 0))
@@ -534,9 +534,9 @@
                         (format "  (%.1f → %.1f GB)\n" (car vals) (car (last vals)))))))))
 
       ;; 12. Insights
-      (let ((insights (+datapass-report--insights data history days-data)))
+      (let ((insights (+datapass-analytics--insights data history days-data)))
         (when insights
-          (+datapass-report--heading "Insights and recommendations")
+          (+datapass-analytics--heading "Insights and recommendations")
           (dolist (i insights)
             (pcase-let ((`(,level ,title ,text) i))
               (insert "  " (pcase level ('warning (propertize "⚠" 'face 'warning))
@@ -550,7 +550,7 @@
 
       ;; 13. Active connections
       (when conns
-        (+datapass-report--heading "Active connections")
+        (+datapass-analytics--heading "Active connections")
         (let ((by-proc (seq-group-by #'cadddr conns)))
           (insert (format "  %d TCP connections across %d processes\n\n" (length conns) (length by-proc)))
           (insert "  Process              Count   Remote addresses\n")
@@ -562,7 +562,7 @@
 
       ;; 14. Datapass readings table
       (when history
-        (+datapass-report--heading "Datapass readings")
+        (+datapass-analytics--heading "Datapass readings")
         (insert "  Timestamp            Used GB   Rem. GB   %Used\n")
         (insert "  ───────────────────  ────────  ────────  ─────\n")
         (dolist (entry (seq-take history 15))
@@ -572,42 +572,42 @@
 
     (goto-char (point-min))))
 
-(defvar +datapass-report-mode-map (make-sparse-keymap))
+(defvar +datapass-analytics-mode-map (make-sparse-keymap))
 
-(define-derived-mode +datapass-report-mode special-mode "Datapass Analytics"
-  "Mode for the datapass analytics report."
+(define-derived-mode +datapass-analytics-mode special-mode "Datapass Analytics"
+  "Mode for datapass analytics."
   :interactive nil
   (setq buffer-read-only t))
 
 (when (fboundp 'evil-set-initial-state)
-  (evil-set-initial-state '+datapass-report-mode 'normal)
-  (evil-define-key 'normal +datapass-report-mode-map
-    "gr" (lambda () (interactive) (+datapass-report--render))
-    "r" #'+datapass-report--range
-    "e" #'+datapass-report--export-csv
-    "a" #'+datapass-report--ai-analyze
+  (evil-set-initial-state '+datapass-analytics-mode 'normal)
+  (evil-define-key 'normal +datapass-analytics-mode-map
+    "gr" (lambda () (interactive) (+datapass-analytics--render))
+    "r" #'+datapass-analytics--range
+    "e" #'+datapass-analytics--export-csv
+    "a" #'+datapass-analytics--ai-analyze
     "q" #'quit-window))
 
 ;;;###autoload
-(defun +datapass/report ()
-  "Full datapass analytics report (like familiar-analytics)."
+(defun +datapass/analytics ()
+  "Datapass analytics: charts, heatmap, figures (like familiar-analytics)."
   (interactive)
   (require '+desktop)
   (+datapass--refresh)
   (run-at-time 2 nil
     (lambda ()
       (with-current-buffer (get-buffer-create "*datapass analytics*")
-        (+datapass-report--render)
-        (+datapass-report-mode)
+        (+datapass-analytics--render)
+        (+datapass-analytics-mode)
         (pop-to-buffer (current-buffer))))))
 
-(defun +datapass-report--range ()
+(defun +datapass-analytics--range ()
   "Choose the time range."
   (interactive)
-  (setq +datapass-report--days
+  (setq +datapass-analytics--days
         (pcase (completing-read "Range: " '("all time" "last 30 days" "last 7 days" "today") nil t)
           ("all time" nil) ("last 30 days" 30) ("last 7 days" 7) ("today" 0)))
-  (+datapass-report--render))
+  (+datapass-analytics--render))
 
-(provide '+datapass-report)
-;;; +datapass-report.el ends here
+(provide '+datapass-analytics)
+;;; +datapass-analytics.el ends here

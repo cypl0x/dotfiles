@@ -16,11 +16,11 @@
 ;;   familiar-history/*.org  — monthly history with per-turn metadata
 ;;   familiar-ask-history    — last N prompts as strings
 ;;
-;; The report excels familiar-analytics by analyzing the TEXT of prompts
+;; It excels familiar-analytics by analyzing the TEXT of prompts
 ;; (not just their cost), scoring prompt quality, and providing actionable
 ;; improvement suggestions backed by data.
 ;;
-;; SPC o y P or M-x +prompt-analytics/report
+;; SPC o l p or M-x +prompt/analytics
 ;;
 ;;   r  range (all / 30d / 7d / today)
 ;;   g  refresh
@@ -744,12 +744,12 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                         (+prompt-analytics--effectiveness turn)))))
     (message "Exported %d turns to %s" (length turns) file)))
 
-;;;; The report ───────────────────────────────────────────────────────────────
+;;;; The analytics buffer ──────────────────────────────────────────────────────
 
 (defvar-local +prompt-analytics--days nil)
 
 (defun +prompt-analytics--render ()
-  "Render the full prompt analytics report."
+  "Render prompt analytics."
   (let* ((inhibit-read-only t)
          (since (and +prompt-analytics--days
                      (if (zerop +prompt-analytics--days)
@@ -957,9 +957,9 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
     map))
 
 (define-derived-mode +prompt-analytics-mode special-mode "Prompt Analytics"
-  "Mode for the prompt analytics report.
+  "Mode for prompt analytics.
 Evil normal state for j/k/C-d/C-u/v/y navigation + visual mode.
-Report keys bound in evil normal state to avoid conflicts."
+Its keys are bound in evil normal state to avoid conflicts."
   :interactive nil
   (setq buffer-read-only t))
 
@@ -973,8 +973,8 @@ Report keys bound in evil normal state to avoid conflicts."
     "q" #'quit-window))
 
 ;;;###autoload
-(defun +prompt-analytics/report ()
-  "Full prompt analytics report."
+(defun +prompt/analytics ()
+  "Prompt analytics: what you ask, what it costs, charts and figures."
   (interactive)
   (setq +prompt-analytics--cache nil)
   (with-current-buffer (get-buffer-create "*prompt analytics*")
