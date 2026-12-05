@@ -241,7 +241,7 @@
         "format": "{}",
         "return-type": "json",
         "exec": "~/.config/hypr/scripts/waybar-claude.sh",
-        "interval": 120,
+        "interval": 300, // the endpoint answers 429 when asked often; the script shows the last numbers then
         "signal": 8,
         "on-click": "pkill -RTMIN+8 waybar",
         "on-click-right": "kitty --hold -e ~/.config/hypr/scripts/waybar-claude.sh --detail"
