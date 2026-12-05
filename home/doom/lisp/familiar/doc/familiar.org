@@ -556,7 +556,13 @@ default.
 
 =familiar-mcp-http-start= serves on 127.0.0.1:39391, or on a free port
 when that one is taken.  All share one bearer token, kept in
-=familiar-mcp-http-token-file= (mode 0600).
+=familiar-mcp-http-token-file= (mode 0600).  Its =/mcp= speaks the same
+protocol as the socket below (=familiar-mcp-rpc=), over Streamable HTTP:
+an agent that =initialize= gets a session (the =Mcp-Session-Id= header,
+ended by =DELETE=); one that sends the 2026-07-28 version metadata needs
+none.  Listening for tool changes, and a call that asked for progress,
+are answered with an event stream.  A client that goes away cancels its
+call.  HTTP agents show in =familiar-mcp-connections= as =http=.
 
 ** The socket and the bridge
 

@@ -805,7 +805,13 @@ default.
 
 @samp{familiar-mcp-http-start} serves on 127.0.0.1:39391@comma{} or on a free port
 when that one is taken.  All share one bearer token@comma{} kept in
-@samp{familiar-mcp-http-token-file} (mode 0600).
+@samp{familiar-mcp-http-token-file} (mode 0600).  Its @samp{/mcp} speaks the same
+protocol as the socket below (@samp{familiar-mcp-rpc})@comma{} over Streamable HTTP:
+an agent that @samp{initialize} gets a session (the @samp{Mcp-Session-Id} header@comma{}
+ended by @samp{DELETE}); one that sends the 2026-07-28 version metadata needs
+none.  Listening for tool changes@comma{} and a call that asked for progress@comma{}
+are answered with an event stream.  A client that goes away cancels its
+call.  HTTP agents show in @samp{familiar-mcp-connections} as @samp{http}.
 
 @menu
 * The socket and the bridge::

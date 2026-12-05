@@ -9,7 +9,7 @@ It also speaks the protocols other tools use to reach Emacs.
 
 Emacs 29.1+, gptel 0.9.9+, transient 0.9.2+.  Optional: Claude Code (the
 agent), [[https://github.com/xenodium/acp.el][acp.el]] (other agents, =familiar-agent-acp=), [[https://github.com/laurynas-biveinis/mcp-server-lib.el][mcp-server-lib]]
-(=familiar-mcp=, =familiar-mcp-http=), [[https://github.com/lizqwerscott/mcp.el][mcp.el]] (=familiar-mcp-client=), magit,
+(=familiar-mcp-start=, the emacsclient way), [[https://github.com/lizqwerscott/mcp.el][mcp.el]] (=familiar-mcp-client=), magit,
 embark, corfu.
 
 The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
@@ -30,7 +30,7 @@ The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
 | =familiar-analytics.el=  | spend, speed and recommendations, per backend                        |
 | =familiar-history.el=    | every turn in one Org history, searchable with agent transcripts    |
 | =familiar-mcp.el=        | Emacs' code knowledge (xref, imenu) as MCP tools for agents          |
-| =familiar-mcp-http.el=   | that MCP server over Streamable HTTP, inside Emacs                   |
+| =familiar-mcp-http.el=   | that MCP server over Streamable HTTP, inside Emacs (=familiar-mcp-rpc=) |
 | =familiar-mcp-rpc.el=    | the MCP protocol, both eras (2026-07-28 and initialize), for any transport |
 | =familiar-mcp-socket.el= | that server on a Unix socket beside emacsclient's: =NAME.mcp=         |
 | =lean/=                  | =familiar-mcp=, the bridge an agent starts (stdio to the socket), in Lean 4 |
