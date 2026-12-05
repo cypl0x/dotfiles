@@ -4743,3 +4743,45 @@ lighter on a dark background, darker on a light one; readable ones stay."
         (let ((text (buffer-string)))
           (dolist (s '("Agent sessions" "2 sessions" "worth $44.00" "in these 1 day: saved $40.67" "agent-shell" "claude-fable-5-2" "vault"))
             (should (string-match-p (regexp-quote s) text))))))))
+
+;;; +org-archive
+
+(ert-deftest org-archive/old-finished-entries-move ()
+  "Old finished entries are found (CLOSED or a note date) and archived;
+recent, undated and half-done ones stay."
+  (require 'org)
+  (require 'org-archive)
+  (load (expand-file-name "+org-archive" test-lisp-dir) nil t)
+  (let* ((org-directory (file-name-as-directory (make-temp-file "vault" t)))
+         (+org-archive-files '("backlog.org"))
+         (org-todo-keywords '((sequence "TODO" "|" "DONE" "KILL")))
+         (org-archive-location (concat (+org-archive-file) "::* From %s"))
+         (file (expand-file-name "backlog.org" org-directory))
+         (now (encode-time (list 0 0 12 5 12 2026 nil -1 nil))))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "* TODO open\n"
+                    "* DONE closed long ago\nCLOSED: [2026-10-01 Thu 10:00]\n"
+                    "* DONE noted long ago\n*Done [2026-10-20 Tue 09:00]:* yes\n"
+                    "* DONE recent\nCLOSED: [2026-12-01 Tue 10:00]\n"
+                    "* DONE no date\n"
+                    "* DONE parent with an open child\nCLOSED: [2026-10-01 Thu 10:00]\n** TODO child\n"
+                    "* Section\n** KILL killed long ago\nCLOSED: [2026-09-01 Tue 10:00]\n*** DONE its child\n"))
+          (let ((cands (+org-archive-candidates 30 now)))
+            (should (equal (mapcar #'cadr cands) '("closed long ago" "noted long ago" "killed long ago"))))
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t))
+                    ((symbol-function 'current-time) (lambda () now)))
+            (+org/archive-old))
+          (let ((left (with-temp-buffer (insert-file-contents file) (buffer-string)))
+                (archive (with-temp-buffer (insert-file-contents (+org-archive-file)) (buffer-string))))
+            (dolist (h '("open" "recent" "no date" "parent with an open child" "Section"))
+              (should (string-match-p (regexp-quote h) left)))
+            (dolist (h '("closed long ago" "noted long ago" "killed long ago" "its child"))
+              (should-not (string-match-p (regexp-quote h) left))
+              (should (string-match-p (regexp-quote h) archive)))
+            (should (string-match-p "^\\* From .*backlog.org" archive))))
+      (dolist (b (buffer-list))
+        (when (and (buffer-file-name b) (string-prefix-p org-directory (buffer-file-name b)))
+          (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b)))
+      (delete-directory org-directory t))))

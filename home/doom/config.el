@@ -607,6 +607,7 @@
 (load! "lisp/+proced")      ;; SPC o k: ps aux | rg, kill N, as live proced
 (load! "lisp/+screenshot")   ;; M-Y insert a screenshot, SPC o S browse them
 (load! "lisp/+format")       ;; SPC c f: Org tidy (C-u canonical), eglot, indent
+(load! "lisp/+org-archive")  ;; finished tasks older than 30 days → ~/vault/archive.org (M-x +org/archive-old)
 (load! "lisp/+org-lint")     ;; Org style rules (markdownlint-like) in org-lint and flycheck
 (load! "lisp/+diagnostics")  ;; flycheck messages at point in a child frame that fits
 (load! "lisp/+transient")   ;; SPC ' reopens the last minibuffer or transient menu
