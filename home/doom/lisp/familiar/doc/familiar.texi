@@ -79,6 +79,10 @@ The agent
 * Running a particular Claude Code::
 * Another agent over ACP::
 
+Bridges
+
+* The socket and the bridge::
+
 @end detailmenu
 @end menu
 
@@ -771,13 +775,15 @@ takes a change back.
 
 For other programs to reach Emacs:
 
-@multitable {aaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@multitable {aaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem File
 @tab What
 @item @samp{familiar-mcp}
 @tab Emacs' code knowledge (xref@comma{} imenu) as MCP tools
 @item @samp{familiar-mcp-http}
 @tab that server over Streamable HTTP@comma{} inside Emacs
+@item @samp{familiar-mcp-socket}
+@tab that server on a Unix socket@comma{} for @samp{familiar-mcp}
 @item @samp{familiar-openai}
 @tab an OpenAI-compatible endpoint (@samp{/v1/chat/completions})
 @item @samp{familiar-atuin}
@@ -800,6 +806,78 @@ default.
 @samp{familiar-mcp-http-start} serves on 127.0.0.1:39391@comma{} or on a free port
 when that one is taken.  All share one bearer token@comma{} kept in
 @samp{familiar-mcp-http-token-file} (mode 0600).
+
+@menu
+* The socket and the bridge::
+@end menu
+
+@node The socket and the bridge
+@section The socket and the bridge
+
+An agent starts its MCP servers as programs and talks to them on stdin
+and stdout.  Started as an emacsclient for each message@comma{} every call pays
+for a process; the socket and the bridge keep one connection for the
+whole session instead.
+
+@samp{familiar-mcp-socket-mode} makes Emacs listen on a Unix socket beside
+emacsclient's: @samp{$XDG_RUNTIME_DIR/emacs/NAME.mcp}@comma{} NAME the server's name
+(a daemon's own name@comma{} @samp{emacs --daemon=work} listens on @samp{work.mcp}).  The
+socket is the user's only (mode 0600); one left behind by an Emacs that
+died is replaced@comma{} one another Emacs listens on is refused.  The protocol
+is @samp{familiar-mcp-rpc}: MCP 2026-07-28 (@samp{server/discover}@comma{}
+@samp{subscriptions/listen}@comma{} version metadata on each request) and the
+@samp{initialize} handshake of 2024-11-05 to 2025-11-25@comma{} so either kind of
+agent connects.  Tool calls run outside the process filter@comma{} one after the
+other; @samp{C-g} fails the call that runs@comma{} not Emacs; an agent can cancel a
+call@comma{} and long ones report progress.  When @samp{familiar-mcp-powers} changes@comma{}
+connected agents that asked to be told get the new tool list.
+
+@samp{familiar-mcp-connections} lists the agents connected: which program@comma{} its
+process@comma{} the directory it works in@comma{} the protocol@comma{} calls@comma{} open calls@comma{}
+errors and the last tool.  @samp{k} closes a connection (its bridge connects
+again)@comma{} @samp{l} shows the traffic (@samp{familiar-mcp-rpc-log}).
+
+@samp{familiar-mcp} (in @samp{lean/}@comma{} written in Lean 4) is the bridge:
+
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Command
+@tab What
+@item @samp{familiar-mcp serve}
+@tab the agent's MCP server: stdio to the socket and back
+@item @samp{familiar-mcp setup claude}
+@tab register it with Claude Code (@samp{claude mcp add})
+@item @samp{familiar-mcp status}
+@tab is Emacs listening@comma{} what it offers@comma{} how fast
+@item @samp{familiar-mcp tools [TOOL]}
+@tab the tools@comma{} or one tool's parameters
+@item @samp{familiar-mcp call TOOL K=V…}
+@tab call a tool; values typed by its schema
+@item @samp{familiar-mcp eval CODE}
+@tab evaluate Emacs Lisp (@samp{eval} in the powers)
+@item @samp{familiar-mcp bench [--compare]}
+@tab requests timed@comma{} against an emacsclient each
+@item @samp{familiar-mcp doctor}
+@tab every link checked
+@item @samp{familiar-mcp completion SHELL}@comma{} @samp{man}
+@tab completion scripts@comma{} the manual page
+@end multitable
+
+@samp{-s NAME} picks the Emacs server (as @samp{emacsclient -s})@comma{} before or after
+the command.  While Emacs is away@comma{} an agent still starts: @samp{serve} answers
+from a cache of Emacs' last tools (@samp{~/.cache/familiar-mcp/NAME.json}) and
+a tool call says Emacs is away; with no cache@comma{} the first requests wait up
+to @samp{--wait} seconds.  When the socket appears again (inotify)@comma{} the bridge
+connects at once@comma{} replays the agent's handshake and subscriptions@comma{} and
+tells the agent if the tools changed.  Calls open when Emacs went away are
+answered.
+
+What is proved (Lean@comma{} checked when it compiles): every line the framer
+gives has no newline and their bytes are the input's; every request is
+answered while Emacs is away; every open request is answered when Emacs
+goes away; the bridge's own requests never reach the agent.
+
+Measured against a clean @samp{emacs -Q}: a request over the socket 72 µs
+(median of 500)@comma{} an @samp{emacsclient -e nil} 5.8 ms: 64 times faster.
 
 @node Writing a transport
 @chapter Writing a transport

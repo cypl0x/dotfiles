@@ -31,6 +31,9 @@ The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
 | =familiar-history.el=    | every turn in one Org history, searchable with agent transcripts    |
 | =familiar-mcp.el=        | Emacs' code knowledge (xref, imenu) as MCP tools for agents          |
 | =familiar-mcp-http.el=   | that MCP server over Streamable HTTP, inside Emacs                   |
+| =familiar-mcp-rpc.el=    | the MCP protocol, both eras (2026-07-28 and initialize), for any transport |
+| =familiar-mcp-socket.el= | that server on a Unix socket beside emacsclient's: =NAME.mcp=         |
+| =lean/=                  | =familiar-mcp=, the bridge an agent starts (stdio to the socket), in Lean 4 |
 | =familiar-mcp-client.el= | MCP servers' tools in =familiar-ask=, per turn by =@name=            |
 | =familiar-openai.el=     | an OpenAI-compatible endpoint (=/v1/chat/completions=)               |
 | =familiar-atuin.el=      | the server behind Atuin's AI (=/api/cli/chat=)                       |
@@ -91,6 +94,21 @@ Servers, when wanted:
 #+end_src
 
 All share one bearer token, kept in =familiar-mcp-http-token-file= (0600).
+
+Emacs' tools for an agent, one connection a session instead of an
+emacsclient a message:
+
+#+begin_src emacs-lisp
+(familiar-mcp-socket-mode 1)              ; $XDG_RUNTIME_DIR/emacs/server.mcp
+#+end_src
+
+#+begin_src sh
+familiar-mcp setup claude                 # claude mcp add -s user emacs -- familiar-mcp serve
+familiar-mcp doctor                       # every link checked
+#+end_src
+
+=lean/package.nix= builds the bridge with its manual and completions; see
+=familiar-mcp --help= and the manual's "The socket and the bridge".
 
 * Asking (=familiar-ask=)
 

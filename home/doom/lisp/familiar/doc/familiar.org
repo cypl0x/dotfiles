@@ -539,6 +539,7 @@ For other programs to reach Emacs:
 |-----------------------+-----------------------------------------------------|
 | =familiar-mcp=        | Emacs' code knowledge (xref, imenu) as MCP tools    |
 | =familiar-mcp-http=   | that server over Streamable HTTP, inside Emacs      |
+| =familiar-mcp-socket= | that server on a Unix socket, for =familiar-mcp=    |
 | =familiar-openai=     | an OpenAI-compatible endpoint (=/v1/chat/completions=) |
 | =familiar-atuin=      | the server behind Atuin's AI                        |
 | =familiar-acp=        | familiar as an ACP agent other editors launch       |
@@ -556,6 +557,62 @@ default.
 =familiar-mcp-http-start= serves on 127.0.0.1:39391, or on a free port
 when that one is taken.  All share one bearer token, kept in
 =familiar-mcp-http-token-file= (mode 0600).
+
+** The socket and the bridge
+
+An agent starts its MCP servers as programs and talks to them on stdin
+and stdout.  Started as an emacsclient for each message, every call pays
+for a process; the socket and the bridge keep one connection for the
+whole session instead.
+
+=familiar-mcp-socket-mode= makes Emacs listen on a Unix socket beside
+emacsclient's: =$XDG_RUNTIME_DIR/emacs/NAME.mcp=, NAME the server's name
+(a daemon's own name, =emacs --daemon=work= listens on =work.mcp=).  The
+socket is the user's only (mode 0600); one left behind by an Emacs that
+died is replaced, one another Emacs listens on is refused.  The protocol
+is =familiar-mcp-rpc=: MCP 2026-07-28 (=server/discover=,
+=subscriptions/listen=, version metadata on each request) and the
+=initialize= handshake of 2024-11-05 to 2025-11-25, so either kind of
+agent connects.  Tool calls run outside the process filter, one after the
+other; =C-g= fails the call that runs, not Emacs; an agent can cancel a
+call, and long ones report progress.  When =familiar-mcp-powers= changes,
+connected agents that asked to be told get the new tool list.
+
+=familiar-mcp-connections= lists the agents connected: which program, its
+process, the directory it works in, the protocol, calls, open calls,
+errors and the last tool.  =k= closes a connection (its bridge connects
+again), =l= shows the traffic (=familiar-mcp-rpc-log=).
+
+=familiar-mcp= (in =lean/=, written in Lean 4) is the bridge:
+
+| Command                           | What                                                  |
+|-----------------------------------+-------------------------------------------------------|
+| =familiar-mcp serve=              | the agent's MCP server: stdio to the socket and back  |
+| =familiar-mcp setup claude=       | register it with Claude Code (=claude mcp add=)       |
+| =familiar-mcp status=             | is Emacs listening, what it offers, how fast          |
+| =familiar-mcp tools [TOOL]=       | the tools, or one tool's parameters                   |
+| =familiar-mcp call TOOL K=V…=     | call a tool; values typed by its schema               |
+| =familiar-mcp eval CODE=          | evaluate Emacs Lisp (=eval= in the powers)            |
+| =familiar-mcp bench [--compare]=  | requests timed, against an emacsclient each           |
+| =familiar-mcp doctor=             | every link checked                                    |
+| =familiar-mcp completion SHELL=, =man= | completion scripts, the manual page              |
+
+=-s NAME= picks the Emacs server (as =emacsclient -s=), before or after
+the command.  While Emacs is away, an agent still starts: =serve= answers
+from a cache of Emacs' last tools (=~/.cache/familiar-mcp/NAME.json=) and
+a tool call says Emacs is away; with no cache, the first requests wait up
+to =--wait= seconds.  When the socket appears again (inotify), the bridge
+connects at once, replays the agent's handshake and subscriptions, and
+tells the agent if the tools changed.  Calls open when Emacs went away are
+answered.
+
+What is proved (Lean, checked when it compiles): every line the framer
+gives has no newline and their bytes are the input's; every request is
+answered while Emacs is away; every open request is answered when Emacs
+goes away; the bridge's own requests never reach the agent.
+
+Measured against a clean =emacs -Q=: a request over the socket 72 µs
+(median of 500), an =emacsclient -e nil= 5.8 ms: 64 times faster.
 
 * Writing a transport
 

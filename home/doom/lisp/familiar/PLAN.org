@@ -77,6 +77,9 @@ say what the subscription saved.
 | 2026-12-04 | familiar-complete, agent's default effort | C (one-shot) | 6.65 s (first candidate) | 7.74 s | - | the model thinks first |
 | 2026-12-04 | familiar-complete, effort low (=familiar-task-effort=), 2 runs | C (one-shot) | 1.96–3.16 s | 3.31–3.96 s | - | further candidates 0.2–0.4 s apart |
 | 2026-12-04 | the same with MAX_THINKING_TOKENS=0, 2 runs | C (one-shot) | 1.73–2.36 s | 2.40–3.39 s | - | within noise of effort low; not adopted |
+| 2026-12-05 | MCP request (server/discover), clean =emacs -Q=, median of 500 | socket + =familiar-mcp= | - | 72 µs | - | =familiar-mcp bench --compare=; p95 144 µs |
+| 2026-12-05 | the same, an =emacsclient -e nil= each, median of 50 | emacsclient | - | 5.8 ms | - | 64 times the socket |
+| 2026-12-05 | the same against the user's Emacs | socket | - | 1.1 ms | - | ~1 ms waiting before Emacs reads; not the bridge (strace); cause open |
 
 The agent announces itself (=init=) only once it has a prompt, so "ready"
 can't be awaited; a process started early still answers its first prompt
@@ -137,6 +140,8 @@ Code's own tools stay off (=familiar-ask-agent-builtin-tools=); other tools
 in a turn (an =@server='s) restart the process and resume the session.
 *** DONE P4.2 Confirmation policy (=familiar-ask-confirm-tools=) for agent tool calls — familiar-agent-tools/confirmation; live: a declined call didn't run and the agent said so
 *** DONE P4.3 Tool calls shown as folded =#+begin_tool= blocks, like gptel's, under the tool's own name — familiar-ask-agent/tool-calls-are-folded-blocks, familiar-agent-tools/handshake-and-list (display name)
+*** DONE P4.4 Emacs' MCP server on a Unix socket, for any agent, one connection a session (2026-12-05): =familiar-mcp-rpc= (both protocol eras, calls outside the filter, cancellation, progress, list_changed), =familiar-mcp-socket= (=NAME.mcp= beside emacsclient's), =familiar-mcp-connections= — familiar-mcp-rpc-test/* (12); live: Claude Code 2.1.336's own handshake, modern era
+*** DONE P4.5 =familiar-mcp=, the stdio bridge in Lean 4 (=lean/=): one poll loop, reconnect by inotify, handshake and subscriptions replayed, a cache for when Emacs is away; proved: framing, every request answered offline and when Emacs goes, the bridge's own answers kept back; commands status, tools, call, eval, bench, doctor, setup claude; =--help=, man page and bash/zsh/fish completion from one command tree — =lake exe tests= (33), in the Nix build; live: registered as the user's =emacs= server, real =claude -p= sessions called eval_elisp and outline, Emacs killed and restarted under a session, tools changed under it; lab: the connections list by =M-x=
 
 ** P5 One ledger, one history, one analytics
 *** DONE P5.1 Ledger: backend field, $0 billed, API-equivalent kept — asserted in /a-turn; live ledger shows 0.0 spent, equivalents kept
@@ -203,3 +208,9 @@ in a turn (an =@server='s) restart the process and resume the session.
 - 2026-12-04 :: Correction to an earlier statement: =claude-agent-acp= does
   run the Claude Code CLI (its wrapper sets =CLAUDE_CODE_EXECUTABLE= to the
   llm-agents =claude-code=); it is not independent of it.
+- 2026-12-05 :: emacs MCP over a Unix socket and the Lean bridge.  Found
+  on the way: the bridge linked all of Lean (141 MB) because importing any
+  =Lean.*= module makes =main= call =lean_initialize()=; Lean's JSON is now
+  part of the package (5 MB).  A socket started under =--daemon=NAME= was
+  named =server.mcp= (=server-name= is set after the init files).  The
+  message log counted all its lines for every message.
