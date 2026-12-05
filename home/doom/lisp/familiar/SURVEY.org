@@ -35,6 +35,7 @@ section before relying on one.
 | magit-gptcommit [R] | llm package | Message generated when you stage, shown as a section of magit-status; quick commit; cache; large diffs truncated in proportion | Partly: status section, quick commit, cache by diff hash |
 | mcp.el [S] | MCP client | mcp-hub: start/stop/restart servers, logs, tools/resources | Already used; a menu entry opening it suffices |
 | greger.el [R] | Anthropic API via curl | The chat as an editable text file with tool sections; allow-list of shell commands in the file | No: the Org buffer is this already |
+| claude-shell [R] | Anthropic API via curl (shell-maker) | Nothing familiar lacks: a chat, Claude 3 models, no tools, no saved conversations; its README calls it superseded by chatgpt-shell | No |
 
 No surveyed package drives Claude Code over stream-json (all use a terminal
 emulator, the IDE WebSocket protocol, or ACP), and none appends completion
