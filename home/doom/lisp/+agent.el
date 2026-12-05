@@ -51,15 +51,22 @@ Measured in pixels: lines aren't all one height (the boxed headers)."
       (point))))
 
 (defun +agent-follow--state (window)
-  "WINDOW's follow state for its buffer: (BUFFER END . FOLLOWING), or nil.
-END is the buffer end WINDOW was last kept showing."
+  "WINDOW's follow state for its buffer: (BUFFER END FOLLOWING HEIGHT), or nil.
+END is the buffer end WINDOW was last kept showing, HEIGHT its body height
+in pixels then."
   (let ((state (window-parameter window '+agent-follow)))
-    (and (eq (car state) (window-buffer window)) state)))
+    (and (proper-list-p state) (= (length state) 4)
+         (eq (car state) (window-buffer window)) state)))
 
 (defun +agent-follow--set (window end following)
   "Remember that WINDOW showed END and whether it is FOLLOWING."
   (set-window-parameter window '+agent-follow
-                        (cons (window-buffer window) (cons end following))))
+                        (list (window-buffer window) end following
+                              (window-body-height window t))))
+
+(defun +agent-follow--resized-p (window state)
+  "Whether WINDOW changed height since STATE (a popup opened or closed)."
+  (/= (nth 3 state) (window-body-height window t)))
 
 (defun +agent-follow--pre-redisplay (window)
   "Keep WINDOW at the end of its agent-shell buffer while it follows."
@@ -71,7 +78,9 @@ END is the buffer end WINDOW was last kept showing."
            ((null state)                ; newly shown here: follow if it shows the end
             (+agent-follow--set window (point-max)
                                 (pos-visible-in-window-p (point-max) window)))
-           ((and (cddr state) (/= (cadr state) (point-max)))
+           ((and (nth 2 state)
+                 (or (/= (nth 1 state) (point-max))
+                     (+agent-follow--resized-p window state)))
             ;; Also when the end shows but higher up, scrolled past it.  Point
             ;; the window leaves behind (a fold just clicked) goes to the end
             ;; rather than holding the window back.
@@ -93,16 +102,19 @@ END is the buffer end WINDOW was last kept showing."
 (defun +agent-follow--post-command ()
   "Did the last command scroll an agent-shell window away from the end, or back?
 Asked of the end the window last showed, not the buffer's end now: output that
-arrived since isn't drawn yet, and doesn't count as scrolling away."
+arrived since isn't drawn yet, and doesn't count as scrolling away.  Nor does
+a window made smaller, by a popup: that is no scrolling."
   (dolist (window (+agent-follow--windows))
     (let ((buffer (window-buffer window)))
       (when (buffer-local-value '+agent-follow-mode buffer)
         (with-current-buffer buffer
-          (let* ((state (+agent-follow--state window))
-                 (end (min (or (cadr state) (point-max)) (point-max))))
-            (+agent-follow--set window end
-                                (or (pos-visible-in-window-p end window)
-                                    (pos-visible-in-window-p (point-max) window)))))))))
+          (let ((state (+agent-follow--state window)))
+            (unless (and state (+agent-follow--resized-p window state))
+              (let ((end (min (or (nth 1 state) (point-max)) (point-max))))
+                (+agent-follow--set
+                 window end
+                 (or (pos-visible-in-window-p end window)
+                     (pos-visible-in-window-p (point-max) window)))))))))))
 
 (define-minor-mode +agent-follow-mode
   "Follow agent output per window, by what the window shows, not by point."
