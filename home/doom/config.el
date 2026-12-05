@@ -694,7 +694,22 @@
         smtpmail-smtp-server "smtp.fastmail.com"
         smtpmail-smtp-service 465
         smtpmail-stream-type 'ssl
-        smtpmail-smtp-user "wolfhard@fastmail.com"))
+        smtpmail-smtp-user "wolfhard@fastmail.com")
+  ;; New mail: a desktop notification and the unread count in the mode line
+  ;; (mu4e's own, 1.10+; the query is the favorite bookmark, unread mail).
+  (setq mu4e-notification-support t)
+  (mu4e-modeline-mode 1))
+
+;; Fetch in the background: mu4e only syncs (mu4e-update-interval) while it
+;; runs, and it ran only once opened.  The main daemon starts it hidden a
+;; minute after it is idle; SPC o m opens the view as before.
+(when (eq (daemonp) t)
+  (run-with-idle-timer
+   60 nil (lambda ()
+            (when (require 'mu4e nil t)
+              (condition-case err (mu4e t)
+                (error (message "mu4e not started in the background: %s"
+                                (error-message-string err))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; RSS — elfeed + Inoreader OPML
