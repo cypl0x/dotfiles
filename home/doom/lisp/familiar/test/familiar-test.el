@@ -372,6 +372,79 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
      (should (string-match-p "^2: .*alpha" out))
      (should (string-match-p "^5: .*gamma" out)))))
 
+(ert-deftest familiar-mcp/powers-decide-the-tools ()
+  (let ((ids (lambda () (mapcar (lambda (spec) (plist-get (cdr spec) :id))
+                                (familiar-mcp--tool-specs)))))
+    (let ((familiar-mcp-powers nil))
+      (should (equal (funcall ids) '("definitions" "references" "outline"))))
+    (let ((familiar-mcp-powers '(buffers eval edit)))
+      (should (equal (funcall ids) '("definitions" "references" "outline" "buffer_text"
+                                     "messages" "eval_elisp" "edit_file"))))))
+
+(ert-deftest familiar-mcp/eval-elisp ()
+  (cl-letf (((symbol-function 'mcp-server-lib-tool-throw) (lambda (msg) (error "%s" msg))))
+    (should (equal (familiar-mcp-eval-elisp "(+ 40 2)") "42"))
+    ;; Several forms, lexical: the last one's value.
+    (should (equal (familiar-mcp-eval-elisp "(setq test-familiar--x 1) (let ((y 2)) (funcall (lambda () (+ y test-familiar--x))))")
+                   "3"))
+    (should (equal (familiar-mcp-eval-elisp "\"a\nb\"") "\"a\nb\""))
+    ;; A question fails the call; it doesn't wait for anybody.
+    (should (string-match-p "asked a question"
+                            (cadr (should-error (familiar-mcp-eval-elisp "(y-or-n-p \"Sure? \")")))))
+    (should-error (familiar-mcp-eval-elisp "(car 1)"))
+    (should-error (familiar-mcp-eval-elisp "(unbalanced"))
+    (should-error (familiar-mcp-eval-elisp "   "))
+    (let ((familiar-mcp-eval-timeout 0.2))
+      (should (string-match-p "Timed out"
+                              (cadr (should-error (familiar-mcp-eval-elisp "(sleep-for 2)"))))))
+    (let ((familiar-mcp-max-chars 10))
+      (should (string-match-p "more characters cut" (familiar-mcp-eval-elisp "(make-string 50 ?x)"))))))
+
+(ert-deftest familiar-mcp/buffer-text-and-messages ()
+  (cl-letf (((symbol-function 'mcp-server-lib-tool-throw) (lambda (msg) (error "%s" msg))))
+    (with-temp-buffer
+      (rename-buffer "*familiar-mcp-test*" t)
+      (insert "one\ntwo\nthree\n")
+      (should (equal (familiar-mcp-buffer-text (buffer-name)) "one\ntwo\nthree\n"))
+      (should (equal (familiar-mcp-buffer-text (buffer-name) "2" "2") "two\n"))
+      (should-error (familiar-mcp-buffer-text (buffer-name) "x")))
+    (should-error (familiar-mcp-buffer-text "*no such buffer*"))
+    (message "familiar-mcp-test %s" "marker")
+    (should (string-match-p "familiar-mcp-test marker" (familiar-mcp-messages "5")))))
+
+(ert-deftest familiar-mcp/edit-file-through-its-buffer ()
+  (cl-letf (((symbol-function 'mcp-server-lib-tool-throw) (lambda (msg) (error "%s" msg))))
+    (let ((file (make-temp-file "familiar-mcp" nil ".org" "* a\nalpha\n* b\nbeta\nbeta\n"))
+          (familiar-mcp-edit-function nil))
+      (unwind-protect
+          (progn
+            ;; Not open: opened, changed, saved.
+            (should (string-match-p "changed and saved" (familiar-mcp-edit-file file "alpha" "ALPHA")))
+            (should (string-search "ALPHA" (with-temp-buffer (insert-file-contents file) (buffer-string))))
+            (should-error (familiar-mcp-edit-file file "beta" "x"))     ; twice
+            (should-error (familiar-mcp-edit-file file "gamma" "x"))    ; not there
+            (should-error (familiar-mcp-edit-file "rel.org" "a" "b")) ; relative
+            ;; Open with the user's unsaved edit: both kept, nothing saved.
+            (with-current-buffer (find-buffer-visiting file)
+              (goto-char (point-max)) (insert "mine\n"))
+            (should (string-match-p "not saved" (familiar-mcp-edit-file file "* b" "* B")))
+            (with-current-buffer (find-buffer-visiting file)
+              (should (string-search "* B" (buffer-string)))
+              (should (string-search "mine" (buffer-string))))
+            (should-not (string-search "* B" (with-temp-buffer (insert-file-contents file) (buffer-string))))
+            ;; A merging function, if set, is used.
+            (let* ((called nil)
+                   (familiar-mcp-edit-function
+                    (lambda (f fn) (setq called f)
+                      (with-current-buffer (find-buffer-visiting f)
+                        (save-excursion (goto-char (point-min)) (funcall fn)))
+                      'in-buffer)))
+              (familiar-mcp-edit-file file "mine" "MINE")
+              (should (equal called file))))
+        (when-let* ((b (find-buffer-visiting file)))
+          (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b))
+        (delete-file file)))))
+
 (ert-deftest familiar-mcp/errors-are-reported ()
   (test-familiar--with-elisp-file
    "(defun a () 1)\n"

@@ -758,6 +758,15 @@ File                  What
 ‘familiar-acp’        familiar as an ACP agent other editors launch
 ‘familiar-a2a’        an A2A agent, and a client
 
+   ‘familiar-mcp’ offers three read-only tools (‘definitions’,
+‘references’, ‘outline’).  ‘familiar-mcp-powers’ adds more for every
+agent that starts with the server: ‘buffers’ (‘buffer_text’,
+‘messages’), ‘eval’ (‘eval_elisp’; a question in the minibuffer fails
+the call, it doesn't wait) and ‘edit’ (‘edit_file’: one exact
+replacement through the file's buffer; unsaved edits there are kept and
+then nothing is saved).  ‘familiar-mcp-edit-function’ can merge with
+them instead.  None is on by default.
+
    ‘familiar-mcp-http-start’ serves on 127.0.0.1:39391, or on a free
 port when that one is taken.  All share one bearer token, kept in
 ‘familiar-mcp-http-token-file’ (mode 0600).
@@ -852,8 +861,8 @@ Node: The menu26330
 Node: Cost and analytics27901
 Node: History and prompts28652
 Node: Bridges29323
-Node: Writing a transport30196
-Node: Development31960
+Node: Writing a transport30753
+Node: Development32517
 
 End Tag Table
 

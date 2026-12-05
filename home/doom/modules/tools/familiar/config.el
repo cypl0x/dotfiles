@@ -152,6 +152,13 @@
 ;; MCP bridge for agents (claude mcp add ... emacs-mcp-stdio.sh
 ;; --init-function=familiar-mcp-start); see familiar-mcp.el.
 (autoload 'familiar-mcp-start "familiar-mcp")
+;; Your call (2026-12-05): agents read buffers, evaluate and edit through
+;; the server instead of emacsclient in a shell.  Edits go through
+;; +merge-edit-file: next to your unsaved edits, saved only without them.
+(after! familiar-mcp
+  (setq familiar-mcp-powers '(buffers eval edit))
+  (when (fboundp '+merge-edit-file)
+    (setq familiar-mcp-edit-function #'+merge-edit-file)))
 (autoload 'familiar-mcp-stop "familiar-mcp")
 
 ;; The same tools over HTTP, served by this Emacs (familiar-mcp-http.el):

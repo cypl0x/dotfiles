@@ -788,6 +788,15 @@ For other programs to reach Emacs:
 @tab an A2A agent@comma{} and a client
 @end multitable
 
+@samp{familiar-mcp} offers three read-only tools (@samp{definitions}@comma{} @samp{references}@comma{}
+@samp{outline}).  @samp{familiar-mcp-powers} adds more for every agent that starts
+with the server: @samp{buffers} (@samp{buffer_text}@comma{} @samp{messages})@comma{} @samp{eval}
+(@samp{eval_elisp}; a question in the minibuffer fails the call@comma{} it doesn't
+wait) and @samp{edit} (@samp{edit_file}: one exact replacement through the file's
+buffer; unsaved edits there are kept and then nothing is saved).
+@samp{familiar-mcp-edit-function} can merge with them instead.  None is on by
+default.
+
 @samp{familiar-mcp-http-start} serves on 127.0.0.1:39391@comma{} or on a free port
 when that one is taken.  All share one bearer token@comma{} kept in
 @samp{familiar-mcp-http-token-file} (mode 0600).

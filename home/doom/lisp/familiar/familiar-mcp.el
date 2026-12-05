@@ -23,8 +23,15 @@
 ;;     <mcp-server-lib>/emacs-mcp-stdio.sh --server-id=familiar \
 ;;     --init-function=familiar-mcp-start --stop-function=familiar-mcp-stop
 ;;
-;; All tools are read-only.  Positions are FILE + LINE + SYMBOL, which agents
-;; already have from grep output.
+;; The three code tools are read-only.  Positions are FILE + LINE + SYMBOL,
+;; which agents already have from grep output.
+;;
+;; More, when `familiar-mcp-powers' allows it: `buffers' (buffer_text,
+;; messages: what Emacs shows), `eval' (eval_elisp) and `edit' (edit_file:
+;; a change made through the file's buffer, next to unsaved edits).  An
+;; agent then needs no emacsclient in a shell, whose quoting breaks and
+;; whose call hangs on a question in the minibuffer; here a question fails
+;; the call instead.
 ;;
 ;;; Code:
 
@@ -40,6 +47,34 @@
 (declare-function mcp-server-lib-start "ext:mcp-server-lib-commands" ())
 
 (defvar familiar-mcp-max-results 50 "Cap on locations returned per call.")
+
+(defgroup familiar-mcp nil
+  "Emacs as an MCP server for coding agents."
+  :group 'familiar)
+
+(defcustom familiar-mcp-powers nil
+  "What agents may do through the MCP server besides reading code.
+A list of: `buffers' (read any buffer and *Messages*), `eval' (evaluate
+Emacs Lisp), `edit' (change files through their buffers).  Every agent
+started on this machine with the server registered gets them, so the
+default is none.  Read when the server starts (with an agent's session)."
+  :type '(set (const :tag "Read buffers and *Messages*" buffers)
+              (const :tag "Evaluate Emacs Lisp" eval)
+              (const :tag "Edit files through their buffers" edit)))
+
+(defcustom familiar-mcp-max-chars 40000
+  "Characters a buffer_text, messages or eval_elisp call returns at most."
+  :type 'natnum)
+
+(defcustom familiar-mcp-eval-timeout 10
+  "Seconds an eval_elisp call may take.
+Only while Emacs waits: a busy loop can't be cut short."
+  :type 'number)
+
+(defvar familiar-mcp-edit-function nil
+  "A function (FILE FN) that calls FN in FILE's buffer for an edit, or nil.
+It returns `saved' or `in-buffer'.  For a buffer that merges what changed
+on disk with unsaved edits (for instance Doom's +merge-edit-file).")
 
 (defun familiar-mcp--throw (fmt &rest args)
   "Fail the tool call with a message from FMT and ARGS, as `format' does."
@@ -152,6 +187,163 @@ MCP Parameters:
                    (sort items (lambda (a b) (< (cdr a) (cdr b))))
                    "\n")))))
 
+;;;; Buffers, evaluation, edits (`familiar-mcp-powers')
+
+(defun familiar-mcp--cut (text)
+  "TEXT, cut at `familiar-mcp-max-chars', saying so."
+  (if (> (length text) familiar-mcp-max-chars)
+      (concat (substring text 0 familiar-mcp-max-chars)
+              (format "\n[… %d more characters cut]" (- (length text) familiar-mcp-max-chars)))
+    text))
+
+(defun familiar-mcp--number (value what)
+  "VALUE (a string, number or nil) as a positive integer or nil; WHAT names it."
+  (cond ((or (null value) (equal value "")) nil)
+        ((and (integerp value) (> value 0)) value)
+        ((and (stringp value) (string-match-p "\\`[0-9]+\\'" value)
+              (> (string-to-number value) 0))
+         (string-to-number value))
+        (t (familiar-mcp--throw "Bad %s: %S" what value))))
+
+(defun familiar-mcp--lines (start end)
+  "Text of lines START to END (nil: first, last) of the current buffer."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (let ((beg (if start (progn (goto-char (point-min)) (forward-line (1- start)) (point))
+                   (point-min)))
+            (fin (if end (progn (goto-char (point-min)) (forward-line end) (point))
+                   (point-max))))
+        (buffer-substring-no-properties beg (max beg fin))))))
+
+(defun familiar-mcp-buffer-text (buffer &optional start end)
+  "Text of BUFFER (a buffer's name or a file's path), lines START to END.
+A file is read through its buffer: what Emacs has, unsaved edits included.
+
+MCP Parameters:
+  buffer - A buffer name (e.g. *Messages*, notes.org) or an absolute file path
+  start - First line, 1-based (optional)
+  end - Last line (optional)"
+  (let ((buf (or (get-buffer buffer)
+                 (and (file-name-absolute-p buffer) (find-buffer-visiting buffer))
+                 (familiar-mcp--throw "No buffer %s (a file not open in Emacs: read it from disk)"
+                                      buffer))))
+    (with-current-buffer buf
+      (familiar-mcp--cut (familiar-mcp--lines (familiar-mcp--number start "start")
+                                              (familiar-mcp--number end "end"))))))
+
+(defun familiar-mcp-messages (&optional lines)
+  "The last LINES (default 30) lines of *Messages*.
+
+MCP Parameters:
+  lines - How many lines from the end (optional, default 30)"
+  (with-current-buffer (messages-buffer)
+    (save-excursion
+      (goto-char (point-max))
+      (forward-line (- (or (familiar-mcp--number lines "lines") 30)))
+      (familiar-mcp--cut (buffer-substring-no-properties (point) (point-max))))))
+
+(defun familiar-mcp-eval-elisp (code)
+  "Evaluate CODE (one or more forms, lexically bound) and print the last value.
+A question in the minibuffer fails the call instead of waiting for the user.
+
+MCP Parameters:
+  code - Emacs Lisp: one or more forms, evaluated in order"
+  (let ((forms (condition-case err
+                   (let ((pos 0) forms)
+                     (while (string-match-p "[^ \t\n]" (substring code pos))
+                       (let ((read (read-from-string code pos)))
+                         (push (car read) forms)
+                         (setq pos (cdr read))))
+                     (nreverse forms))
+                 (error (familiar-mcp--throw "Unreadable: %s" (error-message-string err)))))
+        value)
+    (unless forms (familiar-mcp--throw "No form to evaluate"))
+    (condition-case err
+        (let ((inhibit-interaction t))
+          (with-timeout (familiar-mcp-eval-timeout
+                         (familiar-mcp--throw "Timed out after %ss" familiar-mcp-eval-timeout))
+            (with-temp-buffer             ; a stray insert lands nowhere
+              (dolist (form forms) (setq value (eval form t))))))
+      (inhibited-interaction
+       (familiar-mcp--throw "It asked a question (%s); not answered"
+                            (error-message-string err)))
+      (error (familiar-mcp--throw "%s" (error-message-string err))))
+    (let ((print-length 200) (print-level 12) (print-escape-newlines nil))
+      (familiar-mcp--cut (prin1-to-string value)))))
+
+(defun familiar-mcp--edit-in-buffer (file fn)
+  "Call FN in FILE's buffer; save unless it had unsaved edits.
+Return `saved' or `in-buffer'.  A buffer behind the disk is reverted
+first; one that is also edited is refused (`familiar-mcp-edit-function'
+can merge instead)."
+  (let ((buf (or (find-buffer-visiting file) (find-file-noselect file))))
+    (with-current-buffer buf
+      (unless (verify-visited-file-modtime buf)
+        (if (buffer-modified-p)
+            (familiar-mcp--throw "%s has unsaved edits and changed on disk" file)
+          (revert-buffer t t t)))
+      (let ((had-edits (buffer-modified-p)))
+        (save-excursion (save-restriction (widen) (goto-char (point-min)) (funcall fn)))
+        (if had-edits 'in-buffer (save-buffer) 'saved)))))
+
+(defun familiar-mcp-edit-file (file old new)
+  "Replace the one OLD in FILE with NEW, through FILE's buffer in Emacs.
+Unsaved edits there are kept: then the change stays in the buffer.
+
+MCP Parameters:
+  file - Absolute path of the file
+  old - The exact text to replace; it must occur once
+  new - What replaces it"
+  (let ((path (expand-file-name file)))
+    (unless (file-name-absolute-p file) (familiar-mcp--throw "Not an absolute path: %s" file))
+    (unless (file-writable-p path) (familiar-mcp--throw "Cannot write %s" path))
+    (when (equal old "") (familiar-mcp--throw "old is empty"))
+    (let ((result
+           (funcall (or familiar-mcp-edit-function #'familiar-mcp--edit-in-buffer)
+                    path
+                    (lambda ()
+                      (let ((case-fold-search nil) (count 0) at)
+                        (while (search-forward old nil t)
+                          (setq count (1+ count) at (match-beginning 0)))
+                        (unless (= count 1)
+                          (familiar-mcp--throw (if (zerop count) "old not found in %s"
+                                                 "old occurs %d times in %s; give more context")
+                                               (if (zerop count) path count) path))
+                        (goto-char at)
+                        (delete-char (length old))
+                        (insert new))))))
+      (format "%s: %s" (abbreviate-file-name path)
+              (if (eq result 'saved) "changed and saved"
+                "changed in its buffer, not saved (it has unsaved edits)")))))
+
+(defconst familiar-mcp--power-tools
+  '((buffers
+     (familiar-mcp-buffer-text
+      :id "buffer_text" :read-only t
+      :description "Text of a buffer in the user's Emacs (any buffer, or a file as Emacs has it, unsaved edits included), optionally some lines.")
+     (familiar-mcp-messages
+      :id "messages" :read-only t
+      :description "The last lines of Emacs's *Messages* buffer: what Emacs reported."))
+    (eval
+     (familiar-mcp-eval-elisp
+      :id "eval_elisp" :read-only nil
+      :description "Evaluate Emacs Lisp in the user's running Emacs and get the printed value. Questions in the minibuffer fail instead of waiting. Don't signal or kill Emacs."))
+    (edit
+     (familiar-mcp-edit-file
+      :id "edit_file" :read-only nil
+      :description "Replace one exact occurrence of text in a file through its buffer in the user's Emacs. Use this, not a disk write, for files the user may have open (Org notes): their unsaved edits are kept.")))
+  "Tools of each of `familiar-mcp-powers'.")
+
+(defvar familiar-mcp--tools)
+
+(defun familiar-mcp--tool-specs ()
+  "Return the tools to register.
+The code tools, and those of `familiar-mcp-powers'."
+  (append familiar-mcp--tools
+          (cl-loop for (power . tools) in familiar-mcp--power-tools
+                   when (memq power familiar-mcp-powers) append tools)))
+
 (defconst familiar-mcp--tools
   '((familiar-mcp-definitions
      :id "definitions" :read-only t
@@ -170,8 +362,10 @@ MCP Parameters:
   (require 'mcp-server-lib)
   (mcp-server-lib-register-server
    :id "familiar" :name "familiar-emacs"
-   :instructions "Code navigation from the user's running Emacs. Prefer `definitions'/`references' over grep for symbols; pass the absolute file, the 1-based line and the symbol text."
-   :tools familiar-mcp--tools)
+   :instructions (concat "Code navigation from the user's running Emacs. Prefer `definitions'/`references' over grep for symbols; pass the absolute file, the 1-based line and the symbol text."
+                         (when familiar-mcp-powers
+                           " Use buffer_text, messages, eval_elisp and edit_file (those offered) instead of emacsclient in a shell."))
+   :tools (familiar-mcp--tool-specs))
   ;; Shared with other servers (elisp-dev-mcp) and other Claude sessions;
   ;; starting twice is an error.
   (unless (bound-and-true-p mcp-server-lib--running)
