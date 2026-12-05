@@ -560,3 +560,18 @@ first check; a goal shows the way there."
         (should (= (plist-get err :line) 2))
         (should (= (plist-get err :column) 7))   ; "\tsome " is 6 characters
         (should (= (plist-get err :end-column) 11))))))
+
+(ert-deftest well-formed-test-ai-sends-the-heading-as-context ()
+  ;; "It" under a heading that names the thing is clear; the model gets
+  ;; the heading (and the paragraph before) to judge it.
+  (require 'well-formed-ai)
+  (well-formed-test--with #'org-mode "* Transient menus should map q for quit\n** Details\nI think magit has it for almost all its transient menus.\n"
+    (goto-char (point-min))
+    (search-forward "I think")
+    (should (equal (well-formed-ai--section (point)) "Transient menus should map q for quit > Details"))
+    (let (sent (well-formed-ai--cache (make-hash-table :test #'equal)) (well-formed-ai--sent nil))
+      (cl-letf (((symbol-function 'familiar-request) (lambda (prompt &rest _) (setq sent prompt))))
+        (well-formed-ai--request (current-buffer) '(g . "x") "I think magit has it." "Goal."
+                                 (well-formed-ai--context (well-formed-ai--section (point)) "Before this.")))
+      (should (string-match-p "Context, not to be reviewed:\nSection heading: Transient menus should map q for quit > Details\nPrevious paragraph: Before this.\n" sent))
+      (should (string-match-p "Paragraph:\nI think magit has it\\." sent)))))

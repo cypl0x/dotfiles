@@ -32,6 +32,8 @@
 (require 'well-formed)
 
 (declare-function familiar-request "familiar" (prompt &rest args))
+(declare-function org-back-to-heading "org" (&optional invisible-ok))
+(declare-function org-get-outline-path "org" (&optional with-self use-cache))
 
 
 
@@ -55,7 +57,9 @@ document's style and audience, inconsistent terms or naming, Org markup \
 used wrongly.  Be honest and specific; never praise, never invent problems; \
 an empty list is a good answer.  Don't report what a spell checker or \
 simple rules catch (typos, doubled words, a/an, passive voice, long \
-sentences): another tool does.  Keep the writer's language (German stays \
+sentences): another tool does.  A pronoun or reference (it, this, they) \
+is clear when the section heading or the previous paragraph, given as \
+context, names what it points at: don't report it then.  Keep the writer's language (German stays \
 German) and voice.  Reply with JSON only: {\"issues\": [{\"quote\": \"the \
 exact text from the paragraph, copied character for character, as short as \
 possible\", \"issue\": \"what is wrong, one sentence\", \"category\": \
@@ -107,16 +111,43 @@ you change afterwards is; the report reads the whole text on demand).")
                   (if goal (format " Goal: %s." goal) "")
                   major-mode))))))
 
+(defun well-formed-ai--section (pos)
+  "The headings POS is under, outermost first, as \"A > B\", or nil.
+Org's outline path; in Markdown the nearest heading."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char pos)
+      (cond
+       ((derived-mode-p 'org-mode)
+        (when (and (fboundp 'org-back-to-heading) (ignore-errors (org-back-to-heading t) t))
+          (let ((path (org-get-outline-path t t)))
+            (and path (mapconcat #'substring-no-properties path " > ")))))
+       ((re-search-backward "^#+[ \t]+\\(.+\\)$" nil t)
+        (match-string-no-properties 1))))))
+
+(defun well-formed-ai--context (section previous)
+  "The words around a paragraph that its pronouns may point at."
+  (concat (if section (format "Section heading: %s\n" section) "")
+          (if (and previous (not (string-empty-p (string-trim previous))))
+              (format "Previous paragraph: %s\n" (truncate-string-to-width (string-trim previous) 600 nil nil "…"))
+            "")))
+
 (defun well-formed-ai--budget-p ()
   (let ((now (float-time)))
     (setq well-formed-ai--sent (seq-filter (lambda (s) (< (- now s) 60)) well-formed-ai--sent))
     (< (length well-formed-ai--sent) well-formed-ai-max-per-minute)))
 
-(defun well-formed-ai--request (buf key text goal)
+(defun well-formed-ai--request (buf key text goal &optional context)
+  "Ask about TEXT (a paragraph) with GOAL; CONTEXT is what surrounds it."
   (push (float-time) well-formed-ai--sent)
   (puthash key :pending well-formed-ai--cache)
   (familiar-request
-   (format "%s\n\nParagraph:\n%s" goal text)
+   (format "%s\n\n%sParagraph:\n%s" goal
+           (if (and context (not (string-empty-p context)))
+               (format "Context, not to be reviewed:\n%s\n" context)
+             "")
+           text)
    :task 'writing-review :system well-formed-ai-system :silent t
    :callback
    (lambda (response _info)
@@ -139,7 +170,7 @@ ones (within budget).  Each finding: (BEG END ID LEVEL MESSAGE FIXES)."
         ;; that runs this again).
         (paras (plist-get well-formed--doc :paras))
         (first (null well-formed-ai--baseline))
-        out)
+        previous out)
     (when first (setq well-formed-ai--baseline (make-hash-table :test #'equal)))
     (dolist (p paras)
       (let* ((beg (well-formed-para-beg p))
@@ -152,7 +183,9 @@ ones (within budget).  Each finding: (BEG END ID LEVEL MESSAGE FIXES)."
          ((eq hit 'none)
           (when first (puthash text t well-formed-ai--baseline))
           (when (and (not (gethash text well-formed-ai--baseline)) (well-formed-ai--budget-p))
-            (well-formed-ai--request (current-buffer) key text goal)))
+            (well-formed-ai--request
+             (current-buffer) key text goal
+             (well-formed-ai--context (well-formed-ai--section beg) previous))))
          ((listp hit)
           (dolist (i hit)
             (let* ((quote (plist-get i :quote))
@@ -164,7 +197,9 @@ ones (within budget).  Each finding: (BEG END ID LEVEL MESSAGE FIXES)."
                             (let ((fix (plist-get i :fix)))
                               (and (stringp fix) (not (string-empty-p fix)) (not (equal fix quote))
                                    (list fix))))
-                      out))))))))
+                      out))))))
+        (unless (eq (well-formed-para-kind p) 'heading)
+          (setq previous text))))
     (nreverse out)))
 
 (well-formed-define-rule ai
