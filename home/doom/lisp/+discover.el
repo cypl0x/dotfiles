@@ -16,8 +16,9 @@
 ;;   SPC h D      search the text of every manual (`consult-info')
 ;;   SPC h SPC    the commands of the modes on here (`consult-mode-command')
 ;;
-;; Your words find Emacs's in M-x too: "copy" matches kill-ring-save, "image"
-;; org-link-preview (`+discover-synonyms').
+;; Your words find Emacs's in C-ß C-ß and SPC h SPC: "copy" matches
+;; kill-ring-save, "image" org-link-preview (`+discover-synonyms').  M-x
+;; matches names only, as in Doom.
 ;;
 ;;; Code:
 
@@ -46,7 +47,7 @@
 (declare-function helpful-callable "ext:helpful" (symbol))
 (declare-function helpful-key "ext:helpful" (key-sequence))
 
-;;;; Your words → Emacs's words (in M-x and C-ß C-ß)
+;;;; Your words → Emacs's words (in C-ß C-ß)
 
 (defvar +discover-synonyms
   '(("copy" "yank" "kill-ring-save" "duplicate")
@@ -122,9 +123,13 @@ styles still match the word itself."
     (rx-to-string `(or ,@alts) t)))
 
 (defvar +discover-synonym-commands
-  '(execute-extended-command execute-extended-command-for-buffer
-    +discover/anything consult-mode-command)
-  "Prompts whose words match synonyms.")
+  '(+discover/anything consult-mode-command)
+  "Prompts whose words match synonyms.  Not M-x: it stays as Doom has it
+(2026-12-05, to try the defaults), C-ß is where your words find commands.")
+
+(defvar +discover-learn-commands
+  '(execute-extended-command execute-extended-command-for-buffer +discover/anything)
+  "Prompts whose input teaches C-ß your words.")
 
 (defun +discover--use-synonyms ()
   "In this minibuffer, your words match synonyms too."
@@ -293,7 +298,7 @@ first one defined is offered), what Emacs or Evil calls it.")
 
 (defun +discover--input-h ()
   "Leaving C-ß's search or M-x: keep what was typed."
-  (when (memq current-minibuffer-command +discover-synonym-commands)
+  (when (memq current-minibuffer-command +discover-learn-commands)
     (setq +discover--input (cons current-minibuffer-command (minibuffer-contents-no-properties)))))
 
 (defun +discover--learn-h ()

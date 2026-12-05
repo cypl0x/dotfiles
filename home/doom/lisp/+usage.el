@@ -910,7 +910,9 @@ with nothing matching, the input with its typos corrected."
         (setq +usage--mx-overlay (make-overlay (point-max) (point-max) nil t t)))
       (move-overlay +usage--mx-overlay (point-max) (point-max))
       (overlay-put +usage--mx-overlay 'after-string
-                   (and text (propertize text 'face 'shadow))))))
+                   ;; `cursor' on its first character: the cursor stays where
+                   ;; typing goes, not after the suggestion.
+                   (and text (propertize text 'face 'shadow 'cursor 1))))))
 
 (defun +usage--mx-setup-meant-h ()
   (when (memq current-minibuffer-command +usage--mx-commands)
