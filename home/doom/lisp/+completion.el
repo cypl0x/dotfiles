@@ -49,7 +49,21 @@
                       (list (expand-file-name "dict" (or (getenv "XDG_DATA_HOME") "~/.local/share")))))
   "Word lists for `cape-dict' (home/emacs-deps.nix: dict-words).")
 
+(defun +completion--tofu-p (word)
+  "Whether WORD holds a character of Unicode's plane 16 (U+100000 up).
+Consult appends such a \"tofu\" to candidates to tell duplicates apart;
+copied or pasted with a candidate (a backtrace, the completion popup) it
+ends up in text, and dabbrev offered \"mode\" plus a box ever after."
+  (string-match-p "[\U00100000-\U0010FFFF]" word))
+
+(defun +completion-dabbrev-no-tofu-a (result)
+  "Drop words with consult's tofu from RESULT of `cape--dabbrev-list'."
+  (if (consp result)
+      (cons (car result) (seq-remove #'+completion--tofu-p (cdr result)))
+    result))
+
 (with-eval-after-load 'cape
+  (advice-add 'cape--dabbrev-list :filter-return #'+completion-dabbrev-no-tofu-a)
   (when +completion-dict-files
     (setq cape-dict-file +completion-dict-files))
   ;; Label cape-dabbrev completions as "buffer" (not the generic "Dabbrev")
