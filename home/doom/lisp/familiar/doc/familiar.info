@@ -194,6 +194,14 @@ active minibuffer's input and candidates, a shell's prompt.
 ‘familiar-ask-context-functions’ adds more; a function there returns a
 plist (‘:title’, ‘:text’, optionally ‘:lang’ and ‘:primary’).
 
+   Images too, up to ‘familiar-ask-images’ (4) of at most
+‘familiar-ask-image-max-bytes’ (5 MB) each: the files the question
+names, the image the buffer shows, those linked in the region or near
+point (png, jpg, gif, webp).  They are listed under the question as
+links, so you see what went.  The agent gets them with the question; the
+API's model through gptel (‘gptel-track-media’), if it reads images.
+The agent can also open an image itself with the tool ‘view_image’.
+
 
 File: familiar.info,  Node: Words in the prompt,  Next: The conversation,  Prev: What goes along,  Up: Asking
 
@@ -764,7 +772,7 @@ A transport is a handful of methods on a symbol (‘familiar-agent.el’):
 
      (cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
      (cl-defmethod familiar-agent-transport-start ((_ (eql 'mine)) session) …)
-     (cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
+     (cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt &optional images) …)
      (cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
      (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
      (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
@@ -819,33 +827,33 @@ Node: Vanilla Emacs3762
 Node: Doom Emacs4537
 Node: Asking4986
 Node: What goes along5533
-Node: Words in the prompt5944
-Node: The conversation7531
-Node: While the agent answers8310
-Node: An answer that waits to be read8980
-Node: What an answer took and how it is answered9672
-Node: Earlier conversations10432
-Node: Tools11547
-Node: The agent12910
-Node: What it is13243
-Node: Choosing who answers14109
-Node: Models and effort14754
-Node: Emacs' tools for the agent15436
-Node: Starting ahead16413
-Node: The subscription's limits16842
-Node: Billing17286
-Node: Running a particular Claude Code17968
-Node: Another agent over ACP18408
-Node: Tasks19225
-Node: Completion20208
-Node: Org source blocks21312
-Node: Magit22757
-Node: The menu25840
-Node: Cost and analytics27411
-Node: History and prompts28162
-Node: Bridges28833
-Node: Writing a transport29706
-Node: Development31453
+Node: Words in the prompt6434
+Node: The conversation8021
+Node: While the agent answers8800
+Node: An answer that waits to be read9470
+Node: What an answer took and how it is answered10162
+Node: Earlier conversations10922
+Node: Tools12037
+Node: The agent13400
+Node: What it is13733
+Node: Choosing who answers14599
+Node: Models and effort15244
+Node: Emacs' tools for the agent15926
+Node: Starting ahead16903
+Node: The subscription's limits17332
+Node: Billing17776
+Node: Running a particular Claude Code18458
+Node: Another agent over ACP18898
+Node: Tasks19715
+Node: Completion20698
+Node: Org source blocks21802
+Node: Magit23247
+Node: The menu26330
+Node: Cost and analytics27901
+Node: History and prompts28652
+Node: Bridges29323
+Node: Writing a transport30196
+Node: Development31960
 
 End Tag Table
 

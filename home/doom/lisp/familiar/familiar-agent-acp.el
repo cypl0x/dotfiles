@@ -211,17 +211,18 @@ A failure ends the session, saying it could not WHAT."
                              (format "%s" (familiar-agent-session-model session)))
                  ;; Not known over ACP: who pays is the agent's business.
                  :billing 'unknown))
-  (when-let* ((text (familiar-agent-acp--get session 'pending)))
+  (when-let* ((pending (familiar-agent-acp--get session 'pending)))
     (familiar-agent-acp--put session 'pending nil)
-    (familiar-agent-acp--prompt session text)))
+    (familiar-agent-acp--prompt session (car pending) (cdr pending))))
 
 ;;;; A turn
 
-(cl-defmethod familiar-agent-transport-send ((_transport (eql 'acp)) session text)
-  "Give SESSION's agent the prompt TEXT, once its session is open."
+(cl-defmethod familiar-agent-transport-send ((_transport (eql 'acp)) session text
+                                             &optional images)
+  "Give SESSION's agent the prompt TEXT with IMAGES, once its session is open."
   (if (familiar-agent-session-ready session)
-      (familiar-agent-acp--prompt session text)
-    (familiar-agent-acp--put session 'pending text)))
+      (familiar-agent-acp--prompt session text images)
+    (familiar-agent-acp--put session 'pending (cons text images))))
 
 (defun familiar-agent-acp--tokens (usage)
   "USAGE, as an ACP agent reports it, as familiar counts tokens."
@@ -231,14 +232,20 @@ A failure ends the session, saying it could not WHAT."
           :cached (or (map-elt usage 'cachedReadTokens) 0)
           :written (or (map-elt usage 'cachedWriteTokens) 0))))
 
-(defun familiar-agent-acp--prompt (session text)
-  "Send TEXT as SESSION's prompt; its answer ends the turn."
+(defun familiar-agent-acp--prompt (session text &optional images)
+  "Send TEXT with IMAGES (files) as SESSION's prompt; its answer ends the turn."
   (let ((cost-before (or (familiar-agent-acp--get session 'cost) 0)))
     (acp-send-request
      :client (familiar-agent-acp--get session 'client)
      :request (acp-make-session-prompt-request
                :session-id (familiar-agent-session-id session)
-               :prompt (list `((type . "text") (text . ,text))))
+               :prompt (cons `((type . "text") (text . ,text))
+                             (mapcar (lambda (file)
+                                       (pcase-let ((`(,mime . ,data)
+                                                    (familiar-agent-image file)))
+                                         `((type . "image") (mimeType . ,mime)
+                                           (data . ,data))))
+                                     images)))
      :on-success
      (lambda (result)
        (let* ((reason (map-elt result 'stopReason))

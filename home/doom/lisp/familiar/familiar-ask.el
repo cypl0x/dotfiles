@@ -174,6 +174,17 @@ Say in :title what \"this\" refers to when it's a selection."
   "Lines around point sent along when there is no region or defun."
   :type 'natnum :group 'familiar)
 
+(defcustom familiar-ask-images 4
+  "How many images go to the model with a question, at most; 0: none.
+Images are files named in the question, or linked in the region (without
+one: around point), or the image the buffer shows.  Both backends see
+them; the API's model has to be one that reads images."
+  :type 'natnum :group 'familiar)
+
+(defcustom familiar-ask-image-max-bytes (* 5 1024 1024)
+  "An image file larger than this is not sent along."
+  :type 'natnum :group 'familiar)
+
 (defcustom familiar-ask-system
   "You are familiar, an assistant living inside the user's Emacs (Doom Emacs \
 with evil, vertico and orderless; Emacs 32).  Each user message ends with a \
@@ -295,6 +306,63 @@ nil: only when the subscription itself warns or refuses."
                 vertico--candidates)
        (format "First candidates: %s\n"
                (string-join (seq-take vertico--candidates 15) ", "))))))
+
+(defvar familiar-agent-image-types)
+(defvar gptel-track-media)
+
+(defconst familiar-ask--image-file-regexp
+  (concat "\\(?:\\[\\[\\(?:file:\\)?\\([^]\n]+?\\.\\(?:png\\|jpe?g\\|gif\\|webp\\)\\)\\]"
+          "\\|\\(?:^\\|[ \t\n\"'(<]\\)\\(\\(?:~\\|\\.\\.?\\)?/[^ \t\n\"'<>]+?\\.\\(?:png\\|jpe?g\\|gif\\|webp\\)\\)"
+          "\\(?:$\\|[] \t\n\"')>.,;:]\\)\\)")
+  "An image file in text: an Org link's target (group 1) or a bare path (2).")
+
+(defun familiar-ask--image-file (name directory)
+  "NAME's file, relative to DIRECTORY, if it is an image to send along."
+  (let ((file (ignore-errors (expand-file-name (substitute-in-file-name name) directory))))
+    (and file
+         (not (file-remote-p file))
+         (assoc (downcase (or (file-name-extension file) "")) familiar-agent-image-types)
+         (file-regular-p file) (file-readable-p file)
+         (<= (file-attribute-size (file-attributes (file-truename file)))
+             familiar-ask-image-max-bytes)
+         file)))
+
+(defun familiar-ask--images-in (text directory)
+  "The image files named in TEXT, relative to DIRECTORY, in order."
+  (let ((case-fold-search t) (from 0) files)
+    (while (string-match familiar-ask--image-file-regexp text from)
+      (setq from (max (1+ (match-beginning 0)) (or (match-end 1) (match-end 2))))
+      (when-let* ((file (familiar-ask--image-file
+                         (or (match-string 1 text) (match-string 2 text)) directory)))
+        (cl-pushnew file files :test #'equal)))
+    (nreverse files)))
+
+(defun familiar-ask--images (prompt origin)
+  "The image files that go with PROMPT asked from ORIGIN.
+Those PROMPT names, the image ORIGIN's buffer shows, those linked in the
+region or, without one, around point; at most `familiar-ask-images'."
+  (require 'familiar-agent)
+  (let* ((buf (plist-get origin :buffer))
+         (live (buffer-live-p buf))
+         (dir (if live (buffer-local-value 'default-directory buf) default-directory))
+         (files (familiar-ask--images-in prompt dir)))
+    (when live
+      (with-current-buffer buf
+        (when-let* ((shown (and (derived-mode-p 'image-mode) buffer-file-name
+                                (familiar-ask--image-file buffer-file-name dir))))
+          (cl-pushnew shown files :test #'equal))
+        (let* ((region (plist-get origin :region))
+               (point (or (plist-get origin :point) (point)))
+               (beg (if region (car region)
+                      (save-excursion (goto-char point)
+                                      (forward-line (- familiar-ask-context-lines)) (point))))
+               (end (if region (cdr region)
+                      (save-excursion (goto-char point)
+                                      (forward-line familiar-ask-context-lines) (point)))))
+          (dolist (file (familiar-ask--images-in
+                         (buffer-substring-no-properties beg end) dir))
+            (unless (member file files) (setq files (append files (list file))))))))
+    (seq-take files familiar-ask-images)))
 
 (defun familiar-ask--context (origin)
   "Org text describing ORIGIN, as captured by `familiar-ask--capture'."
@@ -1195,7 +1263,7 @@ colon: a model name (the current backend's first) or an agent."
 ;; sends it as what the assistant said.
 
 (declare-function familiar-agent-start "familiar-agent" (&rest args))
-(declare-function familiar-agent-prompt "familiar-agent" (session text handler))
+(declare-function familiar-agent-prompt "familiar-agent" (session text handler &optional images))
 (declare-function familiar-agent-cancel "familiar-agent" (session))
 (declare-function familiar-agent-stop "familiar-agent" (session))
 (declare-function familiar-agent-live-p "familiar-agent" (session))
@@ -1340,6 +1408,28 @@ A plist: :session, :offer (its tools), :cell (see
           dir)
         "~/"))))
 
+(defvar familiar-ask--view-image-tool nil
+  "The tool an agent looks at an image file with; made at first use.")
+
+(defun familiar-ask--view-image-tool ()
+  "The tool view_image: for the agent only, which gets the picture itself.
+gptel's tools answer in text, so the API's model is not offered it; it sees
+the images a question names (`familiar-ask-images')."
+  (or familiar-ask--view-image-tool
+      (setq familiar-ask--view-image-tool
+            (gptel-make-tool
+             :name "view_image" :category "familiar"
+             :description "Look at an image file (png, jpg, gif, webp): a screenshot, a plot, a picture linked in a buffer. You get the image itself."
+             :args '((:name "file" :type string
+                      :description "The file's name; ~ and names relative to the conversation's directory work"))
+             :function
+             (lambda (file)
+               (let ((image (or (familiar-ask--image-file file default-directory)
+                                (error "No image to show at %s (missing, not png/jpg/gif/webp, or over %d bytes)"
+                                       file familiar-ask-image-max-bytes))))
+                 (propertize (format "The image %s" (abbreviate-file-name image))
+                             'familiar-image image)))))))
+
 (defun familiar-ask--agent-offer-for (cell)
   "Offer Emacs' tools to the agent of the conversation in (car CELL).
 CELL is a list of one buffer, or of nil while the conversation isn't there
@@ -1350,9 +1440,10 @@ yet (a process started ahead): then `familiar-ask-tools' are named.  nil when
        (familiar-agent-tools-offer
         ;; This turn's tools, as gptel would offer them.
         (lambda ()
-          (if (buffer-live-p (car cell))
-              (buffer-local-value 'gptel-tools (car cell))
-            familiar-ask-tools))
+          (append (if (buffer-live-p (car cell))
+                      (buffer-local-value 'gptel-tools (car cell))
+                    familiar-ask-tools)
+                  (list (familiar-ask--view-image-tool))))
         :confirm familiar-ask-confirm-tools)))
 
 (defun familiar-ask--agent-start (model effort dir id offer owner name &optional fork)
@@ -1609,7 +1700,7 @@ or `ignore' for what a later API turn shouldn't be sent."
           (set-marker end nil)
           (cl-return-from familiar-ask--agent-finish
             (familiar-ask--agent-send buf (plist-get turn :prompt) (plist-get turn :model)
-                                      (plist-get turn :extra) t)))
+                                      (plist-get turn :extra) t (plist-get turn :images))))
         (cond
          (failed
           (familiar-ask--agent-insert
@@ -1710,11 +1801,12 @@ bold word, so an answer beginning \"**Sum:** 8\" read \"**Sum:* 8\"."
               (t (setq opening nil)
                  (string-remove-prefix "\n" org)))))))
 
-(defun familiar-ask--agent-send (buf prompt &optional model extra retried)
+(defun familiar-ask--agent-send (buf prompt &optional model extra retried images)
   "Have the agent answer the turn at the end of BUF.
 PROMPT is what the user asked (the turn's heading and text are in BUF
 already); EXTRA goes with it (the context block).  MODEL answers, nil: the
-conversation's.  RETRIED: a second try, after the session to resume was gone."
+conversation's.  RETRIED: a second try, after the session to resume was gone.
+IMAGES are files it is shown with the question."
   (require 'familiar-agent)
   (unless (familiar-agent-available-p)
     (user-error "No coding agent to ask (is Claude Code installed?); @api asks the API"))
@@ -1731,6 +1823,9 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
                           (format "The conversation so far, which you are continuing \
 (what the assistant said may have come from another model):\n\n%s\n\n---\n\n" unseen))
                         prompt
+                        (when images
+                          (format "\n\nAttached, in this order: %s"
+                                  (mapconcat #'abbreviate-file-name images ", ")))
                         (when extra (concat "\n\n" extra))))
                  (inhibit-read-only t))
       (setq familiar-ask--backend 'agent
@@ -1744,6 +1839,7 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
             (end (copy-marker (point) t)))
         (setq familiar-ask--agent-turn
               (list :start start :end end :prompt prompt :model model :extra extra
+                    :images images
                     :resumed (and (not fresh) (not retried)
                                   (plist-get (familiar-agent-session-options session) :resume))
                     :retried retried
@@ -1764,7 +1860,8 @@ conversation's.  RETRIED: a second try, after the session to resume was gone."
                    ('tool (familiar-ask--agent-tool event))
                    ('tool-result (familiar-ask--agent-tool-result event))
                    ('rate-limit (familiar-ask--agent-limit event))
-                   ((or 'done 'error) (familiar-ask--agent-finish buf event))))))))
+                   ((or 'done 'error) (familiar-ask--agent-finish buf event)))))))
+         images)
         (force-mode-line-update)
         buf))))
 
@@ -2633,6 +2730,7 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
          (tier (and agent (familiar-ask--take-tier prompt)))
          (prompt (if agent (car tier) prompt))
          (context (familiar-ask--context origin))
+         (images (and (> familiar-ask-images 0) (familiar-ask--images prompt origin)))
          (buf (if (and follow (get-buffer familiar-ask--buffer-name))
                   (get-buffer familiar-ask--buffer-name)
                 (familiar-ask--new-buffer))))
@@ -2650,6 +2748,10 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
         ;; Heading: the first line, stamped; the rest of the prompt below it.
         (insert (car lines) (format-time-string "  [%F %a %R]") "\n"
                 (mapconcat (lambda (l) (concat l "\n")) (cdr lines) "")
+                ;; Each on a line of its own: so gptel sends them to the
+                ;; API's model (`gptel-track-media'), and you see what went.
+                (mapconcat (lambda (file) (format "[[file:%s]]\n" (abbreviate-file-name file)))
+                           images "")
                 context "\n")
         ;; Blocks folded: the context, a library prompt's instructions
         ;; (familiar-prompts.el); they're for the model, you know them.
@@ -2682,8 +2784,9 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
         (if agent
             (familiar-ask--agent-send buf prompt
                                       (familiar-ask--agent-model model (cdr tier))
-                                      context)
+                                      context nil images)
           (setq familiar-ask--backend 'api)
+          (when images (setq-local gptel-track-media t))
           (goto-char (point-max))
           (familiar-ask--send-with-model model))))
     buf))

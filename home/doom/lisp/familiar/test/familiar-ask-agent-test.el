@@ -804,7 +804,7 @@ The tool server listens on a free port, with a token of its own."
         ;; None of Claude Code's own tools; ours run unasked (Emacs asks).
         (should (equal (test-ask-agent--arg args "--tools") ""))
         (should (equal (test-ask-agent--arg args "--allowedTools")
-                       "mcp__emacs__look,mcp__emacs__read_it"))
+                       "mcp__emacs__look,mcp__emacs__read_it,mcp__emacs__view_image"))
         (should (string-match-p "^--strict-mcp-config$" all))
         ;; The token is in a file of the user's, never among the arguments.
         (should (file-exists-p config))
@@ -830,7 +830,8 @@ The tool server listens on a free port, with a token of its own."
           (test-ask-agent--wait
            (lambda () (not (eq session (buffer-local-value 'familiar-ask--agent-session
                                                            conversation)))))
-          (should (equal (test-ask-agent--arg args "--allowedTools") "mcp__emacs__look"))
+          (should (equal (test-ask-agent--arg args "--allowedTools")
+                         "mcp__emacs__look,mcp__emacs__view_image"))
           (should (equal (test-ask-agent--arg args "--resume")
                          "88e2827b-bf73-423b-a4aa-d9d9af47c284")))
         ;; The conversation closed: nothing left to call, no file left.
@@ -864,12 +865,13 @@ The tool server listens on a free port, with a token of its own."
         (familiar-ask "what is this @agent @srv")
         (test-ask-agent--wait)
         (should (equal (test-ask-agent--arg args "--allowedTools")
-                       "mcp__emacs__look,mcp__emacs__remote"))
+                       "mcp__emacs__look,mcp__emacs__remote,mcp__emacs__view_image"))
         (should-not (string-match-p "@srv" (car (test-ask-agent--prompts stdin))))
         ;; Asked again without the word: without its tools.
         (familiar-ask "and now @follow-up")
         (test-ask-agent--wait (lambda () (= (length (test-ask-agent--prompts stdin)) 2)))
-        (should (equal (test-ask-agent--arg args "--allowedTools") "mcp__emacs__look"))))))
+        (should (equal (test-ask-agent--arg args "--allowedTools")
+                         "mcp__emacs__look,mcp__emacs__view_image"))))))
 
 ;;;; How hard it thinks
 
@@ -1298,3 +1300,111 @@ The tool server listens on a free port, with a token of its own."
     (test-ask-agent--wait)))
 (provide 'familiar-ask-agent-test)
 ;;; familiar-ask-agent-test.el ends here
+
+;;;; Images
+
+(defconst test-ask-agent--png
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+  "A PNG of one pixel, in base64.")
+
+(defun test-ask-agent--image (directory name)
+  "Write the one-pixel PNG as NAME into DIRECTORY; its file name."
+  (let ((file (expand-file-name name directory))
+        (coding-system-for-write 'binary))
+    (with-temp-file file
+      (set-buffer-multibyte nil)
+      (insert (base64-decode-string test-ask-agent--png)))
+    file))
+
+(ert-deftest familiar-ask-agent/images-named-in-text ()
+  "Links and bare paths to image files that exist, in order, once each."
+  (skip-unless test-familiar-available)
+  (let* ((dir (file-name-as-directory (make-temp-file "familiar-img" t)))
+         (a (test-ask-agent--image dir "a.png"))
+         (b (test-ask-agent--image dir "b shot.JPG")))
+    (unwind-protect
+        (progn
+          (should (equal (familiar-ask--images-in
+                          (format "see [[file:%s]] and %s, again [[%s]];\n[[file:b shot.JPG]] gone.png /no/such.png notes.org"
+                                  a a a)
+                          dir)
+                         (list a b)))
+          (should-not (familiar-ask--images-in "a.png is not a path; 3/4.png neither" dir))
+          (let ((familiar-ask-image-max-bytes 10))
+            (should-not (familiar-ask--images-in a dir))))
+      (delete-directory dir t))))
+
+(ert-deftest familiar-ask-agent/images-go-with-the-question ()
+  "An image the question names is shown to the agent and linked in the turn."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let* ((dir (file-name-as-directory (make-temp-file "familiar-img" t)))
+           (file (test-ask-agent--image dir "shot.png")))
+      (unwind-protect
+          (progn
+            (familiar-ask (format "what does %s show @agent" file))
+            (test-ask-agent--wait)
+            (let ((sent (with-temp-buffer (insert-file-contents stdin) (buffer-string))))
+              (should (string-search "\"type\":\"image\"" sent))
+              (should (string-search "\"media_type\":\"image/png\"" sent))
+              (should (string-search test-ask-agent--png sent))
+              (should (string-search "Attached, in this order" sent)))
+            (with-current-buffer (test-ask-agent--conversation)
+              (should (string-search (format "[[file:%s]]\n" (abbreviate-file-name file))
+                                     (buffer-string)))))
+        (delete-directory dir t)))))
+
+(ert-deftest familiar-ask-agent/images-of-the-region-and-for-the-api ()
+  "Images linked where the question is asked go along; the API gets them as links."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let* ((dir (file-name-as-directory (make-temp-file "familiar-img" t)))
+           (file (test-ask-agent--image dir "plot.png"))
+           (other (test-ask-agent--image dir "other.png")))
+      (unwind-protect
+          (with-temp-buffer
+            (setq default-directory dir)
+            (insert "A plot:\n[[file:plot.png]]\n")
+            (let ((origin (list :buffer (current-buffer) :point (point-min))))
+              (should (equal (familiar-ask--images "what is this" origin) (list file)))
+              ;; The question's own come first; no more than allowed.
+              (should (equal (familiar-ask--images (concat "and " other) origin)
+                             (list other file)))
+              (let ((familiar-ask-images 1))
+                (should (equal (familiar-ask--images (concat "and " other) origin)
+                               (list other))))
+              (familiar-ask "what is this" nil origin)
+              (should (= (length test-ask-agent--api) 1))
+              (with-current-buffer (test-ask-agent--conversation)
+                (should gptel-track-media)
+                (should (string-match-p "^\\[\\[file:.*plot\\.png\\]\\]$" (buffer-string))))))
+        (delete-directory dir t)))))
+
+(ert-deftest familiar-ask-agent/view-image-gives-the-picture ()
+  "The agent's view_image answers with the image itself, over MCP."
+  (skip-unless test-familiar-available)
+  (require 'familiar-agent-tools)
+  (let* ((dir (file-name-as-directory (make-temp-file "familiar-img" t)))
+         (file (test-ask-agent--image dir "shot.png"))
+         (default-directory dir)
+         (tool (familiar-ask--view-image-tool))
+         result)
+    (unwind-protect
+        (progn
+          (familiar-agent-tools--run tool '(:file "shot.png") (lambda (r) (setq result r)))
+          (let ((content (plist-get result :content)))
+            (should (eq (plist-get result :isError) :false))
+            (should (equal (plist-get (aref content 0) :type) "image"))
+            (should (equal (plist-get (aref content 0) :mimeType) "image/png"))
+            (should (equal (plist-get (aref content 0) :data) test-ask-agent--png))
+            (should (string-match-p "shot\\.png" (plist-get (aref content 1) :text))))
+          ;; What isn't an image is an error in words.
+          (familiar-agent-tools--run tool '(:file "nothing.png") (lambda (r) (setq result r)))
+          (should (eq (plist-get result :isError) t))
+          (should (= 1 (length (plist-get result :content))))
+          ;; Offered to the agent with the conversation's tools.
+          (let* ((familiar-ask-agent-tools t) (familiar-ask-tools nil)
+                 (offer (familiar-ask--agent-offer-for (list nil))))
+            (unwind-protect
+                (should (member "view_image"
+                                (mapcar #'gptel-tool-name (familiar-agent-tools--list offer))))
+              (familiar-agent-tools-withdraw offer))))
+      (delete-directory dir t))))

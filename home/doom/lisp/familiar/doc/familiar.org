@@ -100,6 +100,14 @@ minibuffer's input and candidates, a shell's prompt.
 =familiar-ask-context-functions= adds more; a function there returns a
 plist (=:title=, =:text=, optionally =:lang= and =:primary=).
 
+Images too, up to =familiar-ask-images= (4) of at most
+=familiar-ask-image-max-bytes= (5 MB) each: the files the question names,
+the image the buffer shows, those linked in the region or near point (png,
+jpg, gif, webp).  They are listed under the question as links, so you see
+what went.  The agent gets them with the question; the API's model through
+gptel (=gptel-track-media=), if it reads images.  The agent can also open an
+image itself with the tool =view_image=.
+
 ** Words in the prompt
 
 A word starting with =@= anywhere in the prompt says how to answer.  It is
@@ -547,7 +555,7 @@ A transport is a handful of methods on a symbol (=familiar-agent.el=):
 #+begin_src emacs-lisp
 (cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
 (cl-defmethod familiar-agent-transport-start ((_ (eql 'mine)) session) …)
-(cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
+(cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt &optional images) …)
 (cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)

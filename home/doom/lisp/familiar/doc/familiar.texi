@@ -212,6 +212,14 @@ minibuffer's input and candidates@comma{} a shell's prompt.
 @samp{familiar-ask-context-functions} adds more; a function there returns a
 plist (@samp{:title}@comma{} @samp{:text}@comma{} optionally @samp{:lang} and @samp{:primary}).
 
+Images too@comma{} up to @samp{familiar-ask-images} (4) of at most
+@samp{familiar-ask-image-max-bytes} (5 MB) each: the files the question names@comma{}
+the image the buffer shows@comma{} those linked in the region or near point (png@comma{}
+jpg@comma{} gif@comma{} webp).  They are listed under the question as links@comma{} so you see
+what went.  The agent gets them with the question; the API's model through
+gptel (@samp{gptel-track-media})@comma{} if it reads images.  The agent can also open an
+image itself with the tool @samp{view_image}.
+
 @node Words in the prompt
 @section Words in the prompt
 
@@ -792,7 +800,7 @@ A transport is a handful of methods on a symbol (@samp{familiar-agent.el}):
 @lisp
 (cl-defmethod familiar-agent-transport-available-p ((_ (eql 'mine))) …)
 (cl-defmethod familiar-agent-transport-start ((_ (eql 'mine)) session) …)
-(cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt) …)
+(cl-defmethod familiar-agent-transport-send ((_ (eql 'mine)) session prompt &optional images) …)
 (cl-defmethod familiar-agent-transport-cancel ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)

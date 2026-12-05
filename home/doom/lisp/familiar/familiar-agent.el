@@ -122,8 +122,25 @@ It was started ahead, for whoever would ask."
   (ignore session)
   (error "No transport named %s" transport))
 
-(cl-defgeneric familiar-agent-transport-send (transport session text)
-  "Give SESSION's agent the prompt TEXT, over TRANSPORT.")
+(cl-defgeneric familiar-agent-transport-send (transport session text &optional images)
+  "Give SESSION's agent the prompt TEXT, over TRANSPORT.
+IMAGES are files to show it with the text.")
+
+(defconst familiar-agent-image-types
+  '(("png" . "image/png") ("jpg" . "image/jpeg") ("jpeg" . "image/jpeg")
+    ("gif" . "image/gif") ("webp" . "image/webp"))
+  "File extensions of the images an agent can be shown, and their MIME types.")
+
+(defun familiar-agent-image (file)
+  "FILE's image as (MIME . BASE64), for a transport to send."
+  (cons (or (cdr (assoc (downcase (or (file-name-extension file) ""))
+                        familiar-agent-image-types))
+            (error "Not an image an agent can be shown: %s" file))
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert-file-contents-literally file)
+          (base64-encode-region (point-min) (point-max) t)
+          (buffer-string))))
 
 (cl-defgeneric familiar-agent-transport-cancel (transport session)
   "Ask SESSION's agent, over TRANSPORT, to stop the turn it is answering.")
@@ -228,12 +245,12 @@ Output arrives cut anywhere; a line is acted on when its newline is here."
   "Start SESSION's next waiting turn, or fail them all if it died."
   (when-let* ((turn (pop (familiar-agent-session-queue session))))
     (if (familiar-agent-live-p session)
-        (familiar-agent--begin session (car turn) (cdr turn))
-      (funcall (cdr turn) (list :type 'error :message "The agent's process ended"))
+        (apply #'familiar-agent--begin session turn)
+      (funcall (cadr turn) (list :type 'error :message "The agent's process ended"))
       (familiar-agent--next session))))
 
-(defun familiar-agent--begin (session text handler)
-  "Send TEXT as SESSION's turn; its events go to HANDLER."
+(defun familiar-agent--begin (session text handler &optional images)
+  "Send TEXT as SESSION's turn, with IMAGES (files); its events go to HANDLER."
   (setf (familiar-agent-session-handler session) handler
         (familiar-agent-session-state session) 'busy
         (familiar-agent-session-started session) (float-time)
@@ -241,7 +258,8 @@ Output arrives cut anywhere; a line is acted on when its newline is here."
         (familiar-agent-session-text session) nil
         (familiar-agent-session-cancelled session) nil)
   (condition-case err
-      (familiar-agent-transport-send (familiar-agent-session-transport session) session text)
+      (familiar-agent-transport-send (familiar-agent-session-transport session)
+                                     session text images)
     (error (familiar-agent--emit session (list :type 'error
                                                :message (error-message-string err))))))
 
@@ -297,15 +315,17 @@ prompt is ready the agent usually is."
     (push session familiar-agent--sessions)
     session))
 
-(defun familiar-agent-prompt (session text handler)
+(defun familiar-agent-prompt (session text handler &optional images)
   "Ask SESSION TEXT; HANDLER gets the turn's events, one call each.
+IMAGES are files shown to the agent with TEXT (`familiar-agent-image-types').
 A turn asked while another runs waits its turn."
   (unless (familiar-agent-live-p session)
     (error "This agent session has ended"))
   (if (familiar-agent-busy-p session)
       (setf (familiar-agent-session-queue session)
-            (append (familiar-agent-session-queue session) (list (cons text handler))))
-    (familiar-agent--begin session text handler))
+            (append (familiar-agent-session-queue session)
+                    (list (list text handler images))))
+    (familiar-agent--begin session text handler images))
   session)
 
 (defun familiar-agent-cancel (session)

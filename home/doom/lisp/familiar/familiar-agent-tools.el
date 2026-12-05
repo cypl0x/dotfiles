@@ -40,6 +40,7 @@
 (declare-function gptel-tool-function "gptel-request" (tool))
 (declare-function gptel-tool-async "gptel-request" (tool))
 (declare-function gptel-tool-confirm "gptel-request" (tool))
+(declare-function familiar-agent-image "familiar-agent" (file))
 
 (defconst familiar-agent-tools-server-name "emacs"
   "What the agent knows the server as: its tools are mcp__emacs__NAME.")
@@ -253,9 +254,18 @@ the call would do is shown meanwhile, when one of
     (_ t)))
 
 (defun familiar-agent-tools--result (text &optional error)
-  "TEXT as the result of a tool call (an ERROR one if non-nil)."
-  (list :content (vector (list :type "text" :text (or text "")))
-        :isError (if error t :false)))
+  "TEXT as the result of a tool call (an ERROR one if non-nil).
+A text whose first character has the property `familiar-image' (a file)
+is that image, followed by the text."
+  (let ((image (and (stringp text) (not error) (> (length text) 0)
+                    (get-text-property 0 'familiar-image text))))
+    (list :content
+          (vconcat
+           (when image
+             (pcase-let ((`(,mime . ,data) (familiar-agent-image image)))
+               (list (list :type "image" :data data :mimeType mime))))
+           (list (list :type "text" :text (substring-no-properties (or text "")))))
+          :isError (if error t :false))))
 
 (defun familiar-agent-tools--missing (tool arguments)
   "The names of TOOL's required arguments that ARGUMENTS (a plist) lacks."
