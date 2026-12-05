@@ -33,6 +33,12 @@
 (require 'cl-lib)
 (require 'svg)
 (require 'subr-x)
+(declare-function +prompt-analytics-agents-insert "+prompt-analytics-agents" (heading-fn &optional since))
+(declare-function +prompt-analytics-agents-refresh "+prompt-analytics-agents" (&optional done))
+(unless (featurep '+prompt-analytics-agents)
+  (load (expand-file-name "+prompt-analytics-agents"
+                          (file-name-directory (or load-file-name byte-compile-current-file buffer-file-name)))
+        nil t))
 
 (declare-function familiar--ledger "ext:familiar" ())
 (declare-function familiar-ask "ext:familiar-ask" (&optional prompt fresh origin model))
@@ -949,6 +955,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                         (/ (+prompt-analytics-turn-tokens-in turn) 1000)
                         (truncate-string-to-width (+prompt-analytics-turn-prompt turn) 50 nil nil "…")))))
 
+    (+prompt-analytics-agents-insert #'+prompt-analytics--heading since)
     (goto-char (point-min))))
 
 (defvar +prompt-analytics-mode-map
@@ -966,7 +973,8 @@ Its keys are bound in evil normal state to avoid conflicts."
 (when (fboundp 'evil-set-initial-state)
   (evil-set-initial-state '+prompt-analytics-mode 'normal)
   (evil-define-key 'normal +prompt-analytics-mode-map
-    "gr" (lambda () (interactive) (setq +prompt-analytics--cache nil) (+prompt-analytics--render))
+    "gr" (lambda () (interactive) (setq +prompt-analytics--cache nil) (+prompt-analytics--render)
+           (+prompt-analytics--agents-refresh))
     "r" #'+prompt-analytics--range
     "a" #'+prompt-analytics--ai-ask
     "e" #'+prompt-analytics--export-csv
@@ -980,7 +988,23 @@ Its keys are bound in evil normal state to avoid conflicts."
   (with-current-buffer (get-buffer-create "*prompt analytics*")
     (+prompt-analytics--render)
     (+prompt-analytics-mode)
-    (pop-to-buffer (current-buffer))))
+    (pop-to-buffer (current-buffer))
+    (+prompt-analytics--agents-refresh)))
+
+(defun +prompt-analytics--agents-refresh ()
+  "Read the agent logs that changed; then draw again, where you were."
+  (let ((buf (current-buffer)))
+    (when (> (+prompt-analytics-agents-refresh
+              (lambda ()
+                (when (buffer-live-p buf)
+                  (with-current-buffer buf
+                    (let ((pt (point)) (start (window-start (get-buffer-window buf))))
+                      (+prompt-analytics--render)
+                      (goto-char (min pt (point-max)))
+                      (when (get-buffer-window buf)
+                        (set-window-start (get-buffer-window buf) (min start (point-max)))))))))
+             0)
+      (+prompt-analytics--render))))
 
 (defun +prompt-analytics--range ()
   "Choose time range."

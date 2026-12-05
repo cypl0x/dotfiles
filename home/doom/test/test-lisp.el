@@ -4664,3 +4664,82 @@ lighter on a dark background, darker on a light one; readable ones stay."
           (dolist (s '("Usage analytics" "Figures" "Per day" "When" "Invoked by" "Most used commands"
                        "SPC f f ×5" "modes" "projects" "no project" "Keys to learn" "SPC g"))
             (should (string-match-p (regexp-quote s) text))))))))
+
+;;; +prompt-analytics-agents
+
+(ert-deftest prompt-analytics-agents/cost-parse-dedup ()
+  (load (expand-file-name "+prompt-analytics-agents" test-lisp-dir) nil t)
+  ;; The longest prefix wins: opus-5-5 is not priced as opus-5.
+  (should (equal (+prompt-analytics-agents-prices-for "claude-opus-5-5") '(4.0 20.0 0.20)))
+  (should (equal (+prompt-analytics-agents-prices-for "claude-opus-4-6") '(5.0 25.0 0.50)))
+  (should (equal (+prompt-analytics-agents-prices-for "claude-haiku-4-5-20251001") '(1.0 5.0 0.10)))
+  (should-not (+prompt-analytics-agents-prices-for "gpt-9"))
+  ;; 1M in + 1M out + 1M 5m-write + 1M 1h-write + 1M read on Opus 5.5:
+  ;; 4 + 20 + 5 + 8 + 0.2.
+  (should (< (abs (- (+prompt-analytics-agents-cost
+                      (list "m" 0 "claude-opus-5-5" "terminal" 1e6 1e6 1e6 1e6 1e6))
+                     37.2))
+             1e-9))
+  (let* ((dir (make-temp-file "proj" t))
+         (a (expand-file-name "-home-wap-dotfiles/s1.jsonl" dir))
+         (b (expand-file-name "-home-wap-dotfiles/s1/subagents/agent-x.jsonl" dir))
+         (+prompt-analytics-agents-log-directory dir)
+         (+prompt-analytics-agents-cache-file (expand-file-name "cache.eld" dir))
+         (+prompt-analytics-agents--cache nil))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory a) t)
+          (make-directory (file-name-directory b) t)
+          (write-region "x" nil a) (write-region "y" nil b)
+          (should (= (length (+prompt-analytics-agents-stale)) 2))
+          (let ((rows (+prompt-analytics-agents-parse
+                       (concat a "\tmsg1\t2026-12-04T08:52:36.204Z\tclaude-opus-5-5\tsdk-ts\t3\t9\t0\t11994\t10869\n"
+                               a "\tmsg2\t2026-12-04T09:00:00Z\tclaude-opus-5-5\tcli\t1\t2\t3\t4\t5\n"
+                               ;; The same answer again in a resumed session.
+                               b "\tmsg1\t2026-12-04T08:52:36.204Z\tclaude-opus-5-5\tsdk-ts\t3\t9\t0\t11994\t10869\n"
+                               "garbage\n"))))
+            (should (equal (cdr (car (gethash a rows))) ; newest pushed first
+                           (list (float-time (date-to-time "2026-12-04T09:00:00Z")) "claude-opus-5-5" "terminal" 1 2 3 4 5)))
+            (dolist (f (list a b))
+              (let ((attr (file-attributes f)))
+                (puthash f (list (file-attribute-size attr) (float-time (file-attribute-modification-time attr))
+                                 (reverse (gethash f rows)))
+                         (+prompt-analytics-agents--load-cache)))))
+          (should-not (+prompt-analytics-agents-stale))
+          (let ((rows (+prompt-analytics-agents-rows)))
+            (should (= (length rows) 2))
+            (should (equal (sort (mapcar #'car rows) #'string<) '("msg1" "msg2")))
+            (should (equal (nth 10 (car rows)) "dotfiles"))
+            (should (equal (nth 3 (assoc "msg1" rows)) "agent-shell"))
+            ;; A subagent's log belongs to its session and project.
+            (should (equal (delete-dups (mapcar (lambda (r) (list (nth 9 r) (nth 10 r))) rows)) (quote (("s1" "dotfiles"))))))
+          (should (= (length (+prompt-analytics-agents-rows (date-to-time "2026-12-04T08:55:00Z"))) 1))
+          ;; A log that grew is read again.
+          (write-region "more" nil a t)
+          (should (equal (mapcar #'car (+prompt-analytics-agents-stale)) (list a))))
+      (delete-directory dir t))))
+
+(ert-deftest prompt-analytics-agents/calendar-and-section ()
+  (load (expand-file-name "+prompt-analytics-agents" test-lisp-dir) nil t)
+  (let* ((days (make-hash-table :test #'equal))
+         (end (encode-time (list 0 0 12 3 12 2026 nil -1 nil))) ; a Thursday
+         cal)
+    (puthash "2026-12-01" 5.0 days)
+    (setq cal (+prompt-analytics-agents-calendar days 2 end))
+    (should (= (length (car cal)) 2))
+    ;; Last week: Mon 11-30 … Thu 12-03, nothing after.
+    (should (equal (nth 6 (car cal))  nil))
+    (should (equal (mapcar #'car (delq nil (cadr (car cal)))) '("2026-11-30" "2026-12-01" "2026-12-02" "2026-12-03")))
+    (should (equal (cdr (nth 1 (cadr (car cal)))) 5.0))
+    (should (member "Nov" (mapcar #'cdr (cdr cal)))))
+  (let ((now (float-time)) (+prompt-analytics-subscription-monthly 100))
+    (cl-letf (((symbol-function '+prompt-analytics-agents-rows)
+               (lambda (&optional _)
+                 (list (list "a" (- now 100) "claude-opus-5-5" "agent-shell" 1e6 0 0 0 0 "s1" "dotfiles")
+                       (list "b" (- now 50) "claude-fable-5-2" "terminal" 0 1e6 0 0 0 "s2" "vault"))))
+              ((symbol-function '+prompt-analytics-agents-transcripts) (lambda () nil)))
+      (with-temp-buffer
+        (+prompt-analytics-agents-insert (lambda (title) (insert title "\n")))
+        (let ((text (buffer-string)))
+          (dolist (s '("Agent sessions" "2 sessions" "worth $44.00" "in these 1 day: saved $40.67" "agent-shell" "claude-fable-5-2" "vault"))
+            (should (string-match-p (regexp-quote s) text))))))))
