@@ -500,6 +500,9 @@ bind(MS, "Print", exec("grimblast --notify copysave active " .. shot))
 -- Annotate before saving: grab a region and hand it straight to swappy (which
 -- was installed and window-ruled but had no binding to reach it).
 bind("CTRL", "Print", exec("grimblast save area - | swappy -f -"))
+-- Popups that close on any key or click (tooltips, menus): the whole screen
+-- after 3 s, time to open the popup.  rofi has its own: Alt+S or Print in it.
+bind("ALT", "Print", exec("grimblast --notify --wait 3 copysave screen " .. shot))
 
 -- ── Lid switch ───────────────────────────────────────────────────────────────
 -- Lock on close, and don't leave the session unlocked on a shut laptop. Device
