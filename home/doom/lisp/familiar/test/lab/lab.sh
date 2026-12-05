@@ -39,18 +39,26 @@ start)
     exit 1
   }
   [ -x "$LAB/vptr" ] || "$here/build-vptr.sh" "$LAB"
+  if [ -n "${LAB_EMACS:-}" ]; then
+    # Another Emacs (neomacs): no daemon, one frame, its server under SERVER.
+    start="exec $LAB_EMACS --eval '(progn (setq server-name \"$SERVER\") (server-start))' >\"$LAB/daemon.log\" 2>&1"
+  else
+    start="emacs --daemon=$SERVER >\"$LAB/daemon.log\" 2>&1
+exec emacsclient -s $SERVER -c"
+  fi
   cat >"$LAB/inside.sh" <<EOF
 #!/bin/sh
 echo "\$WAYLAND_DISPLAY" > "$LAB/display"
-emacs --daemon=$SERVER > "$LAB/daemon.log" 2>&1
-exec emacsclient -s $SERVER -c
+$start
 EOF
   chmod +x "$LAB/inside.sh"
   rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/emacs/$SERVER"
   (env -u DISPLAY WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
     setsid "$cage" -- "$LAB/inside.sh" >"$LAB/cage.log" 2>&1 &)
+  frames=2 # the daemon's own and the client's; a plain Emacs (LAB_EMACS) has one
+  [ -z "${LAB_EMACS:-}" ] || frames=1
   i=0
-  until $E -e '(length (frame-list))' 2>/dev/null | grep -q 2; do
+  until $E -e '(length (frame-list))' 2>/dev/null | grep -q "$frames"; do
     i=$((i + 1))
     [ $i -lt 120 ] || {
       echo "lab: Emacs did not start" >&2
