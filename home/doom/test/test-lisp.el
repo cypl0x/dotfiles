@@ -4322,3 +4322,43 @@ lighter on a dark background, darker on a light one; readable ones stay."
                                         (line-beginning-position -5) t))
             (push (format "%s:%d" (file-name-nondirectory file) (line-number-at-pos)) offenders)))))
     (should-not offenders)))
+
+;;;; +kill-ring
+
+(load (expand-file-name "+kill-ring" test-lisp-dir) nil t)
+
+(ert-deftest kill-ring/one-copy-of-each-newest-first ()
+  (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil)
+        (+kill-ring-times (make-hash-table :test #'equal)))
+    (kill-new "a") (kill-new "b") (kill-new "a")
+    (should (equal kill-ring '("a" "b")))
+    (should (eq kill-ring-yank-pointer kill-ring))))
+
+(ert-deftest kill-ring/annotation-shows-when-killed ()
+  (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil)
+        (+kill-ring-times (make-hash-table :test #'equal)))
+    (should-not (+kill-ring-annotate "never killed"))
+    (kill-new "hello")
+    (should (string-match-p (format-time-string "%H:%M") (+kill-ring-annotate "hello")))
+    ;; Properties don't matter, only the text.
+    (should (+kill-ring-annotate (propertize "hello" 'face 'bold)))))
+
+(ert-deftest kill-ring/age-format ()
+  (let ((now (float-time)))
+    (should (equal (+kill-ring--age (- now (* 3 86400))) (format-time-string "%a %H:%M" (- now (* 3 86400)))))
+    (should (equal (+kill-ring--age (- now (* 30 86400))) (format-time-string "%F %H:%M" (- now (* 30 86400)))))))
+
+(ert-deftest kill-ring/prune-forgets-text-gone-from-the-ring ()
+  (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil)
+        (+kill-ring-times (make-hash-table :test #'equal)))
+    (kill-new "keep") (kill-new "drop")
+    (setq kill-ring (list "keep"))
+    (+kill-ring-prune)
+    (should (= (hash-table-count +kill-ring-times) 1))
+    (should (+kill-ring-annotate "keep"))))
+
+(ert-deftest kill-ring/times-table-holds-no-text ()
+  (let ((kill-ring nil) (kill-ring-yank-pointer nil) (interprogram-cut-function nil)
+        (+kill-ring-times (make-hash-table :test #'equal)))
+    (kill-new "secret sk-ant-something")
+    (should-not (string-match-p "secret" (prin1-to-string +kill-ring-times)))))

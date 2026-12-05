@@ -585,7 +585,7 @@ elements containing secrets; the kill ring also loses huge entries."
 ;; SPC i Y reads (the live ring, then the archive, newest first).  Nothing
 ;; is discarded; M-y stays quick.
 
-(defvar +perf-kill-keep 3000
+(defvar +perf-kill-keep 10000
   "Kills persisted in savehist; older ones go to `+perf-kill-archive-file'.")
 
 (defvar +perf-kill-archive-file

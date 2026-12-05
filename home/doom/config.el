@@ -576,6 +576,7 @@
 ;; Modules are loaded in dependency order.
 
 (load! "lisp/+perf")        ;; measured fixes: remote /nix/store freeze (TRAMP+projectile)
+(load! "lisp/+kill-ring")   ;; M-y: when each copy was made; one copy of each
 (load! "lisp/+usage")       ;; local command/key counts → M-x +usage/report, /suggest
 (load! "lisp/+usage-flows") ;; ...and their order: flows → M-x +usage/flows
 (load! "lisp/+usage-beyond") ;; ...and outside Emacs: shell, desktop, browser, AI → M-x +usage/beyond
