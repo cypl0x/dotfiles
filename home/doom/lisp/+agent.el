@@ -266,7 +266,8 @@ A started shell lives until you kill its buffer."
       ("S" "Switch buffer"    +agent/switch-buf)
       ("n" "New (pick agent)" agent-shell)
       ("l" "List sessions"    +agent/list-sessions)
-      ("h" "Help menu"        +agent/help)]
+      ("h" "Help menu"        +agent/help)
+      ("q" "Quit"             transient-quit-one)]
      ["Quick Actions"
       ("a" "Ask (minibuffer)" +agent/quick-ask)
       ("e" "Explain region"   +agent/explain-region)
