@@ -39,6 +39,7 @@
 (require 'subr-x)
 (require 'xref)
 (require 'imenu)
+(require 'familiar-mcp-rpc)
 
 (declare-function mcp-server-lib-register-server "ext:mcp-server-lib" (&rest properties))
 (declare-function mcp-server-lib-unregister-server "ext:mcp-server-lib" (server-id))
@@ -77,8 +78,13 @@ It returns `saved' or `in-buffer'.  For a buffer that merges what changed
 on disk with unsaved edits (for instance Doom's +merge-edit-file).")
 
 (defun familiar-mcp--throw (fmt &rest args)
-  "Fail the tool call with a message from FMT and ARGS, as `format' does."
-  (mcp-server-lib-tool-throw (apply #'format fmt args)))
+  "Fail the tool call with a message from FMT and ARGS, as `format' does.
+The error is mcp-server-lib's when that serves the call (the old stdio
+script), else familiar's own; either becomes an `isError' result."
+  (let ((text (apply #'format fmt args)))
+    (if (featurep 'mcp-server-lib)
+        (mcp-server-lib-tool-throw text)
+      (signal 'familiar-mcp-tool-error (list text)))))
 
 (defun familiar-mcp--buffer (file)
   "A live buffer visiting FILE as it is on disk, without displaying it.
@@ -356,15 +362,66 @@ The code tools, and those of `familiar-mcp-powers'."
      :description "Structural outline of a file (functions, types, headings) with line numbers, from Emacs's imenu."))
   "Tool specs for `mcp-server-lib-register-server'.")
 
+;;;; The tools for familiar's own protocol engine (`familiar-mcp-rpc')
+
+(defconst familiar-mcp--param-types
+  '((line . integer) (start . integer) (end . integer) (lines . integer))
+  "The JSON type of each parameter that is not a string.")
+
+(defun familiar-mcp--param-descriptions (fn)
+  "Alist PARAM → description from FN's docstring section \"MCP Parameters:\"."
+  (let ((doc (or (documentation fn t) "")) result)
+    (when (string-match "^MCP Parameters:\n" doc)
+      (dolist (line (split-string (substring doc (match-end 0)) "\n"))
+        (when (string-match "\\`[ \t]+\\([a-z][a-z0-9-]*\\) - \\(.+\\)\\'" line)
+          (push (cons (intern (match-string 1 line)) (match-string 2 line)) result))))
+    result))
+
+(defun familiar-mcp--rpc-tool (spec)
+  "SPEC, as `familiar-mcp--tools' has it, as a tool of `familiar-mcp-rpc'."
+  (pcase-let* ((`(,fn . ,props) spec)
+               (descriptions (familiar-mcp--param-descriptions fn))
+               (optional nil)
+               (params
+                (cl-loop for arg in (help-function-arglist fn t)
+                         if (eq arg '&optional) do (setq optional t)
+                         else unless (eq arg '&rest)
+                         collect (list arg (alist-get arg familiar-mcp--param-types 'string)
+                                       (or (alist-get arg descriptions) (symbol-name arg))
+                                       optional))))
+    (list :name (plist-get props :id) :function fn
+          :description (plist-get props :description)
+          :params params
+          :read-only (plist-get props :read-only)
+          :destructive (memq fn '(familiar-mcp-eval-elisp)))))
+
+(defun familiar-mcp--instructions ()
+  "What the model is told about the tools offered now."
+  (concat "Code navigation from the user's running Emacs. Prefer `definitions'/`references' over grep for symbols; pass the absolute file, the 1-based line and the symbol text."
+          (when familiar-mcp-powers
+            " Use buffer_text, messages, eval_elisp and edit_file (those offered) instead of emacsclient in a shell.")))
+
+(defun familiar-mcp--powers-changed (_symbol _new operation _where)
+  "Tell connected agents their tools changed (OPERATION `set' or `makunbound')."
+  (when (memq operation '(set makunbound))
+    ;; After the change: a watcher runs before the variable is set.
+    (run-at-time 0 nil #'familiar-mcp-rpc-tools-changed)))
+
+(defun familiar-mcp-use-rpc ()
+  "Serve the tools through `familiar-mcp-rpc' (the socket, the bridge)."
+  (require 'familiar-mcp-rpc)
+  (setq familiar-mcp-rpc-tools-function
+        (lambda () (mapcar #'familiar-mcp--rpc-tool (familiar-mcp--tool-specs)))
+        familiar-mcp-rpc-instructions-function #'familiar-mcp--instructions)
+  (add-variable-watcher 'familiar-mcp-powers #'familiar-mcp--powers-changed))
+
 ;;;###autoload
 (defun familiar-mcp-start ()
   "Register the familiar MCP server; used as the stdio script's init function."
   (require 'mcp-server-lib)
   (mcp-server-lib-register-server
    :id "familiar" :name "familiar-emacs"
-   :instructions (concat "Code navigation from the user's running Emacs. Prefer `definitions'/`references' over grep for symbols; pass the absolute file, the 1-based line and the symbol text."
-                         (when familiar-mcp-powers
-                           " Use buffer_text, messages, eval_elisp and edit_file (those offered) instead of emacsclient in a shell."))
+   :instructions (familiar-mcp--instructions)
    :tools (familiar-mcp--tool-specs))
   ;; Shared with other servers (elisp-dev-mcp) and other Claude sessions;
   ;; starting twice is an error.
