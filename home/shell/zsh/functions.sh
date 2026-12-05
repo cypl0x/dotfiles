@@ -111,6 +111,35 @@ y() {
 }
 
 # ============================================================================
+# claude-resume — resume picker that also lists agent-shell sessions
+# ============================================================================
+# `claude --resume` in a terminal hides sessions started through the SDK
+# (agent-shell, familiar): they are written with entrypoint sdk-ts and only
+# listed when the picker itself runs under CLAUDE_CODE_ENTRYPOINT=sdk-ts.
+# Typing their id into its search box finds nothing either; only
+# `claude --resume ID` on the command line opens them.  This lists every
+# session of the current directory (newest first, titled, its source shown)
+# and resumes the one picked.  Extra arguments go to claude.
+claude-resume() {
+  local dir="$HOME/.claude/projects/${PWD//[^a-zA-Z0-9]/-}" f id title src pick
+  [[ -d $dir ]] || { echo "claude-resume: no sessions for $PWD" >&2; return 1; }
+  pick=$(
+    for f in $(command ls -t "$dir"/*.jsonl 2>/dev/null | head -60); do
+      id=${${f:t}%.jsonl}
+      title=$(tail -c 2000000 "$f" | grep -o '"customTitle":"[^"]*"' | tail -1 | cut -d'"' -f4)
+      [[ -n $title ]] || title=$(head -c 300000 "$f" | grep -m1 '"type":"user"' |
+        jq -r '.message.content | if type == "string" then . else ([.[] | select(.type == "text") | .text] | first // "") end' 2>/dev/null |
+        tr '\n' ' ' | cut -c1-100)
+      src=$(head -c 300000 "$f" | grep -o '"entrypoint":"[^"]*"' | head -1 | cut -d'"' -f4)
+      case $src in sdk-ts) src=agent-shell ;; sdk-cli) src="claude -p" ;; esac
+      printf '%s\t%s\t%6s\t%-11s\t%s\n' "$id" "$(date -r "$f" '+%m-%d %H:%M')" \
+        "$(du -h "$f" | cut -f1)" "${src:-cli}" "${title:-(session)}"
+    done | fzf --delimiter='\t' --with-nth=2.. --prompt='resume> ' --header='date  size  source  title'
+  ) || return
+  claude --resume "${pick%%$'\t'*}" "$@"
+}
+
+# ============================================================================
 # Desktop notifications for long-running commands (>= 5s)
 # ============================================================================
 
