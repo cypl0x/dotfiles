@@ -265,6 +265,18 @@
       (familiar-mcp-socket-stop)
       (delete-directory dir t))))
 
+(ert-deftest familiar-mcp-rpc-test-socket-file ()
+  "The socket is named after the daemon, even before `server-name' is set from it."
+  (let ((familiar-mcp-socket-file nil)
+        (server-socket-dir "/run/user/1000/emacs")
+        (server-name "server"))
+    (cl-letf (((symbol-function 'daemonp) (lambda () "work")))
+      (should (equal (familiar-mcp-socket-file) "/run/user/1000/emacs/work.mcp")))
+    (cl-letf (((symbol-function 'daemonp) (lambda () t)))
+      (should (equal (familiar-mcp-socket-file) "/run/user/1000/emacs/server.mcp")))
+    (let ((familiar-mcp-socket-file "/tmp/x.mcp"))
+      (should (equal (familiar-mcp-socket-file) "/tmp/x.mcp")))))
+
 (ert-deftest familiar-mcp-rpc-test-familiar-tools ()
   "familiar's tools: parameters from the arglist and docstring, powers decide."
   (require 'familiar-mcp)

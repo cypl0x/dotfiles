@@ -167,24 +167,41 @@ PROPS: :close (a function ending the transport), :label."
 
 ;;;; The log
 
+(defvar-local familiar-mcp-rpc--log-lines 0
+  "Lines in the log buffer.")
+
+(defun familiar-mcp-rpc--log-buffer ()
+  "The log buffer: read-only for people, no undo (it only grows)."
+  (or (get-buffer "*familiar-mcp-log*")
+      (with-current-buffer (get-buffer-create "*familiar-mcp-log*")
+        (buffer-disable-undo)
+        (setq buffer-read-only t)
+        (current-buffer))))
+
 (defun familiar-mcp-rpc--log (conn direction text)
   "Log TEXT of CONN going DIRECTION (\"->\" in, \"<-\" out, \"··\" an event)."
   (when familiar-mcp-rpc-log
-    (with-current-buffer (get-buffer-create "*familiar-mcp-log*")
-      (let ((inhibit-read-only t)
-            (text (if (multibyte-string-p text) text (decode-coding-string text 'utf-8 t))))
+    (with-current-buffer (familiar-mcp-rpc--log-buffer)
+      (let* ((inhibit-read-only t)
+             (text (if (multibyte-string-p text) text (decode-coding-string text 'utf-8 t)))
+             (text (if (> (length text) familiar-mcp-rpc-log-max-chars)
+                       (concat (substring text 0 familiar-mcp-rpc-log-max-chars) " […]")
+                     text)))
         (save-excursion
           (goto-char (point-max))
+          (setq familiar-mcp-rpc--log-lines (1+ familiar-mcp-rpc--log-lines))
           (insert (format-time-string "%T.%3N ") (familiar-mcp-rpc-conn-label conn) " " direction " "
-                  (if (> (length text) familiar-mcp-rpc-log-max-chars)
-                      (concat (substring text 0 familiar-mcp-rpc-log-max-chars) " […]")
-                    text)
-                  "\n")
-          (when (> (count-lines (point-min) (point-max)) familiar-mcp-rpc-log-max-lines)
+                  text "\n")
+          ;; A running count: counting the lines of the whole log for every message made each
+          ;; one cost milliseconds once the log was long.
+          (let ((i 0))
+            (while (setq i (string-search "\n" text i))
+              (setq i (1+ i) familiar-mcp-rpc--log-lines (1+ familiar-mcp-rpc--log-lines))))
+          (when (> familiar-mcp-rpc--log-lines familiar-mcp-rpc-log-max-lines)
             (goto-char (point-min))
             (forward-line (/ familiar-mcp-rpc-log-max-lines 10))
-            (delete-region (point-min) (point))))
-        (setq buffer-read-only t)))))
+            (delete-region (point-min) (point))
+            (setq familiar-mcp-rpc--log-lines (count-lines (point-min) (point-max)))))))))
 
 ;;;; Sending
 

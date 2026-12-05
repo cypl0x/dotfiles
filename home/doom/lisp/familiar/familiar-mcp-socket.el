@@ -56,7 +56,10 @@ The bridge finds the default one by the server's name (its --server)."
   "The socket's path."
   (or familiar-mcp-socket-file
       (progn (require 'server)
-             (expand-file-name (concat server-name ".mcp") server-socket-dir))))
+             ;; Started with --daemon=NAME, Emacs sets `server-name' to NAME only after the
+             ;; command line and the init files: the daemon's own name comes first.
+             (let ((name (if (stringp (daemonp)) (daemonp) server-name)))
+               (expand-file-name (concat name ".mcp") server-socket-dir)))))
 
 (defun familiar-mcp-socket--live-p (file)
   "Whether some process listens on the socket FILE."
