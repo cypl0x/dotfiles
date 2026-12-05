@@ -531,3 +531,32 @@ first check; a goal shows the way there."
     (should-not (memq 'transition (well-formed-test--ids #'text-mode (concat p1 echo))))
     ;; Notes (the general style) aren't essays.
     (should-not (memq 'transition (well-formed-test--ids #'text-mode (concat (substring p1 25) unlinked))))))
+
+(ert-deftest well-formed-test-unchanged-text-is-not-checked-again ()
+  ;; flycheck checks at idle and again at save: the second one is free.
+  (well-formed-test--with #'text-mode "This sentence is was wrong.  It is very very long and stuff.\n"
+    (let ((first (well-formed-check)) (runs 0))
+      (cl-letf* ((orig (symbol-function 'well-formed--check-1))
+                 ((symbol-function 'well-formed--check-1)
+                  (lambda (&rest args) (cl-incf runs) (apply orig args))))
+        (should (equal (well-formed-check) first))
+        (should (= runs 0))
+        (goto-char (point-max))
+        (insert "Another one.\n")           ; changed: checked again
+        (well-formed-check)
+        (should (= runs 1))
+        (setq-local well-formed-disabled-rules '(passive))  ; settings count too
+        (well-formed-check)
+        (should (= runs 2))))))
+
+(ert-deftest well-formed-test-flycheck-columns-are-characters ()
+  ;; flycheck reads a column back as characters from the line's start
+  ;; (`flycheck-line-column-to-position'); a tab before the finding must
+  ;; not shift it, as `current-column' did.
+  (well-formed-test--with #'text-mode "first line\n\tsome text here\n"
+    (cl-letf (((symbol-function 'flycheck-error-new) (lambda (&rest props) props)))
+      (let ((err (car (well-formed--flycheck-errors
+                       'well-formed (list (list 18 22 'x 'warning "msg"))))))
+        (should (= (plist-get err :line) 2))
+        (should (= (plist-get err :column) 7))   ; "\tsome " is 6 characters
+        (should (= (plist-get err :end-column) 11))))))

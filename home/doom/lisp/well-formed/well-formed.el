@@ -652,10 +652,36 @@ that need the whole document (consistency).  Each returns findings
                               (well-formed--sentences s)))))
             raw)))
 
+(defvar-local well-formed--checked nil
+  "(KEY . FINDINGS) of the last complete check: KEY says what it saw.")
+
+(defun well-formed--check-key (beg end)
+  "What a check of BEG..END depends on besides the rules themselves."
+  (list (buffer-chars-modified-tick) beg end
+        well-formed-disabled-rules well-formed-disabled-categories
+        (well-formed--file-ignores) (plist-get (well-formed--ignore-data) :rules)
+        (well-formed--document-settings) (well-formed--document-goals)))
+
 (defun well-formed-check (&optional beg end)
   "Check the buffer (BEG..END); return findings, cache them in the buffer.
-Findings are (BEG END RULE LEVEL MESSAGE FIXES ORIGINAL)."
+Findings are (BEG END RULE LEVEL MESSAGE FIXES ORIGINAL).
+Nothing changed since the last check (the text, its settings, what is
+ignored): its findings again, at once.  flycheck checks at idle and
+again at save; the second check redid 0.4 s of work on a 90 KB file."
   (let* ((beg (or beg (point-min))) (end (or end (point-max)))
+         (key (well-formed--check-key beg end)))
+    (if (equal key (car well-formed--checked))
+        (progn
+          (setq well-formed--findings (cdr well-formed--checked))
+          (run-hook-with-args 'well-formed-after-check-functions well-formed--findings)
+          well-formed--findings)
+      (let ((found (well-formed--check-1 beg end)))
+        (setq well-formed--checked (cons key found))
+        found))))
+
+(defun well-formed--check-1 (beg end)
+  "Check BEG..END, see `well-formed-check'."
+  (let* (
          (paras (save-restriction (widen) (well-formed--build-paras beg end)))
          (cache (or well-formed--cache (setq well-formed--cache (make-hash-table :test #'equal))))
          (fresh (make-hash-table :test #'equal))
@@ -730,7 +756,7 @@ consistency.  Findings show through flycheck or flymake."
   :lighter " WF"
   (cond
    ((not well-formed-mode)
-    (setq well-formed--cache nil well-formed--findings nil)
+    (setq well-formed--cache nil well-formed--findings nil well-formed--checked nil)
     (when (bound-and-true-p flymake-mode)
       (remove-hook 'flymake-diagnostic-functions #'well-formed-flymake t)))
    ((featurep 'flycheck)
@@ -794,19 +820,24 @@ consistency.  Findings show through flycheck or flymake."
            when (< bm em) collect (cons (marker-position bm) (cons (marker-position em) rest))))
 
 (defun well-formed--flycheck-errors (checker found)
-  "FOUND (findings) as flycheck errors of CHECKER."
-  (mapcar (lambda (f)
-            (pcase-let ((`(,b ,e ,id ,level ,msg . ,_) f))
-              (save-excursion
-                (goto-char b)
+  "FOUND (findings) as flycheck errors of CHECKER.
+Columns are characters from the line's start, as flycheck reads them
+back (`flycheck-line-column-to-position'), not `current-column': that
+one counts display width (a tab, a wide character) and was most of the
+time of a check in Org buffers."
+  (save-restriction
+    (widen)
+    (mapcar (lambda (f)
+              (pcase-let ((`(,b ,e ,id ,level ,msg . ,_) f))
                 (flycheck-error-new
                  :buffer (current-buffer) :checker checker
                  :filename buffer-file-name
-                 :line (line-number-at-pos b) :column (1+ (current-column))
-                 :end-line (line-number-at-pos e)
-                 :end-column (progn (goto-char e) (1+ (current-column)))
-                 :message msg :level level :id (symbol-name id)))))
-          found))
+                 :line (line-number-at-pos b t)
+                 :column (1+ (- b (save-excursion (goto-char b) (line-beginning-position))))
+                 :end-line (line-number-at-pos e t)
+                 :end-column (1+ (- e (save-excursion (goto-char e) (line-beginning-position))))
+                 :message msg :level level :id (symbol-name id))))
+            found)))
 
 (defun well-formed--flycheck-start (checker callback)
   (let ((found (condition-case err (well-formed--check-quietly)
@@ -933,7 +964,7 @@ offers \"Rewrite with AI\" among its fixes; rule-based fixes come first."
                     (delete-char 1))
                    ((memq (char-before) '(?\s)) (delete-char -1)))
            (insert fix)))))
-    (setq well-formed--tick nil)))
+    (setq well-formed--tick nil well-formed--checked nil)))
 
 ;;;###autoload
 (defun well-formed-fix ()
@@ -998,7 +1029,7 @@ document), `rule' (the rule in this document) or `everywhere'."
                  (setf (nth 1 entry) (cl-adjoin id (nth 1 entry)))
                (setf (nth 2 entry) (cl-adjoin (cons id (nth 6 f)) (nth 2 entry) :test #'equal)))
              (plist-put data :files files)))))
-    (setq well-formed--ignored data well-formed--tick nil)
+    (setq well-formed--ignored data well-formed--tick nil well-formed--checked nil)
     (well-formed--save-ignore-data)
     (when (and (featurep 'flycheck) (bound-and-true-p flycheck-mode)) (funcall 'flycheck-buffer))
     (message "well-formed: ignoring %s %s" id
@@ -1022,7 +1053,7 @@ document), `rule' (the rule in this document) or `everywhere'."
       (`(:rule ,id) (setf (nth 1 entry) (delq id (nth 1 entry))))
       (`(:occ ,o) (setf (nth 2 entry) (delete o (nth 2 entry)))))
     (well-formed--save-ignore-data)
-    (setq well-formed--tick nil)
+    (setq well-formed--tick nil well-formed--checked nil)
     (when (and (featurep 'flycheck) (bound-and-true-p flycheck-mode)) (funcall 'flycheck-buffer))))
 
 (defcustom well-formed-explain-where 'echo
@@ -1136,7 +1167,7 @@ help window, always)."
   (interactive (list (intern (completing-read "Style: " (mapcar (lambda (s) (symbol-name (car s))) well-formed-styles)
                                               nil t))))
   (setq-local well-formed-style style)
-  (setq well-formed--tick nil)
+  (setq well-formed--tick nil well-formed--checked nil)
   (when (and (featurep 'flycheck) (bound-and-true-p flycheck-mode)) (funcall 'flycheck-buffer))
   (message "well-formed: %s style here (a document keeps it with \"#+well_formed: %s\")" style style))
 
@@ -1148,7 +1179,7 @@ help window, always)."
      (list (intern (completing-read "Audience: " (mapcar #'symbol-name (seq-take goals 3)) nil t))
            (intern (completing-read "Intent: " (mapcar #'symbol-name (nthcdr 3 goals)) nil t)))))
   (setq-local well-formed-audience audience well-formed-intent intent)
-  (setq well-formed--tick nil)
+  (setq well-formed--tick nil well-formed--checked nil)
   (when (and (featurep 'flycheck) (bound-and-true-p flycheck-mode)) (funcall 'flycheck-buffer))
   (message "well-formed: for %s readers, to %s (a document keeps it: \"#+well_formed: %s audience=%s intent=%s\")"
            audience intent (car (well-formed--document-settings)) audience intent))
@@ -1162,7 +1193,7 @@ help window, always)."
         (if (memq category well-formed-disabled-categories)
             (delq category well-formed-disabled-categories)
           (cons category well-formed-disabled-categories)))
-  (setq well-formed--tick nil)
+  (setq well-formed--tick nil well-formed--checked nil)
   (when (and (featurep 'flycheck) (bound-and-true-p flycheck-mode)) (funcall 'flycheck-buffer)))
 
 ;;;; Embark
