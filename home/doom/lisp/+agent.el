@@ -13,6 +13,10 @@
   ;; model Claude Code's own settings name.
   (setq agent-shell-permission-responder-function
         #'agent-shell-permission-allow-always)
+  ;; A resumed session shows its whole conversation (session/load), not only
+  ;; its title: otherwise they all look alike.  Fast enough: a 7.8 MB session
+  ;; rendered in under 10 s (938 KB of buffer).
+  (setq agent-shell-session-restore-verbosity 'full)
   ;; agent-shell derives from comint-mode → evil insert state.  In insert
   ;; state SPC is literal, not the leader; SPC w w, SPC g g etc. don't work.
   ;; Normal state: SPC prefix works, j/k navigate, `i' enters insert for the
