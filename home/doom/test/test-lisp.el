@@ -3443,8 +3443,8 @@ words, the menu after them mid-line (first on an empty line); among
 equals, what was picked more often; the dictionaries as you type."
   (require 'org)
   (load (expand-file-name "+org-slash" test-lisp-dir) nil t)
+  (skip-unless (require 'cape nil t))   ; not in CI's Emacs
   (load (expand-file-name "+completion" test-lisp-dir) nil t)
-  (require 'cape)
   (let ((+completion--picks (make-hash-table :test #'equal))
         (+completion--picks-dirty nil)
         (dict (make-temp-file "dict")))
