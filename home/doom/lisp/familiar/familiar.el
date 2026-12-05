@@ -108,6 +108,13 @@ the repository's style, they hold.  For one repository, set it in its
 `familiar-magit-commit-menu'."
   :type '(choice (const :tag "As the house style" nil) string))
 
+(defcustom familiar-commit-thorough nil
+  "Non-nil: commit messages are written thoroughly unless said otherwise.
+Thoroughly is elaborate, by a model one tier higher that is shown recent
+messages whole and may read earlier commits and the files; it takes
+longer.  `familiar-magit-commit-menu' can say otherwise for one message."
+  :type 'boolean)
+
 (defcustom familiar-commit-max-diff-chars 120000
   "A diff longer than this is cut before a commit message is written for it.
 Its summary of files and line counts stays whole."
@@ -1050,9 +1057,12 @@ was made, in your words: what the diff can't show.  INSTRUCTIONS (a
 string) say how to write this one message, on top of
 `familiar-commit-instructions'.  THOROUGH: an elaborate message, from a
 model one tier higher that is shown recent messages whole and may look
-into earlier commits and the files themselves before it writes."
+into earlier commits and the files themselves before it writes; nil: as
+`familiar-commit-thorough' says; the symbol `quick': not thoroughly."
   (interactive "P")
-  (let* ((diff (apply #'familiar--git "diff" "--stat" "--patch" "--no-color"
+  (let* ((thorough (if (eq thorough 'quick) nil
+                     (or thorough familiar-commit-thorough)))
+         (diff (apply #'familiar--git "diff" "--stat" "--patch" "--no-color"
                       "--no-ext-diff" familiar-commit-diff-args))
          (style (familiar--git "log" "-n" (number-to-string familiar-commit-style-samples)
                                "--format=%s"))

@@ -95,6 +95,9 @@ one does), =q= what is asked next, =U= and =D= usage and inspection.
 #+begin_src emacs-lisp
 (after! familiar
   (setq familiar-budget 10.0
+        ;; Commit messages thoroughly unless the menu says otherwise:
+        familiar-commit-thorough t
+        familiar-commit-instructions "Conventional Commits. A body that says why."
         ;; Commit messages and reviews from the subscription, the rest
         ;; from the API:
         familiar-task-via '((commit . agent) (review . agent))))

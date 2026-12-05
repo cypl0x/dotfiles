@@ -432,7 +432,9 @@ for a message written as you say:
 | =g=  | commit (in a commit message buffer: write the message there)    |
 
 What you say holds for that one message; =C-x s= in the menu keeps it for
-the session, =C-x C-s= for good.
+the session, =C-x C-s= for good.  With =familiar-commit-thorough= set,
+=c g= and =M-g= write thoroughly too and the menu opens with =-t= ticked:
+untick it for a quick one.
 
 Thoroughly, the message is elaborate: what changes and why, by concern
 and not by file, and what a reader has to know.  A model one tier higher

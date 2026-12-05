@@ -175,6 +175,13 @@
 (after! familiar
   ;; Show the budget against what the key is actually charged with.
   (setq familiar-budget 10.0)
+  ;; Your call (2026-12-05): commit messages thoroughly by default (c g, M-g;
+  ;; a tier higher, earlier commits and the files read).  The menu (c G)
+  ;; opens with -t ticked; untick it for a quick one.
+  (setq familiar-commit-thorough t)
+  ;; What every message is told; per repository in its .dir-locals.el.
+  (setq familiar-commit-instructions
+        "Conventional Commits. A body that says why the change was made.")
   ;; Your call (2026-11-04): M-ß runs every tool, eval_elisp included, without
   ;; asking.  Text the model reads could steer it; set to 'auto to approve
   ;; evals and edits one by one again.

@@ -252,7 +252,15 @@
                 (lambda (prompt &rest args) (setq asked (cons prompt args)))))
        (with-temp-buffer (familiar-commit-message)))
      (should-not (plist-get (cdr asked) :reads))
-     (should-not (string-match-p "The last commit messages" (car asked))))))
+     (should-not (string-match-p "The last commit messages" (car asked)))
+     ;; `familiar-commit-thorough': thoroughly unless said otherwise.
+     (let ((familiar-commit-thorough t))
+       (cl-letf (((symbol-function 'familiar-request)
+                  (lambda (prompt &rest args) (setq asked (cons prompt args)))))
+         (with-temp-buffer (familiar-commit-message))
+         (should (equal (plist-get (cdr asked) :system) familiar--commit-system-thorough))
+         (with-temp-buffer (familiar-commit-message nil nil nil 'quick))
+         (should (equal (plist-get (cdr asked) :system) familiar--commit-system)))))))
 
 (ert-deftest familiar-magit/look-ups-stay-inside-the-repository ()
   "The tools read commits and files of this repository, and nothing else."
@@ -312,7 +320,14 @@
       (with-temp-buffer
         (setq-local git-commit-mode t)
         (familiar-magit-commit-as-said '("--tier-up"))
-        (should (equal wrote '(t nil nil nil)))))
+        ;; Not ticked in the menu: not thoroughly, whatever the default.
+        (should (equal wrote '(t nil nil quick)))))
+    ;; The menu opens with thoroughly ticked where it is the default.
+    (let ((value (plist-get (symbol-plist 'familiar-magit-commit-menu) 'transient--prefix)))
+      (let ((familiar-commit-thorough t))
+        (should (equal (funcall (oref value default-value)) '("--thorough"))))
+      (let ((familiar-commit-thorough nil))
+        (should-not (funcall (oref value default-value)))))
     ;; The menu's heading says what always holds.
     (let ((familiar-commit-instructions "Conventional Commits"))
       (should (string-match-p "Always: Conventional Commits" (familiar-magit--standing))))

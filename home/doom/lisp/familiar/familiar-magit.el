@@ -137,7 +137,8 @@ SAID is that menu's arguments."
   (interactive (list (transient-args 'familiar-magit-commit-menu)))
   (let ((why (transient-arg-value "--why=" said))
         (how (transient-arg-value "--how=" said))
-        (thorough (and (member "--thorough" said) t))
+        ;; Said in the menu, it holds against `familiar-commit-thorough'.
+        (thorough (if (member "--thorough" said) t 'quick))
         (escalate (and (member "--tier-up" said) t)))
     (if (bound-and-true-p git-commit-mode)
         (familiar-commit-message escalate why how thorough)
@@ -149,6 +150,7 @@ SAID is that menu's arguments."
 In a commit message buffer the message is written there.  ARGS are Magit's
 commit arguments.  What you say holds for this one message; \\[transient-set]
 keeps it for the session and \\[transient-save] for good, as in any such menu."
+  :value (lambda () (and familiar-commit-thorough '("--thorough")))
   [:description familiar-magit--standing
    ("-w" "Why the change was made" "--why="
     :class transient-option :reader familiar-magit--read-said)

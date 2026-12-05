@@ -627,7 +627,9 @@ Key    What you say
 ‘g’    commit (in a commit message buffer: write the message there)
 
    What you say holds for that one message; ‘C-x s’ in the menu keeps it
-for the session, ‘C-x C-s’ for good.
+for the session, ‘C-x C-s’ for good.  With ‘familiar-commit-thorough’
+set, ‘c g’ and ‘M-g’ write thoroughly too and the menu opens with ‘-t’
+ticked: untick it for a quick one.
 
    Thoroughly, the message is elaborate: what changes and why, by
 concern and not by file, and what a reader has to know.  A model one
@@ -838,12 +840,12 @@ Node: Tasks19225
 Node: Completion20208
 Node: Org source blocks21312
 Node: Magit22757
-Node: The menu25685
-Node: Cost and analytics27256
-Node: History and prompts28007
-Node: Bridges28678
-Node: Writing a transport29551
-Node: Development31298
+Node: The menu25840
+Node: Cost and analytics27411
+Node: History and prompts28162
+Node: Bridges28833
+Node: Writing a transport29706
+Node: Development31453
 
 End Tag Table
 

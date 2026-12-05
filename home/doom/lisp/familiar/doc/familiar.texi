@@ -651,7 +651,9 @@ for a message written as you say:
 @end multitable
 
 What you say holds for that one message; @samp{C-x s} in the menu keeps it for
-the session@comma{} @samp{C-x C-s} for good.
+the session@comma{} @samp{C-x C-s} for good.  With @samp{familiar-commit-thorough} set@comma{}
+@samp{c g} and @samp{M-g} write thoroughly too and the menu opens with @samp{-t} ticked:
+untick it for a quick one.
 
 Thoroughly@comma{} the message is elaborate: what changes and why@comma{} by concern
 and not by file@comma{} and what a reader has to know.  A model one tier higher
