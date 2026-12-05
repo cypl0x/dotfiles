@@ -40,9 +40,11 @@
 ;; First-class mouse support: right-click context menus everywhere.
 (context-menu-mode 1)
 
-;; Date/time in modeline
-(setq display-time-format "%Y-%m-%d %H:%M"
-      display-time-24hr-format t)
+;; The time in the mode line: no date and no load average, it was crowded.
+(setq display-time-format "%H:%M"
+      display-time-24hr-format t
+      display-time-default-load-average nil
+      display-time-load-average nil)
 (display-time-mode 1)
 
 ;; ---------------------------------------------------------------------------
@@ -697,10 +699,11 @@
         smtpmail-smtp-service 465
         smtpmail-stream-type 'ssl
         smtpmail-smtp-user "wolfhard@fastmail.com")
-  ;; New mail: a desktop notification and the unread count in the mode line
-  ;; (mu4e's own, 1.10+; the query is the favorite bookmark, unread mail).
+  ;; New mail: a desktop notification.  No unread count in the mode line
+  ;; (mu4e-modeline-mode): 15k unread is noise there.
   (setq mu4e-notification-support t)
-  (mu4e-modeline-mode 1))
+  (setq mu4e-modeline-support nil)   ; else mu4e turns it on at every start
+  (mu4e-modeline-mode -1))
 
 ;; Fetch in the background: mu4e only syncs (mu4e-update-interval) while it
 ;; runs, and it ran only once opened.  The main daemon starts it hidden a
