@@ -77,6 +77,13 @@ EOF
              recentf-save-file \"$LAB/state/recentf\")
        (when (boundp 'persp-auto-save-opt) (setq persp-auto-save-opt 0))
        (savehist-mode -1) (recentf-mode -1)
+       ;; No ghost-text suggestions: each would be a paid request to the API.
+       (remove-hook 'prog-mode-hook 'minuet-auto-suggestion-mode)
+       (remove-hook 'org-mode-hook '+suggest-prose-h)
+       (remove-hook 'markdown-mode-hook '+suggest-prose-h)
+       (dolist (b (buffer-list))
+         (with-current-buffer b
+           (when (bound-and-true-p minuet-auto-suggestion-mode) (minuet-auto-suggestion-mode -1))))
        (frame-parameter (car (frame-list)) 'display))"
   # The first key of a new virtual keyboard can be lost: spend one.
   WAYLAND_DISPLAY=$(dpy) wtype -k Escape
