@@ -573,7 +573,7 @@ died is replaced, one another Emacs listens on is refused.  The protocol
 is =familiar-mcp-rpc=: MCP 2026-07-28 (=server/discover=,
 =subscriptions/listen=, version metadata on each request) and the
 =initialize= handshake of 2024-11-05 to 2025-11-25, so either kind of
-agent connects.  Tool calls run outside the process filter, one after the
+agent connects.  Messages are handled as they arrive, one after the
 other; =C-g= fails the call that runs, not Emacs; an agent can cancel a
 call, and long ones report progress.  When =familiar-mcp-powers= changes,
 connected agents that asked to be told get the new tool list.

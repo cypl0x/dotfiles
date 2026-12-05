@@ -799,11 +799,10 @@ died is replaced, one another Emacs listens on is refused.  The protocol
 is ‘familiar-mcp-rpc’: MCP 2026-07-28 (‘server/discover’,
 ‘subscriptions/listen’, version metadata on each request) and the
 ‘initialize’ handshake of 2024-11-05 to 2025-11-25, so either kind of
-agent connects.  Tool calls run outside the process filter, one after
-the other; ‘C-g’ fails the call that runs, not Emacs; an agent can
-cancel a call, and long ones report progress.  When
-‘familiar-mcp-powers’ changes, connected agents that asked to be told
-get the new tool list.
+agent connects.  Messages are handled as they arrive, one after the
+other; ‘C-g’ fails the call that runs, not Emacs; an agent can cancel a
+call, and long ones report progress.  When ‘familiar-mcp-powers’
+changes, connected agents that asked to be told get the new tool list.
 
    ‘familiar-mcp-connections’ lists the agents connected: which program,
 its process, the directory it works in, the protocol, calls, open calls,
@@ -932,8 +931,8 @@ Node: Cost and analytics27941
 Node: History and prompts28692
 Node: Bridges29363
 Node: The socket and the bridge30930
-Node: Writing a transport34448
-Node: Development36212
+Node: Writing a transport34442
+Node: Development36206
 
 End Tag Table
 

@@ -827,7 +827,7 @@ died is replaced@comma{} one another Emacs listens on is refused.  The protocol
 is @samp{familiar-mcp-rpc}: MCP 2026-07-28 (@samp{server/discover}@comma{}
 @samp{subscriptions/listen}@comma{} version metadata on each request) and the
 @samp{initialize} handshake of 2024-11-05 to 2025-11-25@comma{} so either kind of
-agent connects.  Tool calls run outside the process filter@comma{} one after the
+agent connects.  Messages are handled as they arrive@comma{} one after the
 other; @samp{C-g} fails the call that runs@comma{} not Emacs; an agent can cancel a
 call@comma{} and long ones report progress.  When @samp{familiar-mcp-powers} changes@comma{}
 connected agents that asked to be told get the new tool list.
