@@ -4467,3 +4467,25 @@ lighter on a dark background, darker on a light one; readable ones stay."
     (should (eq (get-text-property (1- (point)) 'face) 'markdown-inline-code-face))
     (search-forward "@fi")
     (should (eq (get-text-property (1- (point)) 'face) 'font-lock-constant-face))))
+
+;;; +completion: dismissing the popup
+
+(ert-deftest completion/dismissed-popup-stays-away-until-the-word-ends ()
+  (load (expand-file-name "+completion" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (insert "tog")
+    (cl-letf (((symbol-function 'corfu-quit) #'ignore))
+      (+corfu/dismiss))
+    (insert "eth")                       ; same word: no popup
+    (should (+corfu--still-dismissed-p 'tick))
+    (insert " to")                       ; a new word: popups again
+    (should-not (+corfu--still-dismissed-p 'tick))
+    (should-not +corfu--dismissed)))
+
+(ert-deftest completion/escape-keys-fall-back-without-a-popup ()
+  (load (expand-file-name "+completion" test-lisp-dir) nil t)
+  (let ((filter (+corfu--dismiss-filter 'evil-escape)))
+    (cl-letf (((symbol-function '+corfu--popup-p) (lambda () nil)))
+      (should (eq (funcall filter nil) 'evil-escape)))
+    (cl-letf (((symbol-function '+corfu--popup-p) (lambda () t)))
+      (should (eq (funcall filter nil) '+corfu/dismiss)))))

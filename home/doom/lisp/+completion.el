@@ -985,5 +985,56 @@ closed or still being typed.  (A bare \\name parses as a LaTeX fragment too.)"
 
 (map! :leader :desc "Unicode (char shown)" "i u" #'+unicode/insert)
 
+;;;; Dismissing the popup without leaving insert state
+;;
+;; C-g and ESC in insert state are evil's (`evil-escape', `evil-normal-state')
+;; and win over corfu's map: dismissing the popup also left insert state,
+;; and back in it the popup came again at the next letter.  Here, while the
+;; popup shows, C-g and ESC only close it, and it stays away until the word
+;; is done (a space, punctuation, another line); C-SPC still opens it at
+;; once.  With no popup they do what they did.
+
+(defvar evil-insert-state-map)
+(defvar corfu--frame)
+(declare-function corfu-quit "ext:corfu")
+
+(defvar-local +corfu--dismissed nil
+  "Where the word began whose popup was dismissed (a marker), or nil.")
+
+(defun +corfu--word-start ()
+  (save-excursion (skip-syntax-backward "w_") (point)))
+
+(defun +corfu--popup-p ()
+  (and (boundp 'corfu--frame) (frame-live-p corfu--frame) (frame-visible-p corfu--frame)))
+
+(defun +corfu/dismiss ()
+  "Close the completion popup; no new one until this word is done."
+  (interactive)
+  (setq +corfu--dismissed (copy-marker (+corfu--word-start)))
+  (corfu-quit))
+
+(defun +corfu--still-dismissed-p (&rest _)
+  "Non-nil while point is in the word whose popup was dismissed."
+  (when +corfu--dismissed
+    (or (and (eq (marker-buffer +corfu--dismissed) (current-buffer))
+             (= (+corfu--word-start) +corfu--dismissed)
+             (> (point) +corfu--dismissed))
+        (progn (set-marker +corfu--dismissed nil)
+               (setq +corfu--dismissed nil)))))
+
+(defun +corfu--dismiss-filter (fallback)
+  "A key's binding: `+corfu/dismiss' while the popup shows, else FALLBACK."
+  (lambda (_) (if (+corfu--popup-p) #'+corfu/dismiss fallback)))
+
+(with-eval-after-load 'corfu-auto
+  (advice-add 'corfu-auto--complete-deferred :before-until #'+corfu--still-dismissed-p))
+
+(after! evil
+  (dolist (key (list (kbd "C-g") [escape]))
+    (let ((fallback (lookup-key evil-insert-state-map key)))
+      (unless (and (consp fallback) (eq (car fallback) 'menu-item))
+        (define-key evil-insert-state-map key
+                    `(menu-item "" ,fallback :filter ,(+corfu--dismiss-filter fallback)))))))
+
 (provide '+completion)
 ;;; +completion.el ends here
