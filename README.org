@@ -1,0 +1,273 @@
+#+title: dotfiles
+#+author: Wolfhard Prell
+#+startup: overview
+
+A NixOS flake (=nixos-unstable=, =x86_64-linux=) for two machines: =thinkpad=, a laptop running
+Hyprland and Doom Emacs, and =inari=, a Hetzner server that hosts web services and several user
+accounts. User environments are built with home-manager as a NixOS module, so one rebuild covers
+the system and every user's home. Most of the repository by volume is the Doom Emacs configuration
+and the Emacs Lisp packages written for it.
+
+* Hosts
+
+| Host       | Hardware                             | Role    | Defined in        |
+|------------+--------------------------------------+---------+-------------------|
+| =thinkpad= | ThinkPad, Intel HD 530 + Quadro M2000M | laptop  | =hosts/thinkpad/= |
+| =inari=    | Hetzner AX41-NVMe, Helsinki          | server  | =hosts/inari/=    |
+
+=thinkpad=: Hyprland is the only desktop session, started through uwsm from the ly greeter. Also
+TLP and thermald, VA-API, fprintd, YubiKey support, KDE Connect, kmscon consoles, Flutter, and
+Tailscale as a subnet router. systemd-boot, kernel 6.18.
+
+=inari=: mdraid and LUKS laid out with disko, systemd-networkd. nginx with ACME in front of
+everything below; each service has its own file in =hosts/inari/=.
+
+| Service                 | Host name                                        | File                 |
+|-------------------------+--------------------------------------------------+----------------------|
+| Static site             | wolfhard.net, .dev, .tech                        | =services.nix=       |
+| Nextcloud               | nextcloud.wolfhard.net                           | =nextcloud.nix=      |
+| authentik               | authentik.wolfhard.net                           | =authentik.nix=      |
+| Paperless               | paperless.wolfhard.net                           | =paperless.nix=      |
+| Home Assistant          | home-assistant.wolfhard.net                      | =home-assistant.nix= |
+| AdGuard Home            | adguard.wolfhard.net                             | =adguard-home.nix=   |
+| Linkwarden              | linkwarden.wolfhard.net                          | =linkwarden.nix=     |
+| n8n                     | n8n.wolfhard.net                                 | =n8n.nix=            |
+| Blog (flake input)      | blog.wolfhard.net                                | =blog.nix=           |
+| Klosterpforte           | klosterpforte.org, klosterpforte.wolfhard.net    | =klosterpforte.nix=  |
+| Reverse proxies to apps | appvibe-store, fabinixos, marveling              | one file each        |
+| XFCE over Xvfb and VNC  | localhost only, for proxy, fabian, raphael       | =gui-*.nix=          |
+
+Also on =inari=: a Tor relay (not an exit), mosh, Tailscale, libvirtd, and OpenClaw for the
+=proxy= user (=home/proxy-openclaw.nix=). Both hosts push local builds to the =cypl0x= Cachix
+cache with =cachix-watch-store=.
+
+* Users
+
+| User      | thinkpad | inari | Notes                                                     |
+|-----------+----------+-------+-----------------------------------------------------------|
+| =wap=     | yes      | yes   | The owner's daily account; Doom is linked from the checkout |
+| =cypl0x=  | yes      | yes   | The owner's second account                                |
+| =root=    | yes      | yes   | Shared shell configuration only                           |
+| =proxy=   | yes      | yes   | Lingering account; OpenClaw on inari                      |
+| =fabian=  | no       | yes   |                                                           |
+| =raphael= | no       | yes   |                                                           |
+
+System accounts are in =modules/users/=, the home-manager side in =home/<user>.nix=. Every home
+imports =home/common.nix= (zsh, git, tmux, starship, fzf, zoxide, atuin, direnv, bat, Emacs).
+The desktop modules are added for =thinkpad= only, as =sharedModules= in =flake.nix=.
+
+* Layout
+
+#+begin_example
+flake.nix              inputs, both hosts, home-manager module lists, checks, formatter, devShell
+Makefile               rebuild, format, lint and maintenance targets (make help)
+hosts/
+  thinkpad/            laptop: hyprland, graphics, power, consoles, packages, tailnet ports
+  inari/               server: disk, hardware, one file per service
+modules/
+  system/              shared by hosts: packages, nix settings, shell, security, desktop, mail, ...
+  services/            nginx base, tailscale, tor, mosh; fail2ban (not imported by either host)
+  users/               one file per account
+  hardware/            yubikey
+  pkgs/                packages not in nixpkgs (wacli)
+  web/                 nginx helper functions (security headers, vhost builders)
+  ssh-keys/            public keys
+home/
+  common.nix           what every user gets
+  <user>.nix           per-user entry points
+  doom.nix, doom/      Doom Emacs: init.el, config.el, packages.el, lisp/, themes/, test/, docs/
+  emacs-deps.nix       external programs and word lists the Emacs config needs
+  hyprland.nix, hyprland/   compositor config (.conf and .lua), waybar, rofi, swaync, eww, scripts
+  launchers.nix        anyrun and walker beside rofi
+  tallystick.nix, slender.nix, vellumory.nix, neomacs.nix, familiar-mcp.nix   see below
+  terminals.nix, terminals/, kitty-thinkpad.nix, wezterm/   kitty, ghostty, alacritty, wezterm
+  neovim.nix, neovim/  LazyVim; helix.nix, yazi.nix, zellij.nix, gtk.nix likewise themed
+  shell/               zsh aliases, functions, completions; tmux, starship, eshell
+  bin/                 small scripts (elisp-qa, glo, familiar-acp, emacsmail, ...)
+  proxy-documents/     OpenClaw's documents for the proxy user
+web/static/            the static site served on wolfhard.net
+docs/                  authentik-setup.md, upstream/ (bug reports drafted for other projects)
+JOURNAL.org, TASKS.org work log and task history
+SECURITY.md            known security considerations
+#+end_example
+
+Most =.nix= files begin with a comment that says what the file is for and why it is built the way
+it is. Read that before the code.
+
+* Usage
+
+The shell functions below are defined in =home/shell/zsh/functions.sh= and use
+=$DOTFILES_DIR= (default =~/dotfiles=). The host is taken from =hostname=.
+
+** Rebuild the machine you are on
+
+#+begin_src sh
+nrs      # statix check, then sudo nixos-rebuild switch --flake ~/dotfiles#$(hostname)
+nrt      # the same with `test`: activate, but do not make it the boot default
+nrb      # the same with `boot`: activate at the next boot
+nrsv     # switch with --show-trace
+nrsl     # switch without distributed builders
+#+end_src
+
+Nix only sees files that git knows about: =git add= new files before rebuilding. After a switch
+that changed =home/doom/init.el= or =packages.el=, run =doom sync=.
+
+** Deploy inari
+
+#+begin_src sh
+nrsi     # nixos-rebuild switch --flake .#inari, build host and target host both inari
+#+end_src
+
+=nrsi= evaluates locally and builds on the server (=--build-host=, =--use-substitutes=), so the
+closure is not uploaded from the laptop. It needs root SSH access to inari by key.
+
+** Validate without switching
+
+#+begin_src sh
+nrbs              # statix check, then nixos-rebuild build for this host
+make build        # the same without statix; HOST=inari builds the other host
+make dry-run      # nixos-rebuild dry-build: what would be built or fetched
+make check        # nix flake check: evaluates both hosts and runs the checks below
+make emacs-check  # byte-compile home/doom/lisp with warnings as errors, then ERT
+#+end_src
+
+** Format and lint
+
+=nix develop= provides make, treefmt and every linter used here.
+
+#+begin_src sh
+nix fmt           # treefmt: alejandra, deadnix, statix, stylua, shfmt, shellcheck
+make fmt-check    # fail if formatting would change anything
+make lint         # statix, deadnix, shellcheck, elisp lints, markdownlint
+make qa           # fmt-check and lint
+make lint-fix     # statix fix, then nix fmt
+make elisp-format # format Emacs Lisp (home/bin/elisp-qa)
+#+end_src
+
+=make help= lists all targets, including =gc=, =clean=, =history=, =vm= and =repl=.
+
+** Update inputs
+
+#+begin_src sh
+make update                  # nix flake update, all inputs
+nix flake update tallystick  # one input; then nrs
+nixup                        # update everything and switch
+#+end_src
+
+=vellumory=, =neomacs= and =authentik-nix= are pinned to a commit in their URL in =flake.nix=;
+change the ref there. Vellumory's Lisp is pinned a second time in =home/doom/packages.el=. Several
+inputs deliberately do not follow this flake's nixpkgs (=llm-agents=, =neomacs=, =vellumory=,
+=slender=, =tallystick=); the comments in =flake.nix= give the reason for each.
+
+Binary caches are declared in =modules/system/nix-common.nix=: cache.nixos.org, cypl0x.cachix.org,
+nix-community.cachix.org, cache.numtide.com and eval-exec.cachix.org. Garbage collection is the
+weekly =nh clean= (=--keep 5 --keep-since 7d=).
+
+* Checks and CI
+
+=nix flake check= runs: =formatting= (treefmt), =statix=, =deadnix=, =shellcheck=,
+=elisp-format=, =elisp-lint=, =elisp-no-anon=, =markdownlint= and =desktop-configs=. The last
+one catches what a Nix build cannot: it runs =Hyprland --verify-config= on =hyprland.conf= and on
+=hyprland.lua=, compares the two with =home/hyprland/test/conf-lua-equiv.lua=, parses Waybar's
+JSONC, and rejects CSS colours and Pango markup that GTK refuses at run time.
+
+GitHub Actions (=.github/workflows/ci.yml=), on pushes and pull requests to =main=:
+
+| Job                   | What it does                                                                |
+|-----------------------+-----------------------------------------------------------------------------|
+| =lint-and-check=      | =make fmt-check=, statix, deadnix, shellcheck, then =nix flake check=         |
+| =emacs-lisp=          | =make emacs-check= with the Emacs of the locked nixpkgs                     |
+| =familiar=            | package-lint, checkdoc, byte-compile and ERT for =home/doom/lisp/familiar=  |
+| =build-thinkpad=      | builds the full system closure                                              |
+| =build-inari=         | only when inari's paths changed; evaluates, then builds unless a heavy uncached package would have to be compiled on the runner |
+| =check-documentation= | =README.md= and =SECURITY.md= exist                                         |
+
+* Notable pieces
+
+** Doom Emacs
+=home/doom/= with =home/doom.nix=. For =wap= on =thinkpad= the directories =lisp/=, =snippets/=,
+=themes/= and the =familiar= Doom module are symlinks into the checkout, so a saved file is live
+after =load-file= without a rebuild; other users get store copies. =lisp/= holds about eighty
+=+name.el= modules, each self-contained and loaded by =config.el=. The guide is =home/doom/lisp/README.org=.
+Tests and lint run without Doom: =home/doom/test/run.sh=.
+
+** familiar
+=home/doom/lisp/familiar/=. An AI assistant inside Emacs that answers either through gptel or
+through a coding agent (Claude Code, or any ACP agent), and that serves Emacs to other tools over
+MCP, ACP, A2A and an OpenAI-compatible endpoint. Its own README, manual (=doc/=), Makefile and
+ERT suites are in that directory; the Doom module is =home/doom/modules/tools/familiar=.
+=home/familiar-mcp.nix= builds =familiar-mcp=, the Lean 4 bridge an agent starts as its =emacs=
+MCP server (sources in =lean/=). =test/lab/= is a headless second Emacs on its own Wayland display
+(cage) for tests that press real keys and take screenshots.
+
+** well-formed
+=home/doom/lisp/well-formed/=. A rule-based writing checker with an optional model on top. Manual:
+=home/doom/docs/well-formed.org=.
+
+** Hyprland
+=home/hyprland.nix= and =home/hyprland/=; the system side is =hosts/thinkpad/hyprland.nix=. The
+configuration exists twice, as =hyprland.conf= and as =hyprland.lua=, and the flake check keeps
+them equal. Home-manager's own systemd integration is off because uwsm provides it. =scripts/=
+holds the rofi menus (windows, Firefox tabs, Doom buffers, clipboard, screenshots, cheatsheet).
+The wallpaper is generated at build time. Everything is themed Doom Vibrant, as are the terminals,
+GTK, Neovim, Helix, yazi and zellij.
+
+** Waybar
+=home/hyprland/waybar/=. Custom modules: =custom/logo= (opens rofi), =custom/claude= (agent
+usage, from tallystick), =custom/notification= (swaync) and =custom/power=.
+
+** tallystick
+=home/tallystick.nix=, input =cypl0x/tallystick=. Measures Claude Code's and Codex's limits and
+token use every five minutes; =custom/claude= prints the result and a click opens its panel. A
+second user timer copies the agents' transcripts from inari once an hour (rsync, =*.jsonl= only,
+one way), so that their usage is counted too.
+
+** slender
+=home/slender.nix=, input =cypl0x/slender=. A Lean 4 mode for Emacs. The flake pins only its
+server; the Lisp and the Doom module load from a checkout in =~/dev/slender-mode=.
+
+** Vellumory
+=home/vellumory.nix=, input =cypl0x/vellumory=. A PDF reader for Emacs. The module puts its worker
+on =PATH= and enables the Doom module =:tools vellumory=.
+
+** neomacs
+=home/neomacs.nix=. NEO Emacs (Emacs with its C core rewritten in Rust) installed beside the main
+Emacs for testing, with the same Doom configuration. It does not shadow =emacs= or =emacsclient=.
+
+** Launchers
+rofi is the primary launcher (=SUPER+Space=); =home/launchers.nix= adds walker
+(=SUPER+SHIFT+Space=) and anyrun (=SUPER+CTRL+Space=) for comparison.
+
+** Agent CLIs
+=modules/system/packages.nix= installs Claude Code, Codex, opencode and others from
+=numtide/llm-agents.nix= instead of nixpkgs, on both hosts.
+
+* Secrets
+
+There is no sops or agenix here, and secrets are not committed. Services read them from files that are created by hand on the host and referenced by path:
+=environmentFile= for authentik and Linkwarden, =passwordFile= for Paperless and for the disk
+during installation, =cachixTokenFile= for Cachix. The comment next to each option says how to
+create the file; authentik's steps are in =docs/authentik-setup.md=. ShellFish credentials live in
+a gitignored file. Only public SSH keys are committed (=modules/ssh-keys/=). Known weaknesses are
+listed in =SECURITY.md=.
+
+* Conventions
+
+- Commits follow Conventional Commits with a scope: =feat(waybar): ...=, =fix(inari): ...=,
+  =chore(flake): ...=. The subject says what now happens; the body, when there is one, says why.
+- Commits are small, one step each.
+- Comments explain why, not what, and record the failure that led to a choice. File-level intent
+  goes in a comment at the top of the file.
+- Raw configuration files (Hyprland, Waybar, terminals, yazi) are kept as files and linked by Nix,
+  not generated from Nix attribute sets.
+- Emacs Lisp is byte-compiled with warnings as errors and tested with ERT. Anonymous lambdas in
+  hooks and similar forms are rejected by =make lint-elisp-no-anon=.
+- Shell scripts pass shellcheck and shfmt (two spaces); =home/shell/zsh/completions.sh= is
+  exempt because it is zsh.
+
+* Links
+
+- [[https://nixos.org/manual/nixos/unstable/][NixOS manual]]
+- [[https://wiki.nixos.org/wiki/Flakes][Nix flakes]]
+- [[https://github.com/nix-community/home-manager][home-manager]]
+- [[https://search.nixos.org/packages][NixOS package search]]

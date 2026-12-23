@@ -317,7 +317,7 @@ jobs:
       - name: Check markdown files exist
         run: |
           echo "Checking documentation files..."
-          for doc in README.md SECURITY.md; do
+          for doc in README.org SECURITY.md; do
             if [ -f "$doc" ]; then
               echo "✓ $doc exists"
             else
