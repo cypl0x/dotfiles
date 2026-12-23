@@ -625,6 +625,10 @@ alias mt='m -t'
 # Misc Aliases
 # ============================================================================
 
+# The newest Claude Code, without permission prompts: for a machine or a
+# checkout where that is meant. Typed in full 22 times in four weeks.
+alias claude-yolo='nix run github:sadjow/claude-code-nix -- --dangerously-skip-permissions'
+
 alias h='history'
 alias j='jobs -l'
 alias c='clear'
