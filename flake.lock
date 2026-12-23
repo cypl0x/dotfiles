@@ -1382,11 +1382,11 @@
         "nixpkgs": "nixpkgs_9"
       },
       "locked": {
-        "lastModified": 1798068541,
-        "narHash": "sha256-mnNUXewIiZ+TC7H2hJanz/LAoT12Wb+0SB/YdRV5LSU=",
+        "lastModified": 1798069243,
+        "narHash": "sha256-z5ati3DpHJUUiAx+SG87Rd+fzFiHmq4oJ94Z4p6rcNs=",
         "owner": "cypl0x",
         "repo": "tallystick",
-        "rev": "37391e6288ff9362361a208225255c68fe814fcd",
+        "rev": "cd8e44951496ab68051e2674f4ee7e60a26374cc",
         "type": "github"
       },
       "original": {
