@@ -26,7 +26,9 @@
   securityHeadersPermissive = commonSecurityHeaders + permissiveCSP;
 
   # Static asset caching configuration
-  staticAssetCache = {useStrictCSP ? true}: ''
+  staticAssetCache = {
+    useStrictCSP ? true,
+  }: ''
     location ~* \.(jpg|jpeg|png|gif|ico|css|js|svg|woff|woff2|ttf|eot)$ {
       expires 1y;
       add_header Cache-Control "public, immutable";
@@ -40,7 +42,9 @@
   '';
 
   # HTML caching configuration for documentation sites
-  htmlCache = {useStrictCSP ? true}: ''
+  htmlCache = {
+    useStrictCSP ? true,
+  }: ''
     location ~* \.html$ {
       expires 1h;
       add_header Cache-Control "public, must-revalidate";

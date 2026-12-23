@@ -122,10 +122,13 @@ y() {
 # and resumes the one picked.  Extra arguments go to claude.
 claude-resume() {
   local dir="$HOME/.claude/projects/${PWD//[^a-zA-Z0-9]/-}" f id title src pick
-  [[ -d $dir ]] || { echo "claude-resume: no sessions for $PWD" >&2; return 1; }
+  [[ -d $dir ]] || {
+    echo "claude-resume: no sessions for $PWD" >&2; return 1
+  }
   pick=$(
     for f in $(command ls -t "$dir"/*.jsonl 2>/dev/null | head -60); do
-      id=${${f:t}%.jsonl}
+      id=${f:t}
+      id=${id%.jsonl}
       title=$(tail -c 2000000 "$f" | grep -o '"customTitle":"[^"]*"' | tail -1 | cut -d'"' -f4)
       [[ -n $title ]] || title=$(head -c 300000 "$f" | grep -m1 '"type":"user"' |
         jq -r '.message.content | if type == "string" then . else ([.[] | select(.type == "text") | .text] | first // "") end' 2>/dev/null |

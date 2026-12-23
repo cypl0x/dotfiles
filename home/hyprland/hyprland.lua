@@ -69,7 +69,7 @@ local launcher = "rofi -show drun -show-icons -theme ~/.config/rofi/doom-vibrant
 local clipMenu = "rofi -modi clipboard:~/.config/hypr/scripts/clip-menu.sh -show clipboard -show-icons"
 	.. " -theme ~/.config/rofi/doom-vibrant.rasi"
 	.. " -theme-str 'window { width: 900px; } listview { lines: 9; } element-icon { size: 64px; }"
-	.. " entry { placeholder: \"Search the clipboard…\"; }'"
+	.. ' entry { placeholder: "Search the clipboard…"; }\''
 local colorPick = "hyprpicker -a"
 local locker = "hyprlock"
 local powerMenu = "wlogout --protocol layer-shell"

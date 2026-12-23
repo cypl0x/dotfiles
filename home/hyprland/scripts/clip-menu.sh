@@ -20,7 +20,8 @@ fi
 
 tmp="${XDG_RUNTIME_DIR:-/tmp}/clip-menu"
 rm -rf "$tmp"
-mkdir -p -m 700 "$tmp"
+mkdir -p "$tmp"
+chmod 700 "$tmp"
 
 printf '\0no-custom\x1ftrue\n'
 cliphist list | while IFS=$'\t' read -r id text; do
