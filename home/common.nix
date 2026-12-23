@@ -307,6 +307,9 @@
       enable = true;
       enableZshIntegration = true;
       tmux.enableShellIntegration = true;
+      # Ctrl-R is atuin's (below). Without this both bind it, atuin wins by
+      # being sourced later, and home-manager warns on every evaluation.
+      historyWidget.command = "";
     };
 
     # zoxide — frecency-ranked `cd`. `z foo` jumps to the best-matching dir,
