@@ -234,17 +234,18 @@
         }
     },
 
-    // Claude usage — real 5h + weekly limits from Anthropic's own usage
-    // endpoint (same data as claude.ai / `/usage`). Left-click force-refreshes;
-    // right-click opens a full breakdown in a floating terminal.
+    // Claude usage — the real 5h + weekly limits, as tallystick last measured
+    // them (home/tallystick.nix: a user timer asks Anthropic's usage endpoint
+    // every five minutes; this only prints the record). Left-click toggles the
+    // panel with pace, tokens by day and by model; right-click measures now.
     "custom/claude": {
-        "format": "{}",
+        "format": "󰧑 {}",
         "return-type": "json",
-        "exec": "~/.config/hypr/scripts/waybar-claude.sh",
-        "interval": 300, // the endpoint answers 429 when asked often; the script shows the last numbers then
+        "exec": "tallystick waybar claude",
+        "interval": 30,
         "signal": 8,
-        "on-click": "pkill -RTMIN+8 waybar",
-        "on-click-right": "kitty --hold -e ~/.config/hypr/scripts/waybar-claude.sh --detail"
+        "on-click": "tallystick panel --toggle",
+        "on-click-right": "tallystick collect --force claude; pkill -RTMIN+8 waybar"
     },
 
     // swaync notification center: icon reflects unread / DND state.

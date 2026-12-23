@@ -176,10 +176,6 @@ in {
         source = ./hyprland/scripts/hypr-cheatsheet.sh;
         executable = true;
       };
-      ".config/hypr/scripts/waybar-claude.sh" = {
-        source = ./hyprland/scripts/waybar-claude.sh;
-        executable = true;
-      };
       ".config/hypr/scripts/clip-menu.sh" = {
         source = ./hyprland/scripts/clip-menu.sh;
         executable = true;

@@ -115,9 +115,9 @@ window#waybar.empty #window {
 #network        { color: #5cefff; }
 #network.disconnected { color: #ff665c; }
 #custom-claude          { color: #7bc275; }   /* Doom green  — usage low */
-#custom-claude.warning  { color: #fcce7b; }   /* Doom yellow — >=70% of 5h limit */
-#custom-claude.critical { color: #ff665c; }   /* Doom red    — >=90% of 5h limit */
-#custom-claude.stale    { opacity: 0.6; }     /* last good numbers: the endpoint refused a refresh */
+#custom-claude.warning  { color: #fcce7b; }   /* Doom yellow — a limit at 75% or more */
+#custom-claude.critical { color: #ff665c; }   /* Doom red    — a limit at 90% or more */
+#custom-claude.stale    { opacity: 0.6; }     /* last good numbers: the limits could not be asked */
 #custom-notification    { color: #c57bdb; }   /* Doom magenta — swaync */
 
 /* resources group = cpu | mem | temp inside one pill */
