@@ -40,10 +40,6 @@
 
     config = {
       dbtype = "pgsql";
-      adminuser = "admin";
-      # Password file — set on the server before first deploy:
-      # echo -n "your-password" > /etc/nextcloud-admin-pass && chmod 600 /etc/nextcloud-admin-pass
-      adminpassFile = "/etc/nextcloud-admin-pass";
     };
   };
 }

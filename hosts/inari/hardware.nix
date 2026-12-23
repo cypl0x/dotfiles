@@ -16,7 +16,6 @@ _: {
         "usb_storage"
         "r8169"
       ];
-      systemd.enable = true;
       network = {
         enable = true;
         ssh = {
