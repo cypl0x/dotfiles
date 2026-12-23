@@ -156,7 +156,7 @@ lint-elisp-no-anon-strict: ## Lint Emacs Lisp anonymous lambdas (strict: include
 .PHONY: lint-markdown
 lint-markdown: ## Check markdown files with markdownlint
 	@echo "${GREEN}Running markdownlint...${RESET}"
-	fd -e md -x markdownlint {}
+	fd -e md --exclude vendor -x markdownlint {}
 
 .PHONY: elisp-format
 elisp-format: ## Format Emacs Lisp files

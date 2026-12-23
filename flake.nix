@@ -286,8 +286,9 @@
       markdownlint = mkRepoCheck {
         name = "markdownlint-check";
         nativeBuildInputs = [pkgs.markdownlint-cli pkgs.fd];
+        # Not vendor/: other people's files keep their own style.
         script = ''
-          fd -e md -x markdownlint {}
+          fd -e md --exclude vendor -x markdownlint {}
         '';
       };
 
