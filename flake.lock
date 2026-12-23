@@ -297,7 +297,7 @@
     },
     "emacs-master": {
       "inputs": {
-        "nixpkgs": "nixpkgs_9",
+        "nixpkgs": "nixpkgs_10",
         "nixpkgs-stable": "nixpkgs-stable_2"
       },
       "locked": {
@@ -338,7 +338,7 @@
     },
     "emacs-overlay_2": {
       "inputs": {
-        "nixpkgs": "nixpkgs_10",
+        "nixpkgs": "nixpkgs_11",
         "nixpkgs-stable": "nixpkgs-stable_3"
       },
       "locked": {
@@ -849,6 +849,22 @@
     },
     "nixpkgs_10": {
       "locked": {
+        "lastModified": 1793110635,
+        "narHash": "sha256-dhoW6VgFWlaodSY5jrBn+CF2FLmaUvDVgM7+C7T2+NM=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "31ecbaca1bdefa45dffc409f0250bd8039ea0010",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_11": {
+      "locked": {
         "lastModified": 1785967620,
         "narHash": "sha256-IItrdb7Puk05RqOBWZYFC5X6Wl1sJmCfh5MWVHw5iMM=",
         "owner": "NixOS",
@@ -863,7 +879,7 @@
         "type": "github"
       }
     },
-    "nixpkgs_11": {
+    "nixpkgs_12": {
       "locked": {
         "lastModified": 1789006805,
         "narHash": "sha256-xB8mKMOx1IA9vTDNLmJZ6n4wCMq/cuWBBOzGCRnqxrU=",
@@ -993,17 +1009,17 @@
     },
     "nixpkgs_9": {
       "locked": {
-        "lastModified": 1793110635,
-        "narHash": "sha256-dhoW6VgFWlaodSY5jrBn+CF2FLmaUvDVgM7+C7T2+NM=",
+        "lastModified": 1798063308,
+        "narHash": "sha256-U5EKYC5Cr3lJGEBAazuyKwwnJyO6YJXmNw5IK+rdNvs=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "31ecbaca1bdefa45dffc409f0250bd8039ea0010",
+        "rev": "623fa923d2dd99177c30c5e256ca54cceb82f32e",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "rev": "623fa923d2dd99177c30c5e256ca54cceb82f32e",
         "type": "github"
       }
     },
@@ -1226,6 +1242,7 @@
         "nix-openclaw": "nix-openclaw",
         "nixpkgs": "nixpkgs_7",
         "slender": "slender",
+        "tallystick": "tallystick",
         "treefmt-nix": "treefmt-nix_2",
         "vellumory": "vellumory"
       }
@@ -1360,6 +1377,24 @@
         "type": "github"
       }
     },
+    "tallystick": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_9"
+      },
+      "locked": {
+        "lastModified": 1798067800,
+        "narHash": "sha256-W05tUQ4NTwtRIUbQLCSs2XoyIUtQCcjcUP26l5BmmcI=",
+        "owner": "cypl0x",
+        "repo": "tallystick",
+        "rev": "c95488a2d9f5131c8c9a8b0eeece5e9e6064b4f3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "cypl0x",
+        "repo": "tallystick",
+        "type": "github"
+      }
+    },
     "treefmt-nix": {
       "inputs": {
         "nixpkgs": [
@@ -1432,7 +1467,7 @@
         "emacs-master": "emacs-master",
         "emacs-overlay": "emacs-overlay_2",
         "lean-cli": "lean-cli",
-        "nixpkgs": "nixpkgs_11",
+        "nixpkgs": "nixpkgs_12",
         "nixpkgs-2205": "nixpkgs-2205"
       },
       "locked": {

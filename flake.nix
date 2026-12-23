@@ -56,6 +56,11 @@
     # live from the checkout (home/doom/init.el); this pins only the server.
     # To take the latest main: `nix flake update slender`, then nrs.
     slender.url = "github:cypl0x/slender";
+    # tallystick, agent usage at a glance (home/tallystick.nix): the collector
+    # behind Waybar's custom/claude and the panel its click opens. No follows:
+    # it needs a newer Lean than nixos-unstable has.
+    # To take the latest main: `nix flake update tallystick`, then nrs.
+    tallystick.url = "github:cypl0x/tallystick";
   };
 
   outputs = inputs @ {
@@ -148,10 +153,11 @@
               # Move pre-existing unmanaged dotfiles aside instead of aborting
               # activation when a home.file target already exists on disk.
               backupFileExtension = "bak";
-              extraSpecialArgs = {inherit (inputs) vellumory neomacs slender;};
+              extraSpecialArgs = {inherit (inputs) vellumory neomacs slender tallystick;};
               sharedModules = [
                 ./home/vellumory.nix
                 ./home/slender.nix
+                ./home/tallystick.nix
                 ./home/familiar-mcp.nix
                 ./home/neomacs.nix
                 ./home/kitty-thinkpad.nix
