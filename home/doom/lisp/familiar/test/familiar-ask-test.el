@@ -1916,6 +1916,11 @@ REPORT-FN is flymake's."
               diags)))
     (funcall report-fn diags)))
 
+;; Emacs 31 runs a backend in a buffer it does not trust (`trusted-content-p',
+;; and a temporary buffer is no trusted one) only when the backend says it
+;; never runs what it reads.  This one only searches.
+(function-put 'test-familiar-ask--bad-lines 'flymake-always-safe t)
+
 (defun test-familiar-ask--diagnostics (&rest args)
   "The `diagnostics' tool called with ARGS, once it answered."
   (let* ((tool (seq-find (lambda (tl) (equal (gptel-tool-name tl) "diagnostics"))

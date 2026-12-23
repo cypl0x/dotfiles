@@ -79,8 +79,9 @@ function taking those three, or (:sse FN) where FN is called with SEND
 request on.")
 
 (defvar familiar-mcp-http--on-close nil
-  "While a handler's (:async FN) or (:sse FN) is called: a function taking a
-function to call when the client's connection closes.")
+  "Bound while a handler's (:async FN) or (:sse FN) is called.
+Its value is a function taking a function to call when the client's
+connection closes.")
 
 (defvar familiar-mcp-http-waiting-p nil
   "While an (:async FN) handler is called: says whether its client still waits.
@@ -184,7 +185,7 @@ stream, or nowhere."
       (funcall (car (familiar-mcp-http--link-stream link)) bytes)))))
 
 (defun familiar-mcp-http--when-gone (link id)
-  "When the client waiting for LINK's request ID goes away: cancel the request.
+  "Cancel LINK's request ID, whose client is no longer waiting for it.
 A tool still running for it is told (`familiar-mcp-rpc-cancelled-p'), a
 subscription ends, and a connection made for that request alone closes."
   (when familiar-mcp-http--on-close
@@ -265,8 +266,9 @@ subscription ends, and a connection made for that request alone closes."
                       (funcall go))))))))))))
 
 (defun familiar-mcp-http-respond (method path headers body)
-  "The response to an HTTP request: (STATUS EXTRA-HEADERS BODY-STRING),
-\(:async FN) or (:sse FN), as for `familiar-mcp-http-routes'.
+  "Return the response to an HTTP request.
+It is (STATUS EXTRA-HEADERS BODY-STRING), (:async FN) or (:sse FN), as
+for `familiar-mcp-http-routes'.
 METHOD, PATH, HEADERS and BODY are the request's, as parsed."
   (let ((header (lambda (name) (alist-get name headers nil nil #'equal))))
     (cond
