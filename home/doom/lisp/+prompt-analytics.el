@@ -42,6 +42,8 @@
         nil t))
 
 (declare-function familiar--ledger "ext:familiar" ())
+(declare-function evil-define-key* "ext:evil-core" (state keymap key def &rest bindings))
+(declare-function evil-set-initial-state "ext:evil-core" (mode state))
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
 (defvar familiar-ledger-file)
 (declare-function +analytics-ask-read "+analytics-ask" (prompt))
@@ -81,7 +83,8 @@
 
 (defun +prompt-analytics--conversation-data ()
   "Parse all conversation files → alist (FILENAME . PLIST).
-Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywords."
+Each plist has :system-size, :prompt, :context-size, :tool-calls,
+:response-size and :keywords."
   (let ((dir (and (boundp 'familiar-ask-directory) familiar-ask-directory))
         result)
     (when (and dir (file-directory-p dir))
@@ -138,9 +141,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
           (goto-char (point-min))
           (while (re-search-forward "^:TIME:\\s-+\\[\\([^]]+\\)\\]" nil t)
             (let ((time-str (match-string 1))
-                  (task nil) (prompt nil))
-              (when (re-search-forward "^:TASK:\\s-+\\(\\S-+\\)" (+ (point) 200) t)
-                (setq task (match-string 1)))
+                  (prompt nil))
               (when (re-search-forward "#\\+begin_quote\n\\(\\(?:.*\n\\)*?\\)#\\+end_quote" nil t)
                 (setq prompt (string-trim (match-string 1))))
               (when (and time-str prompt)
@@ -222,10 +223,6 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
              (cost (nth 6 e))
              (secs (and (> (length e) 7) (nth 7 e)))
              (proj (and (> (length e) 8) (nth 8 e)))
-             (status (and (> (length e) 9) (nth 9 e)))
-             ;; Try to match with conversation data by timestamp prefix
-             (time-prefix (and (>= (length time-str) 15)
-                               (substring time-str 0 15)))
              (prompt-text nil)
              (ctx-size 0)
              (keywords nil)
@@ -248,11 +245,6 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                     (setq prompt-text (plist-get p :prompt)
                           ctx-size (plist-get p :context-size)
                           keywords (plist-get p :keywords))))))))
-        ;; Also check familiar-ask-history for prompt text
-        (unless prompt-text
-          (when (and (eq task 'ask) (boundp 'familiar-ask-history))
-            ;; Rough match by position (newest first in history)
-            ))
         (push (+prompt-analytics--make-turn
                :time (condition-case nil (date-to-time (concat time-str "+00:00"))
                        (error (current-time)))
@@ -1078,7 +1070,7 @@ Its keys are bound in evil normal state to avoid conflicts."
 
 (when (fboundp 'evil-set-initial-state)
   (evil-set-initial-state '+prompt-analytics-mode 'normal)
-  (evil-define-key 'normal +prompt-analytics-mode-map
+  (evil-define-key* 'normal +prompt-analytics-mode-map
     "gr" #'+prompt-analytics-refresh
     "r" #'+prompt-analytics--range
     "a" #'+prompt-analytics--ai-ask

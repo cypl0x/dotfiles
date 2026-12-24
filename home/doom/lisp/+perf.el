@@ -1151,7 +1151,9 @@ Return how many of this round are still to look at."
 
 (when (and (not noninteractive) (fboundp 'interpreted-function-p))
   (when (timerp +perf-compile--timer) (cancel-timer +perf-compile--timer))
-  (setq +perf-compile--timer (run-with-idle-timer 15 t #'+perf-compile-idle)))
+  ;; After a pause of 3 s: a slice is 50 ms and gives way to a key, and
+  ;; someone at work is rarely idle for much longer than that.
+  (setq +perf-compile--timer (run-with-idle-timer 3 t #'+perf-compile-idle)))
 
 (provide '+perf)
 ;;; +perf.el ends here
