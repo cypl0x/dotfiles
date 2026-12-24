@@ -7620,3 +7620,36 @@ not; a subprocess is listed with the memory it holds."
           (should (equal (nth 2 row) "sleep")))
       (mapc #'cancel-timer (list fast slow once idle))
       (delete-process process))))
+
+(ert-deftest diagnostics/the-mouse-is-polled-only-while-emacs-has-the-focus ()
+  "The 0.2 s timer stops when another program has the focus, comes back
+with it, and is gone with the mode."
+  (load (expand-file-name "+diagnostics" test-lisp-dir) nil t)
+  (let ((+diagnostics-focus-mode nil) (+diagnostics--mouse-timer nil) (focused t)
+        (after-focus-change-function after-focus-change-function)
+        (post-command-hook nil))
+    (cl-letf (((symbol-function '+diagnostics--emacs-focused-p) (lambda () focused)))
+      (unwind-protect
+          (progn
+            (+diagnostics-focus-mode 1)
+            (should (timerp +diagnostics--mouse-timer))
+            (should (memq +diagnostics--mouse-timer timer-list))
+            (let ((first +diagnostics--mouse-timer))
+              ;; Focus stays: the same timer, not a second one.
+              (funcall after-focus-change-function)
+              (should (eq +diagnostics--mouse-timer first))
+              (setq focused nil)
+              (funcall after-focus-change-function)
+              (should-not +diagnostics--mouse-timer)
+              (should-not (memq first timer-list)))
+            (setq focused t)
+            (funcall after-focus-change-function)
+            (should (memq +diagnostics--mouse-timer timer-list))
+            (let ((last +diagnostics--mouse-timer))
+              (+diagnostics-focus-mode -1)
+              (should-not +diagnostics--mouse-timer)
+              (should-not (memq last timer-list))
+              ;; Off: the focus coming back starts nothing.
+              (funcall after-focus-change-function)
+              (should-not +diagnostics--mouse-timer)))
+        (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))))))

@@ -443,6 +443,25 @@ the window's top left corner."
           (unless +diagnostics--cursor-on-diag
             (+diagnostics--focus-clear)))))))
 
+(defun +diagnostics--emacs-focused-p ()
+  "Non-nil when a frame of Emacs has the focus, or may have it.
+A frame that cannot tell (a terminal's) counts as focused."
+  (seq-some (lambda (frame) (frame-focus-state frame)) (frame-list)))
+
+(defun +diagnostics--focus-mouse-poll (&rest _)
+  "Poll the mouse while the mode is on and Emacs has the focus, else not.
+The poll is 5 wake-ups a second.  With another program in front nobody
+points at a diagnostic in Emacs, so the timer is stopped and comes back
+with the focus."
+  (let ((wanted (and +diagnostics-focus-mode (+diagnostics--emacs-focused-p))))
+    (cond ((and wanted (not (timerp +diagnostics--mouse-timer)))
+           ;; Not an idle timer: that fires once per idle, the mouse moves on.
+           (setq +diagnostics--mouse-timer
+                 (run-with-timer 0.5 0.2 #'+diagnostics--focus-mouse-tick)))
+          ((and (not wanted) (timerp +diagnostics--mouse-timer))
+           (cancel-timer +diagnostics--mouse-timer)
+           (setq +diagnostics--mouse-timer nil)))))
+
 (define-minor-mode +diagnostics-focus-mode
   "Box the diagnostic at point and under the mouse."
   :global t :group 'flymake
@@ -451,13 +470,11 @@ the window's top left corner."
         ;; Global is enough: a buffer with its own `post-command-hook' runs
         ;; the global one too (its t).  A second, local copy ran it twice.
         (add-hook 'post-command-hook #'+diagnostics--focus-cursor-h)
-        ;; Mouse: poll every 200ms (not idle-timer — that only fires once per idle)
-        (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
-        (setq +diagnostics--mouse-timer
-              (run-with-timer 0.5 0.2 #'+diagnostics--focus-mouse-tick)))
+        (add-function :after after-focus-change-function #'+diagnostics--focus-mouse-poll)
+        (+diagnostics--focus-mouse-poll))
     (remove-hook 'post-command-hook #'+diagnostics--focus-cursor-h)
-    (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
-    (setq +diagnostics--mouse-timer nil)
+    (remove-function after-focus-change-function #'+diagnostics--focus-mouse-poll)
+    (+diagnostics--focus-mouse-poll)
     (+diagnostics--focus-clear)))
 
 (unless noninteractive (+diagnostics-focus-mode 1))
