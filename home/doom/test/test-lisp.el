@@ -2576,6 +2576,48 @@ findings stand, following the text; once saved it runs again."
     (+merge-watch-h)
     (should (equal (buffer-string) "a\nNEW\nb\nMINE c\n"))))
 
+(ert-deftest suggest/no-space-when-the-suggestion-finishes-the-word ()
+  ;; inbox 2026-12-24: "Fors" took " eeable future" and read "Fors eeable".
+  (load (expand-file-name "+suggest" test-lisp-dir) nil t)
+  (let ((+suggest-word-p-function
+         (lambda (w) (member (downcase w) '("use" "to" "start" "in" "interesting" "the" "a")))))
+    (cl-flet ((shown (before suggestion)
+                (with-temp-buffer
+                  (text-mode)
+                  (insert before)
+                  (car (car (+suggest-prose-space-a (list (list suggestion))))))))
+      (should (equal (shown "future. Fors" "eeable future, since") "eeable future, since"))
+      (should (equal (shown "auto comp" "letion works") "letion works"))
+      (should (equal (shown "that is in" "teresting") "teresting")) ; "in" is a word, so is the whole
+      (should (equal (shown "I want to" "start now") " start now"))
+      (should (equal (shown "we use" "minuet for it") " minuet for it")) ; unknown word, not a rest
+      (should (equal (shown "Done." "The next") " The next"))
+      (should (equal (shown "open (" "the door") "the door"))))
+  ;; No dictionary: a space, as it always was.
+  (with-temp-buffer
+    (text-mode)
+    (insert "Fors")
+    (should (equal (car (car (+suggest-prose-space-a (list (list "eeable"))))) " eeable"))))
+
+(ert-deftest org-capture/ibuffer-shows-captures-in-a-group-on-top ()
+  (require 'ibuf-ext)
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "+org-power.el" test-lisp-dir))
+    (goto-char (point-min)) (search-forward "(defconst +org-capture-ibuffer-group") (beginning-of-line)
+    (eval (read (current-buffer)) t) (eval (read (current-buffer)) t))
+  (let ((ibuffer-filter-groups '(("vault" (name . "x")) ("Capture" (name . "stale"))))
+        (updated 0))
+    (cl-letf (((symbol-function 'ibuffer-update) (lambda (&rest _) (setq updated (1+ updated)))))
+      (+org-capture-ibuffer-group-h))
+    (should (= updated 1))
+    (should (equal (mapcar #'car ibuffer-filter-groups) '("Capture" "vault")))
+    (let ((qualifier (cadr (car ibuffer-filter-groups))))
+      (dolist (name '("CAPTURE-inbox.org" "CAPTURE-2-inbox.org" "*capture → vault*"))
+        (with-current-buffer (get-buffer-create name)
+          (unwind-protect (should (ibuffer-included-in-filter-p (current-buffer) qualifier))
+            (kill-buffer))))
+      (with-temp-buffer (should-not (ibuffer-included-in-filter-p (current-buffer) qualifier))))))
+
 (ert-deftest suggest/drops-talking-and-stale-suggestions ()
   "Thinking aloud and marker echoes never show; nor replies to changed text."
   (load (expand-file-name "+suggest" test-lisp-dir) nil t)

@@ -181,16 +181,59 @@ longer one (finish the paragraph or block) and one taking another direction.
 ;; "start…" glued on: "tostart".  In prose, a space comes back when the
 ;; cursor sits right after a word or punctuation and the suggestion starts
 ;; with a word.
+;;
+;; Not in the middle of a word, though: "Fors" got " eeable future" and
+;; became "Fors eeable" (2026-12-24).  The space the model may have sent
+;; is gone by then, so the spelling dictionary decides: the suggestion
+;; finishes the word at point when it does not start with a word of its
+;; own ("eeable", "letion", "teresting") and either the letters at point
+;; are no word either ("Fors", "comp") or both together are one ("in" +
+;; "teresting").  "use" + "minuet" keeps its space: "use" is a word and
+;; "useminuet" is none.  Without a dictionary (jinx off) every suggestion
+;; counts as starting a word, as before.
+
+(declare-function jinx--word-valid-p "ext:jinx" (word))
+(defvar jinx--dicts)
+
+(defvar +suggest-word-p-function #'+suggest--jinx-word-p
+  "Called with a string: non-nil when it is a word of the buffer's language.
+nil for \"cannot tell\" is read as a word.")
+
+(defun +suggest--jinx-word-p (word)
+  "Whether WORD is spelled right here; t where no dictionary can say."
+  (or (not (and (bound-and-true-p jinx-mode) (bound-and-true-p jinx--dicts)
+                (fboundp 'jinx--word-valid-p)))
+      (and (jinx--word-valid-p word) t)))
+
+(defun +suggest--finishes-word-p (before suggestion)
+  "Whether SUGGESTION continues BEFORE, the letters right before point,
+inside one word."
+  (and (string-match "\\`[[:alpha:]]+" suggestion)
+       (let ((first (match-string 0 suggestion))
+             (case-fold-search nil))
+         (and (string-match-p "\\`[[:lower:]]" first)
+              (not (string-empty-p before))
+              (not (funcall +suggest-word-p-function first))
+              (or (not (funcall +suggest-word-p-function before))
+                  (funcall +suggest-word-p-function (concat before first)))))))
+
+(defun +suggest--letters-before-point ()
+  "The run of letters right before point (\"\" after anything else)."
+  (buffer-substring-no-properties
+   (save-excursion (skip-chars-backward "[:alpha:]") (point)) (point)))
+
 (defun +suggest-prose-space-a (args)
   "Filter for `minuet--display-suggestion' ARGS: spaces before prose."
   (if (and (derived-mode-p 'text-mode)
            (memq (char-syntax (or (char-before) ?\s)) '(?w ?_ ?.))
            (not (memq (char-before) '(?\( ?\[ ?\" ?' ?/ ?- ?~ ?=))))
-      (cons (mapcar (lambda (s) (if (and (stringp s) (string-match-p "\\`[[:alnum:]([\"'“„*/=~]" s))
-                                     (concat " " s)
-                                   s))
-                    (car args))
-            (cdr args))
+      (let ((before (+suggest--letters-before-point)))
+        (cons (mapcar (lambda (s) (if (and (stringp s) (string-match-p "\\`[[:alnum:]([\"'“„*/=~]" s)
+                                           (not (+suggest--finishes-word-p before s)))
+                                      (concat " " s)
+                                    s))
+                      (car args))
+              (cdr args)))
     args))
 
 
