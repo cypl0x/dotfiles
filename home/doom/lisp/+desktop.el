@@ -758,8 +758,11 @@ datapass then fails, so the old number would otherwise claim data left."
     "gr" (lambda () (interactive) (+datapass/dashboard))
     "q" #'quit-window))
 
-;; Refresh every 30 min; first fetch after 5 s.
-(when (executable-find "datapass")
+;; Refresh every 30 min; first fetch at once.  Not in batch (the tests):
+;; the real fetch went out to the network from there, and when it came back
+;; with figures it cleared the error a test had just provoked (the test
+;; then failed on machines where datapass works, and only there).
+(when (and (not noninteractive) (executable-find "datapass"))
   (when (timerp +datapass--timer) (cancel-timer +datapass--timer))
   (+datapass--refresh)
   (setq +datapass--timer (run-with-timer 1800 1800 #'+datapass--refresh))

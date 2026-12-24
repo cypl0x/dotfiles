@@ -494,7 +494,10 @@ region or, without one, around point; at most `familiar-ask-images'."
   "BUF's diagnostics as (LINE SEVERITY MESSAGE) lists in line order.
 The symbol `none' when no checker is on there."
   (with-current-buffer buf
-    (let ((flat (lambda (text) (replace-regexp-in-string "[\n\t ]+" " " (format "%s" text)))))
+    ;; Trimmed: flymake of Emacs 32 puts a space before a text that has
+    ;; neither origin nor code.
+    (let ((flat (lambda (text)
+                  (string-trim (replace-regexp-in-string "[\n\t ]+" " " (format "%s" text))))))
       (cond
        ((bound-and-true-p flymake-mode)
         (sort (mapcar (lambda (d)
