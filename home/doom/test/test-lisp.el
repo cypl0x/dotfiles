@@ -2852,7 +2852,28 @@ names the pages and the keys that work here."
     (dolist (page +analytics-pages)
       (dolist (more (plist-get (cdr page) :more))
         (should-not (member (car more) shared)))
-      (should (fboundp (intern (format "+analytics/%s" (car page)))))))
+      ;; One name for a page, +THING/analytics; the name of one day,
+      ;; +analytics/PAGE, is an obsolete alias of it.
+      (let ((name (+analytics--page-command page))
+            (old (intern (format "+analytics/%s" (car page)))))
+        (should (string-match-p "\\`\\+[a-z-]+/analytics\\'" (symbol-name name)))
+        (should (eq (symbol-function old) name))
+        (should (get old 'byte-obsolete-info)))))
+  ;; Opened by its own name a page behaves as from another page: in this
+  ;; window when on a page, and remembered as the last.
+  (let ((+analytics-last 'usage) how)
+    (cl-letf (((symbol-function '+analytics--page) (lambda (&optional _) '(usage)))
+              ((symbol-function 'test-analytics-open)
+               (lambda () (setq how display-buffer-overriding-action))))
+      (+analytics--open-page-a 'prompts #'test-analytics-open)
+      (should (equal how '(display-buffer-same-window)))
+      (should (eq +analytics-last 'prompts)))
+    (cl-letf (((symbol-function '+analytics--page) (lambda (&optional _) nil)))
+      (+analytics--open-page-a 'usage (lambda () (setq how display-buffer-overriding-action)))
+      (should-not (equal how '(display-buffer-same-window)))))
+  (dolist (page +analytics-pages)
+    (should (advice-member-p (intern (format "+analytics-page-%s" (car page)))
+                             (plist-get (cdr page) :command))))
   (define-derived-mode test-analytics-page-mode special-mode "Test page")
   (let* ((ranged nil)
          (+analytics-pages

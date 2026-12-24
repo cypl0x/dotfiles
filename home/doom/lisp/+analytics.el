@@ -24,11 +24,18 @@
 ;;   - `?' opens a menu with every key of the page.  `SPC o l $' (M-x
 ;;     +analytics) opens the page you were on last.
 ;;
-;;   - M-x +analytics/ lists everything: the pages (+analytics/usage,
-;;     +analytics/datapass, +analytics/prompts, +analytics/familiar,
-;;     +analytics/claude-md) and the verbs (+analytics/range, …).  The older
-;;     names stay.  familiar's page keeps the name of its package,
-;;     `familiar-analytics': a `+' marks what belongs to this configuration.
+;;   - A page has one name, +THING/analytics, as a menu is +THING/menu:
+;;     +usage/analytics, +datapass/analytics, +prompt/analytics,
+;;     +familiar/analytics, +claude-md/analytics.  M-x analytics lists them
+;;     all, M-x usage analytics finds one.  By whichever way a page is
+;;     opened (its name, a key 1-5, the menu, M-x +analytics/go), it
+;;     behaves the same: in this window when you are on a page, and
+;;     remembered as the page `+analytics' opens next.  +analytics/ is for
+;;     what belongs to all pages: the verbs (+analytics/range, …),
+;;     +analytics/menu and +analytics/go.  For one day the pages were
+;;     also called +analytics/usage and so on; those names are obsolete
+;;     aliases.  familiar's page is `familiar-analytics' in its package,
+;;     where a `+' would be wrong; +familiar/analytics is its name here.
 ;;
 ;; A page is described once, in `+analytics-pages'; keys, the top line and
 ;; the menu come from there.  A new page: add it to the list.
@@ -157,28 +164,49 @@ Worked out while the file loads; later nothing says where it came from.")
                 (pick (completing-read "Analytics: " rows nil t)))
            (cdr (assoc pick rows)))))
   (let* ((page (or (assq id +analytics-pages) (user-error "No analytics page %s" id)))
-         (command (plist-get (cdr page) :command))
-         (display-buffer-overriding-action
-          (if (+analytics--page) '(display-buffer-same-window) display-buffer-overriding-action)))
+         (command (plist-get (cdr page) :command)))
     (unless (commandp command) (user-error "%s is not available" command))
-    (setq +analytics-last id)
     (call-interactively command)))
 
-(defmacro +analytics--define-pages ()
-  "Define a command +analytics/ID for each of `+analytics-pages'."
+;; For the name the others have: the page itself is familiar's.
+(defalias '+familiar/analytics 'familiar-analytics)
+
+;; Known when this file is compiled too: the old names are made with it.
+(eval-and-compile
+(defun +analytics--page-command (page)
+  "The command that opens PAGE under this configuration's name for it."
+  (let ((command (plist-get (cdr page) :command)))
+    (if (eq command 'familiar-analytics) '+familiar/analytics command))))
+
+;; A page opened by its own name behaves like one opened from another
+;; page: there was a difference between +usage/analytics and the key 1.
+
+(defun +analytics--open-page-a (id fn &rest args)
+  "Open the page ID with FN and ARGS: in this window when on a page, and
+remembered as the page looked at last."
+  (let ((display-buffer-overriding-action
+         (if (+analytics--page) '(display-buffer-same-window) display-buffer-overriding-action)))
+    (prog1 (apply fn args)
+      (setq +analytics-last id))))
+
+(dolist (page +analytics-pages)
+  (let ((name (intern (format "+analytics-page-%s" (car page)))))
+    (defalias name (apply-partially #'+analytics--open-page-a (car page))
+      (format "Around the command of the analytics page %s.
+See `+analytics--open-page-a'." (car page)))
+    (advice-add (plist-get (cdr page) :command) :around name)))
+
+;; The names of one day (2026-12-24), +analytics/PAGE.
+(defmacro +analytics--define-old-names ()
+  "Make +analytics/ID an obsolete alias of each page's command."
   `(progn
      ,@(mapcar
         (lambda (page)
-          `(defun ,(intern (format "+analytics/%s" (car page))) ()
-             ,(format "The analytics page %s: %s." (plist-get (cdr page) :name)
-                      (plist-get (cdr page) :what))
-             (interactive)
-             (+analytics/go ',(car page))))
+          `(define-obsolete-function-alias
+             ',(intern (format "+analytics/%s" (car page)))
+             ',(+analytics--page-command page) "2026-12-24"))
         +analytics-pages)))
-(+analytics--define-pages)
-
-;; For the name the others have: the page itself is familiar's.
-(defalias '+familiar/analytics #'+analytics/familiar)
+(+analytics--define-old-names)
 
 ;;;###autoload
 (defun +analytics ()
@@ -253,7 +281,7 @@ Worked out while the file loads; later nothing says where it came from.")
                                    (list (plist-get (cdr p) :key)
                                          (format "%s: %s" (plist-get (cdr p) :name)
                                                  (plist-get (cdr p) :what))
-                                         (intern (format "+analytics/%s" (car p)))))
+                                         (+analytics--page-command p)))
                                  +analytics-pages))))))
 
 (defun +analytics/menu ()
@@ -282,7 +310,7 @@ Worked out while the file loads; later nothing says where it came from.")
     (define-key map "?" #'+analytics/menu)
     (define-key map "h" #'+analytics/menu)
     (dolist (page +analytics-pages)
-      (define-key map (plist-get (cdr page) :key) (intern (format "+analytics/%s" (car page)))))
+      (define-key map (plist-get (cdr page) :key) (+analytics--page-command page)))
     map)
   "The keys every analytics page has.")
 
@@ -301,7 +329,7 @@ Worked out while the file loads; later nothing says where it came from.")
       "q" #'quit-window)
     (dolist (page +analytics-pages)
       (evil-define-key* 'normal +analytics-keys-mode-map
-        (plist-get (cdr page) :key) (intern (format "+analytics/%s" (car page)))))))
+        (plist-get (cdr page) :key) (+analytics--page-command page)))))
 
 (define-minor-mode +analytics-keys-mode
   "The keys and the top line every analytics page has (see +analytics.el)."
