@@ -82,8 +82,7 @@
 
 ;; Persist kill ring across restarts.
 (after! savehist
-  ;; Persist a very large kill-ring history across restarts.
-  (setq savehist-length most-positive-fixnum)
+  ;; The whole kill ring: savehist writes an additional variable in full.
   (add-to-list 'savehist-additional-variables 'kill-ring)
   (savehist-mode 1))
 
@@ -176,10 +175,11 @@
 (advice-add 'evil-surround-read-char :around #'+evil-surround-translate-dead-keys-a)
 
 ;; Wrap long candidates in the minibuffer (useful for consult-yank-pop).
-(add-hook 'minibuffer-setup-hook
-          (lambda ()
-            (setq truncate-lines nil
-                  word-wrap t)))
+(defun +minibuffer-wrap-h ()
+  "Wrap long lines in the minibuffer at words."
+  (setq truncate-lines nil
+        word-wrap t))
+(add-hook 'minibuffer-setup-hook #'+minibuffer-wrap-h)
 
 ;; Buffer cycling on German keyboard layout (ö/ä instead of [/]).
 ;; All buffers, Info, popups and scratch included (lisp/+nav.el).
@@ -326,12 +326,13 @@
 
 ;; ── smerge-mode — merge-conflict navigation & resolution ──────────────────
 ;; Auto-activate when opening a file that contains conflict markers.
-(add-hook 'find-file-hook
-          (lambda ()
-            (save-excursion
-              (goto-char (point-min))
-              (when (re-search-forward "^<<<<<<" nil t)
-                (smerge-mode 1)))))
+(defun +smerge-maybe-h ()
+  "Turn on `smerge-mode' in a file that has conflict markers."
+  (save-excursion
+    (goto-char (point-min))
+    (when (re-search-forward "^<<<<<<" nil t)
+      (smerge-mode 1))))
+(add-hook 'find-file-hook #'+smerge-maybe-h)
 
 ;; ── Unified keybindings — SPC g ────────────────────────────────────────────
 ;; Doom already provides under SPC g:
@@ -397,11 +398,12 @@
   (global-set-key (kbd "C-c c") #'claude-code-transient)
   :config
   ;; Fall back to default-directory when not inside a Projectile project.
-  (advice-add 'claude-code-run :around
-    (lambda (orig-fn &rest args)
-      (unless (projectile-project-root)
-        (setq-local projectile-project-root default-directory))
-      (apply orig-fn args))))
+  (defun +claude-code-run-outside-project-a (orig-fn &rest args)
+    "Run ORIG-FN with ARGS in `default-directory' when there is no project."
+    (unless (projectile-project-root)
+      (setq-local projectile-project-root default-directory))
+    (apply orig-fn args))
+  (advice-add 'claude-code-run :around #'+claude-code-run-outside-project-a))
 
 ;; ── monet — Claude Code IDE protocol bridge ────────────────────────────────
 ;; Claude Code sees the selection, diagnostics and diff views over a local
@@ -732,9 +734,9 @@
 ;; Keymap summary — top-level SPC bindings added by modules
 ;; ---------------------------------------------------------------------------
 ;;
-;;  SPC i    AI prompt (ask with @context expansion)
-;;  SPC I    AI followup (continue conversation)
-;;  SPC '    AI prompt transient menu
+;;  M-ß      Ask the model (familiar-ask, with @context); also SPC o l ?
+;;  SPC z    familiar menu (also SPC o l z)
+;;  SPC '    Resume the last session
 ;;  SPC A    AI agent transient menu (agent-shell)
 ;;  SPC D    DTT (proof assistants) menu
 ;;  SPC F    Font tools (ligature showcase, font info)
