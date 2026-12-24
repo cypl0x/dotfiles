@@ -453,6 +453,7 @@ the recording at point (where you started)."
   "The file a link's PATH names, when it is one to copy into the vault."
   (let ((file (expand-file-name path)))
     (and (not (file-remote-p file))
+         (not (file-directory-p file))  ; a link to the folder itself stays
          (seq-some (lambda (dir) (file-in-directory-p file (expand-file-name dir)))
                    +org-vault-collect-from)
          file)))
