@@ -141,5 +141,86 @@ Returns how many."
   (advice-add 'transient--delete-window :around #'+transient--give-back-a)
   (+transient--heal-windows))
 
+;;; No menu's first opening loads libraries
+;;
+;; Before it shows a menu, transient loads every suffix command that is
+;; still an autoload.  The first `SPC A' of a session so loaded agent-shell,
+;; agent-recall and gptel's menu, 74 libraries in 1.7 s; the buffer menu
+;; loaded consult (1.0 s), the discovery menu helpful and embark (0.6 s),
+;; all measured in the lab.  What the menus of this configuration would load
+;; is loaded ahead instead: one command at a time in idle moments after
+;; startup, a key press putting the rest off until the next pause.
+
+(defvar +transient-preload-menus "\\`\\+"
+  "Menus whose commands are loaded ahead: a regexp on their names, or nil
+for none.")
+
+(defvar +transient-preload-idle 0.75
+  "Seconds of idleness before each further command is loaded ahead.")
+
+(defvar +transient--preload-tried nil
+  "Commands `+transient--preload-step' has tried, loaded or not.")
+
+(defvar +transient--preload-timer nil)
+
+(defun +transient--layout-commands (layout)
+  "The commands of a menu's LAYOUT.
+Walked without assuming its shape, which changed between versions of
+transient: a command is what stands after :command in any list."
+  (let (out)
+    (cl-labels ((walk (x depth)
+                  (cond ((> depth 30))
+                        ((vectorp x) (mapc (lambda (y) (walk y (1+ depth))) x))
+                        ((consp x)
+                         (while (consp x)
+                           (if (and (eq (car x) :command) (consp (cdr x)))
+                               (progn (when (and (cadr x) (symbolp (cadr x))) (push (cadr x) out))
+                                      (setq x (cddr x)))
+                             (walk (car x) (1+ depth))
+                             (setq x (cdr x))))))))
+      (ignore-errors (walk layout 0)))
+    (delete-dups (nreverse out))))
+
+(defun +transient-preload-pending ()
+  "Commands of the menus matching `+transient-preload-menus' that are still
+autoloads and were not tried yet."
+  (let (out)
+    (when +transient-preload-menus
+      (mapatoms
+       (lambda (menu)
+         (when (and (get menu 'transient--prefix)
+                    (string-match-p +transient-preload-menus (symbol-name menu)))
+           (dolist (command (+transient--layout-commands (get menu 'transient--layout)))
+             (when (and (fboundp command) (autoloadp (symbol-function command))
+                        (not (memq command +transient--preload-tried)))
+               (cl-pushnew command out)))))))
+    out))
+
+(defun +transient--preload-step ()
+  "Load what one pending command is in, then come again while Emacs stays
+idle.  Input interrupts the load; the command is then tried again later."
+  (setq +transient--preload-timer nil)
+  (when-let* ((command (car (+transient-preload-pending))))
+    (let ((loaded (while-no-input
+                    (let ((default-directory (if (file-directory-p default-directory)
+                                                 default-directory
+                                               user-emacs-directory))
+                          (inhibit-message t))
+                      (ignore-errors (autoload-do-load (symbol-function command) command)))
+                    'done)))
+      ;; Interrupted: `while-no-input' returned t, the command stays pending.
+      (when (eq loaded 'done) (push command +transient--preload-tried)))
+    (+transient--preload-schedule)))
+
+(defun +transient--preload-schedule ()
+  "See to it that `+transient--preload-step' runs in the next idle moment."
+  (unless (or noninteractive (timerp +transient--preload-timer))
+    (setq +transient--preload-timer
+          (run-with-idle-timer (time-add (or (current-idle-time) 0) +transient-preload-idle)
+                               nil #'+transient--preload-step))))
+
+;; After startup, when every file of the configuration has defined its menus.
+(add-hook 'doom-after-init-hook #'+transient--preload-schedule 110)
+
 (provide '+transient)
 ;;; +transient.el ends here

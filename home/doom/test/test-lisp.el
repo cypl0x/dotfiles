@@ -1565,6 +1565,58 @@ not look; it deleted the window (or its frame) or left it unreachable."
             (should (= (+transient--heal-windows) 0)))
         (mapc #'kill-buffer (list work menu " tr-first"))))))
 
+(ert-deftest transient/a-menus-commands-are-loaded-ahead ()
+  ;; What a menu's first opening would load is loaded in an idle moment.
+  (load (expand-file-name "+transient" test-lisp-dir) nil t)
+  ;; The commands of a layout, whatever its shape.
+  (should (equal (+transient--layout-commands
+                  '([1 transient-columns nil
+                       ([1 transient-column (:description "A")
+                           ((1 transient-suffix (:key "a" :description "one" :command test-pre-one))
+                            (transient-suffix :key "b" :command test-pre-two))])]))
+                 '(test-pre-one test-pre-two)))
+  (should-not (+transient--layout-commands nil))
+  (let* ((dir (make-temp-file "preload" t))
+         (file (expand-file-name "test-pre-lib.el" dir))
+         (+transient--preload-tried nil)
+         (+transient--preload-timer nil)
+         (+transient-preload-menus "\\`test-pre/")
+         (scheduled 0))
+    (unwind-protect
+        (cl-letf (((symbol-function '+transient--preload-schedule) (lambda () (cl-incf scheduled))))
+          (with-temp-file file
+            (insert ";;; -*- lexical-binding: t -*-\n(defun test-pre-one () (interactive) 1)\n"))
+          (autoload 'test-pre-one file nil t)
+          ;; A command whose library is missing is tried once and left.
+          (autoload 'test-pre-gone (expand-file-name "test-pre-gone.el" dir) nil t)
+          (defalias 'test-pre-two #'ignore)
+          (put 'test-pre/menu 'transient--prefix t)
+          (put 'test-pre/menu 'transient--layout
+               '([1 transient-column nil
+                    ((1 transient-suffix (:key "a" :command test-pre-one))
+                     (1 transient-suffix (:key "b" :command test-pre-two))
+                     (1 transient-suffix (:key "c" :command test-pre-gone)))]))
+          ;; Another menu is not looked at.
+          (put 'other-pre/menu 'transient--prefix t)
+          (put 'other-pre/menu 'transient--layout '([1 transient-column nil ((1 transient-suffix (:key "a" :command test-pre-gone)))]))
+          (should (equal (sort (+transient-preload-pending) #'string<) '(test-pre-gone test-pre-one)))
+          (+transient--preload-step)
+          (+transient--preload-step)
+          (should-not (autoloadp (symbol-function 'test-pre-one)))
+          (should (= (test-pre-one) 1))
+          (should (autoloadp (symbol-function 'test-pre-gone)))
+          (should-not (+transient-preload-pending))
+          ;; It came again after each load, and not once nothing was left.
+          (should (= scheduled 2))
+          (+transient--preload-step)
+          (should (= scheduled 2))
+          ;; Switched off: nothing is pending.
+          (let ((+transient-preload-menus nil) (+transient--preload-tried nil))
+            (should-not (+transient-preload-pending))))
+      (dolist (s '(test-pre-one test-pre-two test-pre-gone)) (fmakunbound s))
+      (dolist (s '(test-pre/menu other-pre/menu)) (put s 'transient--prefix nil) (put s 'transient--layout nil))
+      (delete-directory dir t))))
+
 (ert-deftest transient/resume-reopens-what-closed-last ()
   (load (expand-file-name "+transient" test-lisp-dir) nil t)
   (let ((+transient--ring nil) (+minibuffer--ring '((:command x))) (+minibuffer--closed-at 100.0)
