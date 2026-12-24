@@ -5468,6 +5468,23 @@ recent, undated and half-done ones stay."
             (should (= (length opened) 3))))
       (delete-directory dir t))))
 
+(ert-deftest firefox/engines-of-a-file-written-by-home-manager ()
+  "There Firefox's own engines have an id and no name; ours have both."
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  (let ((+firefox-known-engines '(("DuckDuckGo" "@ddg" "https://duckduckgo.com/?q={searchTerms}"))))
+    (should (equal (+firefox--engines-from
+                    (concat
+                     "{\"metaData\":{\"defaultEngineId\":\"brave\",\"useSavedOrder\":true},\"engines\":["
+                     "{\"id\":\"ddg\",\"_isAppProvided\":true,\"_metaData\":{\"order\":1}},"
+                     "{\"id\":\"unknown\",\"_isAppProvided\":true,\"_metaData\":{\"order\":2}},"
+                     "{\"id\":\"brave\",\"_name\":\"Brave\",\"_metaData\":{\"order\":3},"
+                     "\"_urls\":[{\"template\":\"https://search.brave.com/search?q={searchTerms}\"}]},"
+                     "{\"id\":\"github\",\"_name\":\"GitHub\",\"_definedAliases\":[\"@gh\"],\"_metaData\":{\"order\":4},"
+                     "\"_urls\":[{\"template\":\"https://github.com/search?q={searchTerms}\"}]}]}"))
+                   '(("Brave" nil "https://search.brave.com/search?q={searchTerms}")
+                     ("DuckDuckGo" "@ddg" "https://duckduckgo.com/?q={searchTerms}")
+                     ("GitHub" "@gh" "https://github.com/search?q={searchTerms}"))))))
+
 (ert-deftest firefox/engines-of-the-profile-with-aliases-and-addresses ()
   (load (expand-file-name "+firefox" test-lisp-dir) nil t)
   (let* ((+firefox-known-engines '(("Google" "@google" "https://www.google.com/search?q={searchTerms}")))

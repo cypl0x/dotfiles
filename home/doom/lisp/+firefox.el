@@ -596,9 +596,14 @@ nil for an engine of Firefox's own that `+firefox-known-engines' lacks."
          (engines
           (mapcar
            (lambda (e)
-             (let* ((name (alist-get '_name e))
-                    (meta (alist-get '_metaData e))
-                    (known (assoc name +firefox-known-engines))
+             (let* ((meta (alist-get '_metaData e))
+                    ;; A file written by home-manager names Firefox's own
+                    ;; engines by id alone ("ddg"), until Firefox rewrites it.
+                    (known (or (assoc (alist-get '_name e) +firefox-known-engines)
+                               (and (not (alist-get '_name e)) (stringp (alist-get 'id e))
+                                    (seq-find (lambda (k) (equal (nth 1 k) (concat "@" (alist-get 'id e))))
+                                              +firefox-known-engines))))
+                    (name (or (alist-get '_name e) (car known)))
                     ;; The first address without a type is the results page.
                     (url (seq-find (lambda (u) (member (alist-get 'type u) '(nil "text/html")))
                                    (alist-get '_urls e)))
