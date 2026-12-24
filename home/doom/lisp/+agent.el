@@ -552,7 +552,11 @@ A started shell lives until you kill its buffer."
         (gptel-make-anthropic "Claude"
           :stream t
           :key #'gptel-api-key-from-auth-source)
-        gptel-default-mode 'org-mode))
+        gptel-default-mode 'org-mode)
+  ;; This gptel may be older than the model: without this it would not ask
+  ;; for prompt caching nor send images (see `familiar-adopt-model').
+  (when (fboundp 'familiar-adopt-model)
+    (familiar-adopt-model gptel-model gptel-backend)))
 
 (defun +agent/set-model ()
   "Pick the gptel backend and model globally, across all known backends."

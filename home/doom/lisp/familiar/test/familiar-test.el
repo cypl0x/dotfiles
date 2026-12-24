@@ -760,3 +760,41 @@ a refusal is an MCP error, not a hang."
                       (memq name '(familiar-acp)))
             (cl-pushnew name missing)))))
     (should-not missing)))
+
+(ert-deftest familiar/a-model-newer-than-gptel-gets-its-relatives-properties ()
+  ;; Unknown to gptel, a model has no :capabilities: no prompt caching, no
+  ;; images, and nothing says so.
+  (let* ((known '((claude-haiku-5-5 :capabilities (media cache) :input-cost 0.1 :output-cost 0.5)
+                  (claude-sonnet-5 :capabilities (media) :input-cost 2 :output-cost 10)
+                  (claude-sonnet-5-5 :capabilities (media tool-use cache url)
+                                     :context-window 1000 :input-cost 2 :output-cost 10)
+                  (gpt-9 :capabilities (media))))
+         (gptel--anthropic-models known)
+         (familiar-backend nil) (gptel-backend nil)
+         (familiar-model-prices '((claude-test-9-1 3.0 15.0))))
+    (should (eq (car (familiar--model-relative 'claude-sonnet-5-6 known)) 'claude-sonnet-5-5))
+    (should (eq (car (familiar--model-relative 'claude-sonnet-6 known)) 'claude-sonnet-5-5))
+    ;; never across families: nothing of claude-opus is known here
+    (should-not (familiar--model-relative 'claude-opus-5-6 known))
+    (should-not (familiar--model-relative 'claude known))
+    (unwind-protect
+        (progn
+          (setplist 'claude-test-5-6 nil)
+          (setplist 'claude-test-9-1 nil)
+          (let ((gptel--anthropic-models
+                 (append known '((claude-test-5-5 :capabilities (cache) :context-window 200
+                                                  :input-cost 99 :output-cost 99)
+                                 (claude-test-9-0 :capabilities (cache) :input-cost 1 :output-cost 1)))))
+            (should (eq (familiar-adopt-model 'claude-test-5-6) 'claude-test-5-5))
+            (should (equal (get 'claude-test-5-6 :capabilities) '(cache)))
+            (should (eql (get 'claude-test-5-6 :context-window) 200))
+            ;; a relative's price is not this model's: none, so the warning speaks
+            (should-not (get 'claude-test-5-6 :input-cost))
+            (should-not (familiar--prices 'claude-test-5-6))
+            ;; our own table's price is
+            (familiar-adopt-model 'claude-test-9-1)
+            (should (equal (familiar--prices 'claude-test-9-1) '(3.0 . 15.0)))
+            ;; a second call changes nothing
+            (should-not (familiar-adopt-model 'claude-test-5-6))))
+      (setplist 'claude-test-5-6 nil)
+      (setplist 'claude-test-9-1 nil))))

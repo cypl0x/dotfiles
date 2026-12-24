@@ -875,6 +875,7 @@ win over this mode's map;
         (gptel-mode 1)
       (cl-letf (((symbol-function 'gptel--restore-state) #'ignore))
         (gptel-mode 1)))
+    (familiar-adopt-models)
     (setq-local gptel-model (alist-get familiar-ask-tier familiar-models)
                 gptel-backend (or familiar-backend gptel-backend)
                 gptel-system-prompt familiar-ask-system

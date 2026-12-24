@@ -151,6 +151,74 @@ older than the model.  From platform.claude.com, 2026-12."
       (when-let* ((p (alist-get model familiar-model-prices)))
         (cons (nth 0 p) (nth 1 p))))))
 
+;;;; A model newer than gptel
+;;
+;; gptel decides by a model's properties what a request may carry: without
+;; `cache' among its :capabilities no prompt caching is asked for (every
+;; follow-up then pays the whole conversation again), without `media' no
+;; image is sent.  A model gptel has not heard of has no properties at all,
+;; and nothing says so.  Such a model gets those of its nearest relative
+;; that gptel does know (claude-sonnet-5-6 those of claude-sonnet-5-5);
+;; its price only from `familiar-model-prices', never from the relative.
+
+(defvar gptel--anthropic-models)
+(defvar gptel-backend)
+(declare-function gptel-backend-models "ext:gptel-request" (backend) t)
+
+(defun familiar--model-relative (model known)
+  "The nearest relative of MODEL in KNOWN, an alist of (NAME . PROPERTIES).
+Nearest: the same name up to its last part, then up to the part before;
+never down to the bare vendor (claude-).  Of several, the last by name."
+  (let ((name (symbol-name model)) relative)
+    (while (and (not relative)
+                (string-match "\\`\\(.+-.+\\)-[^-]+\\'" name))
+      (setq name (match-string 1 name))
+      (let ((prefix (concat name "-")))
+        (setq relative
+              (car (sort (seq-filter (lambda (entry)
+                                       (and (consp entry)
+                                            (not (eq (car entry) model))
+                                            (string-prefix-p prefix (symbol-name (car entry)))
+                                            (plist-get (cdr entry) :capabilities)))
+                                     known)
+                         (lambda (a b) (string> (symbol-name (car a)) (symbol-name (car b)))))))))
+    relative))
+
+(defun familiar-adopt-model (model &optional backend)
+  "Make MODEL usable in full although this gptel does not know it.
+Its properties become those of its nearest known relative, and it is
+listed in BACKEND (default `familiar-backend', else `gptel-backend').
+Return the relative's name when anything was adopted, else nil."
+  (when (and model (symbolp model))
+    (let ((backend (or backend familiar-backend (bound-and-true-p gptel-backend)))
+          adopted)
+      (unless (get model :capabilities)
+        (when-let* ((known (append (bound-and-true-p gptel--anthropic-models)
+                                   (and backend
+                                        (mapcar (lambda (m) (cons m (symbol-plist m)))
+                                                (gptel-backend-models backend)))))
+                    (relative (familiar--model-relative model known)))
+          (cl-loop for (key value) on (cdr relative) by #'cddr
+                   unless (memq key '(:input-cost :output-cost :description))
+                   do (put model key value))
+          (put model :description (format "As %s (newer than this gptel)" (car relative)))
+          (when-let* ((price (alist-get model familiar-model-prices)))
+            (put model :input-cost (nth 0 price))
+            (put model :output-cost (nth 1 price)))
+          (setq adopted (car relative))))
+      (when (and backend (get model :capabilities)
+                 (not (memq model (gptel-backend-models backend))))
+        (setf (gptel-backend-models backend)
+              (append (gptel-backend-models backend) (list model))))
+      adopted)))
+
+(defun familiar-adopt-models ()
+  "Adopt every model of `familiar-models' gptel does not know."
+  (dolist (tier familiar-models)
+    (familiar-adopt-model (cdr tier))))
+
+(with-eval-after-load 'gptel-anthropic (familiar-adopt-models))
+
 (defun familiar-cost (model tokens)
   "USD cost of TOKENS (gptel's :tokens plist) on MODEL.
 Prices come from gptel's model table, else `familiar-model-prices'.  Cache
@@ -431,6 +499,7 @@ Returns the model used."
         (familiar--request-agent prompt model task system stream callback silent
                                  (or effort (alist-get task familiar-task-effort))
                                  reads)
+     (familiar-adopt-model model gptel-backend)
      (gptel-request prompt
       :system system
       :stream stream
