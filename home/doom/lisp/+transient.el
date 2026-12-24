@@ -82,5 +82,64 @@ pick one of the recent menus."
 
 (map! :leader :desc "Reopen last minibuffer or menu" "'" #'+resume/last)
 
+;;; A window the menu borrowed is given back
+;;
+;; When a menu finds no room for a window of its own it is shown in a window
+;; that has a buffer already.  Transient marks that window `no-other-window'
+;; and, at the end, asks the window's `quit-restore' parameter whether the
+;; window was borrowed.  Since Emacs 31 a window that was itself once filled
+;; by `display-buffer' keeps that first record and gets the new one as
+;; `quit-restore-prev', so transient (0.13.9) takes the window for its own:
+;; it deletes it, or the whole frame when it is the frame's only window, and
+;; where that fails the window stays `no-other-window' for good, so
+;; `other-window' (SPC w w) can no longer leave or reach it.
+
+(defvar transient--window)
+
+(defun +transient--borrowed-p (window)
+  "Non-nil when transient's menu sits in WINDOW, which showed a buffer
+before, and transient would not notice that."
+  (and (window-live-p window)
+       (not (eq (car (window-parameter window 'quit-restore)) 'other))
+       (eq (car (window-parameter window 'quit-restore-prev)) 'other)))
+
+(defun +transient--release (window)
+  "Give WINDOW the `no-other-window' it had before the menu took it."
+  (set-window-parameter window 'no-other-window
+                        (window-parameter window 'prev--no-other-window))
+  (set-window-parameter window 'prev--no-other-window nil))
+
+(defun +transient--give-back-a (fn &rest args)
+  "Around `transient--delete-window' (FN, ARGS): a borrowed window gets
+its buffer and its `no-other-window' back instead of being deleted."
+  (let ((window (bound-and-true-p transient--window)))
+    (if (not (+transient--borrowed-p window))
+        (apply fn args)
+      (+transient--release window)
+      (with-demoted-errors "Giving back the menu's window: %S"
+        (quit-restore-window window))
+      ;; The rest (killing the menu's buffer) without the window.
+      (let ((transient--window nil))
+        (apply fn args)))))
+
+(defun +transient--heal-windows ()
+  "Release the windows an earlier menu left `no-other-window'.
+Returns how many."
+  (let ((healed 0))
+    (dolist (frame (frame-list))
+      (dolist (window (window-list frame 'nomini))
+        (when (and (window-parameter window 'no-other-window)
+                   (assq 'prev--no-other-window (window-parameters window))
+                   (eq (car (window-parameter window 'quit-restore-prev)) 'other)
+                   (not (eq window (bound-and-true-p transient--window))))
+          (+transient--release window)
+          (set-window-parameter window 'quit-restore-prev nil)
+          (cl-incf healed))))
+    healed))
+
+(with-eval-after-load 'transient
+  (advice-add 'transient--delete-window :around #'+transient--give-back-a)
+  (+transient--heal-windows))
+
 (provide '+transient)
 ;;; +transient.el ends here

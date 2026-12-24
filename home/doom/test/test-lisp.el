@@ -1455,6 +1455,56 @@ and meanings learned before that are dropped."
       (should (string-match-p "\\+org-lint · blank-lines" text))
       (should (string-match-p "\n● Second" text)))))
 
+(ert-deftest transient/borrowed-window-is-given-back ()
+  "A menu shown in a window that had a buffer already: the window keeps
+its buffer and `other-window' can reach it again.  Since Emacs 31 the
+record of the borrowing is in `quit-restore-prev', where transient does
+not look; it deleted the window (or its frame) or left it unreachable."
+  (skip-unless (>= emacs-major-version 31))
+  (load (expand-file-name "+transient" test-lisp-dir) nil t)
+  (save-window-excursion
+    (delete-other-windows)
+    (switch-to-buffer (get-buffer-create " tr-first"))
+    (let ((work (get-buffer-create " tr-work"))
+          (menu (get-buffer-create " tr-menu"))
+          (win (selected-window))
+          (handed 'not-called))
+      (unwind-protect
+          (progn
+            ;; The window was filled by `display-buffer' before, twice.
+            (display-buffer work '(display-buffer-same-window))
+            (display-buffer work '(display-buffer-same-window))
+            (should (eq (car (window-parameter win 'quit-restore)) 'same))
+            ;; What transient does when its menu finds no room of its own.
+            (display-buffer menu '(display-buffer-use-some-window))
+            (should (eq (window-buffer win) menu))
+            (set-window-parameter win 'prev--no-other-window nil)
+            (set-window-parameter win 'no-other-window t)
+            (should (+transient--borrowed-p win))
+            (dlet ((transient--window win))
+              (+transient--give-back-a (lambda () (setq handed transient--window))))
+            ;; Transient's own removal ran, but without the window.
+            (should-not handed)
+            (should (window-live-p win))
+            (should (eq (window-buffer win) work))
+            (should-not (window-parameter win 'no-other-window))
+            ;; A window made for the menu is transient's to delete.
+            (let ((own (split-window)))
+              (set-window-buffer own menu)
+              (set-window-parameter own 'quit-restore (list 'window 'window win menu))
+              (should-not (+transient--borrowed-p own))
+              (dlet ((transient--window own))
+                (+transient--give-back-a (lambda () (setq handed transient--window))))
+              (should (eq handed own))
+              (delete-window own))
+            ;; A window an earlier menu left behind is released.
+            (set-window-parameter win 'quit-restore-prev (list 'other nil nil menu))
+            (set-window-parameter win 'no-other-window t)
+            (should (= (+transient--heal-windows) 1))
+            (should-not (window-parameter win 'no-other-window))
+            (should (= (+transient--heal-windows) 0)))
+        (mapc #'kill-buffer (list work menu " tr-first"))))))
+
 (ert-deftest transient/resume-reopens-what-closed-last ()
   (load (expand-file-name "+transient" test-lisp-dir) nil t)
   (let ((+transient--ring nil) (+minibuffer--ring '((:command x))) (+minibuffer--closed-at 100.0)
