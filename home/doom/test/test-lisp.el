@@ -2870,6 +2870,16 @@ there is the answer, and the buffer and the windows are as before."
       (should-not (seq-filter (lambda (b) (string-prefix-p "*question*" (buffer-name b)))
                               (buffer-list))))))
 
+(ert-deftest analytics/a-page-records-no-undo ()
+  ;; A page is drawn again and again; none of it is kept for undo.
+  (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (special-mode)
+    (buffer-enable-undo)
+    (+analytics-keys-mode 1)
+    (let ((inhibit-read-only t)) (insert "a page") (erase-buffer))
+    (should (eq buffer-undo-list t))))
+
 (ert-deftest analytics/one-set-of-keys-for-every-page ()
   "Each page is described once; a verb it lacks says so, and the top line
 names the pages and the keys that work here."

@@ -374,6 +374,9 @@ every page visited with 1 to 6."
   (if +analytics-keys-mode
       (progn
         (setq-local header-line-format '(:eval (+analytics--header)))
+        ;; A page is drawn again, never edited: no undo records of the
+        ;; drawing (4,657 were found in one page after a day).
+        (buffer-disable-undo)
         (when-let* ((page (+analytics--page)))
           (setq +analytics-last (car page))
           ;; The page's own keys, into its own map.
