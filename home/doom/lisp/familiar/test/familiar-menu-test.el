@@ -25,7 +25,7 @@
   '("?" "+" "N" "A" "m" "c" "e" "p"
     "x" "d" "E" "F" "v" "C" "TAB" "R"
     "B" "1" "2" "3" "f" "O" "V" "K"
-    "J" "q" "U" "D" "g" "n"
+    "J" "q" "U" "D" "g" "n" "."
     "$" "a" "j" "r" "L" "M" "P" "u"
     "w" "W" "o" "y" "H"
     "h" "k" "i" "I"
@@ -133,6 +133,114 @@
   (let ((familiar-ask-follow-up nil)
         (familiar-ask--turn-effort nil))
     (should (equal (familiar-ask--transient-value '(api) "opus") '("--model=opus" "--by=api")))))
+
+;;;; The menu of a conversation
+
+(defconst test-familiar-menu--conversation-keys
+  '("s" "+" "c" "i" "q"
+    "k" "!" "$" "y" "U"
+    "n" "p" "G" "f"
+    "w" "e" "g" "D" "E"
+    "N" "A" "J" "M")
+  "Every key of the conversation's menu.")
+
+(ert-deftest familiar-menu/conversation-every-entry-is-a-command ()
+  (skip-unless test-familiar-available)
+  (dolist (key test-familiar-menu--conversation-keys)
+    (let* ((suffix (transient-get-suffix 'familiar-conversation-menu key))
+           (command (plist-get (if (keywordp (cadr suffix)) (cdr suffix) (nth 2 suffix)) :command)))
+      (should command)
+      (should (fboundp command))
+      (should (or (autoloadp (symbol-function command)) (commandp command)))))
+  (should (= (length test-familiar-menu--conversation-keys)
+             (length (delete-dups (copy-sequence test-familiar-menu--conversation-keys)))))
+  ;; Reachable: a key in the conversation, an entry in familiar's menu.
+  (should (eq (lookup-key familiar-ask-mode-map (kbd "C-c ?")) #'familiar-conversation-menu))
+  (should (eq (test-familiar-menu--command ".") #'familiar-conversation-menu)))
+
+(ert-deftest familiar-menu/conversation-says-what-is-the-case ()
+  "The heading is the conversation's own line; an entry that cannot do
+anything now is greyed: nothing to stop, nothing asked next, no process."
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (insert "** one\n\nanswer\n")
+    (setq-local familiar-ask--queue nil familiar-ask--agent-session nil
+                familiar-ask--agent-turn nil)
+    (let ((buf (current-buffer)))
+      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) buf)))
+        (should (string-match-p "familiar-ask" (familiar-menu--conversation-status)))
+        (should (string-match-p "1 prompt" (familiar-menu--conversation-status)))
+        (should-not (familiar-menu--answering-p))
+        (should-not (familiar-menu--scope-value 'familiar-ask--queue))
+        (setq-local familiar-ask--queue '("next") familiar-ask--agent-turn t)
+        (should (familiar-menu--answering-p))
+        (should (equal (familiar-menu--scope-value 'familiar-ask--queue) '("next")))
+        (should (string-match-p "1 asked next" (familiar-menu--conversation-status))))
+      ;; The conversation is gone while the menu is open: no error.
+      (cl-letf (((symbol-function 'transient-scope) (lambda (&rest _) nil)))
+        (should (equal (familiar-menu--conversation-status) "This conversation"))
+        (should-not (familiar-menu--answering-p))))))
+
+(ert-deftest familiar-menu/conversation-commands ()
+  "Moving between prompts, copying the answer, how windows follow, the
+pointer in the header line."
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (insert "** one\n\nfirst answer\n\n** two\n\n")
+    (let ((answer (point)))
+      (insert "second answer\n#+begin_tool (read :file \"x\")\nmuch output\n#+end_tool\nits end\n")
+      (put-text-property answer (point) 'gptel 'response))
+    (insert "\n** ")
+    (familiar-ask-mode 1)
+    ;; From the top: the prompts in turn, then no further.
+    (goto-char (point-min))
+    (familiar-ask-next-prompt)
+    (should (looking-at-p "\\*\\* two"))
+    (familiar-ask-next-prompt)
+    (should (looking-at-p "\\*\\* two"))
+    (familiar-ask-previous-prompt)
+    (should (looking-at-p "\\*\\* one"))
+    (familiar-ask-previous-prompt)
+    (should (looking-at-p "\\*\\* one"))
+    (familiar-ask-next-prompt 5)
+    (should (looking-at-p "\\*\\* two"))
+    ;; From inside an answer: back to its prompt.
+    (search-forward "its end")
+    (familiar-ask-previous-prompt)
+    (should (looking-at-p "\\*\\* two"))
+    ;; The latest answer, without the tool call folded into it.
+    (let ((kill-ring nil) (interprogram-cut-function nil))
+      (familiar-ask-copy-answer)
+      (should (string-match-p "\\`second answer" (car kill-ring)))
+      (should (string-match-p "its end\\'" (car kill-ring)))
+      (should-not (string-match-p "much output" (car kill-ring))))
+    ;; No agent process: said, not an error.  Answering: refused.
+    (setq-local familiar-ask--agent-session nil familiar-ask--agent-turn nil)
+    (should (equal (familiar-ask-end-agent) "No agent process runs for it"))
+    (let (stopped)
+      (cl-letf (((symbol-function 'familiar-ask--agent-stop) (lambda () (setq stopped t))))
+        (setq-local familiar-ask--agent-session 'a-session familiar-ask--agent-turn t)
+        (should-error (familiar-ask-end-agent) :type 'user-error)
+        (should-not stopped)
+        (setq-local familiar-ask--agent-turn nil)
+        (familiar-ask-end-agent)
+        (should stopped))))
+  (let ((familiar-ask-auto-scroll 'tail))
+    (familiar-ask-cycle-auto-scroll)
+    (should (eq familiar-ask-auto-scroll t))
+    (familiar-ask-cycle-auto-scroll)
+    (should (null familiar-ask-auto-scroll))
+    (familiar-ask-cycle-auto-scroll)
+    (should (eq familiar-ask-auto-scroll 'tail)))
+  ;; The header line names the menu's key, whatever it is; none, no pointer.
+  (let ((familiar-ask--menu-hint nil))
+    (should (string-match-p "C-c \\? menu" (familiar-ask--menu-hint)))
+    (should (eq (get-text-property 2 'local-map (familiar-ask--menu-hint))
+                familiar-ask--header-line-map))
+    (let ((familiar-ask-mode-map (make-sparse-keymap)))
+      (should (equal (familiar-ask--menu-hint) ""))
+      (define-key familiar-ask-mode-map (kbd "C-c m") #'familiar-conversation-menu)
+      (should (string-match-p "C-c m menu" (familiar-ask--menu-hint))))))
 
 (provide 'familiar-menu-test)
 ;;; familiar-menu-test.el ends here

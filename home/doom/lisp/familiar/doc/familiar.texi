@@ -295,7 +295,26 @@ up to read and it stays@comma{} go back to the end and it follows again
 @tab show the conversation in a regular window
 @item @samp{C-c +}
 @tab ask the next prompt here; it waits while an answer is written
+@item @samp{C-c C-n}
+@tab go to the next prompt
+@item @samp{C-c C-p}
+@tab go to the prompt before
+@item @samp{C-c M-w}
+@tab copy the latest answer@comma{} without its tool calls
+@item @samp{C-c ?}
+@tab the conversation's menu: all of this and more
 @end multitable
+
+@samp{C-c ?} (@samp{familiar-conversation-menu}) lists what can be done in a
+conversation@comma{} with the keys above and what has none: what waits to be
+asked@comma{} how the conversation is answered and what the last answer took@comma{}
+going on in a copy@comma{} how windows follow an answer@comma{} ending the agent's
+process (@samp{familiar-ask-end-agent}: the conversation and the agent's memory
+of it stay@comma{} a follow-up starts the process again; a process holds some
+hundred megabytes while it runs).  An entry that can do nothing at the
+moment is greyed out.  The header line names the key@comma{} and a click on it
+opens the menu.  Called from elsewhere@comma{} the menu is about the running
+conversation@comma{} which is shown first; in @samp{familiar-menu} it is the entry @samp{.}.
 
 In the prompt: @samp{C-c '} edits it in a buffer of its own (many lines)@comma{}
 @samp{C-r} picks an earlier prompt@comma{} @samp{C-SPC} completes.

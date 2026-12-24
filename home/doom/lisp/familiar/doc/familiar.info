@@ -259,6 +259,22 @@ Key         Command
 ‘C-c C-e’   export
 ‘C-c C-w’   show the conversation in a regular window
 ‘C-c +’     ask the next prompt here; it waits while an answer is written
+‘C-c C-n’   go to the next prompt
+‘C-c C-p’   go to the prompt before
+‘C-c M-w’   copy the latest answer, without its tool calls
+‘C-c ?’     the conversation's menu: all of this and more
+
+   ‘C-c ?’ (‘familiar-conversation-menu’) lists what can be done in a
+conversation, with the keys above and what has none: what waits to be
+asked, how the conversation is answered and what the last answer took,
+going on in a copy, how windows follow an answer, ending the agent's
+process (‘familiar-ask-end-agent’: the conversation and the agent's
+memory of it stay, a follow-up starts the process again; a process holds
+some hundred megabytes while it runs).  An entry that can do nothing at
+the moment is greyed out.  The header line names the key, and a click on
+it opens the menu.  Called from elsewhere, the menu is about the running
+conversation, which is shown first; in ‘familiar-menu’ it is the entry
+‘.’.
 
    In the prompt: ‘C-c '’ edits it in a buffer of its own (many lines),
 ‘C-r’ picks an earlier prompt, ‘C-SPC’ completes.
@@ -953,32 +969,32 @@ Node: Asking5029
 Node: What goes along5579
 Node: Words in the prompt6480
 Node: The conversation8067
-Node: While an answer is written9361
-Node: An answer that waits to be read10214
-Node: What an answer took and how it is answered10909
-Node: Earlier conversations11669
-Node: Tools12784
-Node: The agent14147
-Node: What it is14480
-Node: Choosing who answers15346
-Node: Models and effort15991
-Node: Emacs' tools for the agent16673
-Node: Starting ahead17650
-Node: The subscription's limits18079
-Node: Billing18523
-Node: Running a particular Claude Code19205
-Node: Another agent over ACP19645
-Node: Tasks20462
-Node: Completion21445
-Node: Org source blocks22549
-Node: Magit23994
-Node: The menu27077
-Node: Cost and analytics28648
-Node: History and prompts29399
-Node: Bridges31962
-Node: The socket and the bridge34011
-Node: Writing a transport37523
-Node: Development39287
+Node: While an answer is written10300
+Node: An answer that waits to be read11153
+Node: What an answer took and how it is answered11848
+Node: Earlier conversations12608
+Node: Tools13723
+Node: The agent15086
+Node: What it is15419
+Node: Choosing who answers16285
+Node: Models and effort16930
+Node: Emacs' tools for the agent17612
+Node: Starting ahead18589
+Node: The subscription's limits19018
+Node: Billing19462
+Node: Running a particular Claude Code20144
+Node: Another agent over ACP20584
+Node: Tasks21401
+Node: Completion22384
+Node: Org source blocks23488
+Node: Magit24933
+Node: The menu28016
+Node: Cost and analytics29587
+Node: History and prompts30338
+Node: Bridges32901
+Node: The socket and the bridge34950
+Node: Writing a transport38462
+Node: Development40226
 
 End Tag Table
 

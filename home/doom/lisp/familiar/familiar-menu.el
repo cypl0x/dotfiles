@@ -36,10 +36,17 @@
 (defvar familiar-mcp-sampling-mode)
 (defvar familiar-agent-rate-limit)
 (defvar familiar-ask--queue)
+(defvar familiar-ask--agent-session)
+(defvar familiar-ask-auto-scroll)
+(defvar familiar-ask-mode)
 (declare-function familiar-agent-sessions "familiar-agent" ())
 (declare-function familiar-agent-stop-all "familiar-agent" ())
 (declare-function familiar-agent-available-p "familiar-agent" (&optional transport))
 (declare-function familiar-ask--limit-text "familiar-ask" (&optional limit))
+(declare-function familiar-ask--conversation-buffer "familiar-ask" ())
+(declare-function familiar-ask--header-line "familiar-ask" ())
+(declare-function familiar-ask--answering-p "familiar-ask" (buf))
+(declare-function familiar-ask-raise "familiar-ask" ())
 
 ;; The menu names commands of files not loaded yet; transient wants them
 ;; known.  A package manager's autoloads do the same; this is for a bare
@@ -279,7 +286,9 @@ Their conversations stay and are resumed when you follow one up."
     :inapt-if-not familiar-menu--conversation)
    ("g" "Go on in a copy (fork)" familiar-ask-fork
     :inapt-if-not familiar-menu--conversation)
-   ("n" "Answers in the mode line" familiar-ask-attention-mode :transient t)])
+   ("n" "Answers in the mode line" familiar-ask-attention-mode :transient t)
+   ("." "Its own menu" familiar-conversation-menu
+    :inapt-if-not familiar-menu--conversation)])
 
 (transient-define-group familiar-menu-sessions-group
   ["Claude Code sessions"
@@ -333,6 +342,76 @@ Their conversations stay and are resumed when you follow one up."
    ("L" "Every change, with what was there" familiar-footprint)
    ("m" "Marking on or off" familiar-trace-mode)])
 (define-obsolete-function-alias 'familiar-menu-trace #'familiar-trace-menu "0.1.1")
+
+;;;; The menu of a conversation
+
+(defun familiar-menu--scope-value (variable)
+  "VARIABLE's value in the conversation the open menu is about."
+  (let ((buf (transient-scope)))
+    (and (buffer-live-p buf) (buffer-local-value variable buf))))
+
+(defun familiar-menu--answering-p ()
+  "Non-nil while the conversation the open menu is about is being answered."
+  (let ((buf (transient-scope)))
+    (and (buffer-live-p buf) (familiar-ask--answering-p buf))))
+
+(defun familiar-menu--conversation-status ()
+  "The heading of `familiar-conversation-menu': the conversation's own line."
+  (let ((buf (transient-scope)))
+    (if (buffer-live-p buf)
+        (with-current-buffer buf
+          (propertize (string-trim (familiar-ask--header-line)) 'face 'transient-heading))
+      "This conversation")))
+
+;;;###autoload (autoload 'familiar-conversation-menu "familiar-menu" nil t)
+(transient-define-prefix familiar-conversation-menu ()
+  "What can be done in a `familiar-ask' conversation.
+In a conversation: that one.  Elsewhere: the running one, which is shown
+and selected first."
+  [:description familiar-menu--conversation-status
+   ["Say"
+    ("s" "Send what is typed under the last prompt" familiar-ask-send-follow-up)
+    ("+" "Ask next (waits while an answer is written)" familiar-ask-continue)
+    ("c" "Compose a long prompt" familiar-ask-compose)
+    ("i" "Insert a saved prompt" familiar-prompts-insert)
+    ("q" familiar-ask-queue
+     :description (lambda () (format "Asked next (%d)"
+                                     (length (familiar-menu--scope-value 'familiar-ask--queue))))
+     :inapt-if-not (lambda () (familiar-menu--scope-value 'familiar-ask--queue)))]
+   ["The answer"
+    ("k" "Stop it" familiar-ask-abort :inapt-if-not familiar-menu--answering-p)
+    ("!" "Apply a suggestion from it" familiar-ask-apply)
+    ("$" "Apply the first" familiar-ask-apply-first)
+    ("y" "Copy it" familiar-ask-copy-answer)
+    ("U" "What it took" familiar-ask-usage)]
+   ["Move"
+    ("n" "Next prompt" familiar-ask-next-prompt :transient t)
+    ("p" "Previous prompt" familiar-ask-previous-prompt :transient t)
+    ("G" "To the end" end-of-buffer)
+    ("f" familiar-ask-cycle-auto-scroll :transient t
+     :description (lambda ()
+                    (format "A window follows the answer: %s"
+                            (familiar-menu--value
+                             (pcase (bound-and-true-p familiar-ask-auto-scroll)
+                               ('tail "at its end") ('t "always") (_ "never"))))))]]
+  [["This conversation"
+    ("w" "Show it in a regular window" familiar-ask-raise)
+    ("e" "Copy it as Markdown or Org" familiar-ask-export)
+    ("g" "Go on in a copy (fork)" familiar-ask-fork)
+    ("D" "How it is answered" familiar-ask-inspect)
+    ("E" "End its agent process (a follow-up starts it again)" familiar-ask-end-agent
+     :inapt-if-not (lambda () (familiar-menu--scope-value 'familiar-ask--agent-session)))]
+   ["Other conversations"
+    ("N" "New conversation" familiar-ask-new)
+    ("A" "Earlier conversations" familiar-ask-sessions)
+    ("J" "Go to the one that waits for you" familiar-ask-jump)]
+   ["More"
+    ("M" "All of familiar" familiar-menu)]]
+  (interactive)
+  (let ((buf (familiar-ask--conversation-buffer)))
+    (unless (eq buf (current-buffer))
+      (with-current-buffer buf (familiar-ask-raise)))
+    (transient-setup 'familiar-conversation-menu nil nil :scope buf)))
 
 ;;;###autoload (autoload 'familiar-menu "familiar-menu" nil t)
 (transient-define-prefix familiar-menu ()

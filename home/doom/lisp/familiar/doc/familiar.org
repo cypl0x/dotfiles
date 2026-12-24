@@ -153,6 +153,21 @@ up to read and it stays, go back to the end and it follows again
 | =C-c C-e= | export                                                     |
 | =C-c C-w= | show the conversation in a regular window                  |
 | =C-c +=   | ask the next prompt here; it waits while an answer is written |
+| =C-c C-n= | go to the next prompt                                      |
+| =C-c C-p= | go to the prompt before                                    |
+| =C-c M-w= | copy the latest answer, without its tool calls             |
+| =C-c ?=   | the conversation's menu: all of this and more              |
+
+=C-c ?= (=familiar-conversation-menu=) lists what can be done in a
+conversation, with the keys above and what has none: what waits to be
+asked, how the conversation is answered and what the last answer took,
+going on in a copy, how windows follow an answer, ending the agent's
+process (=familiar-ask-end-agent=: the conversation and the agent's memory
+of it stay, a follow-up starts the process again; a process holds some
+hundred megabytes while it runs).  An entry that can do nothing at the
+moment is greyed out.  The header line names the key, and a click on it
+opens the menu.  Called from elsewhere, the menu is about the running
+conversation, which is shown first; in =familiar-menu= it is the entry =.=.
 
 In the prompt: =C-c '= edits it in a buffer of its own (many lines),
 =C-r= picks an earlier prompt, =C-SPC= completes.

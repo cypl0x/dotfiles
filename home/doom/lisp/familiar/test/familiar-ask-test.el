@@ -221,8 +221,10 @@
       (familiar-ask--setup (current-buffer))
       ;; What a mode line construct shows as a percent sign (batch Emacs
       ;; formats no mode lines).
-      (should (equal (eval (cadr header-line-format) t)
-                     "56%% of the week's window")))))
+      (should (equal (eval (cadr (cadr header-line-format)) t)
+                     "56%% of the week's window"))
+      ;; Before it, the pointer to the conversation's menu.
+      (should (equal (car header-line-format) '(:eval (familiar-ask--menu-hint)))))))
 
 (ert-deftest familiar-ask/insert-at-prompt-in-eshell-replaces-input ()
   (skip-unless test-familiar-available)

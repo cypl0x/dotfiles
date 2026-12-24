@@ -788,8 +788,14 @@ Loading this file again (a live reload) must not wrap them a second time.")
     (define-key map (kbd "C-c $") #'familiar-ask-apply-first)
     (define-key map (kbd "C-c C-w") #'familiar-ask-raise)
     (define-key map (kbd "C-c +") #'familiar-ask-continue)
+    (define-key map (kbd "C-c ?") #'familiar-conversation-menu)
+    (define-key map (kbd "C-c C-n") #'familiar-ask-next-prompt)
+    (define-key map (kbd "C-c C-p") #'familiar-ask-previous-prompt)
+    (define-key map (kbd "C-c M-w") #'familiar-ask-copy-answer)
     map)
   "Keymap of `familiar-ask-mode'.")
+
+(autoload 'familiar-conversation-menu "familiar-menu" nil t)
 
 (define-minor-mode familiar-ask-mode
   "A `familiar-ask' conversation: RET at the end sends a follow-up."
@@ -811,6 +817,65 @@ regular one.  Not on screen (after an @echo answer): it takes this window."
            (+popup/raise win))
           (win (select-window win))
           (t (switch-to-buffer buf)))))
+
+(defun familiar-ask--prompt-move (n)
+  "Move point by N headings of a prompt, back with a negative N.
+Say so when there is none in that direction."
+  (let ((start (point)) (left (abs n)))
+    (while (and (> left 0)
+                (if (> n 0)
+                    (progn (end-of-line) (re-search-forward "^\\*\\* ." nil t))
+                  (progn (beginning-of-line) (re-search-backward "^\\*\\* ." nil t))))
+      (setq left (1- left)))
+    (if (= left (abs n))
+        (progn (goto-char start)
+               (message (if (> n 0) "No prompt after this one" "No prompt before this one")))
+      (beginning-of-line))))
+
+(defun familiar-ask-next-prompt (&optional n)
+  "Go to the next prompt of this conversation, or the Nth after point."
+  (interactive "p")
+  (familiar-ask--prompt-move (or n 1)))
+
+(defun familiar-ask-previous-prompt (&optional n)
+  "Go to the prompt before point in this conversation, or the Nth before."
+  (interactive "p")
+  (familiar-ask--prompt-move (- (or n 1))))
+
+(defun familiar-ask-copy-answer ()
+  "Copy the latest answer of this conversation.
+What its tools returned, folded into it, is left out."
+  (interactive)
+  (with-current-buffer (familiar-ask--conversation-buffer)
+    (let ((bounds (or (familiar-ask--last-answer-bounds)
+                      (user-error "No answer yet"))))
+      (kill-new (substring-no-properties (familiar-ask--answer-text bounds)))
+      (message "Answer copied (%d characters)" (length (car kill-ring))))))
+
+(defun familiar-ask-end-agent ()
+  "End the agent process of this conversation.
+The conversation stays, and so does the agent's memory of it: a follow-up
+starts the process again and takes the session up.  An agent process
+holds some hundred megabytes for as long as it runs."
+  (interactive)
+  (with-current-buffer (familiar-ask--conversation-buffer)
+    (cond ((null familiar-ask--agent-session) (message "No agent process runs for it"))
+          (familiar-ask--agent-turn
+           (user-error "It is answering: stop the answer first (%s)"
+                       (substitute-command-keys "\\[familiar-ask-abort]")))
+          (t (familiar-ask--agent-stop)
+             (message "Its agent process ended; a follow-up starts it again")))))
+
+(defun familiar-ask-cycle-auto-scroll ()
+  "Change how windows follow an answer: at its end, always, never.
+Sets `familiar-ask-auto-scroll' for this Emacs session; customize it to
+keep the choice."
+  (interactive)
+  (setq familiar-ask-auto-scroll
+        (pcase familiar-ask-auto-scroll ('tail t) ('t nil) (_ 'tail)))
+  (message "A window follows the answer: %s"
+           (pcase familiar-ask-auto-scroll
+             ('tail "while its cursor is at the end") ('t "always") (_ "never"))))
 
 (defun familiar-ask--send-with-model (model)
   "`gptel-send' here, answered by MODEL (BACKEND . MODEL) if non-nil."
@@ -905,6 +970,35 @@ win over this mode's map;
                                                  (file-name-base buffer-file-name))))
             "")))
 
+(defvar familiar-ask--menu-hint nil
+  "(KEYMAP . STRING): the header line's pointer to the menu, for KEYMAP.
+Worked out once for a state of `familiar-ask-mode-map', not on every
+redisplay.")
+
+(defvar familiar-ask--header-line-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [header-line mouse-1] #'familiar-conversation-menu)
+    map)
+  "What a click on the header line's pointer to the menu does.")
+
+(defun familiar-ask--menu-hint ()
+  "The start of the header line: the key of this conversation's menu.
+A click on it opens the menu too."
+  (let ((keys (copy-sequence (cdr familiar-ask-mode-map))))
+    (unless (equal (car familiar-ask--menu-hint) keys)
+      (setq familiar-ask--menu-hint
+            (cons keys
+                  (when-let* ((key (where-is-internal 'familiar-conversation-menu
+                                                      familiar-ask-mode-map t)))
+                    (concat " "
+                            (propertize (format "%s menu" (key-description key))
+                                        'face 'help-key-binding
+                                        'mouse-face 'highlight
+                                        'help-echo "mouse-1: what can be done in this conversation"
+                                        'local-map familiar-ask--header-line-map)
+                            " ")))))
+    (or (cdr familiar-ask--menu-hint) "")))
+
 (defun familiar-ask--setup (buf)
   "Make BUF a familiar-ask conversation."
   (with-current-buffer buf
@@ -948,7 +1042,10 @@ win over this mode's map;
     ;; % doubled: a header line reads %-constructs in what :eval returns
     ;; ("56% of the week's window" showed as "56of …").
     (setq header-line-format
-          '(:eval (string-replace "%" "%%" (familiar-ask--header-line))))
+          ;; The pointer to the menu first: the line is long, and what is
+          ;; at its end is cut off in a narrow window.
+          '((:eval (familiar-ask--menu-hint))
+            (:eval (string-replace "%" "%%" (familiar-ask--header-line)))))
     buf))
 
 (defun familiar-ask--new-buffer ()
