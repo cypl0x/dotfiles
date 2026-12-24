@@ -33,8 +33,9 @@
 ;; from outside, an extension with native messaging does.  Two can, chosen
 ;; by `+firefox-tab-backend' (auto: the first that answers):
 ;;
-;; - tridactyl: +firefox-bridge.js, run by Tridactyl inside Firefox
-;;   (M-x +firefox/install-tridactyl-bridge, then :source in Firefox);
+;; - tridactyl: +firefox-bridge.js, run by Tridactyl inside Firefox.  Here
+;;   home/tridactyl.nix deploys it and the tridactylrc that loads it;
+;;   elsewhere M-x +firefox/install-tridactyl-bridge, then :source in Firefox;
 ;; - brotab: BroTab's `bt' (home/launchers.nix) with its add-on.
 ;;
 ;; M-x +firefox/bridge-status says which answer.  With neither, RET on a
@@ -439,17 +440,22 @@ Nil when no bridge waits, or none answers within SECONDS (default 2)."
 ;;;###autoload
 (defun +firefox/install-tridactyl-bridge ()
   "Put the bridge where Tridactyl finds it and have its tridactylrc load it.
-Firefox loads it when it starts, or at once with :source in Tridactyl."
+Firefox loads it when it starts, or at once with :source in Tridactyl.
+Where the dotfiles deploy both files (home/tridactyl.nix: links into the
+Nix store) there is nothing to do, and nothing is written."
   (interactive)
   (let ((rc (expand-file-name "tridactylrc" +firefox-tridactyl-directory))
+        (script (expand-file-name "emacs-bridge.js" +firefox-tridactyl-directory))
         (line "jsb -r emacs-bridge.js"))
     (make-directory +firefox-tridactyl-directory t)
-    (copy-file +firefox--bridge-script
-               (expand-file-name "emacs-bridge.js" +firefox-tridactyl-directory) t)
+    (unless (file-symlink-p script)
+      (copy-file +firefox--bridge-script script t))
     (unless (and (file-exists-p rc)
                  (with-temp-buffer
                    (insert-file-contents rc)
                    (re-search-forward (concat "^" (regexp-quote line) "$") nil t)))
+      (when (file-symlink-p rc)
+        (user-error "%s is deployed from the dotfiles: add `%s' to it there" rc line))
       (with-temp-buffer
         (when (file-exists-p rc) (insert-file-contents rc))
         (goto-char (point-max))

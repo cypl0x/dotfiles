@@ -1,0 +1,14 @@
+" Tridactyl (Firefox).  Deployed by home/tridactyl.nix; after a change here:
+" nrs, then :source in Firefox.
+
+# unbind <C-f>
+unbind --mode=normal <C-f>
+unbind --mode=insert <C-f>
+unbind --mode=input <C-f>
+set notificationsprovider native
+bind --mode=insert <C-y> clipboard xselpaste
+
+" Emacs asks Firefox for things (home/doom/lisp/+firefox.el: switch to an open
+" tab, list tabs, search with an engine).  Kept last by habit; the script does
+" not hold up the lines after it.
+jsb -r emacs-bridge.js
