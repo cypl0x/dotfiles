@@ -2234,3 +2234,35 @@ REPORT-FN is flymake's."
               (should (eq (plist-get (familiar-ask--origin-now) :buffer) b)))))
       (mapc #'kill-buffer (list a b conv-a conv-b))
       (setq familiar-ask--origin nil))))
+
+(ert-deftest familiar-ask/asking-moves-to-the-conversation ()
+  ;; Asked, and the answer streamed into a window beside: every time a
+  ;; window change before it could be read or followed up.
+  (skip-unless test-familiar-available)
+  (save-window-excursion
+    (delete-other-windows)
+    (let ((conversation (generate-new-buffer " *test-conversation*"))
+          (asked-from (selected-window)))
+      (unwind-protect
+          (cl-letf (((symbol-function 'display-buffer)
+                     (lambda (buffer &rest _)
+                       (set-window-buffer (split-window asked-from) buffer))))
+            (with-current-buffer conversation
+              (insert "** question\nanswer\n")
+              (goto-char (point-min)))
+            ;; Not wanted: shown, and you stay where you asked.
+            (let ((familiar-ask-select nil))
+              (familiar-ask--show conversation asked-from)
+              (should (get-buffer-window conversation))
+              (should (eq (selected-window) asked-from)))
+            ;; A minibuffer is open: not now (leaving it would undo it).
+            (let ((familiar-ask-select t))
+              (cl-letf (((symbol-function 'active-minibuffer-window) (lambda () asked-from)))
+                (familiar-ask--show conversation asked-from))
+              (should (eq (selected-window) asked-from))
+              ;; Wanted: the window that is already there is selected, at the end.
+              (familiar-ask--show conversation asked-from)
+              (should (eq (window-buffer (selected-window)) conversation))
+              (should (eobp))
+              (should (= (length (window-list)) 2))))
+        (kill-buffer conversation)))))

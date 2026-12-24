@@ -242,7 +242,9 @@ File: familiar.info,  Node: The conversation,  Next: While the agent answers,  P
 ====================
 
 An Org buffer.  It is saved under ‘familiar-ask-directory’, one file a
-conversation.
+conversation.  Once the prompt is sent its window is selected, at the
+end, so the answer can be read and followed up at once; with
+‘familiar-ask-select’ nil you stay where you asked.
 
 Key         Command
 -------------------------------------------------------------------
@@ -945,32 +947,32 @@ Node: Asking5026
 Node: What goes along5573
 Node: Words in the prompt6474
 Node: The conversation8061
-Node: While the agent answers8840
-Node: An answer that waits to be read9510
-Node: What an answer took and how it is answered10202
-Node: Earlier conversations10962
-Node: Tools12077
-Node: The agent13440
-Node: What it is13773
-Node: Choosing who answers14639
-Node: Models and effort15284
-Node: Emacs' tools for the agent15966
-Node: Starting ahead16943
-Node: The subscription's limits17372
-Node: Billing17816
-Node: Running a particular Claude Code18498
-Node: Another agent over ACP18938
-Node: Tasks19755
-Node: Completion20738
-Node: Org source blocks21842
-Node: Magit23287
-Node: The menu26370
-Node: Cost and analytics27941
-Node: History and prompts28692
-Node: Bridges31255
-Node: The socket and the bridge33304
-Node: Writing a transport36816
-Node: Development38580
+Node: While the agent answers9013
+Node: An answer that waits to be read9683
+Node: What an answer took and how it is answered10375
+Node: Earlier conversations11135
+Node: Tools12250
+Node: The agent13613
+Node: What it is13946
+Node: Choosing who answers14812
+Node: Models and effort15457
+Node: Emacs' tools for the agent16139
+Node: Starting ahead17116
+Node: The subscription's limits17545
+Node: Billing17989
+Node: Running a particular Claude Code18671
+Node: Another agent over ACP19111
+Node: Tasks19928
+Node: Completion20911
+Node: Org source blocks22015
+Node: Magit23460
+Node: The menu26543
+Node: Cost and analytics28114
+Node: History and prompts28865
+Node: Bridges31428
+Node: The socket and the bridge33477
+Node: Writing a transport36989
+Node: Development38753
 
 End Tag Table
 

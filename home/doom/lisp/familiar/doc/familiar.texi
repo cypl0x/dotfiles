@@ -269,7 +269,9 @@ what was said so far.
 @section The conversation
 
 An Org buffer.  It is saved under @samp{familiar-ask-directory}@comma{} one file a
-conversation.
+conversation.  Once the prompt is sent its window is selected@comma{} at the end@comma{}
+so the answer can be read and followed up at once; with
+@samp{familiar-ask-select} nil you stay where you asked.
 
 @multitable {aaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Key

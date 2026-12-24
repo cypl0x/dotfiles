@@ -136,7 +136,9 @@ what was said so far.
 ** The conversation
 
 An Org buffer.  It is saved under =familiar-ask-directory=, one file a
-conversation.
+conversation.  Once the prompt is sent its window is selected, at the end,
+so the answer can be read and followed up at once; with
+=familiar-ask-select= nil you stay where you asked.
 
 | Key       | Command                                                    |
 |-----------+------------------------------------------------------------|

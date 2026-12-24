@@ -78,6 +78,14 @@
   "Whether the conversation window follows the answer as it streams."
   :type 'boolean :group 'familiar)
 
+(defcustom familiar-ask-select t
+  "Whether asking moves to the conversation's window.
+Non-nil: once the prompt is sent, the window with the answer is selected,
+so it can be read, scrolled and followed up at once (and left with the
+window's own quit key).  nil: the answer opens beside you and you stay
+where you asked.  An @echo answer has no window either way."
+  :type 'boolean :group 'familiar)
+
 (defcustom familiar-ask-follow-up nil
   "Whether `familiar-ask' continues the running conversation.
 nil: each ask starts a fresh one, so earlier turns and the context they
@@ -2777,11 +2785,20 @@ MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
 
 (defun familiar-ask--show (buf win)
   "Display BUF, from WIN when it's still there, unless BUF is on screen.
-From WIN: asked from the minibuffer, the minibuffer window is selected."
-  (when (and (buffer-live-p buf) (not (get-buffer-window buf)))
-    (if (window-live-p win)
-        (with-selected-window win (display-buffer buf))
-      (display-buffer buf))))
+From WIN: asked from the minibuffer, the minibuffer window is selected.
+With `familiar-ask-select' BUF's window is selected then, at the end of
+the conversation.  Not while a minibuffer is open: leaving it would put
+the selection back, and the caller shows BUF again after that."
+  (when (buffer-live-p buf)
+    (unless (get-buffer-window buf)
+      (if (window-live-p win)
+          (with-selected-window win (display-buffer buf))
+        (display-buffer buf)))
+    (when-let* ((familiar-ask-select)
+                ((not (active-minibuffer-window)))
+                (shown (get-buffer-window buf)))
+      (select-window shown)
+      (goto-char (point-max)))))
 
 (defun familiar-ask--send (prompt follow echo origin &optional keywords model backend)
   "Put PROMPT and ORIGIN's context into the conversation and send it.
