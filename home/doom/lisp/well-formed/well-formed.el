@@ -82,6 +82,21 @@ writing (and pasted logs or mail land there)."
   "Larger buffers aren't checked."
   :type 'integer)
 
+(defcustom well-formed-check-slice 0.1
+  "Seconds a check in the background works at a stretch.
+Then it lets Emacs draw, read what processes wrote and run its timers,
+and goes on where it stopped as long as Emacs stays idle.  A check costs
+about a second per 100 KB of prose; in one piece that was a freeze of
+half a minute when a large file was opened."
+  :type 'number)
+
+(defcustom well-formed-check-at-once-size 50000
+  "Buffers up to this size are checked the moment they are asked for.
+A larger one asked for in the middle of a command (a file just opened or
+saved) waits until Emacs is idle: only splitting it into paragraphs
+would be felt."
+  :type 'integer)
+
 (defcustom well-formed-ignore-file
   (expand-file-name "well-formed.eld"
                     (if (boundp 'doom-data-dir) (symbol-value 'doom-data-dir) user-emacs-directory))
@@ -679,30 +694,80 @@ again at save; the second check redid 0.4 s of work on a 90 KB file."
         (setq well-formed--checked (cons key found))
         found))))
 
+(defvar well-formed--deadline nil
+  "When non-nil, the time (`float-time') at which a check gives up.
+It throws `well-formed--out-of-time'; what it found so far is kept, see
+`well-formed--check-1'.")
+
+(defvar-local well-formed--paras nil
+  "(KEY . PARAGRAPHS) of the buffer as last split, see `well-formed--paras'.")
+
+(defun well-formed--paras (beg end)
+  "The paragraphs of BEG..END; split anew only when the text has changed.
+A check that goes on after a pause (`well-formed-check-slice') would
+otherwise split the whole buffer again for every slice."
+  (let ((key (list (buffer-chars-modified-tick) beg end
+                   (well-formed--document-settings) (well-formed--document-goals))))
+    (if (equal key (car well-formed--paras))
+        (cdr well-formed--paras)
+      (let ((paras (save-restriction (widen) (well-formed--build-paras beg end))))
+        (setq well-formed--paras (cons key paras))
+        paras))))
+
+(defvar-local well-formed--doc-found nil
+  "(PARAGRAPHS (FUNCTION . FINDINGS)...): what `well-formed-document-functions'
+found in PARAGRAPHS (the very list, see `well-formed--paras').")
+
 (defun well-formed--check-1 (beg end)
-  "Check BEG..END, see `well-formed-check'."
+  "Check BEG..END, see `well-formed-check'.
+With `well-formed--deadline' it may stop before the end.  What it has
+found is in the buffer's cache by then, paragraph by paragraph, so the
+next call goes on from there instead of starting over."
   (let* (
-         (paras (save-restriction (widen) (well-formed--build-paras beg end)))
+         (paras (well-formed--paras beg end))
          (cache (or well-formed--cache (setq well-formed--cache (make-hash-table :test #'equal))))
          (fresh (make-hash-table :test #'equal))
          (ignores (well-formed--file-ignores))
          (global-off (plist-get (well-formed--ignore-data) :rules))
-         raw)
+         worked raw)
     (dolist (p paras)
       (let* ((key (list (well-formed-para-text p) (well-formed-para-lang p)
                         (well-formed-para-kind p) (plist-get (well-formed-para-style p) :name)
                         (plist-get (well-formed-para-style p) :audience) (plist-get (well-formed-para-style p) :intent)
                         well-formed-disabled-rules well-formed-disabled-categories))
              (hit (gethash key cache :miss))
-             (found (if (eq hit :miss) (well-formed--check-para p) hit)))
+             (found (if (eq hit :miss)
+                        (progn
+                          ;; Not before one paragraph is done: a slice
+                          ;; shorter than the splitting would never advance.
+                          (when (and worked well-formed--deadline
+                                     (> (float-time) well-formed--deadline))
+                            (throw 'well-formed--out-of-time :unfinished))
+                          (setq worked t)
+                          ;; Into the old cache too: it is what an abandoned
+                          ;; check leaves behind (FRESH replaces it at the end).
+                          (puthash key (well-formed--check-para p) cache))
+                      hit)))
         (puthash key found fresh)
         (dolist (f found)
           (push (list (+ (well-formed-para-beg p) (nth 0 f)) (+ (well-formed-para-beg p) (nth 1 f))
                       (nth 2 f) (nth 3 f) (nth 4 f))
                 raw))))
     (setq well-formed--cache fresh)
+    ;; What needs the whole document, one function a slice at most (two of
+    ;; them take about a second on a megabyte).  Kept with the paragraphs
+    ;; they were found in, so the slice after a pause does not ask again.
+    (unless (eq (car well-formed--doc-found) paras)
+      (setq well-formed--doc-found (list paras)))
     (dolist (fn well-formed-document-functions)
-      (setq raw (nconc (funcall fn paras) raw)))
+      (let ((known (assq fn (cdr well-formed--doc-found))))
+        (unless known
+          (when (and worked well-formed--deadline (> (float-time) well-formed--deadline))
+            (throw 'well-formed--out-of-time :unfinished))
+          (setq worked t
+                known (cons fn (funcall fn paras)))
+          (push known (cdr well-formed--doc-found)))
+        (setq raw (append (cdr known) raw))))
     (setq well-formed--doc (list :paras paras))
     (setq well-formed--findings
           (sort
@@ -718,29 +783,57 @@ again at save; the second check redid 0.4 s of work on a 90 KB file."
     (run-hook-with-args 'well-formed-after-check-functions well-formed--findings)
     well-formed--findings))
 
+(defun well-formed--in-a-command-p ()
+  "Non-nil when Emacs is not idle: a command is running."
+  (and (not noninteractive) (null (current-idle-time))))
+
 (defun well-formed--check-quietly ()
-  "`well-formed-check', abandoned when a key is pressed: :interrupted then."
-  (unless (> (buffer-size) well-formed-max-buffer-size)
-    (let ((result (while-no-input (well-formed-check))))
-      (if (eq result t) :interrupted result))))
+  "`well-formed-check' in the background: the findings, or why there are none yet.
+:interrupted when a key was pressed, :unfinished when its time was up
+(`well-formed-check-slice') or when a large buffer is asked for in the
+middle of a command.  After either, `well-formed--recheck-later' goes on.
+nil for a buffer too large to check at all."
+  (cond
+   ((> (buffer-size) well-formed-max-buffer-size) nil)
+   ((and (well-formed--in-a-command-p)
+         (> (buffer-size) well-formed-check-at-once-size)
+         (not (equal (car well-formed--checked)
+                     (well-formed--check-key (point-min) (point-max)))))
+    :unfinished)
+   (t
+    (let ((result (while-no-input
+                    (catch 'well-formed--out-of-time
+                      (let ((well-formed--deadline (+ (float-time) well-formed-check-slice)))
+                        (well-formed-check))))))
+      (if (eq result t) :interrupted result)))))
 
 (defvar-local well-formed--recheck-timer nil)
 
-(defun well-formed--recheck-later ()
-  "Check this buffer again once Emacs is idle (an interrupted check had
-left it without findings: the squiggles vanished until the next edit)."
+(defun well-formed--recheck-later (&optional soon)
+  "Go on with this buffer's check once Emacs is idle.
+An abandoned check had left the buffer without findings: the squiggles
+vanished until the next edit.  SOON: nothing was typed, only the slice's
+time was up, so go on as soon as Emacs has drawn and is idle again."
   (unless (timerp well-formed--recheck-timer)
-    (let ((buf (current-buffer)))
-      (setq well-formed--recheck-timer
-            (run-with-idle-timer
-             (max 0.5 well-formed-idle-delay) nil
-             (lambda ()
-               (when (buffer-live-p buf)
-                 (with-current-buffer buf
-                   (setq well-formed--recheck-timer nil)
-                   (cond ((and (bound-and-true-p flycheck-mode) (fboundp 'flycheck-buffer))
-                          (funcall 'flycheck-buffer))
-                         ((bound-and-true-p flymake-mode) (funcall 'flymake-start)))))))))))
+    (setq well-formed--recheck-timer
+          (run-with-idle-timer (if soon 0.05 (max 0.5 well-formed-idle-delay)) nil
+                               #'well-formed--go-on (current-buffer)))))
+
+(defun well-formed--go-on (buffer)
+  "Work on BUFFER's check for another slice; show the findings when complete.
+The slices are worked off here and not through flycheck: asking it again
+for every slice would run the checkers before this one each time.  When
+the check is complete it is asked once, and finds the answer ready."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq well-formed--recheck-timer nil)
+      (when (bound-and-true-p well-formed-mode)
+        (pcase (condition-case nil (well-formed--check-quietly) (error nil))
+          (:interrupted (well-formed--recheck-later))
+          (:unfinished (well-formed--recheck-later t))
+          (_ (cond ((and (bound-and-true-p flycheck-mode) (fboundp 'flycheck-buffer))
+                    (funcall 'flycheck-buffer))
+                   ((bound-and-true-p flymake-mode) (funcall 'flymake-start)))))))))
 
 ;;;; Mode
 
@@ -756,7 +849,11 @@ consistency.  Findings show through flycheck or flymake."
   :lighter " WF"
   (cond
    ((not well-formed-mode)
-    (setq well-formed--cache nil well-formed--findings nil well-formed--checked nil)
+    (setq well-formed--cache nil well-formed--findings nil well-formed--checked nil
+          well-formed--paras nil well-formed--doc-found nil)
+    (when (timerp well-formed--recheck-timer)
+      (cancel-timer well-formed--recheck-timer)
+      (setq well-formed--recheck-timer nil))
     (when (bound-and-true-p flymake-mode)
       (remove-hook 'flymake-diagnostic-functions #'well-formed-flymake t)))
    ((featurep 'flycheck)
@@ -827,26 +924,44 @@ one counts display width (a tab, a wide character) and was most of the
 time of a check in Org buffers."
   (save-restriction
     (widen)
-    (mapcar (lambda (f)
-              (pcase-let ((`(,b ,e ,id ,level ,msg . ,_) f))
-                (flycheck-error-new
-                 :buffer (current-buffer) :checker checker
-                 :filename buffer-file-name
-                 :line (line-number-at-pos b t)
-                 :column (1+ (- b (save-excursion (goto-char b) (line-beginning-position))))
-                 :end-line (line-number-at-pos e t)
-                 :end-column (1+ (- e (save-excursion (goto-char e) (line-beginning-position))))
-                 :message msg :level level :id (symbol-name id))))
-            found)))
+    ;; Lines are counted on from the finding before (they come in order),
+    ;; not from the top for each: that was half a second for 3600 findings.
+    (let ((at (point-min)) (line 1))
+      (cl-flet ((line-of (pos)
+                  (if (< pos at)
+                      (line-number-at-pos pos t)
+                    (save-excursion
+                      (goto-char at)
+                      (while (search-forward "\n" pos t) (setq line (1+ line)))
+                      (setq at pos)
+                      line)))
+                (column-of (pos)
+                  (1+ (- pos (save-excursion (goto-char pos) (line-beginning-position))))))
+        (mapcar (lambda (f)
+                  (pcase-let ((`(,b ,e ,id ,level ,msg . ,_) f))
+                    (let ((first (line-of b)))
+                      (flycheck-error-new
+                       :buffer (current-buffer) :checker checker
+                       :filename buffer-file-name
+                       :line first
+                       :column (column-of b)
+                       :end-line (+ first (save-excursion
+                                            (goto-char b)
+                                            (let ((n 0))
+                                              (while (search-forward "\n" e t) (setq n (1+ n)))
+                                              n)))
+                       :end-column (column-of e)
+                       :message msg :level level :id (symbol-name id)))))
+                found)))))
 
 (defun well-formed--flycheck-start (checker callback)
   (let ((found (condition-case err (well-formed--check-quietly)
                  (error (funcall callback 'errored (error-message-string err)) :failed))))
     (cond
      ((eq found :failed))
-     ((eq found :interrupted)
+     ((memq found '(:interrupted :unfinished))
       (funcall callback 'finished (well-formed--flycheck-errors checker (well-formed--remembered)))
-      (well-formed--recheck-later))
+      (well-formed--recheck-later (eq found :unfinished)))
      (t (funcall callback 'finished
                  (well-formed--flycheck-errors checker (well-formed--remember found)))))))
 
@@ -872,8 +987,8 @@ time of a check in Org buffers."
 (defun well-formed-flymake (report-fn &rest _)
   "A flymake backend for well-formed."
   (let ((found (well-formed--check-quietly)))
-    (if (eq found :interrupted)
-        (well-formed--recheck-later)
+    (if (memq found '(:interrupted :unfinished))
+        (well-formed--recheck-later (eq found :unfinished))
     (funcall report-fn
              (mapcar (lambda (f)
                        (pcase-let ((`(,b ,e ,_id ,level ,msg . ,_) f))

@@ -853,8 +853,13 @@ Returns (CLAUSE-BEG CLAUSE-END FIX) or nil when it isn't that simple."
              (subject (string-trim (substring text clause-beg vb)))
              (by (and (eql pe (string-match "\\([^.,;:!?\0]*?\\) ?\\<by \\([^.,;:!?\0]+?\\)\\(?: \\(?:and\\|but\\|or\\|when\\|while\\|because\\|after\\|before\\|so\\)\\>\\|[.,;:!?]\\|\\'\\)" text pe))
                       (<= (match-end 0) s-end)
-                      (list (string-trim (match-string 1 text)) (string-trim (match-string 2 text))
-                            (match-end 2)))))
+                      ;; Taken out before trimming: `string-trim' matches
+                      ;; too, and with words between the participle and
+                      ;; "by" the second group was read from its match.
+                      (let ((middle (match-string 1 text))
+                            (agent (match-string 2 text))
+                            (end (match-end 2)))
+                        (list (string-trim middle) (string-trim agent) end)))))
         (when (and by (not (string-empty-p subject))
                    (not (string-search "\0" (substring text clause-beg (nth 2 by))))
                    (<= (length (split-string subject)) 8)

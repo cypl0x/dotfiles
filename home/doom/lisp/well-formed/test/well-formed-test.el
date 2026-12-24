@@ -575,3 +575,105 @@ first check; a goal shows the way there."
                                  (well-formed-ai--context (well-formed-ai--section (point)) "Before this.")))
       (should (string-match-p "Context, not to be reviewed:\nSection heading: Transient menus should map q for quit > Details\nPrevious paragraph: Before this.\n" sent))
       (should (string-match-p "Paragraph:\nI think magit has it\\." sent)))))
+
+(ert-deftest well-formed/passive-with-words-before-the-actor ()
+  ;; "was deleted quickly by": the rule failed (wrong-type-argument stringp
+  ;; nil), and with it every passive in the paragraph went unreported.
+  (well-formed-test--with #'text-mode "The file was deleted quickly by the script."
+    (let* ((messages nil)
+           (found (cl-letf (((symbol-function 'message)
+                             (lambda (fmt &rest args) (push (apply #'format fmt args) messages))))
+                    (well-formed-check)))
+           (passive (cl-find 'passive found :key (lambda (f) (nth 2 f)))))
+      (should-not (cl-find-if (lambda (m) (string-match-p "rule passive failed" m)) messages))
+      (should passive)
+      (well-formed--apply passive (car (nth 5 passive)))
+      (should (equal (buffer-string) "The script deleted the file quickly.")))))
+
+;;;; A check in the background works in slices
+
+(defconst well-formed-test--three-paragraphs
+  "This is very good, it is ready.\n\nIn order to test this we utilize a very long text.\n\nThe report was written by the team, it is really very nice.\n")
+
+(ert-deftest well-formed/a-check-in-slices-finds-what-one-in-a-piece-finds ()
+  ;; Opening a large file froze Emacs for half a minute: the whole check ran
+  ;; in one piece.  In slices it stops in between and goes on where it was.
+  (let ((whole (well-formed-test--with #'text-mode well-formed-test--three-paragraphs
+                 (well-formed-check))))
+    (should whole)
+    (well-formed-test--with #'text-mode well-formed-test--three-paragraphs
+      (let* ((well-formed-check-slice 0)    ; time is up after every piece of work
+             (checked 0) (calls 0) (whole-document 0) result
+             (document (car well-formed-document-functions))
+             (well-formed-document-functions
+              (list (lambda (paras) (cl-incf whole-document) (funcall document paras))
+                    (lambda (_) (cl-incf whole-document) nil))))
+        (cl-letf* ((check-para (symbol-function 'well-formed--check-para))
+                   ((symbol-function 'well-formed--check-para)
+                    (lambda (para) (cl-incf checked) (funcall check-para para))))
+          (while (memq (setq result (well-formed--check-quietly)) '(:unfinished))
+            (cl-incf calls)
+            (should (< calls 10))))
+        ;; A slice for each paragraph and each rule that reads the whole
+        ;; document; nothing done twice.
+        (should (= calls 4))
+        (should (= checked 3))
+        (should (= whole-document 2))
+        (should (consp result))
+        ;; Asked again with nothing changed: the answer is ready.
+        (cl-letf (((symbol-function 'well-formed--check-para)
+                   (lambda (_) (error "checked again"))))
+          (should (equal (well-formed--check-quietly) result))))
+      ;; With the rules as they are, slices find what one piece finds.
+      (setq well-formed--checked nil well-formed--cache nil well-formed--paras nil
+            well-formed--doc-found nil)
+      (let ((well-formed-check-slice 0) result (calls 0))
+        (while (and (< (cl-incf calls) 20)
+                    (eq (setq result (well-formed--check-quietly)) :unfinished)))
+        (should (equal result whole))))))
+
+(ert-deftest well-formed/flycheck-lines-are-counted-on ()
+  (with-temp-buffer
+    (insert "one\ntwo words\nthree\nfour and\nfive\n")
+    (cl-letf (((symbol-function 'flycheck-error-new) (lambda (&rest args) args)))
+      (let ((errors (well-formed--flycheck-errors
+                     'well-formed
+                     ;; in the second line; from the fourth into the fifth;
+                     ;; and one out of order, in the first.
+                     '((9 14 a info "m") (24 33 b info "m") (1 4 c info "m")))))
+        (should (equal (mapcar (lambda (e) (list (plist-get e :line) (plist-get e :column)
+                                                 (plist-get e :end-line) (plist-get e :end-column)))
+                               errors)
+                       '((2 5 2 10) (4 4 5 4) (1 1 1 4))))))))
+
+(ert-deftest well-formed/a-large-buffer-waits-for-idle-time ()
+  (well-formed-test--with #'text-mode well-formed-test--three-paragraphs
+    (let ((well-formed-check-at-once-size 10))
+      (cl-letf (((symbol-function 'well-formed--in-a-command-p) (lambda () t))
+                ((symbol-function 'well-formed--build-paras)
+                 (lambda (&rest _) (error "split in the middle of a command"))))
+        (should (eq (well-formed--check-quietly) :unfinished))))
+    ;; A small one is checked where it is asked for.
+    (cl-letf (((symbol-function 'well-formed--in-a-command-p) (lambda () t)))
+      (should (consp (well-formed--check-quietly)))
+      ;; And once checked, a large one answers in a command too.
+      (let ((well-formed-check-at-once-size 10))
+        (should (consp (well-formed--check-quietly)))))))
+
+(defvar flycheck-mode)
+(ert-deftest well-formed/going-on-tells-the-checker-once-at-the-end ()
+  (well-formed-test--with #'text-mode well-formed-test--three-paragraphs
+    (let ((well-formed-check-slice 0)
+          (well-formed-mode t) (flycheck-mode t)
+          (asked 0) (soon nil) (rounds 0))
+      (cl-letf (((symbol-function 'flycheck-buffer) (lambda () (cl-incf asked)))
+                ;; The timer, run by hand.
+                ((symbol-function 'well-formed--recheck-later)
+                 (lambda (&optional s) (push s soon))))
+        (well-formed--go-on (current-buffer))
+        (while (and (< (cl-incf rounds) 10) (= asked 0))
+          (well-formed--go-on (current-buffer)))
+        (should (= asked 1))
+        ;; Every pause before it was a short one: no key had been pressed.
+        (should (>= (length soon) 2))
+        (should-not (memq nil soon))))))
