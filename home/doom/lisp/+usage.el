@@ -58,6 +58,20 @@ keys (PREVIOUS . COMMAND) and (MAJOR-MODE . COMMAND).")
   "Commands that run another one (it sets `this-command'), and how that
 counts: the one run is recorded, not the runner.")
 
+(defun +usage-run-by (keys)
+  "How the command typed as the key vector KEYS was run, when by a runner.
+KEYS that begin with the key of a command in `+usage-runners' and go on
+(the name typed in the minibuffer, RET) give that runner's word, \"M-x\"
+whatever key it is on (M-x, SPC :).  Otherwise nil."
+  (let ((n (length keys)) (i 1) found)
+    (while (and (not found) (< i n) (<= i 4))
+      (let ((binding (ignore-errors (key-binding (seq-subseq keys 0 i) t))))
+        (cond ((and binding (symbolp binding) (alist-get binding +usage-runners))
+               (setq found (alist-get binding +usage-runners)))
+              ((keymapp binding) (setq i (1+ i)))
+              (t (setq i n)))))
+    found))
+
 (defun +usage--record-h ()
   "Count the command that ran and how it was invoked."
   ;; Keyboard macros replay keys nobody typed now (Claude's lab tests too):
@@ -74,6 +88,10 @@ counts: the one run is recorded, not the runner.")
            (how (cond (runner runner)
                       ((and (> (length keys) 0) (memq (aref keys 0) '(?\M-x)))
                        "M-x")
+                      ;; Since Emacs sets `real-this-command' to the command
+                      ;; M-x ran, the keys are M-x (or SPC :), the name typed
+                      ;; and RET: one way of running it, not one per name.
+                      ((+usage-run-by keys))
                       ;; Timers, mouse-less remaps, programmatic calls.
                       ((zerop (length keys)) "(no keys)")
                       (t (key-description keys))))

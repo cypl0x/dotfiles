@@ -4,6 +4,8 @@
 ;; `+usage/report'):
 ;;
 ;;   figures      commands, active hours, commands per hour, keys vs M-x
+;;   suggestions  what the records say could be done faster, the most
+;;                worth it first (x dismiss, U bring back, RET the command)
 ;;   per day      active hours per day, commands as a line
 ;;   when         weekday × hour heatmap of active time
 ;;   commands     the most used, with the key that ran them most
@@ -58,10 +60,18 @@ Each is (START END COMMAND COUNT KEYS MODE PROJECT EDITED)."
   "Non-nil if COMMAND types a character (not counted as a command)."
   (and (symbolp command) (string-match-p "self-insert" (symbol-name command))))
 
+(defun +usage-analytics-m-x-p (keys)
+  "Non-nil if KEYS (a key description) say the command was run with M-x.
+Records made before 2026-12-24 hold the name as it was typed, key by key
+(\"M-x f o o RET\", or \"SPC : f o o RET\" from the leader)."
+  (and keys
+       (or (equal keys "M-x")
+           (string-match-p "\\`\\(?:M-x\\|\\(?:M-\\)?SPC :\\) .*RET\\'" keys))))
+
 (defun +usage-analytics-invoked-by (keys)
   "The kind of KEYS (a key description): leader, M-x, mouse, keys or other."
   (cond ((null keys) "other")
-        ((equal keys "M-x") "M-x")
+        ((+usage-analytics-m-x-p keys) "M-x")
         ((string-match-p "mouse\\|wheel\\|<down-\\|<drag-" keys) "mouse")
         ((string-match-p "\\`SPC\\b\\|\\`M-SPC\\b" keys) "leader (SPC)")
         (t "keys")))
@@ -119,7 +129,7 @@ BOUND have a key; UNBOUND are run with M-x three times or more and have none."
   (let ((table (make-hash-table :test #'eq)) bound unbound)
     (dolist (e events)
       ;; M-x itself as the command: an M-x left with C-g.
-      (when (and (equal (nth 4 e) "M-x")
+      (when (and (+usage-analytics-m-x-p (nth 4 e))
                  (not (memq (nth 2 e) (quote (execute-extended-command execute-extended-command-for-buffer)))))
         (cl-incf (gethash (nth 2 e) table 0))))
     (maphash (lambda (cmd n)
@@ -306,6 +316,220 @@ BOUND have a key; UNBOUND are run with M-x three times or more and have none."
                           (format "%s %d%%   " (car g) (round (* 100.0 (/ (float (cdr g)) total))))))
       (insert "\n"))))
 
+;;;; Suggestions
+
+;; What the records themselves show could be done with less effort, as a
+;; list like the one of the CLAUDE.md page: each with a title, the
+;; evidence, and a bar for what it is worth.  The worth is an estimate of
+;; the seconds it cost in the range read (an M-x in place of a key about
+;; 2 s, an undo right after a command 2 s, a walk of 15 moves 3 s, a chain
+;; that could be one command 1.5 s each time), so a habit kept up all day
+;; stands above a rare one.
+;; Nothing here asks a model; `a' and `S' on the page do.
+
+(declare-function +usage-flows-split "+usage-flows" (events))
+(declare-function +usage-flows-chains "+usage-flows" (flows &optional min-count))
+(declare-function +usage-flows-detours "+usage-flows" (events))
+(declare-function +usage-flows-retries "+usage-flows" (events))
+(declare-function +usage-flows-walks "+usage-flows" (flows))
+(declare-function describe-function "help-fns" (function))
+
+(defvar +usage-analytics-suggestions-file
+  (expand-file-name "usage-suggestions.eld"
+                    (or (bound-and-true-p doom-cache-dir) user-emacs-directory))
+  "Where the ids of dismissed suggestions are kept.")
+
+(defvar +usage-analytics-suggestions-shown 12
+  "How many suggestions the page lists.")
+
+(defun +usage-analytics--dismissed ()
+  "The ids of the suggestions dismissed."
+  (and (file-readable-p +usage-analytics-suggestions-file)
+       (ignore-errors (with-temp-buffer
+                        (insert-file-contents +usage-analytics-suggestions-file)
+                        (read (current-buffer))))))
+
+(defun +usage-analytics--dismissed-put (ids)
+  "Keep IDS as the dismissed suggestions."
+  (let ((print-length nil) (print-level nil))
+    (make-directory (file-name-directory +usage-analytics-suggestions-file) t)
+    (with-temp-file +usage-analytics-suggestions-file (prin1 ids (current-buffer)))))
+
+(defvar +usage-analytics-chain-noise
+  "delete\\|kill-word\\|kill-line\\|evil-append\\|evil-insert\\|evil-open\\|evil-change\\|evil-substitute\\|newline\\|/return\\|self-insert\\|-escape\\|evil-force-normal-state\\|keyboard-quit\\|scroll\\|end-of-line\\|beginning-of-line\\|undo\\|redo\\|mouse\\|minibuffer\\|vertico\\|corfu\\|yas-\\|execute-extended-command\\|recursive-edit\\|quit-window"
+  "Commands of writing, correcting, moving about and of the minibuffer.
+They are how text gets typed and how commands get run: a chain needs two
+other commands to be worth one of its own, and none of them is suggested
+a key.")
+
+(defun +usage-analytics--chains-worth-a-command (chains)
+  "CHAINS (CHAIN COUNT SECONDS) without those of typing and moving (see
+`+usage-analytics-chain-noise'), and with one, the most frequent, of those
+that are the same commands in another order or with more typing between."
+  (let (seen out)
+    (pcase-dolist (`(,chain ,n ,secs) chains)
+      ;; What makes a chain: its commands other than the noise, in any order.
+      (let ((set (sort (seq-remove (lambda (step) (string-match-p +usage-analytics-chain-noise step))
+                                   (delete-dups (mapcar #'symbol-name chain)))
+                       #'string<)))
+        (unless (or (member set seen) (< (length set) 2))
+          (push set seen)
+          (push (list chain n secs) out))))
+    (nreverse out)))
+
+(defun +usage-analytics-impact (seconds)
+  "SECONDS of estimated cost as a worth from 0 to 100: 60 s is 50."
+  (round (* 100 (/ (float seconds) (+ seconds 60.0)))))
+
+(defun +usage-analytics-suggestions (events &optional cancelled)
+  "What EVENTS suggest, the most worth it first.
+CANCELLED: the all-time counts of things given up, as `+usage--events-merged'
+has them under :cancelled.  Each suggestion is a plist: :id (a string that
+stays the same from day to day), :impact (0 to 100), :seconds (the estimate
+behind it), :title, :why (lines of evidence) and :command (a symbol, or nil)."
+  (let* ((flows (+usage-flows-split events))
+         (learn (+usage-analytics-keys-to-learn events))
+         (walks (length (+usage-flows-walks flows)))
+         out)
+    (cl-flet ((noise-p (command)
+                (string-match-p +usage-analytics-chain-noise (symbol-name command)))
+              (add (id seconds title command &rest why)
+                (push (list :id id :seconds seconds :impact (+usage-analytics-impact seconds)
+                            :title title :command command :why why)
+                      out)))
+      (pcase-dolist (`(,command ,n ,key) (car learn))
+        (when (and (>= n 2) (not (noise-p command)))
+          (add (format "key:%s" command) (* 2.0 n)
+               (format "Press %s for %s" key command) command
+               (format "Run with M-x %d times in this range; it has a key." n))))
+      (pcase-dolist (`(,command ,n ,_) (seq-remove (lambda (u) (noise-p (car u))) (cadr learn)))
+        (add (format "bind:%s" command) (* 2.0 n)
+             (format "Give %s a key" command) command
+             (format "Run with M-x %d times in this range and bound to no key." n)
+             (format "In config.el: (map! :leader :desc \"…\" \"KEYS\" #'%s)" command)))
+      (pcase-dolist (`(,chain ,n ,secs)
+                     (seq-take (+usage-analytics--chains-worth-a-command (+usage-flows-chains flows)) 5))
+        (when (>= n 6)
+          (add (format "chain:%s" (mapconcat #'symbol-name chain ">")) (* 1.5 n)
+               (format "One command for %s" (mapconcat #'symbol-name chain " → ")) nil
+               (format "This chain ran %d times, %.0f s in all." n secs)
+               "A keyboard macro (C-x ( … C-x ), then name-last-kbd-macro) or a small command of its own.")))
+      (pcase-dolist (`(,command . ,n)
+                     (seq-take (seq-remove (lambda (d) (+usage-analytics-typing-p (car d)))
+                                           (+usage-flows-detours events))
+                               5))
+        (when (>= n 5)
+          (add (format "detour:%s" command) (* 2.0 n)
+               (format "%s is undone right after" command) command
+               (format "%d times an undo followed it at once." n)
+               "Its key may sit next to the one you meant, or it does more than you expect.")))
+      (pcase-dolist (`(,command . ,n) (seq-take (+usage-flows-retries events) 5))
+        (when (>= n 5)
+          (add (format "retry:%s" command) (* 2.0 n)
+               (format "%s is cancelled, then run again" command) command
+               (format "%d times it was run again within 10 s of a C-g." n)
+               "Its prompt may start with the wrong thing, or its first answer is slow to come.")))
+      (when (>= walks 10)
+        (add "walks" (* 3.0 walks) "Jump to the edit instead of walking there" nil
+             (format "%d flows moved 15 times or more before their first edit." walks)
+             "A search (/, SPC s s) or avy gets there in one."))
+      (pcase-dolist (`(,what . ,n) cancelled)
+        (when (and (eq (car-safe what) 'prefix) (>= n 5))
+          (add (format "prefix:%s" (cdr what)) (* 1.5 n)
+               (format "The prefix %s is started and given up" (cdr what)) nil
+               (format "%d times, all time." n)
+               "C-h after a prefix lists what follows it; which-key shows the same after a moment."))))
+    (sort out (lambda (a b) (> (plist-get a :seconds) (plist-get b :seconds))))))
+
+(defun +usage-analytics--bar (fraction width face)
+  "A bar of WIDTH characters filled to FRACTION, in FACE."
+  (let* ((eighths (round (* 8 width (max 0.0 (min 1.0 fraction)))))
+         (full (/ eighths 8)) (part (% eighths 8)))
+    (propertize (concat (make-string full ?█)
+                        (if (> part 0) (string (aref " ▏▎▍▌▋▊▉" part)) "")
+                        (make-string (max 0 (- width full (if (> part 0) 1 0))) ?\s))
+                'face face)))
+
+(defun +usage-analytics--insert-suggestions (suggestions)
+  "Insert SUGGESTIONS, without the dismissed ones, as a numbered list."
+  (let* ((dismissed (+usage-analytics--dismissed))
+         (shown (seq-remove (lambda (s) (member (plist-get s :id) dismissed)) suggestions))
+         (hidden (- (length suggestions) (length shown)))
+         (n 0))
+    (if (null shown)
+        (insert "  Nothing the records can show.  a asks a model about the figures.\n")
+      (dolist (s (seq-take shown +usage-analytics-suggestions-shown))
+        (cl-incf n)
+        (let ((start (point))
+              (impact (plist-get s :impact)))
+          (insert (format " %2d " n)
+                  (+usage-analytics--bar (/ impact 100.0) 6
+                                         (cond ((>= impact 60) 'error) ((>= impact 35) 'warning) (t 'shadow)))
+                  " "
+                  (propertize (plist-get s :title) 'face 'bold)
+                  "\n")
+          (dolist (why (plist-get s :why))
+            (insert "            " (propertize why 'face 'shadow) "\n"))
+          (put-text-property start (point) '+usage-analytics-suggestion s)))
+      (when (> (length shown) n)
+        (insert (propertize (format "\n  %d more of less worth are not listed.\n" (- (length shown) n))
+                            'face 'shadow))))
+    (when (> hidden 0)
+      (insert (propertize (format "\n  %d dismissed are not shown (U: show them again).\n" hidden)
+                          'face 'shadow)))))
+
+(defun +usage-analytics--suggestion-at-point ()
+  (or (get-text-property (point) '+usage-analytics-suggestion)
+      (user-error "No suggestion on this line")))
+
+(defun +usage-analytics/open ()
+  "On a suggestion about a command: describe the command."
+  (interactive)
+  (let ((command (plist-get (+usage-analytics--suggestion-at-point) :command)))
+    (if (and command (fboundp command))
+        (describe-function command)
+      (user-error "This suggestion is about no single command"))))
+
+(defun +usage-analytics/dismiss ()
+  "Hide the suggestion at point, for good (U brings all back)."
+  (interactive)
+  (let ((id (plist-get (+usage-analytics--suggestion-at-point) :id))
+        (line (line-number-at-pos)))
+    (+usage-analytics--dismissed-put (cons id (delete id (+usage-analytics--dismissed))))
+    (+usage-analytics--render)
+    (goto-char (point-min))
+    (forward-line (1- line))))
+
+(defun +usage-analytics/undismiss ()
+  "Show every dismissed suggestion again."
+  (interactive)
+  (+usage-analytics--dismissed-put nil)
+  (+usage-analytics--render))
+
+(defun +usage-analytics--move (direction)
+  "Go to the next (DIRECTION 1) or previous (-1) suggestion."
+  (let ((pos (point)) found)
+    (while (and (not found)
+                (setq pos (if (> direction 0)
+                              (next-single-property-change pos '+usage-analytics-suggestion)
+                            (previous-single-property-change pos '+usage-analytics-suggestion))))
+      (when (and (get-text-property pos '+usage-analytics-suggestion)
+                 (or (= pos (point-min))
+                     (not (eq (get-text-property (1- pos) '+usage-analytics-suggestion)
+                              (get-text-property pos '+usage-analytics-suggestion)))))
+        (setq found pos)))
+    (if found (goto-char found) (message "No more suggestions"))))
+
+(defun +usage-analytics/next-suggestion ()
+  "Go to the next suggestion."
+  (interactive)
+  (+usage-analytics--move 1))
+
+(defun +usage-analytics/previous-suggestion ()
+  "Go to the previous suggestion."
+  (interactive)
+  (+usage-analytics--move -1))
+
 ;;;; The buffer
 
 (defun +usage-analytics--render ()
@@ -343,6 +567,8 @@ BOUND have a key; UNBOUND are run with M-x three times or more and have none."
         (funcall figure (format "%d" (length (seq-filter (lambda (d) (> (cadr d) 0)) days))) "days with activity")
         (funcall figure (+usage-analytics--n all-time) "commands counted, all time")
         (funcall figure (format "%d%%" (round (* 100.0 (/ (float edited) (max 1 run))))) "of commands changed text (typing aside)"))
+      (+usage-analytics--heading "Suggestions")
+      (+usage-analytics--insert-suggestions (+usage-analytics-suggestions events cancelled))
       (+usage-analytics--heading "Per day")
       (+usage-analytics--day-chart days)
       (+usage-analytics--heading "When (active time, weekday × hour)")

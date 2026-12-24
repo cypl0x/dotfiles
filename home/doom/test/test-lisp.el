@@ -5536,6 +5536,21 @@ instead of going to the desktop, and `watching' saying whether you look."
   (load (expand-file-name "+usage-analytics" test-lisp-dir) nil t)
   (should (equal (mapcar #'+usage-analytics-invoked-by '(nil "M-x" "SPC f f" "<mouse-1>" "C-x C-s" "SPC"))
                  '("other" "M-x" "leader (SPC)" "mouse" "keys" "leader (SPC)")))
+  ;; Older records hold the name as it was typed after M-x or SPC :.
+  (should (equal (mapcar #'+usage-analytics-invoked-by
+                         '("M-x + u s a g e / r e p o r t RET" "SPC : f o o RET" "SPC : " "M-x"))
+                 '("M-x" "M-x" "leader (SPC)" "M-x")))
+  ;; New ones say "M-x" whatever key the runner is on.
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "<f5> :") #'execute-extended-command)
+    (define-key map (kbd "<f5> f") #'find-file)
+    (with-temp-buffer
+      (use-local-map map)
+      (should (equal (+usage-run-by (kbd "<f5> : f o o RET")) "M-x"))
+      (should-not (+usage-run-by (kbd "<f5> :")))      ; the runner itself
+      (should-not (+usage-run-by (kbd "<f5> f")))
+      (should-not (+usage-run-by (kbd "a")))
+      (should-not (+usage-run-by []))))
   (let* ((t0 (float-time (encode-time (list 0 0 10 2 12 2026 nil -1 nil)))) ; Wed 10:00
          ;; (START END COMMAND COUNT KEYS MODE PROJECT EDITED)
          (events (list (list t0 t0 'find-file 1 "SPC f f" 'org-mode "vault" nil)
@@ -6707,9 +6722,17 @@ commands with the ways they were run."
     (should (fboundp (plist-get (cdr page) :tables))))
   (cl-letf (((symbol-function '+usage--merged)
              (lambda () '((find-file ("SPC ." . 7) ("M-x" . 2)) (save-buffer ("SPC f s" . 30))))))
-    (should (equal (+analytics-export-usage-tables)
-                   '(("commands" ("command" "how" "count")
-                      (("save-buffer" "SPC f s" 30) ("find-file" "SPC ." 7) ("find-file" "M-x" 2))))))))
+    (should (equal (car (+analytics-export-usage-tables))
+                   '("commands" ("command" "how" "count")
+                     (("save-buffer" "SPC f s" 30) ("find-file" "SPC ." 7) ("find-file" "M-x" 2)))))
+    ;; The suggestions go with it: worth, seconds, title, evidence.
+    (cl-letf (((symbol-function '+usage-analytics-suggestions)
+               (lambda (&rest _) '((:impact 40 :seconds 40.2 :title "Give x a key" :why ("a" "b")))))
+              ((symbol-function '+usage-analytics--events) #'ignore)
+              ((symbol-function '+usage--events-merged) #'ignore))
+      (should (equal (cadr (+analytics-export-usage-tables))
+                     '("suggestions" ("worth" "seconds" "suggestion" "evidence")
+                       ((40 40 "Give x a key" "a b"))))))))
 
 (ert-deftest analytics/export-and-ask-work-on-any-page-once-loaded ()
   "Long after the file was loaded (nothing says then where it came from),
@@ -7252,3 +7275,81 @@ collecting the files `org-roam-db-update-file' is asked for."
       (should-not (+org-roam-update-pending t)))
     (should (equal +org-roam--pending (list file)))
     (should (timerp +org-roam--pending-timer))))
+
+;;; +usage-analytics: suggestions from the records
+
+(defun test-usage-analytics--events ()
+  "Made-up flow events: (START END COMMAND COUNT KEYS MODE PROJECT EDITED)."
+  (let ((t0 (float-time (encode-time (list 0 0 10 2 12 2026 nil -1 nil)))) (n 0) out)
+    (cl-flet ((ev (command keys &optional edited)
+                (push (list (+ t0 (* 5 n)) (+ t0 (* 5 n)) command 1 keys 'org-mode "vault" edited) out)
+                (cl-incf n)))
+      (dotimes (_ 20) (ev 'test-ua-bound "M-x"))
+      (dotimes (_ 4) (ev 'test-ua-unbound "M-x"))
+      (dotimes (_ 2) (ev 'test-ua-rare "M-x"))
+      (ev 'save-buffer "SPC f s" t))
+    (nreverse out)))
+
+(ert-deftest usage-analytics/suggestions-most-worth-it-first ()
+  (load (expand-file-name "+usage" test-lisp-dir) nil t)
+  (load (expand-file-name "+usage-flows" test-lisp-dir) nil t)
+  (load (expand-file-name "+usage-analytics" test-lisp-dir) nil t)
+  (cl-letf (((symbol-function 'where-is-internal)
+             (lambda (cmd &rest _) (and (eq cmd 'test-ua-bound) [24 19]))))
+    (let* ((suggestions (+usage-analytics-suggestions
+                         (test-usage-analytics--events)
+                         '(((prefix . "SPC n r") . 12) ((prefix . "SPC x") . 2) ((command . foo) . 99))))
+           (ids (mapcar (lambda (s) (plist-get s :id)) suggestions)))
+      ;; 20 times M-x for a bound command (40 s), a prefix given up 12 times
+      ;; (18 s), 4 times M-x for an unbound one (8 s).  Run with M-x twice
+      ;; and unbound: below the three times that make a suggestion; a
+      ;; prefix given up twice: no habit.
+      (should (equal ids '("key:test-ua-bound" "prefix:SPC n r" "bind:test-ua-unbound")))
+      (should (equal (plist-get (car suggestions) :title) "Press C-x C-s for test-ua-bound"))
+      (should (eq (plist-get (car suggestions) :command) 'test-ua-bound))
+      (should (= (plist-get (car suggestions) :impact) 40))
+      (should (apply #'>= (mapcar (lambda (s) (plist-get s :impact)) suggestions)))
+      (should (string-search "20 times" (car (plist-get (car suggestions) :why))))))
+  ;; Chains: typing and correcting is no chain worth a command, and the
+  ;; same commands in another order are one chain, the most frequent.
+  (should (equal (+usage-analytics--chains-worth-a-command
+                  '(((evil-append backward-kill-word evil-delete-backward-char-and-join) 159 951.0)
+                    ((magit-status magit-stage-file magit-commit) 12 80.0)
+                    ((magit-stage-file magit-status magit-commit) 9 60.0)
+                    ((evil-append save-buffer evil-delete-char) 7 30.0)
+                    ((save-buffer evil-append recompile) 6 20.0)
+                    ((recompile evil-insert save-buffer evil-delete-char) 5 20.0)))
+                 '(((magit-status magit-stage-file magit-commit) 12 80.0)
+                   ((save-buffer evil-append recompile) 6 20.0))))
+  (should (= (+usage-analytics-impact 0) 0))
+  (should (= (+usage-analytics-impact 60) 50))
+  (should (< (+usage-analytics-impact 100000) 101)))
+
+(ert-deftest usage-analytics/a-dismissed-suggestion-stays-away ()
+  (load (expand-file-name "+usage-analytics" test-lisp-dir) nil t)
+  (let* ((+usage-analytics-suggestions-file (make-temp-file "test-usage-sug" nil ".eld"))
+         (suggestions '((:id "a" :impact 70 :seconds 140 :title "First" :why ("because") :command car)
+                        (:id "b" :impact 20 :seconds 15 :title "Second" :why ("why not")))))
+    (unwind-protect
+        (with-temp-buffer
+          (+usage-analytics--insert-suggestions suggestions)
+          (should (string-search "  1 " (buffer-string)))
+          (should (string-search "First" (buffer-string)))
+          (should (string-search "Second" (buffer-string)))
+          (goto-char (point-min))
+          (should (equal (plist-get (+usage-analytics--suggestion-at-point) :id) "a"))
+          (+usage-analytics--move 1)
+          (should (equal (plist-get (+usage-analytics--suggestion-at-point) :id) "b"))
+          ;; Dismissed: kept in the file, not shown, counted.
+          (+usage-analytics--dismissed-put '("a"))
+          (erase-buffer)
+          (+usage-analytics--insert-suggestions suggestions)
+          (should-not (string-search "First" (buffer-string)))
+          (should (string-search "1 dismissed are not shown" (buffer-string)))
+          ;; All dismissed: the page says there is nothing, and how many hide.
+          (+usage-analytics--dismissed-put '("a" "b"))
+          (erase-buffer)
+          (+usage-analytics--insert-suggestions suggestions)
+          (should (string-search "Nothing the records can show" (buffer-string)))
+          (should (string-search "2 dismissed" (buffer-string))))
+      (delete-file +usage-analytics-suggestions-file))))

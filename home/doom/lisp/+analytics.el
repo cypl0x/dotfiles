@@ -69,9 +69,14 @@
   '((usage
      :key "1" :name "Usage" :what "how you use Emacs"
      :command +usage/analytics :mode +usage-analytics-mode
+     :act +usage-analytics/open
      :range +usage-analytics-range :refresh +usage-analytics-refresh :ask +usage/suggest
      :tables +analytics-export-usage-tables
-     :more (("S" "Suggestions across all tools" +usage/suggest-everywhere "suggest")))
+     :more (("x" "Dismiss the suggestion" +usage-analytics/dismiss "dismiss")
+            ("U" "Bring back the dismissed" +usage-analytics/undismiss)
+            ("n" "Next suggestion" +usage-analytics/next-suggestion)
+            ("p" "Previous suggestion" +usage-analytics/previous-suggestion)
+            ("S" "Suggestions across all tools" +usage/suggest-everywhere "suggest")))
     (datapass
      :key "2" :name "Data" :what "mobile data"
      :command +datapass/analytics :mode +datapass-analytics-mode

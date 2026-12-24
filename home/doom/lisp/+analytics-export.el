@@ -35,6 +35,9 @@
 (declare-function +analytics--page "+analytics" (&optional mode))
 (declare-function htmlize-buffer "ext:htmlize" (&optional buffer interactive))
 (declare-function +usage--merged "+usage" ())
+(declare-function +usage--events-merged "+usage" ())
+(declare-function +usage-analytics--events "+usage-analytics" ())
+(declare-function +usage-analytics-suggestions "+usage-analytics" (events &optional cancelled))
 (declare-function +datapass--history "+desktop" ())
 (declare-function +datapass-analytics--vnstat-days "+datapass-analytics" ())
 (declare-function +prompt-analytics-turns-shown "+prompt-analytics" ())
@@ -87,13 +90,23 @@ The formats for data (csv, tsv, json) always have every row."
 ;;;; The data of each page
 
 (defun +analytics-export-usage-tables ()
-  "The usage page's data: every command with each way it was run."
+  "The usage page's data: every command with each way it was run, and
+the page's suggestions (the dismissed ones too)."
   (let (rows)
     (pcase-dolist (`(,command . ,hows) (and (fboundp '+usage--merged) (+usage--merged)))
       (pcase-dolist (`(,how . ,count) hows)
         (push (list (symbol-name command) (format "%s" how) count) rows)))
     (list (list "commands" '("command" "how" "count")
-                (sort rows (lambda (a b) (> (nth 2 a) (nth 2 b))))))))
+                (sort rows (lambda (a b) (> (nth 2 a) (nth 2 b)))))
+          (list "suggestions" '("worth" "seconds" "suggestion" "evidence")
+                (and (fboundp '+usage-analytics-suggestions)
+                     (mapcar (lambda (s)
+                               (list (plist-get s :impact) (round (plist-get s :seconds))
+                                     (plist-get s :title)
+                                     (mapconcat #'identity (plist-get s :why) " ")))
+                             (+usage-analytics-suggestions
+                              (+usage-analytics--events)
+                              (plist-get (+usage--events-merged) :cancelled))))))))
 
 (defun +analytics-export-datapass-tables ()
   "The data page's data: the pass's readings and the traffic by day."

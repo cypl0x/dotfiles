@@ -22,6 +22,8 @@
 (require 'cl-lib)
 (require 'subr-x)
 
+(declare-function +usage-run-by "+usage" (keys))
+
 (defvar +usage-mode)
 (defvar +usage-save-interval)
 
@@ -88,8 +90,10 @@ Typing, scrolling and cancelling are, unlike in `+usage-ignore' (the counts).")
                           (or (nth 7 last) edited)))
           (push (list now now cmd 1
                       (let ((keys (this-command-keys-vector)))
-                        (if (eq real-this-command 'execute-extended-command) "M-x"
-                          (and (> (length keys) 0) (key-description keys))))
+                        (cond ((eq real-this-command 'execute-extended-command) "M-x")
+                              ;; Run with M-x: not the name as it was typed.
+                              ((+usage-run-by keys))
+                              ((> (length keys) 0) (key-description keys))))
                       (if (minibufferp) 'minibuffer major-mode)
                       (+usage-flows--project) edited)
                 +usage-flows--pending))))))
