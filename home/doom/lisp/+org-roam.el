@@ -312,5 +312,77 @@ command in it runs from here (RET or click)."
        :desc "Pick a date"            "d" #'org-roam-dailies-goto-date
        :desc "Jot into today"         "j" #'org-roam-dailies-capture-today))
 
+;;;; The database is brought up to date when idle, not inside the save
+
+;; Org-roam indexes a note again whenever it is saved: it parses the whole
+;; file and writes its nodes and links.  For the inbox (260 000
+;; characters) that is 0.4 s of a 0.4 s save, and every capture into it
+;; saves it (`org-capture-finalize' was among the slowest commands, 0.45 s
+;; on average).  The saved file is now noted and indexed after a pause
+;; without input; a key pressed meanwhile abandons the attempt (the
+;; transaction is rolled back) and it is tried again at the next pause.
+;; Nothing can be read stale: a query of the database brings the waiting
+;; files up to date first.  What still waits when Emacs is closed is
+;; found by the database's own check at the next start.
+
+(defcustom +org-roam-update-idle 2
+  "Seconds without input after which saved notes are indexed.
+Nil: indexed inside the save, as org-roam does by itself."
+  :type '(choice number (const :tag "Inside the save" nil))
+  :group 'org)
+
+(defvar +org-roam--pending nil "Saved files whose index entries wait.")
+(defvar +org-roam--pending-timer nil "The idle timer of `+org-roam-update-pending'.")
+(defvar +org-roam--updating nil "Non-nil while the waiting files are indexed.")
+
+(defun +org-roam--pending-arm ()
+  "Have the waiting files indexed at the next pause."
+  (when (timerp +org-roam--pending-timer) (cancel-timer +org-roam--pending-timer))
+  (setq +org-roam--pending-timer
+        (and +org-roam--pending
+             (run-with-idle-timer (or +org-roam-update-idle 2) nil
+                                  #'+org-roam-update-pending t))))
+
+(defun +org-roam-update-pending (&optional interruptible)
+  "Index the saved files that wait.  With INTERRUPTIBLE a key stops it;
+what is left waits for the next pause.  Return non-nil when none is left."
+  (unless +org-roam--updating
+    (let ((+org-roam--updating t))
+      (while (and +org-roam--pending
+                  (let* ((file (car +org-roam--pending))
+                         (done (cond ((not (file-exists-p file)) t)
+                                     (interruptible
+                                      (not (eq t (while-no-input
+                                                   (with-demoted-errors "Org-roam index: %S"
+                                                     (org-roam-db-update-file file))
+                                                   nil))))
+                                     (t (with-demoted-errors "Org-roam index: %S"
+                                          (org-roam-db-update-file file))
+                                        t))))
+                    (when done (setq +org-roam--pending (delete file +org-roam--pending)))
+                    done))))
+    (+org-roam--pending-arm)
+    (null +org-roam--pending)))
+
+(defun +org-roam-update-later-a (fn &rest args)
+  "Around `org-roam-db-autosync--try-update-on-save-h' (FN, ARGS): note the
+saved file for `+org-roam-update-pending' instead of indexing it now."
+  (let ((file (buffer-file-name (buffer-base-buffer))))
+    (if (or (null +org-roam-update-idle) (null file))
+        (apply fn args)
+      (when (bound-and-true-p org-roam-db-update-on-save)
+        (setq +org-roam--pending
+              (append (delete file +org-roam--pending) (list file)))
+        (+org-roam--pending-arm)))))
+
+(defun +org-roam-up-to-date-a (&rest _)
+  "Before `org-roam-db-query': index the saved files that still wait."
+  (when (and +org-roam--pending (not +org-roam--updating))
+    (+org-roam-update-pending)))
+
+(with-eval-after-load 'org-roam-db
+  (advice-add 'org-roam-db-autosync--try-update-on-save-h :around #'+org-roam-update-later-a)
+  (advice-add 'org-roam-db-query :before #'+org-roam-up-to-date-a))
+
 (provide '+org-roam)
 ;;; +org-roam.el ends here

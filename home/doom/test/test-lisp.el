@@ -7154,3 +7154,80 @@ the connection open and says nothing when ANSWER is nil."
     (with-current-buffer a (setq-local +popup-buffer-mode t))
     (set-window-buffer (selected-window) a)
     (should-not (+popup-return--previous win))))
+
+;;; +org-roam: the database is brought up to date when idle
+
+(load (expand-file-name "+org-roam" test-lisp-dir) nil t)
+(defvar org-roam-db-update-on-save)
+
+(defmacro test-org-roam--pending (&rest body)
+  "Run BODY with nothing waiting, no timer left behind and `indexed'
+collecting the files `org-roam-db-update-file' is asked for."
+  (declare (indent 0))
+  `(let ((+org-roam--pending nil) (+org-roam--pending-timer nil)
+         (+org-roam-update-idle 2) (org-roam-db-update-on-save t)
+         (file (make-temp-file "test-roam" nil ".org"))
+         indexed)
+     (unwind-protect
+         (cl-letf (((symbol-function 'org-roam-db-update-file)
+                    (lambda (&optional f) (push f indexed))))
+           ,@body)
+       (when (timerp +org-roam--pending-timer) (cancel-timer +org-roam--pending-timer))
+       (delete-file file))))
+
+(ert-deftest org-roam/a-saved-note-is-indexed-later-not-in-the-save ()
+  (test-org-roam--pending
+    (let ((inside 0))
+      (with-temp-buffer
+        (setq buffer-file-name file)
+        (+org-roam-update-later-a (lambda () (cl-incf inside)))
+        (+org-roam-update-later-a (lambda () (cl-incf inside))) ; saved twice: waits once
+        (set-buffer-modified-p nil))
+      (should (= inside 0))
+      (should-not indexed)
+      (should (equal +org-roam--pending (list file)))
+      (should (timerp +org-roam--pending-timer))
+      ;; The pause comes.
+      (should (+org-roam-update-pending))
+      (should (equal indexed (list file)))
+      (should-not +org-roam--pending)
+      (should-not +org-roam--pending-timer))))
+
+(ert-deftest org-roam/a-query-sees-what-was-saved ()
+  (test-org-roam--pending
+    (setq +org-roam--pending (list file))
+    (+org-roam-up-to-date-a [:select * :from nodes])
+    (should (equal indexed (list file)))
+    (should-not +org-roam--pending)
+    ;; The queries of the indexing itself do not start it again.
+    (setq +org-roam--pending (list file) indexed nil)
+    (let ((+org-roam--updating t)) (+org-roam-up-to-date-a nil))
+    (should-not indexed)))
+
+(ert-deftest org-roam/indexing-inside-the-save-when-asked-for ()
+  (test-org-roam--pending
+    (let ((inside 0) (+org-roam-update-idle nil))
+      (with-temp-buffer
+        (setq buffer-file-name file)
+        (+org-roam-update-later-a (lambda () (cl-incf inside)))
+        (set-buffer-modified-p nil))
+      (should (= inside 1))
+      (should-not +org-roam--pending))))
+
+(ert-deftest org-roam/a-file-that-is-gone-or-fails-does-not-wait-for-ever ()
+  (test-org-roam--pending
+    (setq +org-roam--pending (list "/nonexistent/test-roam-gone.org" file))
+    (cl-letf (((symbol-function 'org-roam-db-update-file)
+               (lambda (&optional _) (error "No such table"))))
+      (let ((inhibit-message t)) (should (+org-roam-update-pending))))
+    (should-not +org-roam--pending)))
+
+(ert-deftest org-roam/a-key-leaves-the-rest-for-the-next-pause ()
+  (test-org-roam--pending
+    (setq +org-roam--pending (list file))
+    ;; Input arrives while the file is indexed: `while-no-input' gives t.
+    (cl-letf (((symbol-function 'org-roam-db-update-file)
+               (lambda (&optional _) (throw throw-on-input t))))
+      (should-not (+org-roam-update-pending t)))
+    (should (equal +org-roam--pending (list file)))
+    (should (timerp +org-roam--pending-timer))))
