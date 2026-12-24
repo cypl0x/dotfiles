@@ -372,18 +372,30 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
 ;; "hören" shows as "h\303\266ren". It's an `aio-defun', so an :around
 ;; advice with `cl-letf' doesn't help: the body runs after `aio-await',
 ;; when the binding is long gone. Replace it with one that decodes.
+;; leo.el also never kills the buffer the answer came in (one " *http
+;; dict.leo.org:443*" stayed per word looked up): `+prose--leo-read' does.
+(defmacro +prose--leo-read (buffer &rest body)
+  "Evaluate BODY in BUFFER, the answer to a request, and kill it after."
+  (declare (indent 1) (debug t))
+  (let ((answer (make-symbol "answer")))
+    `(let ((,answer ,buffer))
+       (unwind-protect (with-current-buffer ,answer ,@body)
+         (when (buffer-live-p ,answer)
+           (let ((kill-buffer-query-functions nil))
+             (kill-buffer ,answer)))))))
+
 (after! leo
   (aio-defun +prose--leo-parse-xml-a (url)
     "Parse the XML retrieved from URL, decoded as UTF-8."
     (let ((url-user-agent leo-user-agent))
       (if (url-is-cached url)
-          (with-current-buffer (url-fetch-from-cache url)
+          (+prose--leo-read (url-fetch-from-cache url)
             (set-buffer-multibyte nil)
             (let ((start (goto-char (re-search-forward "\n\n"))))
               (zlib-decompress-region start (point-max))
               (+prose--leo-decode start)))
         (let ((response (aio-await (aio-url-retrieve url))))
-          (with-current-buffer (cdr response)
+          (+prose--leo-read (cdr response)
             (goto-char (point-min))
             (+prose--leo-decode (search-forward "\n\n")))))))
 

@@ -6767,3 +6767,106 @@ kept as obsolete aliases."
   (load (expand-file-name "+hunks" test-lisp-dir) nil t)
   (should (eq (indirect-function '+hunks-menu) (indirect-function '+hunks/menu)))
   (should (get '+hunks-menu 'byte-obsolete-info)))
+
+;;; +http-leftovers: requests that left their buffers behind
+
+(load (expand-file-name "+http-leftovers" test-lisp-dir) nil t)
+
+(defmacro test-http-leftovers--with-server (url-var answer &rest body)
+  "Run BODY with URL-VAR bound to a local server's URL.
+The server sends ANSWER (a whole HTTP response) to every request, or holds
+the connection open and says nothing when ANSWER is nil."
+  (declare (indent 2))
+  (let ((server (make-symbol "server")))
+    `(let* ((,server (make-network-process
+                      :name "test-http" :server t :host "127.0.0.1" :service t
+                      :family 'ipv4 :noquery t
+                      :filter (lambda (connection _)
+                                (when ,answer
+                                  (process-send-string connection ,answer)
+                                  (delete-process connection)))))
+            (,url-var (format "http://127.0.0.1:%d/" (process-contact ,server :service))))
+       (unwind-protect (progn ,@body)
+         (delete-process ,server)))))
+
+(defun test-http-leftovers--count ()
+  "How many hidden HTTP buffers there are."
+  (seq-count (lambda (buffer) (string-match-p +http-leftovers-names (buffer-name buffer)))
+             (buffer-list)))
+
+(ert-deftest http-leftovers/a-terminated-curl-is-a-killed-one ()
+  (should (equal (+http-leftovers-plz-terminated-a '(proc "terminated\n")) '(proc "killed\n")))
+  (should (equal (+http-leftovers-plz-terminated-a '(proc "finished\n")) '(proc "finished\n")))
+  (should (equal (+http-leftovers-plz-terminated-a '(proc 15)) '(proc 15))))
+
+(ert-deftest http-leftovers/plz-request-stopped-by-sigterm-leaves-nothing ()
+  ;; minuet stops an outdated request with SIGTERM.  plz's sentinel did not
+  ;; know "terminated": no callback ran and the buffer stayed.
+  (skip-unless (and (executable-find "curl") (require 'plz nil t)))
+  (test-http-leftovers--with-server url nil
+    (let* ((before (test-http-leftovers--count))
+           (said nil)
+           (process (plz 'get url :as 'string
+                      :then (lambda (_) (setq said 'then))
+                      :else (lambda (_) (setq said 'else)))))
+      (sleep-for 0.3)
+      (signal-process process 'SIGTERM)
+      (with-timeout (5) (while (not said) (accept-process-output nil 0.05)))
+      (accept-process-output nil 0.2)
+      (should (eq said 'else))
+      (should (= (test-http-leftovers--count) before)))))
+
+(ert-deftest http-leftovers/answers-read-are-killed ()
+  (let ((answer "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        (url-show-status nil))
+    (test-http-leftovers--with-server url answer
+      (let ((before (test-http-leftovers--count)))
+        ;; Synchronous: readable until the function returns, gone after.
+        (should (equal (+http-leftovers-kill-after-a
+                        (lambda ()
+                          (with-current-buffer (url-retrieve-synchronously url t)
+                            (goto-char (point-max))
+                            (buffer-substring (- (point) 2) (point)))))
+                       "ok"))
+        (should (= (test-http-leftovers--count) before))
+        ;; Asynchronous: the callback still reads it, then it is gone.
+        (let ((read nil))
+          (+http-leftovers-kill-after-a
+           (lambda ()
+             (url-retrieve url (lambda (&rest _)
+                                 (goto-char (point-max))
+                                 (setq read (buffer-substring (- (point) 2) (point))))
+                           nil t)))
+          (with-timeout (5) (while (not read) (accept-process-output nil 0.05)))
+          (should (equal read "ok"))
+          (should (= (test-http-leftovers--count) before)))
+        ;; Outside the advice url.el is as it was.
+        (let ((buffer (url-retrieve-synchronously url t)))
+          (should (buffer-live-p buffer))
+          (kill-buffer buffer))))))
+
+(ert-deftest http-leftovers/sweep-spares-what-is-in-use ()
+  (let ((done (generate-new-buffer " *http example.org:443*"))
+        (curl (generate-new-buffer " *plz-request-curl*"))
+        (busy (generate-new-buffer " *http example.net:443*"))
+        (other (generate-new-buffer " *something else*")))
+    (unwind-protect
+        (let ((process (make-pipe-process :name "test-busy" :buffer busy :noquery t)))
+          (should (equal (sort (mapcar #'buffer-name (+http-leftovers)) #'string<)
+                         (sort (list (buffer-name done) (buffer-name curl)) #'string<)))
+          (should (= (+http-leftovers/sweep) 2))
+          (should-not (buffer-live-p done))
+          (should-not (buffer-live-p curl))
+          (should (buffer-live-p busy))
+          (should (buffer-live-p other))
+          (delete-process process))
+      (mapc (lambda (b) (when (buffer-live-p b) (kill-buffer b))) (list done curl busy other)))))
+
+(ert-deftest prose/leo-answer-does-not-stay ()
+  (let ((answer (generate-new-buffer " *http dict.leo.org:443*")))
+    (should (equal (+prose--leo-read answer (insert "x") (buffer-string)) "x"))
+    (should-not (buffer-live-p answer)))
+  ;; Also when the answer cannot be parsed.
+  (let ((answer (generate-new-buffer " *http dict.leo.org:443*")))
+    (should-error (+prose--leo-read answer (search-forward "\n\n")))
+    (should-not (buffer-live-p answer))))
