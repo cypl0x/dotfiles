@@ -4465,6 +4465,23 @@ lighter on a dark background, darker on a light one; readable ones stay."
       (kill-buffer shell)
       (kill-buffer list))))
 
+(ert-deftest agent/queue-minibuffer-says-what-is-queued ()
+  (test-agent--load)
+  (let ((shell (generate-new-buffer "shell")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell--prompt-queue-migrate) #'ignore))
+          (with-current-buffer shell
+            (setq-local agent-shell--state (list (cons :pending-prompts (list "one\nmore lines" "two")))))
+          (should (memq '+agent-queue-minibuffer-h agent-shell-prompt-queue-setup-minibuffer-functions))
+          (with-temp-buffer
+            (+agent-queue-minibuffer-h `((:shell-buffer . ,shell)))
+            (let ((text (overlay-get (car (overlays-in (point-min) (point-max))) 'before-string)))
+              (should (string-match-p "2 queued" text))
+              (should (string-match-p "1  one\n" text)) ; first line only
+              (should (string-match-p "2  two\n" text))))
+          (should (string-match-p "Nothing queued" (+agent--queue-minibuffer-text nil))))
+      (kill-buffer shell))))
+
 (ert-deftest agent/compose-outside-the-box-is-plain-compose ()
   ;; The box and `g c' share the viewport buffer: shown in an ordinary
   ;; window, RET must not send and the legend must come back.

@@ -416,6 +416,41 @@ It takes the bottom of the shell's window, as wide as the shell."
       (+agent--queue-render)
       (pop-to-buffer (current-buffer)))))
 
+;; `agent-shell-prompt-queue' (M-x, the name invites it) reads a new prompt
+;; from an empty minibuffer: with a prompt queued it still looked like an
+;; empty queue.  The minibuffer now says what is queued, above the input.
+
+(defun +agent--queue-minibuffer-text (prompts)
+  "What the minibuffer of `agent-shell-prompt-queue' says about PROMPTS."
+  (let ((width (max 20 (- (frame-width) 8))))
+    (concat
+     (if prompts
+         (concat
+          (propertize (format "%d queued (SPC A Q lists them in full):\n" (length prompts))
+                      'face 'shadow)
+          (mapconcat
+           (lambda (cell)
+             (propertize
+              (format "  %d  %s\n" (1+ (cdr cell))
+                      (truncate-string-to-width
+                       (or (car (split-string (substring-no-properties (car cell)) "\n" t)) "")
+                       width nil nil t))
+              'face 'shadow))
+           (seq-map-indexed #'cons prompts) ""))
+       (propertize "Nothing queued.\n" 'face 'shadow))
+     (propertize "Type the next prompt: queued while a turn runs, sent at once otherwise.\n"
+                 'face 'shadow))))
+
+(defun +agent-queue-minibuffer-h (context)
+  "Show the shell's queue above the prompt being read.  CONTEXT: see
+`agent-shell-prompt-queue-setup-minibuffer-functions'."
+  (let* ((shell (map-elt context :shell-buffer))
+         (prompts (and (buffer-live-p shell) (+agent--queue shell)))
+         (overlay (make-overlay (point-min) (point-min) nil t)))
+    (overlay-put overlay 'before-string (+agent--queue-minibuffer-text prompts))))
+
+(add-hook 'agent-shell-prompt-queue-setup-minibuffer-functions #'+agent-queue-minibuffer-h)
+
 ;;;; Quick-ask — minibuffer prompt without context switch ────────────────────
 
 (defun +agent/quick-ask (prompt)
