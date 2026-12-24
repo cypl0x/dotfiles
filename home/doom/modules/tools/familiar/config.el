@@ -42,6 +42,11 @@
 (autoload 'familiar-prompts-update "familiar-prompts" nil t)
 (autoload 'familiar-complete "familiar-complete" nil t)
 (autoload 'familiar-footprint "familiar-footprint" nil t)
+(autoload 'familiar-menu-trace "familiar-menu" nil t)
+(dolist (cmd '(familiar-trace-mode familiar-trace-at-point familiar-trace-next
+               familiar-trace-previous familiar-trace-list familiar-trace-tint
+               familiar-trace-forget))
+  (autoload cmd "familiar-trace" nil t))
 (autoload 'familiar-analytics "familiar-analytics" nil t)
 (dolist (fn '(familiar-peers familiar-peers-send familiar-peers-send-region familiar-peers-send-heading))
   (autoload fn "familiar-peers" nil t))
@@ -69,6 +74,7 @@
                   :desc "familiar: new conversation" "o l n" #'familiar-ask-new
                   :desc "familiar: earlier conversations" "o l h" #'familiar-ask-sessions
                   :desc "familiar: the one that waits" "o l j" #'familiar-ask-jump
+                  :desc "familiar: whose text is whose" "o l w" #'familiar-menu-trace
                   :desc "familiar: complete here" "o l TAB" #'familiar-complete)))
 
 ;;;; SPC z: everything familiar does, and who answers, in one menu
@@ -130,8 +136,10 @@
   (require 'familiar-rate)
   ;; @p:NAME: your prompts and Fabric's patterns (familiar-prompts.el).
   (require 'familiar-prompts)
-  ;; What the model changed, apart from what you did (familiar-footprint.el).
-  (require 'familiar-footprint))
+  ;; What the model changed, apart from what you did (familiar-footprint.el),
+  ;; and its text marked where it stands (familiar-trace.el).
+  (require 'familiar-footprint)
+  (familiar-trace-mode 1))
 
 (after! familiar-ask
   ;; RET sends at the end of a conversation in insert state too: evil's RET
@@ -180,7 +188,13 @@
    1 nil (lambda ()
            (condition-case err
                (familiar-mcp-socket-mode 1)
-             (error (message "familiar MCP socket not started: %s" (error-message-string err)))))))
+             (error (message "familiar MCP socket not started: %s" (error-message-string err))))
+           ;; What an agent writes through these tools is marked as its
+           ;; (familiar-trace.el): a bar in the fringe, who and when at the
+           ;; cursor's line, the agent's cursor where it works.
+           (condition-case err
+               (familiar-trace-mode 1)
+             (error (message "familiar-trace not started: %s" (error-message-string err)))))))
 
 ;; The same tools over HTTP, served by this Emacs (familiar-mcp-http.el):
 ;; http://127.0.0.1:39391/mcp with a bearer token, no emacsclient per

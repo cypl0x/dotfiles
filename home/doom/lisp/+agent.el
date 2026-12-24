@@ -625,6 +625,7 @@ A started shell lives until you kill its buffer."
       ("j" "History: all turns" familiar-history)
       ("p" "Review my prompts"  familiar-rate-prompts)
       ("L" "What the AI changed" familiar-footprint)
+      ("w" "Whose text is whose" familiar-menu-trace)
       ("x" "Explain"            familiar-explain)
       ("d" "Explain diagnostic" familiar-explain-diagnostic)
       ("F" "Fix (smerge)"       familiar-fix)
