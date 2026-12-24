@@ -1471,17 +1471,17 @@
         "nixpkgs-2205": "nixpkgs-2205"
       },
       "locked": {
-        "lastModified": 1793827303,
-        "narHash": "sha256-SuUmAs1oO3ee9tqeXFKv8eud+gJlD6+dKvHCe1pGKME=",
+        "lastModified": 1798078202,
+        "narHash": "sha256-yNnbA+AXy2nuKoR8S1f1WhDLXWu/tSHGsXAlQzLj8TI=",
         "owner": "cypl0x",
         "repo": "vellumory",
-        "rev": "24df4a4544b21f37ee8b3761732ddc94c5e20626",
+        "rev": "2b3dc15f52561a32fc843d9265aa38384c1bf593",
         "type": "github"
       },
       "original": {
         "owner": "cypl0x",
         "repo": "vellumory",
-        "rev": "24df4a4544b21f37ee8b3761732ddc94c5e20626",
+        "rev": "2b3dc15f52561a32fc843d9265aa38384c1bf593",
         "type": "github"
       }
     }

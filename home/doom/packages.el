@@ -224,7 +224,7 @@
 ;; ---------------------------------------------------------------------------
 
 ;; The module's own recipe tracks GitHub main; pin it to the release the flake
-;; builds the worker from (flake.nix: github:cypl0x/vellumory/24df4a4).
+;; builds the worker from (flake.nix: github:cypl0x/vellumory/2b3dc15).
 (package! vellumory
   :recipe (:host github :repo "cypl0x/vellumory" :files ("lisp/*.el"))
-  :pin "24df4a4544b21f37ee8b3761732ddc94c5e20626") ; main, 2026-11-04 (SPC m / and SPC m . headings, worker memory)
+  :pin "2b3dc15f52561a32fc843d9265aa38384c1bf593") ; main, 2026-12-24 (12 past v0.1.3: e T qpdf transformations, vellumory-store)
