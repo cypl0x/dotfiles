@@ -9,6 +9,21 @@
   # brotab (bt): rofi Firefox-tab switcher (home/hyprland/scripts/firefox-tab-switcher.sh).
   home.packages = [pkgs.elephant pkgs.jq pkgs.brotab];
 
+  # Firefox starts BroTab's mediator from this manifest.  `bt install` wrote
+  # it once with the store path of that day; after a garbage collection the
+  # path was gone and bt found no browser.  Written here it follows the
+  # package.  (force: it replaces the file bt install left.)
+  home.file.".mozilla/native-messaging-hosts/brotab_mediator.json" = {
+    force = true;
+    text = builtins.toJSON {
+      name = "brotab_mediator";
+      description = "This mediator exposes interface over TCP to control browser's tabs";
+      path = "${pkgs.brotab}/bin/bt_mediator";
+      type = "stdio";
+      allowed_extensions = ["brotab_mediator@example.org"];
+    };
+  };
+
   # Application launchers — keyboard-first, Doom-vibrant.
   #
   # rofi stays the primary launcher on SUPER+Space (configured in
