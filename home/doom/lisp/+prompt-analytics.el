@@ -280,7 +280,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
     (setq +prompt-analytics--cache (+prompt-analytics--build-turns)
           +prompt-analytics--cache-time (float-time)))
   (if since
-      (seq-filter (lambda (t) (time-less-p since (+prompt-analytics-turn-time t)))
+      (seq-filter (lambda (turn) (time-less-p since (+prompt-analytics-turn-time turn)))
                   +prompt-analytics--cache)
     +prompt-analytics--cache))
 
@@ -495,15 +495,15 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 
 (defun +prompt-analytics--length-chart (turns)
   "SVG histogram: prompt word counts."
-  (let* ((ask-turns (seq-filter (lambda (t) (> (+prompt-analytics-turn-prompt-words t) 0)) turns)))
+  (let* ((ask-turns (seq-filter (lambda (turn) (> (+prompt-analytics-turn-prompt-words turn) 0)) turns)))
     (when (and +prompt-analytics-svg-p (>= (length ask-turns) 3))
       (let* ((p (+prompt-analytics--palette))
              (w (+prompt-analytics--chart-width)) (h 140) (left 50) (bottom 22) (top 20)
              ;; Bucket by word count: 1-5, 6-15, 16-30, 31-50, 51-100, 100+
              (buckets '((1 5) (6 15) (16 30) (31 50) (51 100) (101 999)))
              (counts (mapcar (lambda (b)
-                               (cl-count-if (lambda (t)
-                                              (let ((w (+prompt-analytics-turn-prompt-words t)))
+                               (cl-count-if (lambda (turn)
+                                              (let ((w (+prompt-analytics-turn-prompt-words turn)))
                                                 (and (>= w (car b)) (<= w (cadr b)))))
                                             ask-turns))
                              buckets))
@@ -562,14 +562,14 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 (defun +prompt-analytics--insights (turns)
   "Generate prompt improvement insights from TURNS."
   (let (out
-        (ask-turns (seq-filter (lambda (t) (eq (+prompt-analytics-turn-task t) 'ask)) turns)))
+        (ask-turns (seq-filter (lambda (turn) (eq (+prompt-analytics-turn-task turn) 'ask)) turns)))
 
     ;; 1. Short prompts with expensive models
     (let ((short-expensive (seq-filter
-                            (lambda (t) (and (eq (+prompt-analytics-turn-task t) 'ask)
-                                            (< (+prompt-analytics-turn-prompt-words t) 5)
-                                            (not (memq 'fast (+prompt-analytics-turn-keywords t)))
-                                            (> (+prompt-analytics-turn-cost t) 0.002)))
+                            (lambda (turn) (and (eq (+prompt-analytics-turn-task turn) 'ask)
+                                            (< (+prompt-analytics-turn-prompt-words turn) 5)
+                                            (not (memq 'fast (+prompt-analytics-turn-keywords turn)))
+                                            (> (+prompt-analytics-turn-cost turn) 0.002)))
                             turns)))
       (when (>= (length short-expensive) 3)
         (push (list 'recommend "Short prompts on expensive models"
@@ -579,7 +579,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
               out)))
 
     ;; 2. Very long prompts
-    (let ((long-prompts (seq-filter (lambda (t) (> (+prompt-analytics-turn-prompt-words t) 100)) ask-turns)))
+    (let ((long-prompts (seq-filter (lambda (turn) (> (+prompt-analytics-turn-prompt-words turn) 100)) ask-turns)))
       (when (>= (length long-prompts) 3)
         (push (list 'info "Long prompts (>100 words)"
                     (format "%d prompts exceeded 100 words. Long prompts aren't always better — the model may lose focus. Try breaking complex requests into steps."
@@ -587,8 +587,8 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
               out)))
 
     ;; 3. Vagueness patterns
-    (let ((vague (seq-filter (lambda (t)
-                               (let ((text (+prompt-analytics-turn-prompt t)))
+    (let ((vague (seq-filter (lambda (turn)
+                               (let ((text (+prompt-analytics-turn-prompt turn)))
                                  (and (> (length text) 0)
                                       (let ((cl (+prompt-analytics--classify-prompt text)))
                                         (eq (plist-get cl :specificity) 'low)))))
@@ -600,12 +600,12 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
               out)))
 
     ;; 4. Exaggeration analysis
-    (let* ((with-exag (seq-filter (lambda (t)
-                                    (let ((cl (+prompt-analytics--classify-prompt (+prompt-analytics-turn-prompt t))))
+    (let* ((with-exag (seq-filter (lambda (turn)
+                                    (let ((cl (+prompt-analytics--classify-prompt (+prompt-analytics-turn-prompt turn))))
                                       (and cl (> (plist-get cl :exaggeration-count) 2))))
                                   ask-turns))
-           (without-exag (seq-filter (lambda (t)
-                                       (let ((cl (+prompt-analytics--classify-prompt (+prompt-analytics-turn-prompt t))))
+           (without-exag (seq-filter (lambda (turn)
+                                       (let ((cl (+prompt-analytics--classify-prompt (+prompt-analytics-turn-prompt turn))))
                                          (and cl (zerop (plist-get cl :exaggeration-count)))))
                                      ask-turns)))
       (when (and (>= (length with-exag) 3) (>= (length without-exag) 3))
@@ -635,11 +635,11 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
               out)))
 
     ;; 6. Echo mode underuse for quick questions
-    (let ((short-no-echo (seq-filter (lambda (t)
-                                       (and (eq (+prompt-analytics-turn-task t) 'ask)
-                                            (< (+prompt-analytics-turn-prompt-words t) 10)
-                                            (not (memq 'echo (+prompt-analytics-turn-keywords t)))
-                                            (> (+prompt-analytics-turn-tokens-out t) 500)))
+    (let ((short-no-echo (seq-filter (lambda (turn)
+                                       (and (eq (+prompt-analytics-turn-task turn) 'ask)
+                                            (< (+prompt-analytics-turn-prompt-words turn) 10)
+                                            (not (memq 'echo (+prompt-analytics-turn-keywords turn)))
+                                            (> (+prompt-analytics-turn-tokens-out turn) 500)))
                                      turns)))
       (when (>= (length short-no-echo) 5)
         (push (list 'recommend "@echo for short questions"
@@ -648,7 +648,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
               out)))
 
     ;; 7. System prompt cost share
-    (let* ((with-sys (seq-filter (lambda (t) (> (+prompt-analytics-turn-system-prompt-size t) 0)) turns))
+    (let* ((with-sys (seq-filter (lambda (turn) (> (+prompt-analytics-turn-system-prompt-size turn) 0)) turns))
            (avg-sys (if with-sys (/ (+prompt-analytics--sum #'+prompt-analytics-turn-system-prompt-size with-sys)
                                    (float (length with-sys)))
                       0)))
@@ -717,9 +717,9 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
   "Ask a question about your prompts using AI."
   (interactive)
   (let* ((turns (+prompt-analytics--turns))
-         (ask-turns (seq-filter (lambda (t) (eq (+prompt-analytics-turn-task t) 'ask)) turns))
+         (ask-turns (seq-filter (lambda (turn) (eq (+prompt-analytics-turn-task turn) 'ask)) turns))
          (sample (seq-take ask-turns 20))
-         (prompt-samples (mapconcat (lambda (t) (format "- [%s] %s" (+prompt-analytics-turn-task t) (+prompt-analytics-turn-prompt t)))
+         (prompt-samples (mapconcat (lambda (turn) (format "- [%s] %s" (+prompt-analytics-turn-task turn) (+prompt-analytics-turn-prompt turn)))
                                     sample "\n"))
          (stats (format "Total: %d prompts, %d asks, $%.2f spent, %dk tokens in, %dk tokens out."
                         (length turns) (length ask-turns)
@@ -859,7 +859,7 @@ Asks with completion; several are given with commas between them."
   (let* ((inhibit-read-only t)
          (since (+prompt-analytics--since))
          (turns (+prompt-analytics-turns-shown))
-         (ask-turns (seq-filter (lambda (t) (eq (+prompt-analytics-turn-task t) 'ask)) turns))
+         (ask-turns (seq-filter (lambda (turn) (eq (+prompt-analytics-turn-task turn) 'ask)) turns))
          (total-cost (+prompt-analytics--sum #'+prompt-analytics-turn-cost turns))
          (total-in (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-in turns))
          (total-out (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-out turns)))
@@ -950,9 +950,9 @@ Asks with completion; several are given with commas between them."
       (when (>= (length ask-turns) 5)
         (+prompt-analytics--heading "Prompt patterns")
         (let* ((classified (seq-filter #'identity
-                                        (mapcar (lambda (t)
-                                                  (let ((cl (+prompt-analytics--classify-prompt (+prompt-analytics-turn-prompt t))))
-                                                    (when cl (cons t cl))))
+                                        (mapcar (lambda (turn)
+                                                  (let ((cl (+prompt-analytics--classify-prompt (+prompt-analytics-turn-prompt turn))))
+                                                    (when cl (cons turn cl))))
                                                 ask-turns)))
                (questions (cl-count-if (lambda (c) (eq (plist-get (cdr c) :type) 'question)) classified))
                (instructions (cl-count-if (lambda (c) (eq (plist-get (cdr c) :type) 'instruction)) classified))
