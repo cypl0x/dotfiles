@@ -1138,6 +1138,25 @@ and meanings learned before that are dropped."
                           (let ((+perf--freeze-commands (make-ring 20)))
                             (+perf-freeze-context 30.0 29.0 2.0 '((+completion-sort-files-newest . 88.0)))))))
 
+(ert-deftest perf/culprits-are-looked-up-in-a-set-not-file-by-file ()
+  ;; `symbol-file' walks all of `load-history' per symbol; with hundreds
+  ;; of symbols in the samples that was the freeze of 2026-12-04.
+  (let ((log (make-hash-table :test #'equal)))
+    (puthash (vector 'while 'let* '+perf-freeze-gap 'car nil) 10 log)
+    (cl-letf (((symbol-function 'symbol-file)
+               (lambda (&rest _) (error "symbol-file called"))))
+      (should (equal '(+perf-freeze-gap) (mapcar #'car (+perf-freeze-culprits log))))))
+  ;; A file loaded later is seen: the set is made again.
+  (let ((load-history (cons '("/x/home/doom/lisp/+later.el" (defun . test-perf-later-fn))
+                            load-history))
+        (log (make-hash-table :test #'equal)))
+    (puthash (vector 'test-perf-later-fn nil) 10 log)
+    (should (equal '(test-perf-later-fn) (mapcar #'car (+perf-freeze-culprits log)))))
+  ;; And gone again with it.
+  (let ((log (make-hash-table :test #'equal)))
+    (puthash (vector 'test-perf-later-fn nil) 10 log)
+    (should-not (+perf-freeze-culprits log))))
+
 (ert-deftest perf/slow-commands-counted-unless-they-read-input ()
   (let* ((+perf--slow (make-hash-table :test #'equal))
          (+perf-slow-threshold 0.2)

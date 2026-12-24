@@ -265,22 +265,43 @@ them collecting garbage) was, as a line."
 (defvar +perf-own-code-regexp "/doom/lisp/\\|/home/doom/"
   "File names (`symbol-file') of the code `+perf-freeze-culprits' names.")
 
+;; Which functions are this configuration's is asked for every symbol in
+;; the samples.  `symbol-file' answers by walking all of `load-history'
+;; (6 ms for a symbol defined in no file, such as `while', with 1900 files
+;; loaded), and a minute of samples names hundreds of symbols: the lookup
+;; took 0.4 to several seconds, after every slow command, and on
+;; 2026-12-04 it was itself the freeze (21 and 36 s).  The set is now
+;; read once from the entries of this configuration's files and kept
+;; until another file is loaded.
+
+(defvar +perf--own-functions nil
+  "(HISTORY-HEAD REGEXP . TABLE): the functions defined in files matching
+REGEXP, as of the `load-history' that began with HISTORY-HEAD.")
+
+(defun +perf--own-functions ()
+  "Hash table of the functions this configuration's files define."
+  (if (and (eq (car +perf--own-functions) (car load-history))
+           (equal (cadr +perf--own-functions) +perf-own-code-regexp))
+      (cddr +perf--own-functions)
+    (let ((table (make-hash-table :test #'eq)))
+      (pcase-dolist (`(,file . ,elems) load-history)
+        (when (and (stringp file) (string-match-p +perf-own-code-regexp file))
+          (dolist (e elems)
+            (when (eq (car-safe e) 'defun) (puthash (cdr e) t table)))))
+      (setq +perf--own-functions
+            (cons (car load-history) (cons +perf-own-code-regexp table)))
+      table)))
+
 (defun +perf-freeze-culprits (log &optional n)
   "This config's functions in LOG's samples, most first: up to N (3) of
 \(FUNCTION . PERCENT), the share of samples running through it (5% or more)."
-  (let ((total 0) (by (make-hash-table :test #'eq)) (own (make-hash-table :test #'eq)))
+  (let ((total 0) (by (make-hash-table :test #'eq)) (own (+perf--own-functions)))
     (maphash
      (lambda (bt count)
        (cl-incf total count)
        (let (seen)
          (seq-doseq (f bt)
-           (when (and (symbolp f) f (not (memq f seen))
-                      (let ((o (gethash f own :unknown)))
-                        (if (eq o :unknown)
-                            (puthash f (let ((file (ignore-errors (symbol-file f 'defun))))
-                                         (and file (string-match-p +perf-own-code-regexp file) t))
-                                     own)
-                          o)))
+           (when (and (symbolp f) f (gethash f own) (not (memq f seen)))
              (push f seen)
              (cl-incf (gethash f by 0) count)))))
      log)
