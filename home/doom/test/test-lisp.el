@@ -1523,6 +1523,62 @@ and meanings learned before that are dropped."
     (should (equal (+org-links--local-file "/tmp/a.org::*Heading") "/tmp/a.org"))
     (delete-directory dir t)))
 
+(ert-deftest org-links/a-clone-does-not-kill-the-base-buffers-markers ()
+  ;; org-capture works in a clone of the target buffer.  The clone got the
+  ;; base's (BEG . END) cons, let go of it and so killed the base's markers:
+  ;; font-lock in the base then signalled at every redisplay.
+  (load (expand-file-name "+org-links" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (insert "see [[file:a.org][a]] and more\n")
+    (setq +org-links--revealed (cons (copy-marker 5) (copy-marker 22 t)))
+    (let* ((base (current-buffer))
+           (clone (make-indirect-buffer base (generate-new-buffer-name "clone") t)))
+      (unwind-protect
+          (progn
+            (with-current-buffer clone
+              (should (eq +org-links--revealed (buffer-local-value '+org-links--revealed base)))
+              (goto-char (point-max))
+              (+org-links-reveal-h)
+              (should-not +org-links--revealed))
+            ;; the base's pair is alive and font-lock's advice runs clean
+            (should (eq (marker-buffer (car +org-links--revealed)) base))
+            (+org-links-keep-revealed-a 1 (point-max)))
+        (kill-buffer clone)))
+    ;; and a pair that did die (the old damage) is dropped, not compared
+    (set-marker (car +org-links--revealed) nil)
+    (+org-links-keep-revealed-a 1 (point-max))
+    (should-not +org-links--revealed)))
+
+(ert-deftest screenshot/take-shoots-the-dragged-region-and-links-it ()
+  (load (expand-file-name "+screenshot" test-lisp-dir) nil t)
+  (let* ((dir (file-name-as-directory (make-temp-file "shots" t)))
+         (+screenshot-dir dir)
+         calls)
+    (unwind-protect
+        (cl-letf (((symbol-function 'call-process)
+                   (lambda (program &rest args)
+                     (push (cons program args) calls)
+                     (when (equal program "grim")
+                       (write-region "png" nil (car (last args)) nil 'silent))
+                     0))
+                  ((symbol-function 'executable-find) (lambda (&rest _) "/bin/true")))
+          (let ((file (+screenshot--shoot "10,20 300x200" (+screenshot--new-file))))
+            (should (string-match-p "/[0-9]\\{8\\}_[0-9]\\{6\\}\\.png\\'" file))
+            (should (equal (last (assoc "grim" calls) 3) (list "-g" "10,20 300x200" file)))
+            (should (assoc "wl-copy" calls))
+            (with-temp-buffer
+              (insert "ab")
+              (+screenshot--took file (copy-marker 2))
+              (should (equal (buffer-string) (format "a%sb" (abbreviate-file-name file)))))
+            ;; a buffer that is gone, or read-only, gets no text
+            (let ((marker (with-temp-buffer (point-marker))))
+              (+screenshot--took file marker))
+            (with-temp-buffer
+              (setq buffer-read-only t)
+              (+screenshot--took file (point-marker))
+              (should (equal (buffer-string) "")))))
+      (delete-directory dir t))))
+
 (ert-deftest messages/times-and-colors-without-recursion ()
   (load (expand-file-name "+messages" test-lisp-dir) nil t)
   (with-current-buffer (messages-buffer) (+messages-setup-h))

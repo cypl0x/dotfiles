@@ -10,6 +10,9 @@
 ;;              attachment, Org's yank-media), a saved one or an image from the
 ;;              clipboard history (cliphist), newest first,
 ;;              previewed while you move; Org gets a link, Markdown an image
+;;   SPC i T    take one now: drag a region, the shot is linked at point
+;;              (C-u: every screen; C-u N: N seconds after dragging);
+;;              M-x org-screenshot-take does the same
 ;;   SPC o S    browse them in dirvish, newest first, preview at point
 ;;   SPC o C-s  the same as thumbnails (image-dired)
 ;;
@@ -150,6 +153,92 @@ Only the newest 100 of SAVED are compared, and only those of FILE's size."
       (user-error "No screenshot number %d in %s" (or n 1) +screenshot-dir))
     (+screenshot-insert-file file)
     (message "Linked %s (%s)" (file-name-nondirectory file) (+screenshot--age file))))
+
+;;;; Take one from here
+;;
+;; `org-screenshot-take' (org-contrib) runs scrot, an X11 program: not
+;; installed, and under Wayland it could not grab the screen anyway.  The
+;; same with what is there: slurp to drag the region, grim to shoot it.
+;; The shot is filed like the Print key's (same folder, same name, on the
+;; clipboard) and linked where point was when you asked.
+
+(defvar +screenshot--taking nil "The slurp process while a region is being chosen.")
+
+(defun +screenshot--new-file ()
+  "A fresh file name in `+screenshot-dir', named as the Print key names them."
+  (make-directory +screenshot-dir t)
+  (expand-file-name (format-time-string "%Y%m%d_%H%M%S.png") +screenshot-dir))
+
+(defun +screenshot--shoot (geometry file)
+  "Shoot GEOMETRY (slurp's \"X,Y WxH\"; nil: every screen) into FILE.
+Return FILE, also put on the clipboard, or signal what grim said."
+  (with-temp-buffer
+    (let ((status (apply #'call-process "grim" nil t nil
+                         (append (and geometry (list "-g" geometry)) (list file)))))
+      (unless (and (eql status 0) (file-exists-p file))
+        (user-error "grim failed: %s" (string-trim (buffer-string))))))
+  (when (executable-find "wl-copy")
+    (ignore-errors
+      (call-process "wl-copy" file 0 nil "--type" "image/png")))
+  file)
+
+(defun +screenshot--took (file marker)
+  "Link FILE at MARKER, if its buffer is still there."
+  (if (not (buffer-live-p (marker-buffer marker)))
+      (message "Screenshot saved: %s" (abbreviate-file-name file))
+    (with-current-buffer (marker-buffer marker)
+      (if buffer-read-only
+          (message "Screenshot saved: %s" (abbreviate-file-name file))
+        (save-excursion
+          (goto-char marker)
+          (+screenshot-insert-file file))
+        (message "Linked %s" (file-name-nondirectory file)))))
+  (set-marker marker nil))
+
+;;;###autoload
+(defun +screenshot/take (&optional arg)
+  "Drag a region of the screen; link the shot at point.
+With \\[universal-argument] shoot every screen, no dragging.  With a
+number, wait that many seconds after the region is chosen (time to
+open a menu or a popup).  Escape while dragging cancels."
+  (interactive "P")
+  (dolist (program '("grim" "slurp"))
+    (unless (executable-find program)
+      (user-error "%s is not installed" program)))
+  (when (process-live-p +screenshot--taking)
+    (user-error "Already choosing a region (Escape there cancels)"))
+  (let ((marker (point-marker))
+        (file (+screenshot--new-file))
+        (delay (and (integerp arg) (max 0 arg))))
+    (if (consp arg)
+        (+screenshot--took (+screenshot--shoot nil file) marker)
+      (let ((out (generate-new-buffer " *slurp*" t)))
+        (setq +screenshot--taking
+              (make-process
+               :name "slurp" :buffer out :command '("slurp") :noquery t
+               :connection-type 'pipe
+               :sentinel
+               (lambda (process _event)
+                 (unless (process-live-p process)
+                   (let ((geometry (and (buffer-live-p out)
+                                        (with-current-buffer out (string-trim (buffer-string))))))
+                     (when (buffer-live-p out) (kill-buffer out))
+                     (if (or (not (eql (process-exit-status process) 0))
+                             (not (string-match-p "\\`-?[0-9]+,-?[0-9]+ [0-9]+x[0-9]+\\'"
+                                                  (or geometry ""))))
+                         (progn (set-marker marker nil)
+                                (message "No screenshot taken"))
+                       (when delay (sleep-for delay))
+                       (condition-case err
+                           (+screenshot--took (+screenshot--shoot geometry file) marker)
+                         (error (set-marker marker nil)
+                                (message "%s" (error-message-string err))))))))))))))
+
+;; M-x org-screenshot-take, wherever it is asked for, is this one.
+(define-advice org-screenshot-take (:override (&optional delay &rest _) +wayland)
+  "Take the screenshot with grim and slurp (see `+screenshot/take')."
+  (interactive "P")
+  (+screenshot/take delay))
 
 ;;;###autoload
 (defun +screenshot/browse ()
@@ -361,6 +450,7 @@ that costs."
 (map! "M-Y" #'+screenshot/insert
       :leader
       :desc "Latest screenshot, inline (base64)" "i I" #'+screenshot/insert-inline
+      :desc "Take a screenshot (drag)" "i T" #'+screenshot/take
       :desc "Latest screenshot"      "i S"   #'+screenshot/insert-latest
       :desc "Pick screenshot"        "i P"   #'+screenshot/insert
       :desc "Screenshots"            "o S"   #'+screenshot/browse

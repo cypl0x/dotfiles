@@ -161,9 +161,23 @@ Cheap off markup: Org's parser only runs where its faces are."
   (with-silent-modifications
     (remove-text-properties beg end '(invisible nil display nil composition nil))))
 
+(defun +org-links--shown ()
+  "The (BEG . END) markers of this buffer's revealed object, or nil.
+A clone (`org-capture' works in one) starts with its base buffer's
+pair: the same cons, markers in the other buffer.  Whoever let go
+first left the other with dead markers, and font-lock then signalled
+\"Marker does not point anywhere\" at every redisplay.  So a pair
+counts only while both markers live here; any other is dropped,
+untouched, as it may still be the other buffer's."
+  (when-let* ((shown +org-links--revealed))
+    (if (and (eq (marker-buffer (car shown)) (current-buffer))
+             (eq (marker-buffer (cdr shown)) (current-buffer)))
+        shown
+      (setq +org-links--revealed nil))))
+
 (defun +org-links-reveal-h ()
   "Show the object at point as written; hide the one left."
-  (let ((shown +org-links--revealed))
+  (let ((shown (+org-links--shown)))
     (unless (and shown (<= (car shown) (point) (cdr shown)))
       (when shown
         (setq +org-links--revealed nil)
@@ -175,7 +189,7 @@ Cheap off markup: Org's parser only runs where its faces are."
 
 (defun +org-links-keep-revealed-a (beg end &rest _)
   "After font-lock fontifies BEG..END: the object at point stays shown."
-  (when-let* ((shown +org-links--revealed)
+  (when-let* ((shown (+org-links--shown))
               ((< (car shown) end))
               ((> (cdr shown) beg)))
     (+org-links--unhide (car shown) (cdr shown))))
