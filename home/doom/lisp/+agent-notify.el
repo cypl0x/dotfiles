@@ -210,6 +210,53 @@ You are most likely still there."
             (format "Finished after %s" (+agent-notify--duration took))))))
       ('clean-up (+agent-notify--close buffer)))))
 
+;;;; The context is nearly full ──────────────────────────────────────────────
+;;
+;; Claude Code's hook (home/claude/context-watch.sh) warns when a session's
+;; context is nearly full.  It knows the session by its id and its directory
+;; only: with two or three sessions in agent-shell, "Session in doom." did
+;; not say which.  The hook asks here first.  A session of agent-shell is
+;; announced under the name its buffer has, and a click goes to it; any other
+;; session the hook announces itself.
+
+(defun +agent-notify-session-buffer (id)
+  "The agent-shell buffer of the session with the id ID, or nil."
+  (seq-find (lambda (buffer)
+              (with-current-buffer buffer
+                (and (derived-mode-p 'agent-shell-mode)
+                     (bound-and-true-p agent-shell--state)
+                     (equal id (ignore-errors
+                                 (map-nested-elt agent-shell--state '(:session :id)))))))
+            (buffer-list)))
+
+(defun +agent-notify--wrap (text width)
+  "TEXT in lines of at most WIDTH characters.
+The notification daemon shows 41 whole; longer ones it cuts or breaks badly."
+  (with-temp-buffer
+    (insert text)
+    (let ((fill-column width) (sentence-end-double-space nil))
+      (fill-region (point-min) (point-max)))
+    (string-trim (buffer-string))))
+
+(defun +agent-notify-context (id left)
+  "Say that the session ID has LEFT percent of its context left.
+For the context hook.  Returns t when ID is a session of agent-shell and the
+notification was sent (the hook then sends none of its own), else nil.
+Sent also while you look at the session: what to do is in no buffer yet."
+  (when-let* ((buffer (+agent-notify-session-buffer id)))
+    (+agent-notify--close buffer 'context)
+    (let ((title (format "Claude: %d%% context left" left))
+          (body (concat (+agent-notify--wrap (+agent-notify--name buffer) 41) "\n"
+                        "It was told to reach a stopping point\n"
+                        "and to write its notes for the summary.\n"
+                        "When it stops, type /compact there.\n"
+                        "A click goes to the session.")))
+      (when (fboundp '+notify--log) (+notify--log title body 'critical))
+      (when-let* ((sent (funcall +agent-notify-send-function buffer 'context title body)))
+        (with-current-buffer buffer
+          (push (cons 'context sent) +agent-notify--open))
+        t))))
+
 ;;;; Wiring ──────────────────────────────────────────────────────────────────
 
 (defun +agent-notify--subscribe (buffer)

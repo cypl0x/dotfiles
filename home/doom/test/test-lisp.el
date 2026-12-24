@@ -5122,6 +5122,39 @@ instead of going to the desktop, and `watching' saying whether you look."
     (+agent-notify--on-event '((:event . input-submitted)))
     (should (equal closed '(1)))))
 
+(ert-deftest agent-notify/the-context-warning-names-the-session ()
+  ;; The hook knows an id; with several sessions the notification must say which.
+  (test-agent-notify--with
+    (rename-buffer "*Claude @ dotfiles: A session with quite a long title to wrap*" t)
+    (setq-local major-mode 'agent-shell-mode)
+    (setq-local agent-shell--state '((:session . ((:id . "id-1")))))
+    (let ((other (generate-new-buffer "*Claude @ vault: Another*")))
+      (unwind-protect
+          (progn
+            (with-current-buffer other
+              (setq-local major-mode 'agent-shell-mode)
+              (setq-local agent-shell--state '((:session . ((:id . "id-2"))))))
+            (should (eq (+agent-notify-session-buffer "id-2") other))
+            ;; Sent although you look at it: what to do stands in no buffer yet.
+            (setq watching t)
+            (should (eq (+agent-notify-context "id-1" 12) t))
+            (pcase-let ((`(,kind ,title ,body) (car sent)))
+              (should (eq kind 'context))
+              (should (equal title "Claude: 12% context left"))
+              (should (<= (length title) 30))
+              (should (string-prefix-p "Claude @ dotfiles: A session with quite a\nlong title to wrap\n" body))
+              (should (string-search "/compact" body))
+              ;; No line the notification daemon would cut.
+              (should (seq-every-p (lambda (line) (<= (length line) 41)) (split-string body "\n"))))
+            (should (equal +agent-notify--open '((context . 1))))
+            ;; A second warning replaces the first.
+            (+agent-notify-context "id-1" 8)
+            (should (equal closed '(1)))
+            (should (equal +agent-notify--open '((context . 2))))
+            ;; A session that is not agent-shell's: the hook announces it itself.
+            (should-not (+agent-notify-context "id-9" 12)))
+        (kill-buffer other)))))
+
 (ert-deftest agent-notify/one-of-a-kind-and-kinds-can-be-switched-off ()
   (test-agent-notify--with
     (+agent-notify--on-event '((:event . error) (:data . ((:message . "overloaded")))))

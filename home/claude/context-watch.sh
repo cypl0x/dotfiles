@@ -15,11 +15,11 @@ sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
 [ -n "$sid" ] || exit 0
 run=${XDG_RUNTIME_DIR:-/tmp}
 left=$(cut -d. -f1 "$run/claude-ctx-$sid" 2>/dev/null)
+transcript=$(jq -r '.transcript_path // empty' <<<"$input" 2>/dev/null)
 if [ -z "$left" ]; then
   # No status line (a session run through the SDK, as from Emacs): take
   # what the last answer used from the transcript, against the window at
   # which Claude Code compacts (400k unless changed with /autocompact).
-  transcript=$(jq -r '.transcript_path // empty' <<<"$input" 2>/dev/null)
   window=${CLAUDE_AUTOCOMPACT_WINDOW:-400000}
   if [ -r "$transcript" ]; then
     used=$(tail -n 200 "$transcript" 2>/dev/null |
@@ -41,17 +41,40 @@ notes="$run/claude-compact-$sid.md"
 
 # Lines of at most 41 characters and a title of at most 30: swaync shows
 # those whole (measured on the thinkpad, see the dotfiles memory).
+#
+# Which session?  With several running, "Session in doom." (the directory
+# it happened to be in) did not say.  A session of agent-shell is announced
+# by Emacs, under the name its buffer has, and a click goes to it
+# (+agent-notify.el).  Any other session is named here: the project it began
+# in and the title Claude Code gave it.
 if command -v notify-send >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
-  cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)
-  notify-send -t 0 -a "Claude Code" "Claude: ${left}% context left" \
-    "Session in $(basename "${cwd:-?}").
-The model was told to reach a stopping
-point and to write its notes for the
-summary. When it stops, type:
-  /compact
-The notes are passed on by a hook; no
-copying needed. Automatic compaction
-uses them too." >/dev/null 2>&1 || true
+  shown=
+  case $sid in
+  *[!0-9a-fA-F-]*) ;; # not an id to put into Lisp
+  *)
+    if command -v emacsclient >/dev/null 2>&1; then
+      shown=$(timeout 2 emacsclient -e \
+        "(and (fboundp '+agent-notify-context) (+agent-notify-context \"$sid\" $left))" 2>/dev/null)
+    fi
+    ;;
+  esac
+  if [ "$shown" != t ]; then
+    cwd=$(jq -r '.cwd // empty' <<<"$input" 2>/dev/null)
+    began='' title=''
+    if [ -r "$transcript" ]; then
+      began=$(head -n 40 "$transcript" 2>/dev/null | jq -r 'select(.cwd != null) | .cwd' 2>/dev/null | head -n 1)
+      title=$(tail -n 400 "$transcript" 2>/dev/null |
+        jq -r 'select(.type == "custom-title" or .type == "ai-title") | .customTitle // .aiTitle // empty' 2>/dev/null |
+        tail -n 1)
+    fi
+    began=${began:-$cwd}
+    name=$(basename "${began:-?}")${title:+: $title}
+    notify-send -t 0 -a "Claude Code" "Claude: ${left}% context left" \
+      "$(printf '%s\n' "$name" | fold -s -w 41 | sed 's/ *$//')
+It was told to reach a stopping point
+and to write its notes for the summary.
+When it stops, type /compact there." >/dev/null 2>&1 || true
+  fi
 fi
 
 jq -n --arg left "$left" --arg notes "$notes" '{hookSpecificOutput: {hookEventName: "PostToolUse",
