@@ -125,10 +125,8 @@
 ;; Spaced repetition on plain Org headings; leo lookups become cards (+vocab.el).
 ;; The awk scripts find due cards fast, so they ship with the package.
 (package! org-fc :recipe (:host github :repo "l3kn/org-fc" :files (:defaults "awk")))
-;; gt: multi-engine translation incl. DeepL. Explicit recipe — the bare name
-;; isn't in Doom's straight recipe repos (doom sync: "Could not find package").
-(package! go-translate
-  :recipe (:host github :repo "lorniu/go-translate"))
+;; Sentences and paragraphs are translated by lisp/+translate.el, without a
+;; package (go-translate was here; it needs pdd, which was never installed).
 (package! frameshot)           ;; screenshot tool
 (package! monet
   :recipe (:host github :repo "stevemolitor/monet"))

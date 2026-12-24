@@ -496,44 +496,16 @@
 ;; start and made capture buffers wait on it (removed 2026-11-05).
 ;; ---------------------------------------------------------------------------
 ;; Translation
-;;   SPC l t  → go-translate, quick popup (Google/Bing, no key needed)
-;;   SPC l T  → go-translate via DeepL (needs a token, see below)
+;;   SPC l t  → the region or paragraph, translated (lisp/+translate.el:
+;;               Claude, DeepL with a key, Google without)
+;;   SPC l T  → the same, put in place of the original
+;;   SPC l e  → which engine answers
 ;;   SPC l w  → leo.dict.leo.org word lookup (fast DE<->EN, no key)
 ;; ---------------------------------------------------------------------------
 
-(use-package! go-translate
-  :defer t
-  :init
-  (map! :leader
-        (:prefix ("l" . "language/translate")
-         :desc "Translate (Google/Bing)" "t" #'gt-do-translate
-         :desc "Translate (DeepL)"       "T" #'+gt-deepl-translate
-         :desc "leo word lookup"         "w" #'leo-translate-word))
-  :config
-  (setq gt-langs '(en de)
-        gt-default-translator
-        (gt-translator
-         :taker   (gt-taker :langs '(en de) :prompt t)
-         :engines (list (gt-google-engine) (gt-bing-engine))
-         :render  (gt-buffer-render)))
-
-  ;; DeepL token: $DEEPL_AUTH_KEY, else ~/.authinfo(.gpg) line like
-  ;;   machine api-free.deepl.com login apikey password <KEY>
-  (setq gt-deepl-token
-        (or (getenv "DEEPL_AUTH_KEY")
-            (auth-source-pick-first-password :host "api-free.deepl.com")
-            (auth-source-pick-first-password :host "api.deepl.com")))
-
-  (defun +gt-deepl-translate ()
-    "Translate the region/word/buffer with DeepL."
-    (interactive)
-    (unless gt-deepl-token
-      (user-error "No DeepL token — set $DEEPL_AUTH_KEY or add api-free.deepl.com to ~/.authinfo"))
-    (gt-start
-     (gt-translator
-      :taker   (gt-taker :langs '(en de) :prompt t)
-      :engines (gt-deepl-engine :key gt-deepl-token)
-      :render  (gt-buffer-render)))))
+(map! :leader
+      (:prefix ("l" . "language/translate")
+       :desc "leo word lookup" "w" #'leo-translate-word))
 
 ;; leo ends with `switch-to-buffer-other-window', which falls back to a new frame
 ;; when the selected window can't be split (popup, capture frame); Hyprland then
@@ -655,6 +627,7 @@
 (load! "lisp/+tailscale")    ;; SPC o n: tailnet peers, settings transient, tailscaled log
 (load! "lisp/+pide")         ;; SPC t P: Isabelle/PIDE-style panels (Output, Problems, Outline)
 (load! "lisp/+vocab")        ;; leo lookups → org-fc cards; SPC l r review, SPC l v file
+(load! "lisp/+translate")    ;; SPC l t: region or paragraph translated (Claude, DeepL, Google)
 (load! "lisp/+docs")         ;; SPC h /: every own command; learning path, Info manual
 (load! "lisp/+discover")     ;; C-ß: one place to start looking (keys, commands, manuals, your words)
 (load! "lisp/+completion")   ;; C-SPC: completion sources by context (links, tags, words, code)

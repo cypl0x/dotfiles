@@ -6442,3 +6442,123 @@ it is text."
       (delete-file file)))
   ;; No display to measure on (batch): the width asked for stands.
   (should (= (+perf-image-no-upscale 800 "/nowhere/x.png") 800)))
+
+;;; +translate: sentences and paragraphs
+
+(load (expand-file-name "+translate" test-lisp-dir) nil t)
+
+(ert-deftest translate/the-direction-needs-no-asking ()
+  "German goes into English and English into German; what is neither goes
+into your own language."
+  (let ((+translate-languages '("de" "en")))
+    (should (equal (+translate-language-of "Das Wetter ist heute schön und wir gehen an den See.") "de"))
+    (should (equal (+translate-language-of "The weather is fine and we walk to the lake.") "en"))
+    (should-not (+translate-language-of "foo_bar(baz)"))
+    (should (equal (+translate-target-for "Ich habe das noch nicht gelesen.") "en"))
+    (should (equal (+translate-target-for "I have not read that yet.") "de"))
+    (should (equal (+translate-target-for "foo_bar(baz)") "de"))))
+
+(ert-deftest translate/what-is-taken ()
+  "The region if there is one, else the paragraph; in Org a heading's
+title without its stars, keyword and tags."
+  (with-temp-buffer
+    (insert "First paragraph,\nsecond line.\n\nSecond paragraph.\n")
+    (goto-char 3)
+    (pcase-let ((`(,beg . ,end) (+translate--bounds)))
+      (should (equal (buffer-substring beg end) "First paragraph,\nsecond line.")))
+    (transient-mark-mode 1)
+    (set-mark 1) (goto-char 6) (activate-mark)
+    (pcase-let ((`(,beg . ,end) (+translate--bounds)))
+      (should (equal (buffer-substring beg end) "First"))))
+  (with-temp-buffer
+    (org-mode)
+    (insert "* TODO Buy the bread :home:\nA paragraph of the note,\nin two lines.\n\n| a | table |\n")
+    (goto-char 5)
+    (pcase-let ((`(,beg . ,end) (+translate--bounds)))
+      (should (equal (buffer-substring-no-properties beg end) "Buy the bread")))
+    (search-forward "note")
+    (pcase-let ((`(,beg . ,end) (+translate--bounds)))
+      (should (equal (buffer-substring-no-properties beg end) "A paragraph of the note,\nin two lines.")))))
+
+(ert-deftest translate/engines-and-their-answers ()
+  "The first engine that can be used answers; DeepL needs a key.  What the
+services send back is read as they document it."
+  (cl-letf (((symbol-function '+translate--deepl-key) #'ignore)
+            ((symbol-function '+translate-usable-p)
+             (let ((real (symbol-function '+translate-usable-p)))
+               (lambda (engine) (if (eq engine 'claude) nil (funcall real engine))))))
+    (let ((+translate-engines '(claude deepl google)) (+translate-engine nil))
+      (should (eq (+translate-engine) 'google))
+      (let ((+translate-engine 'deepl))     ; chosen, but without a key
+        (should (eq (+translate-engine) 'google)))))
+  (with-temp-buffer
+    (insert "{\"translations\":[{\"detected_source_language\":\"EN\",\"text\":\"Hallo, Welt!\"}]}")
+    (goto-char (point-min))
+    (should (equal (+translate--deepl-parse 200) "Hallo, Welt!"))
+    (should (string-search "key" (cadr (should-error (+translate--deepl-parse 403)))))
+    (should (string-search "used up" (cadr (should-error (+translate--deepl-parse 456))))))
+  (with-temp-buffer
+    (insert "[[[\"Das Wetter ist schön. \",\"The weather is fine. \",null,null,3],[\"Wir gehen.\",\"We walk.\",null,null,3],[null,null,\"x\"]],null,\"en\"]")
+    (goto-char (point-min))
+    (should (equal (+translate--google-parse 200) "Das Wetter ist schön. Wir gehen."))))
+
+(ert-deftest translate/verbatim-parts-do-not-go-to-the-engine ()
+  "Keys, commands and code come back as they were, whatever the engine does."
+  (pcase-let ((`(,masked . ,parts)
+               (+translate--protect "Press =SPC f s= to save, or run ~save-buffer~ and `git add`. a = b = c")))
+    (should (equal masked "Press ⟦1⟧ to save, or run ⟦2⟧ and ⟦3⟧. a = b = c"))
+    (should (equal parts '("=SPC f s=" "~save-buffer~" "`git add`")))
+    (should (equal (+translate--restore "Drücke ⟦1⟧ zum Speichern, oder ⟦ 2 ⟧ und ⟦3⟧." parts)
+                   "Drücke =SPC f s= zum Speichern, oder ~save-buffer~ und `git add`."))
+    ;; A number the engine lost is not lost with it.
+    (should (equal (+translate--restore "Drücke ⟦1⟧ zum Speichern." parts)
+                   "Drücke =SPC f s= zum Speichern. ~save-buffer~ `git add`")))
+  (let (sent)
+    (cl-letf (((symbol-function '+translate-google)
+               (lambda (text _target callback) (setq sent text) (funcall callback "Drücke ⟦1⟧." nil))))
+      (+translate-run 'google "Press =C-c C-c=." "de"
+                      (lambda (translation _) (should (equal translation "Drücke =C-c C-c=."))))
+      (should (equal sent "Press ⟦1⟧.")))))
+
+(ert-deftest translate/the-answer-replaces-the-original-once ()
+  "Replacing is one change, undone in one; a changed original is not
+overwritten.  The window shows original and translation, and the engine
+can be changed there."
+  (let ((asked nil) (answer nil))
+    (cl-letf (((symbol-function '+translate-run)
+               (lambda (engine text target callback)
+                 (push (list engine text target) asked)
+                 (setq answer callback)))
+              ((symbol-function '+translate-usable-p) (lambda (_) t)))
+      (let ((+translate-engines '(claude google)) (+translate-engine nil)
+            (source (generate-new-buffer "translate-source")))
+        (unwind-protect
+            (with-current-buffer source
+              (insert "Before.\n\nThe weather is fine and we walk to the lake.\n\nAfter.\n")
+              (goto-char 15)
+              (save-window-excursion
+                (+translate/dwim)
+                (should (equal (car asked) '(claude "The weather is fine and we walk to the lake." "de")))
+                (with-current-buffer "*translation*"
+                  (should (string-search "asking" (substring-no-properties header-line-format)))
+                  (should-error (+translate/copy))
+                  (funcall answer "Das Wetter ist schön und wir gehen an den See." nil)
+                  (should (string-search "The weather is fine" (buffer-string)))
+                  (should (string-search "Das Wetter ist schön" (buffer-string)))
+                  (should (string-search "done" (substring-no-properties header-line-format)))
+                  ;; Another engine, the other way: asked again with the same text.
+                  (+translate/other-engine)
+                  (should (eq (car (car asked)) 'google))
+                  (funcall answer "Das Wetter ist gut." nil)
+                  (+translate/replace-original)))
+              (should (equal (buffer-string) "Before.\n\nDas Wetter ist gut.\n\nAfter.\n"))
+              ;; A changed original is left alone.
+              (goto-char 12)
+              (+translate/replace)
+              (should (equal (nth 2 (car asked)) "en"))
+              (goto-char 10) (insert "X")
+              (funcall answer "The weather is good." nil)
+              (should (string-search "XDas Wetter" (buffer-string)))
+              (should (equal (current-kill 0) "The weather is good.")))
+          (kill-buffer source)
+          (when (get-buffer "*translation*") (kill-buffer "*translation*")))))))
