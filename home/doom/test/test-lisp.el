@@ -6870,3 +6870,70 @@ the connection open and says nothing when ANSWER is nil."
   (let ((answer (generate-new-buffer " *http dict.leo.org:443*")))
     (should-error (+prose--leo-read answer (search-forward "\n\n")))
     (should-not (buffer-live-p answer))))
+
+;;; +perf: the idle collection waits until it is worth it
+
+(ert-deftest perf/idle-gc-waits-longer-the-less-there-is-to-collect ()
+  (let ((+perf-idle-gc-min-fill 0.25)
+        (+perf-idle-gc-wait '(60 . 4)))
+    ;; Little allocated: no idle collection at all.
+    (should-not (+perf-idle-gc-wait 0.0))
+    (should-not (+perf-idle-gc-wait 0.2))
+    ;; Just worth it: a long pause.  Nearly full and beyond: a short one.
+    (should (= (+perf-idle-gc-wait 0.25) 60))
+    (should (= (+perf-idle-gc-wait 0.9) 4))
+    (should (= (+perf-idle-gc-wait 3.0) 4))
+    ;; Between them it falls evenly.
+    (should (< 4 (+perf-idle-gc-wait 0.7) (+perf-idle-gc-wait 0.4) 60))
+    (should (< (abs (- (+perf-idle-gc-wait 0.575) 32)) 0.001))))
+
+(ert-deftest perf/allocation-estimate-follows-what-is-allocated ()
+  (let ((before (+perf-allocated))
+        (kept (make-list 100000 nil)))
+    ;; 100 000 conses are 1.6 MB; the test itself allocates a little more.
+    (should (< 1.6e6 (- (+perf-allocated) before) 2.0e6))
+    (should (= (length kept) 100000)))
+  (let ((before (+perf-allocated))
+        (kept (make-string 1000000 ?x)))
+    (should (< 1.0e6 (- (+perf-allocated) before) 1.1e6))
+    (should (= (length kept) 1000000)))
+  ;; A collection sets the count back.
+  (garbage-collect)
+  (should (< (+perf-allocated-since-gc) 1.0e6)))
+
+(defvar gcmh-high-cons-threshold)
+(defvar gcmh-idle-timer)
+(ert-deftest perf/idle-gc-runs-only-when-due ()
+  (let* ((gcmh-high-cons-threshold 1000)
+         (gcmh-idle-timer nil)
+         (+perf-idle-gc-min-fill 0.25)
+         (+perf-idle-gc-wait '(60 . 4))
+         (+perf-idle-gc-counts (cons 0 0))
+         (allocated 0) (idle 0) (ran 0)
+         (collect (lambda () (cl-incf ran))))
+    (cl-letf (((symbol-function '+perf-allocated-since-gc) (lambda () allocated))
+              ((symbol-function 'current-idle-time) (lambda () (seconds-to-time idle)))
+              ((symbol-function 'gcmh-idle-garbage-collect) #'ignore))
+      (unwind-protect
+          (cl-flet ((next-look () (and (timerp gcmh-idle-timer)
+                                       (round (float-time (time-subtract (timer--time gcmh-idle-timer) nil))))))
+            ;; A pause of 4 s with almost nothing allocated: put off, looked at again in 30 s.
+            (setq allocated 50 idle 4)
+            (+perf-idle-gc-when-worth-it-a collect)
+            (should (= ran 0))
+            (should (= (next-look) 30))
+            ;; Half full after 4 s: not yet (about 39 s are needed), looked at again soon.
+            (setq allocated 500)
+            (+perf-idle-gc-when-worth-it-a collect)
+            (should (= ran 0))
+            (should (= (next-look) 10))
+            ;; Half full and idle for a minute: now.
+            (setq idle 60)
+            (+perf-idle-gc-when-worth-it-a collect)
+            (should (= ran 1))
+            ;; Nearly full: after the short pause already.
+            (setq allocated 950 idle 4)
+            (+perf-idle-gc-when-worth-it-a collect)
+            (should (= ran 2))
+            (should (equal +perf-idle-gc-counts '(2 . 2))))
+        (when (timerp gcmh-idle-timer) (cancel-timer gcmh-idle-timer))))))

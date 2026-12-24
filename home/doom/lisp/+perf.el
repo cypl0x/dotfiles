@@ -98,6 +98,86 @@ duplicates, then SEQUENCE2's that are new."
   (setq gcmh-low-cons-threshold  (* 128 1024 1024)
         gcmh-high-cons-threshold (* 256 1024 1024)))
 
+;; That left the pause itself: gcmh collects a few seconds after *every*
+;; command, however little was allocated since the last collection, so a
+;; thinking pause of 4 s still ended in a freeze of 0.4 s (2026-12-24: 2178
+;; collections in 17 h, one per 28 s, 20 % of the CPU samples).  A
+;; collection costs the same whether it frees 2 MB or 200, and it only
+;; hurts when the next key comes during it.  So: none at all while the
+;; threshold is mostly unused, and the emptier it is, the longer Emacs must
+;; have been idle (a long pause is less likely to end in the next half
+;; second than a short one).  Nearly full, it collects after a short pause
+;; as before, because the collection that comes at the threshold is in the
+;; middle of a command for certain.
+(defcustom +perf-idle-gc-min-fill 0.25
+  "Share of `gcmh-high-cons-threshold' below which idle time collects nothing.
+What was allocated since the last collection, as a part of the threshold."
+  :type 'number :group 'convenience)
+
+(defcustom +perf-idle-gc-wait '(60 . 4)
+  "Seconds Emacs must be idle before it collects garbage: (EMPTY . FULL).
+EMPTY holds when just `+perf-idle-gc-min-fill' of the threshold is used,
+FULL from nine tenths on; between them the wait falls evenly."
+  :type '(cons number number) :group 'convenience)
+
+(defvar +perf--gc-base 0
+  "`+perf-allocated' at the end of the last collection.")
+
+(defvar +perf-idle-gc-counts (cons 0 0)
+  "Idle collections since start: (DONE . PUT-OFF).")
+
+(defun +perf-allocated ()
+  "Bytes of Lisp data allocated since Emacs started, estimated.
+From `memory-use-counts' and the size of each kind of object.  Within a
+few percent of what the collector itself counts, except for very small
+vectors (a quarter too low: their headers are not in the counts)."
+  (pcase-let ((`(,conses ,floats ,cells ,symbols ,chars ,intervals ,strings)
+               (memory-use-counts)))
+    (+ (* 16 conses) (* 8 floats) (* 8 cells) (* 48 symbols)
+       chars (* 56 intervals) (* 48 strings))))
+
+(defun +perf--gc-note ()
+  "Remember how much had been allocated when a collection ended."
+  (setq +perf--gc-base (+perf-allocated)))
+(add-hook 'post-gc-hook #'+perf--gc-note)
+
+(defun +perf-allocated-since-gc ()
+  "Bytes allocated since the last garbage collection, estimated."
+  (max 0 (- (+perf-allocated) +perf--gc-base)))
+
+(defun +perf-idle-gc-wait (fill)
+  "Seconds of idleness an idle collection needs at FILL, or nil for none.
+FILL is the used share of the threshold, see `+perf-idle-gc-min-fill'."
+  (when (>= fill +perf-idle-gc-min-fill)
+    (let* ((full 0.9)
+           (way (if (>= +perf-idle-gc-min-fill full) 1.0
+                  (min 1.0 (/ (- fill +perf-idle-gc-min-fill)
+                              (- full +perf-idle-gc-min-fill))))))
+      (+ (car +perf-idle-gc-wait)
+         (* way (- (cdr +perf-idle-gc-wait) (car +perf-idle-gc-wait)))))))
+
+(defvar gcmh-idle-timer)
+(declare-function gcmh-idle-garbage-collect "ext:gcmh" ())
+
+(defun +perf-idle-gc-when-worth-it-a (fn)
+  "Around `gcmh-idle-garbage-collect' (FN): collect only when it is worth it.
+Otherwise look again later.  The timer is gcmh's own, so the next command
+cancels it and the count starts anew."
+  (let* ((fill (/ (float (+perf-allocated-since-gc)) gcmh-high-cons-threshold))
+         (wait (+perf-idle-gc-wait fill))
+         (idle (float-time (or (current-idle-time) 0))))
+    (if (and wait (>= idle wait))
+        (progn (cl-incf (car +perf-idle-gc-counts))
+               (funcall fn))
+      (cl-incf (cdr +perf-idle-gc-counts))
+      (when (timerp gcmh-idle-timer) (cancel-timer gcmh-idle-timer))
+      (setq gcmh-idle-timer
+            (run-with-timer (if wait (max 1 (min 10 (- wait idle))) 30)
+                            nil #'gcmh-idle-garbage-collect)))))
+
+(with-eval-after-load 'gcmh
+  (advice-add 'gcmh-idle-garbage-collect :around #'+perf-idle-gc-when-worth-it-a))
+
 
 ;;;; Freeze recorder: the next long freeze diagnoses itself
 
