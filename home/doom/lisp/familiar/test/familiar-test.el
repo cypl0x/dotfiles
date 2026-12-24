@@ -829,3 +829,31 @@ a refusal is an MCP error, not a hang."
         (familiar-fix "make it 2"))
       ;; the buffer is gone; the answer arrives
       (funcall callback "(defun f () 2)" nil))))
+
+;; gptel's; given a value here so that it is special without gptel loaded.
+(defvar gptel--request-alist nil)
+
+(ert-deftest familiar/abort-stops-api-requests-and-busy-agents ()
+  (let* ((asked-from (generate-new-buffer "asked-from"))
+         ;; With gptel loaded its accessor is compiled in (a struct's is, on
+         ;; load too) and no stub of it is called: a real state machine then.
+         (fsm1 (if (fboundp 'gptel-make-fsm)
+                   (gptel-make-fsm :info (list :buffer asked-from))
+                 'fsm1))
+         aborted cancelled)
+    (unwind-protect
+        (let ((gptel--request-alist
+               (list (list 'proc1 fsm1) (list 'proc2 fsm1) (list 'proc3 'gone))))
+         (cl-letf (((symbol-function 'gptel-fsm-info)
+                   (lambda (fsm) (if (eq fsm fsm1) (list :buffer asked-from) (error "No info"))))
+                  ((symbol-function 'gptel-abort) (lambda (buffer) (push buffer aborted)))
+                  ((symbol-function 'familiar-agent-sessions) (lambda () '(idle busy)))
+                  ((symbol-function 'familiar-agent-busy-p) (lambda (s) (eq s 'busy)))
+                  ((symbol-function 'familiar-agent-cancel) (lambda (s) (push s cancelled))))
+          (should (= (familiar-abort) 2))
+          (should (equal aborted (list asked-from)))   ; once per buffer
+          (should (equal cancelled '(busy)))
+          (let ((gptel--request-alist nil))
+            (cl-letf (((symbol-function 'familiar-agent-sessions) (lambda () nil)))
+              (should (= (familiar-abort) 0))))))
+      (kill-buffer asked-from))))

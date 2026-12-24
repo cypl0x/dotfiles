@@ -578,6 +578,42 @@ lookup would cost a round trip per request."
   "TEXT in a Markdown code fence named after the major mode."
   (format "```%s\n%s\n```" (string-remove-suffix "-mode" (symbol-name major-mode)) text))
 
+;;;; Stopping
+
+(defvar gptel--request-alist)
+(declare-function gptel-abort "ext:gptel-request" (buf))
+(declare-function gptel-fsm-info "ext:gptel-request" (fsm) t)
+(declare-function familiar-agent-sessions "familiar-agent" ())
+(declare-function familiar-agent-busy-p "familiar-agent" (session))
+(declare-function familiar-agent-cancel "familiar-agent" (session))
+
+;;;###autoload
+(defun familiar-abort ()
+  "Stop every answer being waited for: requests to the API and agent turns.
+An explain or review had no way to be stopped (`gptel-abort' wants the
+buffer it was asked from, an agent's turn none at all).  This stops all
+of them, gptel's own requests included; what has arrived stays."
+  (interactive)
+  (let ((stopped 0))
+    (when (bound-and-true-p gptel--request-alist)
+      (dolist (buffer (delete-dups
+                       (delq nil (mapcar (lambda (entry)
+                                           (ignore-errors
+                                             (plist-get (gptel-fsm-info (cadr entry)) :buffer)))
+                                         gptel--request-alist))))
+        (when (buffer-live-p buffer)
+          (gptel-abort buffer)
+          (setq stopped (1+ stopped)))))
+    (when (fboundp 'familiar-agent-sessions)
+      (dolist (session (familiar-agent-sessions))
+        (when (familiar-agent-busy-p session)
+          (familiar-agent-cancel session)
+          (setq stopped (1+ stopped)))))
+    (message (if (> stopped 0)
+                 (format "✦ familiar: stopping %d request%s" stopped (if (= stopped 1) "" "s"))
+               "✦ familiar: nothing is being answered"))
+    stopped))
+
 (defun familiar--unfence (text)
   "Strip a single surrounding Markdown code fence from TEXT, if any."
   (let ((s (string-trim text)))

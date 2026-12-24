@@ -220,7 +220,8 @@ Their conversations stay and are resumed when you follow one up."
    ("v" "Review diff" familiar-review)
    ("C" "Commit message" familiar-commit-message)
    ("TAB" "Complete here" familiar-complete)
-   ("R" "Rename buffer" familiar-rename-buffer)])
+   ("R" "Rename buffer" familiar-rename-buffer)
+   ("X" "Stop what is being answered" familiar-abort)])
 
 (transient-define-group familiar-menu-by-group
   ["Answered by"
