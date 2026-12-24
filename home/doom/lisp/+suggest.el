@@ -229,6 +229,10 @@ nothing."
 (add-hook! '(org-mode-hook markdown-mode-hook) #'+suggest-prose-h)
 
 (map! :after org :map org-mode-map :i "M-n" #'+suggest/next :i "M-p" #'+suggest/previous)
+;; The buffer an assistant prompt is written in is an Org buffer too, but
+;; there these keys are the earlier prompts, as its top line says.
+(map! :after familiar-ask :map familiar-ask-edit-mode-map
+      :i "M-n" #'familiar-ask-edit-next :i "M-p" #'familiar-ask-edit-previous)
 (map! :after markdown-mode :map markdown-mode-map :i "M-n" #'+suggest/next :i "M-p" #'+suggest/previous)
 
 ;; M-RET in Org is a new item or heading, also while a suggestion shows.
