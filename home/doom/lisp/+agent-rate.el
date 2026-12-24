@@ -90,7 +90,9 @@ not invent requirements, names or facts in the rewrite."
             (if (string-empty-p tip) "" (concat " " tip))
             (when better
               (let* ((lines (split-string better "\n"))
-                     (shown (seq-take lines 2)))
+                     ;; The box is a few lines high: a glimpse, C-c C-v has it all.
+                     (shown (mapcar (lambda (line) (truncate-string-to-width line 150 nil nil t))
+                                    (seq-take lines 2))))
                 (concat "\n↳ " (string-join shown "\n  ")
                         (if (> (length lines) 2) " …" "")
                         "\n  C-c C-r takes it · C-c C-v compares"))))))
