@@ -451,6 +451,19 @@ Does nothing unless `familiar-trace-mode' is on and an agent acts."
   (when (and familiar-trace-persist familiar-trace--marked buffer-file-name)
     (familiar-trace--save-marks buffer-file-name)))
 
+(defun familiar-trace--pieces (beg end)
+  "BEG to END cut at the line ends: a list of (BEG . END).
+A stretch is kept line by line, so that a change in one line of it loses
+that line's mark and not the whole stretch's."
+  (let (pieces)
+    (save-excursion
+      (goto-char beg)
+      (while (< (point) end)
+        (let ((stop (min end (line-beginning-position 2))))
+          (push (cons (point) stop) pieces)
+          (goto-char stop))))
+    (nreverse pieces)))
+
 (defun familiar-trace--save-marks (file)
   "Write the agents' stretches of the current buffer to the store of FILE.
 The buffer has to hold what FILE holds."
@@ -460,41 +473,59 @@ The buffer has to hold what FILE holds."
       (if (null runs)
           (when (file-exists-p store) (delete-file store))
         (make-directory familiar-trace-directory t)
-        (let ((marks (save-restriction
-                       (widen)
+        (let* ((stamps nil)
+               (marks
+                (save-restriction
+                  (widen)
+                  (mapcan
+                   (pcase-lambda (`(,b ,e ,stamp))
+                     (let ((index (or (cl-position stamp stamps)
+                                      (progn (setq stamps (append stamps (list stamp)))
+                                             (1- (length stamps))))))
                        (mapcar
-                        (pcase-lambda (`(,b ,e ,stamp))
-                          (list b e (plist-get stamp :id) (plist-get stamp :name)
-                                (plist-get stamp :time)
-                                (secure-hash 'sha1 (buffer-substring-no-properties b e))
-                                (buffer-substring-no-properties b (min e (+ b 40)))))
-                        runs)))
-              (print-length nil) (print-level nil)
-              (coding-system-for-write 'utf-8-unix))
-          (write-region (prin1-to-string (list :file file :marks marks))
-                        nil store nil 'silent))))))
+                        (pcase-lambda (`(,pb . ,pe))
+                          (list pb pe index
+                                (substring (secure-hash 'sha1 (buffer-substring-no-properties
+                                                               pb pe))
+                                           0 16)
+                                (buffer-substring-no-properties pb (min pe (+ pb 24)))))
+                        (familiar-trace--pieces b e))))
+                   runs)))
+               (print-length nil) (print-level nil)
+               (coding-system-for-write 'utf-8-unix))
+          (write-region
+           (prin1-to-string
+            (list :version 2 :file file
+                  :stamps (mapcar (lambda (stamp)
+                                    (list (plist-get stamp :id) (plist-get stamp :name)
+                                          (plist-get stamp :time)))
+                                  stamps)
+                  :marks marks))
+           nil store nil 'silent))))))
 
-(defun familiar-trace--find (beg len hash head)
-  "Where the stretch of LEN characters with HASH is now: at BEG, or elsewhere.
-HEAD is how it begins.  Of several places the one nearest to BEG; nil if
-the text is no longer there."
-  (cl-flet ((here-p (b) (and (>= b (point-min)) (<= (+ b len) (point-max))
-                             (equal (secure-hash 'sha1 (buffer-substring-no-properties
-                                                        b (+ b len)))
-                                    hash))))
-    (if (here-p beg)
-        beg
-      (unless (string-empty-p head)
-        (save-excursion
-          (goto-char (point-min))
-          (let ((tries 0) best)
-            (while (and (< tries 200) (search-forward head nil t))
-              (setq tries (1+ tries))
-              (let ((b (match-beginning 0)))
-                (when (and (here-p b)
-                           (or (null best) (< (abs (- b beg)) (abs (- best beg)))))
-                  (setq best b))))
-            best))))))
+(defun familiar-trace--find (beg len hash head &optional guess)
+  "Where the LEN characters with HASH are now: at GUESS, at BEG, or elsewhere.
+HEAD is how they begin; they are looked for elsewhere only if that is
+enough to tell them from other text (not a blank line, not a lone brace).
+Of several places the one nearest to BEG; nil if the text is gone."
+  (cl-flet ((here-p (b) (and b (>= b (point-min)) (<= (+ b len) (point-max))
+                             (string-prefix-p
+                              hash (secure-hash 'sha1 (buffer-substring-no-properties
+                                                       b (+ b len)))))))
+    (cond
+     ((here-p guess) guess)
+     ((here-p beg) beg)
+     ((>= (length (string-trim head)) 8)
+      (save-excursion
+        (goto-char (point-min))
+        (let ((tries 0) best)
+          (while (and (< tries 200) (search-forward head nil t))
+            (setq tries (1+ tries))
+            (let ((b (match-beginning 0)))
+              (when (and (here-p b)
+                         (or (null best) (< (abs (- b beg)) (abs (- best beg)))))
+                (setq best b))))
+          best))))))
 
 (defun familiar-trace--restore ()
   "Reapply the stretches kept for the current buffer's file where the text is."
@@ -514,14 +545,32 @@ the text is no longer there."
                     (marks (plist-get data :marks)))
           (save-restriction
             (widen)
-            (let (stamps)
-              (pcase-dolist (`(,beg ,end ,id ,name ,time ,hash ,head) marks)
-                (when-let* ((at (familiar-trace--find beg (- end beg) hash head)))
-                  (let* ((key (list id name time))
-                         (stamp (or (cdr (assoc key stamps))
-                                    (let ((s (list :id id :name name :time time)))
-                                      (push (cons key s) stamps)
-                                      s))))
+            (let ((stamps (mapcar (pcase-lambda (`(,id ,name ,time))
+                                    (list :id id :name name :time time))
+                                  (plist-get data :stamps)))
+                  (old nil)
+                  ;; How far the text before has moved: the next piece is
+                  ;; likely to have moved as far.
+                  (moved 0))
+              (dolist (mark marks)
+                (pcase-let ((`(,beg ,end ,stamp ,hash ,head)
+                             (pcase mark
+                               ;; Kept before 2026-12-24: a stretch as a
+                               ;; whole, with its agent written out.
+                               (`(,b ,e ,id ,name ,time ,hash ,head)
+                                (let ((key (list id name time)))
+                                  (list b e
+                                        (or (cdr (assoc key old))
+                                            (let ((s (list :id id :name name :time time)))
+                                              (push (cons key s) old)
+                                              s))
+                                        hash head)))
+                               (`(,b ,e ,index ,hash ,head)
+                                (list b e (nth index stamps) hash head)))))
+                  (when-let* ((stamp)
+                              (at (familiar-trace--find beg (- end beg) hash head
+                                                        (+ beg moved))))
+                    (setq moved (- at beg))
                     (familiar-trace--mark at (+ at (- end beg)) stamp)))))))))))
 
 ;;;; What an agent wrote on disk

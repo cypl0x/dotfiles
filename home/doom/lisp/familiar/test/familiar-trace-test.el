@@ -355,6 +355,32 @@ there marks nothing."
       (should (equal (familiar-trace-test--stretches)
                      '("one\ntwo other words\nthree\nfour\nfive\nsix\n"))))))
 
+(ert-deftest familiar-trace/a-change-inside-a-stretch-loses-only-its-line ()
+  "Kept line by line: a file the agent wrote, then changed in one line and
+grown by one in front, keeps the agent's other lines; a blank line is not
+looked for elsewhere."
+  (familiar-trace-test--with-file "the first line here\n\nthe second line here\nthe third line here\n"
+    (should (familiar-trace-disk-write file "claude-code:1" "A session" nil t))
+    (let ((save-silently t))
+      (write-region "new in front\nthe first line here\n\nthe 2nd line here\nthe third line here\n"
+                    nil file nil 'silent))
+    (with-current-buffer (find-file-noselect file)
+      (should (equal (familiar-trace-test--stretches)
+                     '("the first line here\n\n" "the third line here\n")))
+      (kill-buffer))
+    ;; A store of the earlier kind (a stretch as a whole) is still read.
+    (let ((save-silently t) (text "whole stretch\nof two lines\n"))
+      (write-region text nil file nil 'silent)
+      (make-directory familiar-trace-directory t)
+      (write-region (prin1-to-string
+                     (list :file file
+                           :marks (list (list 1 (1+ (length text)) "a:1" "Old one" 1.0
+                                              (secure-hash 'sha1 text) "whole stretch"))))
+                    nil (familiar-trace--store file) nil 'silent)
+      (with-current-buffer (find-file-noselect file)
+        (should (equal (familiar-trace-test--stretches) (list text)))
+        (should (equal (plist-get (nth 2 (car (familiar-trace--runs))) :name) "Old one"))))))
+
 (ert-deftest familiar-trace/claude-codes-hook-names-the-session ()
   "What the hook hands over is read, deleted, and booked on the session:
 under the id the MCP server gives the same session."
