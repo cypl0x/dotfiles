@@ -2350,7 +2350,11 @@ REPORT-FN is flymake's."
               (familiar-ask--follow-stream))
             ;; Followed a moment later, outside gptel's `save-excursion'.
             (should familiar-ask--follow-timer)
-            (sleep-for 0.02)
+            ;; Wait for the timer itself, not for a fixed while: on a busy
+            ;; machine 20 ms were now and then over before it had run.
+            (let ((until (+ (float-time) 2.0)))
+              (while (and familiar-ask--follow-timer (< (float-time) until))
+                (sleep-for 0.01)))
             (should-not familiar-ask--follow-timer))
           (should (= (window-point reading) (point-max)))
           (should (= (window-point other) 3)))))))

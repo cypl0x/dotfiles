@@ -1753,7 +1753,11 @@ not look; it deleted the window (or its frame) or left it unreachable."
         (progn
           (should (string-match-p "measuring until" (+attention-measure-lag 0.5 file)))
           (dotimes (_ 5) (run-hooks 'post-command-hook))
-          (sit-for 0.8)
+          ;; Wait for the report itself, not for a fixed while: on a busy
+          ;; machine it was now and then not written after 0.8 s.
+          (let ((until (+ (float-time) 5.0)))
+            (while (and (not (file-exists-p file)) (< (float-time) until))
+              (sleep-for 0.05)))
           (let ((report (with-temp-buffer (insert-file-contents file) (buffer-string))))
             (should (string-match-p "^  attention-test-slow-h +[0-9.]+" report))
             ;; Slowest first.
