@@ -600,6 +600,7 @@ A started shell lives until you kill its buffer."
       ("h" "Help menu"        +agent/help)
       ("i" "Prompt box"       +agent/prompt-box)
       ("Q" "Prompt queue"     +agent/prompt-queue-list)
+      ("B" "Running shells"   +agent/shells)
       ("q" "Quit"             transient-quit-one)]
      ["Quick Actions"
       ("a" "Ask (minibuffer)" +agent/quick-ask)

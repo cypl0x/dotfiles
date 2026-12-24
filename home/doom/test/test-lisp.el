@@ -4652,6 +4652,57 @@ lighter on a dark background, darker on a light one; readable ones stay."
 
 ;;; +agent-notify: the desktop hears when a session needs you
 
+;;; +agent-procs: the shells sessions are running
+
+(ert-deftest agent-procs/lists-the-shells-below-a-session ()
+  ;; inbox 2026-12-24: agent-shell show running background shells.
+  (load (expand-file-name "+agent-procs" test-lisp-dir) nil t)
+  (let* ((wrap (lambda (command)
+                 (format "/bin/zsh -c source /home/u/.claude/shell-snapshots/snapshot-zsh-x.sh 2>/dev/null || true && eval '%s' < /dev/null && pwd -P >| /tmp/claude-ab12-cwd"
+                         command)))
+         (+agent-procs-table-function
+          (lambda ()
+            `((10 (ppid . 1) (args . "emacs --daemon"))
+              (20 (ppid . 10) (args . "node claude-agent-acp"))
+              (21 (ppid . 20) (args . "claude --resume"))
+              (30 (ppid . 21) (args . ,(funcall wrap "npm run dev")) (etime . ,(seconds-to-time 4000)))
+              (31 (ppid . 30) (args . "node vite"))
+              (32 (ppid . 31) (args . "esbuild --service"))
+              (40 (ppid . 21) (args . ,(funcall wrap "echo '\"'\"'hi'\"'\"'\nsleep 5")) (etime . ,(seconds-to-time 3)))
+              (41 (ppid . 40) (args . "sleep 5"))
+              (50 (ppid . 21) (args . "nixos-mcp serve")) ; an MCP server: no tool shell
+              (60 (ppid . 1) (args . ,(funcall wrap "someone else's"))))))
+         (+agent-procs-sessions-function
+          (lambda () (list (list :buffer nil :name "Claude @ dotfiles: x" :pid 20 :busy t
+                                 :running '("echo 'hi'\nsleep 5")))))
+         (rows (+agent-procs-shells)))
+    (should (equal (mapcar (lambda (r) (plist-get r :pid)) rows) '(30 40))) ; longest first
+    (should (equal (plist-get (car rows) :command) "npm run dev"))
+    (should (plist-get (car rows) :background))
+    (should (equal (plist-get (car rows) :now) "node vite"))
+    (should (equal (plist-get (car rows) :below) '(31 32)))
+    ;; The turn's own command, quotes read back: not background.
+    (should (equal (plist-get (cadr rows) :command) "echo 'hi'\nsleep 5"))
+    (should-not (plist-get (cadr rows) :background))
+    ;; An idle session: whatever still runs is background.
+    (let ((+agent-procs-sessions-function
+           (lambda () (list (list :buffer nil :name "s" :pid 20 :busy nil :running nil)))))
+      (should (seq-every-p (lambda (r) (plist-get r :background)) (+agent-procs-shells))))
+    ;; process-attributes escapes spaces and backslashes inside an argument.
+    (should (equal (+agent-procs--unescape "zsh -c eval\\ 'a\\\\b\\ c'\\ <\\ /dev/null") "zsh -c eval 'a\\b c' < /dev/null"))
+    (should (equal (+agent-procs--age 4000) "1h 06m"))
+    (should (equal (+agent-procs--age 75) "1m 15s"))
+    ;; The list itself.
+    (with-temp-buffer
+      (+agent-procs-mode)
+      (unwind-protect
+          (progn
+            (tabulated-list-print t)
+            (should (string-match-p "dotfiles: x +30 +1h 06m +background +npm run dev +node vite"
+                                    (buffer-string)))
+            (should (string-match-p "this turn +echo 'hi' ⏎ sleep 5" (buffer-string))))
+        (+agent-procs--stop-timer)))))
+
 (defmacro test-agent-notify--with (&rest body)
   "BODY in a session buffer, with sending recorded in `sent' and `closed'
 instead of going to the desktop, and `watching' saying whether you look."
