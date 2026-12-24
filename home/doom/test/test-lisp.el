@@ -6170,3 +6170,28 @@ The file loaded last wins without a word; SPC n r C was two things."
       (should (string-search "check that it is free here" (plist-get asked :question)))
       (should (equal (cdar (plist-get asked :sources)) +usage-file))
       (should (assoc "(+usage--merged)" (plist-get asked :elisp))))))
+
+
+;;; +perf: inline images are made smaller, never larger
+
+(ert-deftest perf/an-inline-image-is-never-enlarged ()
+  (load (expand-file-name "+perf" test-lisp-dir) nil t)
+  (let ((file (make-temp-file "image" nil ".png")))
+    (unwind-protect
+        (cl-letf (((symbol-function '+perf-image-natural-width)
+                   (lambda (image &optional _data) (if (equal image "small-data") 120 378))))
+          ;; A screenshot of a notification, 378 px wide, under a cap of 800: as it is.
+          (should (equal (+perf-org-inline-image-no-upscale-a (list file 800)) (list file 378)))
+          ;; A wide one is still brought down to the cap, and "no width" stays that.
+          (should (equal (+perf-org-inline-image-no-upscale-a (list file 300)) (list file 300)))
+          (should (equal (+perf-org-inline-image-no-upscale-a (list file nil)) (list file nil)))
+          ;; Not there, or elsewhere: nothing is read for it.
+          (should (equal (+perf-org-inline-image-no-upscale-a (list "/nowhere/x.png" 800))
+                         '("/nowhere/x.png" 800)))
+          (should (equal (+perf-org-inline-image-no-upscale-a (list "/ssh:host:/x.png" 800))
+                         '("/ssh:host:/x.png" 800)))
+          ;; Image data (a base64 link) goes the same way.
+          (should (= (+perf-image-no-upscale 800 "small-data" t) 120)))
+      (delete-file file)))
+  ;; No display to measure on (batch): the width asked for stands.
+  (should (= (+perf-image-no-upscale 800 "/nowhere/x.png") 800)))

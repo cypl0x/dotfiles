@@ -671,6 +671,39 @@ elements containing secrets; the kill ring also loses huge entries."
 (with-eval-after-load 'org
   (setq org-image-actual-width '(800)))
 
+;; The cap is no target: a small image (the screenshot of a notification,
+;; 378 px wide) was blown up to 800, blurred, and on this Emacs (32.0.50,
+;; pgtk) drawn wrong on top of it: only its own 378×267 px of the enlarged
+;; picture appear, in a space of 800×566 that is not cleared.  That is
+;; Emacs' fault and shows in emacs -Q too, with
+;; (insert-image (create-image FILE nil nil :width 800)).  Here an image is
+;; made smaller, never larger.
+
+(defun +perf-image-natural-width (file-or-data &optional data-p)
+  "The width in pixels of the image FILE-OR-DATA as it is, or nil.
+DATA-P: it is the image's data, not its file's name."
+  (ignore-errors
+    (car (image-size (create-image file-or-data nil data-p :scale 1) t))))
+
+(defun +perf-image-no-upscale (width file-or-data &optional data-p)
+  "WIDTH, or the image's own width when that is smaller.
+WIDTH may be nil (no width asked for) and stays so."
+  (if-let* (((numberp width))
+            (natural (+perf-image-natural-width file-or-data data-p))
+            ((< natural width)))
+      natural
+    width))
+
+(defun +perf-org-inline-image-no-upscale-a (args)
+  "Filter for `org--create-inline-image' ARGS (FILE WIDTH): never larger."
+  (pcase-let ((`(,file ,width) args))
+    (list file (if (and (stringp file) (not (file-remote-p file)) (file-readable-p file))
+                   (+perf-image-no-upscale width file)
+                 width))))
+
+(with-eval-after-load 'ol
+  (advice-add 'org--create-inline-image :filter-args #'+perf-org-inline-image-no-upscale-a))
+
 
 ;;;; agent-shell heartbeat: 2 Hz, not 10
 

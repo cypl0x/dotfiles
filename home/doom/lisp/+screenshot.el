@@ -281,6 +281,7 @@ open a menu or a popup).  Escape while dragging cancels."
 (declare-function org-element-property "org-element-ast" (property node &optional dflt force-undefer))
 (declare-function org-element-type "org-element-ast" (node &optional anonymous))
 (declare-function org-display-inline-image--width "org" (link))
+(declare-function +perf-image-no-upscale "+perf" (width file-or-data &optional data-p))
 (defvar image-map)
 
 (defvar +screenshot-inline-max-bytes 150000
@@ -374,7 +375,12 @@ The `:preview' of `data' links (see `org-link-parameters')."
     (when-let* ((decoded (+screenshot-data-decode path))
                 (image (ignore-errors
                          (create-image (cdr decoded) nil t
-                                       :width (ignore-errors (org-display-inline-image--width link))
+                                       ;; Made smaller, never larger (see +perf.el).
+                                       :width (let ((width (ignore-errors
+                                                             (org-display-inline-image--width link))))
+                                                (if (fboundp '+perf-image-no-upscale)
+                                                    (+perf-image-no-upscale width (cdr decoded) t)
+                                                  width))
                                        :max-width (max 100 (- (window-body-width nil t) 20))))))
       (overlay-put ov 'display image)
       (overlay-put ov 'face 'default)
