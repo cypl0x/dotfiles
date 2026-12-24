@@ -20,6 +20,10 @@
 ;; kill-ring-save, "image" org-link-preview (`+discover-synonyms').  M-x
 ;; matches names only, as in Doom.
 ;;
+;; Both show every way to a command, not one key: the keys that can be
+;; typed where you are, and the way through a menu (`SPC A ?': the menu's
+;; key, then the entry's).  C-ß b lists what is inside the menus.
+;;
 ;;; Code:
 
 (require 'cl-lib)
@@ -477,11 +481,10 @@ first one defined is offered), what Emacs or Evil calls it.")
        (lambda (cand)
          (let* ((entry (gethash cand +discover--table))
                 (sym (and (memq (car entry) '(command yours)) (cdr entry)))
-                (key (and sym (where-is-internal sym nil t)))
+                (keys (and sym (+discover-key-line sym 2)))
                 (n (and sym used (gethash sym used))))
            (list cand
-                 (propertize (truncate-string-to-width (if key (key-description key) "") 13 nil ?\s)
-                             'face 'help-key-binding)
+                 (concat (truncate-string-to-width (or keys "") 21 nil ?\s "…") " ")
                  (if n (propertize (format "  %d×" n) 'face 'shadow) ""))))
        cands))))
 
@@ -497,12 +500,12 @@ first one defined is offered), what Emacs or Evil calls it.")
 
 (defun +discover--run (cmd)
   "Run CMD as M-x would, then name its key if it has one."
-  (let ((key (where-is-internal cmd nil t)))
+  (let ((keys (+discover-key-line cmd 2)))
     (setq this-command cmd)
     (add-to-history 'extended-command-history (symbol-name cmd))
     (command-execute cmd 'record)
-    (when (and key (fboundp '+usage-say-later))
-      (+usage-say-later (format "Next time: %s" (propertize (key-description key) 'face 'help-key-binding))))))
+    (when (and keys (fboundp '+usage-say-later))
+      (+usage-say-later (format "Next time: %s" keys)))))
 
 (defun +discover--act (entry)
   (pcase entry
@@ -685,6 +688,163 @@ A complete key instead: what it does."
         (if (fboundp 'helpful-callable) (helpful-callable cmd) (describe-function cmd))
       (user-error "No prompt is open"))))
 
+;;;; Every key of a command: bound ones, and the ones inside menus
+;;
+;; M-x and C-ß C-ß showed one key for a command, the first Emacs finds.
+;; Often another one is the one to remember, and a command that is an entry
+;; of a menu (`SPC A' then `?') has a way in that no keymap knows: a menu's
+;; keys exist only while it is open.  They are written down in the menu's
+;; definition, though, and that is what is read here; nothing is bound.
+
+(defvar +discover-keys-shown 3
+  "How many keys of a command M-x and the search of C-ß show.")
+
+(defconst +discover--key-twins
+  '(("M-SPC" . "SPC") ("<f1>" . "C-h") ("<help>" . "C-h"))
+  "(TWIN . KEY): a prefix that only doubles another.
+A key under TWIN is left out where the same key under KEY exists.")
+
+(defun +discover--typed-key-p (key)
+  "Non-nil if KEY, a vector, is one for the keyboard.
+Not an entry of the menu bar, a click or a remapping."
+  (not (seq-some (lambda (event)
+                   (or (consp event)
+                       (and (symbolp event)
+                            (string-match-p
+                             "\\`\\(menu-bar\\|tool-bar\\|tab-bar\\|tab-line\\|mode-line\\|header-line\\|remap\\|ignore\\)\\'\\|-state\\'\\|mouse\\|wheel\\|touch\\|pinch\\|drag-n-drop"
+                             (symbol-name event)))))
+                 key)))
+
+(defconst +discover--rare-keys
+  "\\`<\\(open\\|find\\|again\\|undo\\|redo\\|cut\\|copy\\|paste\\|execute\\|props\\|front\\|stop\\|cancel\\|help\\|menu\\|XF86[^>]*\\)>"
+  "Keys few keyboards have (Emacs binds those of old workstations).
+A command's other keys are named before them.")
+
+(defun +discover-keys-of (command &optional limit)
+  "The keys that run COMMAND from the current buffer, as strings.
+Only what can be typed here (the maps of this buffer's modes and of the
+evil state it is in), shortest first, at most LIMIT."
+  (let* ((all (delete-dups (mapcar #'key-description
+                                   (seq-filter #'+discover--typed-key-p
+                                               (where-is-internal command nil nil)))))
+         (keys (seq-remove
+                (lambda (key)
+                  (seq-some (pcase-lambda (`(,twin . ,main))
+                              (and (or (equal key twin) (string-prefix-p (concat twin " ") key))
+                                   (member (concat main (substring key (length twin))) all)))
+                            +discover--key-twins))
+                all))
+         ;; `sort' is stable: among keys of one length Emacs's order stays.
+         (keys (sort keys (lambda (a b) (< (length (split-string a " " t))
+                                           (length (split-string b " " t))))))
+         (keys (append (seq-remove (lambda (key) (string-match-p +discover--rare-keys key)) keys)
+                       (seq-filter (lambda (key) (string-match-p +discover--rare-keys key)) keys))))
+    (if limit (seq-take keys limit) keys)))
+
+(defun +discover--menu-entries (layout)
+  "The (KEY COMMAND DESCRIPTION) of a transient menu's LAYOUT.
+The layout is walked without assuming its shape (it changed between
+versions of transient): an entry is any list with a :key and a :command."
+  (let (out)
+    (cl-labels ((walk (x)
+                  (cond ((vectorp x) (mapc #'walk x))
+                        ((proper-list-p x)
+                         (let* ((plist (if (keywordp (car x)) x (cdr x)))
+                                (key (and (keywordp (car-safe plist)) (plist-get plist :key)))
+                                (cmd (and key (plist-get plist :command))))
+                           (if (and (stringp key) cmd (symbolp cmd))
+                               (push (list key cmd (plist-get plist :description)) out)
+                             (mapc #'walk x)))))))
+      (ignore-errors (walk layout)))
+    (nreverse out)))
+
+(defvar +discover--menus nil
+  "(TIME . TABLE): command → ((MENU KEY DESCRIPTION) …), and when it was read.")
+
+(defun +discover-menus ()
+  "Command → the menus it is an entry of: ((MENU KEY DESCRIPTION) …).
+From the definitions of the transient menus loaded so far; read again
+after a minute, since a package loaded since brings its own."
+  (if (and +discover--menus (< (- (float-time) (car +discover--menus)) 60))
+      (cdr +discover--menus)
+    (let ((table (make-hash-table :test #'eq)))
+      (mapatoms
+       (lambda (menu)
+         (when-let* ((layout (get menu 'transient--layout))
+                     ((commandp menu)))
+           (pcase-dolist (`(,key ,cmd ,desc) (+discover--menu-entries layout))
+             (when (and (commandp cmd) (not (eq cmd menu))
+                        (not (string-prefix-p "transient:" (symbol-name cmd))))
+               (push (list menu key desc) (gethash cmd table)))))))
+      (setq +discover--menus (cons (float-time) table))
+      table)))
+
+(defun +discover-menu-keys-of (command &optional limit)
+  "The ways to COMMAND through a menu, as strings like \"SPC A ?\".
+The key of a menu that can be typed here, then the entry's key in it.
+An entry a menu shows only at times (in some modes, say) is named all
+the same.  Shortest first, at most LIMIT."
+  (let (out)
+    (pcase-dolist (`(,menu ,key ,_) (gethash command (+discover-menus)))
+      (when-let* ((way (car (+discover-keys-of menu 1))))
+        (push (concat way " " key) out)))
+    (setq out (sort (delete-dups out)
+                    (lambda (a b) (< (length (split-string a " " t))
+                                     (length (split-string b " " t))))))
+    (if limit (seq-take out limit) out)))
+
+(defun +discover-ways-to (command &optional limit)
+  "Every way to COMMAND from here: its keys, then the ways through menus.
+At most LIMIT (default `+discover-keys-shown'); a way through a menu is
+always among them if there is one."
+  (let* ((limit (or limit +discover-keys-shown))
+         (keys (+discover-keys-of command))
+         (menu (seq-difference (+discover-menu-keys-of command) keys))
+         (room (max 0 (- limit (min 1 (length menu))))))
+    (seq-take (append (seq-take keys room) menu) limit)))
+
+(defun +discover-key-line (command &optional limit face)
+  "The ways to COMMAND as one string, in FACE, or nil if there is none."
+  (when-let* ((ways (+discover-ways-to command limit)))
+    (mapconcat (lambda (way) (propertize way 'face (or face 'help-key-binding)))
+               ways (propertize ", " 'face 'shadow))))
+
+(defun +discover-annotate-binding-a (cand)
+  "M-x: every way to the command CAND, not just the first key.
+Replaces `marginalia-annotate-binding'."
+  (when-let* ((sym (intern-soft cand))
+              ((commandp sym))
+              (line (+discover-key-line sym nil 'marginalia-key)))
+    (concat " (" line ")")))
+
+(with-eval-after-load 'marginalia
+  (advice-add 'marginalia-annotate-binding :override #'+discover-annotate-binding-a))
+
+(defun +discover/menu-keys ()
+  "The entries of every menu loaded, with the keys that lead to them.
+RET opens the menu the entry is in.  A menu without a key of its own is
+listed by its name (M-x)."
+  (interactive)
+  (let ((origin (current-buffer)) rows)
+    (maphash
+     (lambda (cmd menus)
+       (pcase-dolist (`(,menu ,key ,desc) menus)
+         (let ((way (with-current-buffer origin (car (+discover-keys-of menu 1)))))
+           (push (cons (format "%s  %s  %s"
+                               (propertize (format "%-18s" (concat (or way (format "M-x %s" menu)) " " key))
+                                           'face 'help-key-binding)
+                               (format "%-34s" cmd)
+                               (propertize (format "%s · %s"
+                                                   (if (stringp desc) desc (+discover--doc cmd))
+                                                   menu)
+                                           'face 'shadow))
+                       menu)
+                 rows))))
+     (+discover-menus))
+    (setq rows (sort rows (lambda (a b) (string< (car a) (car b)))))
+    (let ((pick (completing-read "Keys inside menus: " rows nil t)))
+      (call-interactively (cdr (assoc pick rows))))))
+
 ;;;; C-ß: the menu
 
 (defvar +discover--from nil "The buffer the menu was opened from.")
@@ -732,6 +892,7 @@ A complete key instead: what it does."
     ("k" "Keys of these modes"        +discover/keys-of-mode)
     ("K" "All keys here"              +discover/all-keys)
     ("p" "Keys under a prefix…"       +discover/prefix)
+    ("b" "Keys inside menus"          +discover/menu-keys)
     ("m" "The modes, explained"       describe-mode)
     ("h" "This mode's manual"         +discover/manual-here)
     ("." "What is this? (at point)"   +discover/at-point)

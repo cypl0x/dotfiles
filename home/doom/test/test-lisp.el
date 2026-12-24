@@ -4397,6 +4397,54 @@ from this style (the others still match them literally)."
   (should (string-match-p (+discover-orderless-synonyms "image") "org-link-preview"))
   (should-not (+discover-orderless-synonyms "kill-ring-save")))
 
+(ert-deftest discover/every-way-to-a-command ()
+  "A command's keys are all named, shortest first, without the ones that
+cannot be typed or only double another; and the way through a menu."
+  (require 'transient)
+  (defun test-discover-target () "Target." (interactive))
+  (defun test-discover-other () "Other." (interactive))
+  (transient-define-prefix test-discover-menu () "A menu."
+    ["Group" ("?" "The target" test-discover-target)
+     ("-s" "A switch" "--switch")])
+  (let ((map (make-sparse-keymap))
+        (+discover--menus nil))
+    (define-key map (kbd "C-c t t t") #'test-discover-target)
+    (define-key map (kbd "<f9>") #'test-discover-target)
+    (define-key map (kbd "SPC z") #'test-discover-other)
+    (define-key map (kbd "M-SPC z") #'test-discover-other)
+    (define-key map (kbd "M-SPC y") #'test-discover-other)
+    (define-key map [menu-bar test] (cons "Test" #'test-discover-target))
+    (define-key map [mouse-9] #'test-discover-target)
+    (define-key map [normal-state ?9] #'test-discover-target)
+    (define-key map [open] #'test-discover-other)
+    (define-key map (kbd "C-c m") #'test-discover-menu)
+    (with-temp-buffer
+      (use-local-map map)
+      (should (equal (+discover-keys-of 'test-discover-target) '("<f9>" "C-c t t t")))
+      (should (equal (+discover-keys-of 'test-discover-target 1) '("<f9>")))
+      ;; M-SPC z doubles SPC z; M-SPC y stands alone and stays.
+      ;; A key of old workstations comes last, however short.
+      (should (equal (sort (seq-take (+discover-keys-of 'test-discover-other) 2) #'string<)
+                     '("M-SPC y" "SPC z")))
+      (should (equal (nth 2 (+discover-keys-of 'test-discover-other)) "<open>"))
+      ;; The menu's own key, then the entry's; a switch is not a command.
+      (should (equal (+discover-menu-keys-of 'test-discover-target) '("C-c m ?")))
+      (should (= (hash-table-count (+discover-menus))
+                 (let ((n 0))
+                   (maphash (lambda (cmd _) (when (commandp cmd) (cl-incf n))) (+discover-menus))
+                   n)))
+      ;; With room for two, the way through the menu is still one of them.
+      (should (equal (+discover-ways-to 'test-discover-target 2) '("<f9>" "C-c m ?")))
+      (should (equal (+discover-ways-to 'test-discover-target 3) '("<f9>" "C-c t t t" "C-c m ?")))
+      (should (equal (substring-no-properties (+discover-annotate-binding-a "test-discover-target"))
+                     " (<f9>, C-c t t t, C-c m ?)"))
+      (should-not (+discover-annotate-binding-a "test-discover--no-such-command"))
+      (should-not (+discover-key-line 'ignore-errors)))
+    ;; A menu nobody can reach by a key gives no way.
+    (with-temp-buffer
+      (use-local-map (make-sparse-keymap))
+      (should-not (+discover-menu-keys-of 'test-discover-target)))))
+
 (ert-deftest discover/glossary-and-manuals-are-read ()
   (let ((+discover--glossary nil) (+discover--manuals nil))
     (should (string-prefix-p "The region is" (cdr (assoc "Region" (+discover-glossary)))))
