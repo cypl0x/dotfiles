@@ -39,6 +39,22 @@
   # cache.numtide.com). Keep nixpkgs.follows unset on that input so these
   # store paths match their CI builds.
   agents = llm-agents.packages.${pkgs.stdenv.hostPlatform.system};
+
+  # Claude Desktop told to use libsecret (gnome-keyring, modules/system/
+  # keyring.nix). Electron picks its secret store by desktop name and knows
+  # none for Hyprland; without the flag the app does not save SSH passwords
+  # or environment variables and leaves extension secrets unencrypted. The
+  # desktop entry runs `claude-desktop` from PATH, so it gets the flag too.
+  claude-desktop-libsecret = pkgs.symlinkJoin {
+    name = "${agents.claude-desktop.name}-libsecret";
+    paths = [agents.claude-desktop];
+    nativeBuildInputs = [pkgs.makeWrapper];
+    postBuild = ''
+      rm $out/bin/claude-desktop
+      makeWrapper ${agents.claude-desktop}/bin/claude-desktop $out/bin/claude-desktop \
+        --add-flags --password-store=gnome-libsecret
+    '';
+  };
 in {
   # Allow unfree packages (e.g., claude-code, antigravity-cli, grok)
   nixpkgs.config.allowUnfree = true;
@@ -89,7 +105,7 @@ in {
         claude-agent-acp # ACP adapter for Claude Code; what agent-shell (Emacs) starts
         claude-code
         claude-code-router # proxy that routes Claude Code requests to other model providers
-        claude-desktop
+        claude-desktop-libsecret # claude-desktop with --password-store (see the let above)
         codex # OpenAI Codex CLI
         grok # xAI Grok Build (agent-shell ACP: grok agent stdio)
         kilocode-cli

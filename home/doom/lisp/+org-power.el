@@ -273,12 +273,10 @@ Done items stay muted, in a grey dark text still reads on (WCAG 5.7)."
   "Where captures land before they are sorted.")
 
 (defvar +org-capture-templates
-  `(("t" "TODO (for me)" entry (file +org-capture-inbox)
+  `(("t" "TODO" entry (file +org-capture-inbox)
      "* TODO %?\n%U\n" :empty-lines 1)
     ("n" "Note" entry (file +org-capture-inbox)
      "* %U %?\n" :empty-lines 1)
-    ("a" "TODO for an agent" entry (file +org-capture-inbox)
-     "* TODO %? :agent:\n%U\n" :empty-lines 1)
     ("h" "TODO here (links back to where you are)" entry (file +org-capture-inbox)
      "* TODO %?\n%U\n%a\n" :empty-lines 1)
     ("q" "Quote the selection (with where it is from)" entry (file +org-capture-inbox)

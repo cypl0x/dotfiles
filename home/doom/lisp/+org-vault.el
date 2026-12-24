@@ -422,7 +422,8 @@ the recording at point (where you started)."
 
 ;;;; SPC n A — what you gave the agents
 
-;; Tasks captured for an agent (C-c c a: :agent:) and mess.org's list, in one
+;; Tasks tagged :agent: (by hand; the capture template for them is gone, as
+;; one inbox takes everything since 2026-12-24) and mess.org's list, in one
 ;; view: open ones first, then those done in the last two weeks with the
 ;; agent's note under them (RET goes there, TAB shows it).
 (declare-function org-ql-search "ext:org-ql-search" (buffers-files query &rest args))

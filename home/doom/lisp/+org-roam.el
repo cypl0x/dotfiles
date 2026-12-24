@@ -241,8 +241,8 @@ what to try next.  Your vault isn't touched."
 (defconst +org-roam-guide
   '(("Capture: get it out of your head"
      "Everything lands in ~/vault/inbox.org first, stamped with when."
-     ("SPC X t" "a TODO for you" org-capture) ("SPC X n" "a note" org-capture)
-     ("SPC X a" "a TODO for an agent" org-capture))
+     ("SPC X t" "a TODO" org-capture) ("SPC X n" "a note" org-capture)
+     ("SPC X i" "an idea" org-capture))
     ("Triage: give each item its place"
      "Go through the inbox: a heading worth keeping becomes a note, or moves into one."
      ("SPC n r m n" "this heading becomes a note" +org-roam/heading-node)

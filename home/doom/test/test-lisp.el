@@ -3680,7 +3680,9 @@ project groups and packages' templates stay; ours go to the inbox."
          (keys (mapcar #'car (+org-capture--merge doom))))
     (should (equal keys (delete-dups (copy-sequence keys))))
     (should (member "pt" keys)) (should (member "V" keys))
-    (should (equal (nth 1 (assoc "t" (+org-capture--merge doom))) "TODO (for me)"))
+    (should (equal (nth 1 (assoc "t" (+org-capture--merge doom))) "TODO"))
+    ;; One inbox for everything: no separate template for agents' tasks.
+    (should-not (assoc "a" (+org-capture--merge doom)))
     (should (cl-every (lambda (tp) (or (not (nth 3 tp)) (equal (nth 3 tp) '(file +org-capture-inbox))
                                        (eq (car (nth 3 tp)) 'file+olp+datetree)))
                       +org-capture-templates))))
