@@ -70,7 +70,7 @@ if command -v notify-send >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY
     began=${began:-$cwd}
     name=$(basename "${began:-?}")${title:+: $title}
     notify-send -t 0 -a "Claude Code" "Claude: ${left}% context left" \
-      "$(printf '%s\n' "$name" | fold -s -w 41 | sed 's/ *$//')
+      "$(printf '%s\n' "$name" | fold -s -w 41 | while IFS= read -r line; do printf '%s\n' "${line%"${line##*[! ]}"}"; done)
 It was told to reach a stopping point
 and to write its notes for the summary.
 When it stops, type /compact there." >/dev/null 2>&1 || true
