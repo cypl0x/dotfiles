@@ -17,6 +17,8 @@
 ;;   SPC n r o  record audio into the vault; again stops and links it here
 ;;   SPC n r W  publish the vault as a website (local HTML, an index, files)
 ;;   SPC n r Y  sync: commit the vault; pull and push if it has a remote
+;;   SPC n r C  self-contained: copy the screenshots notes link into the
+;;              vault and fix the links (also on save)
 ;;
 ;;; Code:
 
@@ -419,6 +421,152 @@ the recording at point (where you started)."
       :desc "Sync the vault (git)"  "n r Y" #'+org-vault/sync
       ;; o, not a: SPC n r a is Doom's random note.
       :desc "Record audio here"     "n r o" #'+org-vault/record)
+
+;;;; Self-contained: what a note shows travels with the vault
+;;
+;; A note linked its screenshots where grimblast saves them
+;; (~/Pictures/Screenshots): copy the vault to another machine, or clean
+;; that folder, and the pictures are gone.  Single files only, and only
+;; from the folders in `+org-vault-collect-from' (a link to a project or
+;; to ~/dotfiles stays a link: that is a reference, not a part of the
+;; note).  Such a file is copied to `+org-vault-collect-dir' in the vault
+;; and the link rewritten, relative to the note, so the vault can move:
+;;
+;;   [[file:~/Pictures/Screenshots/x.png]]  →  [[file:.attach/screenshots/x.png]]
+;;
+;;   SPC n r C   the whole vault now (C-u: only say what it would do)
+;;   on save     a vault note's own links (`+org-vault-collect-on-save')
+;;
+;; The original stays where it was.  A link whose file is gone is left
+;; alone and counted.
+
+(defvar +org-vault-collect-from (list "~/Pictures/Screenshots/")
+  "Directories whose files, linked from a vault note, go into the vault.")
+
+(defvar +org-vault-collect-dir ".attach/screenshots/"
+  "Where the copies go, relative to the vault's root.")
+
+(defvar +org-vault-collect-on-save t
+  "Non-nil: saving a vault note collects the files it links.")
+
+(defun +org-vault--collectable (path)
+  "The file a link's PATH names, when it is one to copy into the vault."
+  (let ((file (expand-file-name path)))
+    (and (not (file-remote-p file))
+         (seq-some (lambda (dir) (file-in-directory-p file (expand-file-name dir)))
+                   +org-vault-collect-from)
+         file)))
+
+(defun +org-vault--same-bytes-p (a b)
+  (and (eql (file-attribute-size (file-attributes a)) (file-attribute-size (file-attributes b)))
+       (equal (with-temp-buffer (set-buffer-multibyte nil) (insert-file-contents-literally a)
+                                (secure-hash 'sha1 (current-buffer)))
+              (with-temp-buffer (set-buffer-multibyte nil) (insert-file-contents-literally b)
+                                (secure-hash 'sha1 (current-buffer))))))
+
+(defun +org-vault--collect-target (file)
+  "Where FILE's copy lives in the vault: (PATH . COPY-P).
+The same name, unless another file has it already: then the name gets a
+piece of FILE's hash."
+  (let* ((dir (expand-file-name +org-vault-collect-dir (+org-graph--root)))
+         (plain (expand-file-name (file-name-nondirectory file) dir)))
+    (cond ((not (file-exists-p plain)) (cons plain t))
+          ((+org-vault--same-bytes-p file plain) (cons plain nil))
+          (t (let ((other (expand-file-name
+                           (format "%s-%s.%s" (file-name-base file)
+                                   (substring (with-temp-buffer
+                                                (set-buffer-multibyte nil)
+                                                (insert-file-contents-literally file)
+                                                (secure-hash 'sha1 (current-buffer)))
+                                              0 8)
+                                   (or (file-name-extension file) "bin"))
+                           dir)))
+               (cons other (not (file-exists-p other))))))))
+
+(defvar +org-vault--collect-planned nil "Targets counted as to copy in this run.")
+(defvar org-inhibit-startup)
+
+(defun +org-vault-collect-buffer (&optional dry)
+  "Copy the files this vault note links from outside and fix the links.
+With DRY, change nothing.  Return (:links N :copied N :bytes N :missing N).
+A link without \"file:\" ([[~/Pictures/…]]) counts too and gets one."
+  (let ((links 0) (copied 0) (bytes 0) (missing 0)
+        (note-dir (and buffer-file-name (file-name-directory buffer-file-name))))
+    (when (and note-dir (file-in-directory-p note-dir (+org-graph--root)))
+      (save-excursion
+        (save-restriction
+          (widen)
+          (goto-char (point-min))
+          (while (re-search-forward
+                  "\\[\\[\\(?:file:\\)?\\(\\(?:[~/]\\|\\.\\.?/\\)[^]\n]*?\\)\\(::[^]\n]*\\)?\\]" nil t)
+            (when-let* ((beg (+ 2 (match-beginning 0))) (end (match-end 1))
+                        (file (+org-vault--collectable (match-string-no-properties 1))))
+              (if (not (file-regular-p file))
+                  (setq missing (1+ missing))
+                (pcase-let ((`(,target . ,copy) (+org-vault--collect-target file)))
+                  (setq links (1+ links))
+                  ;; Dry, nothing is copied: the second link to a file
+                  ;; would count it again.
+                  (when (and copy (not (member target +org-vault--collect-planned)))
+                    (push target +org-vault--collect-planned)
+                    (setq copied (1+ copied)
+                          bytes (+ bytes (file-attribute-size (file-attributes file))))
+                    (unless dry
+                      (make-directory (file-name-directory target) t)
+                      (copy-file file target nil t)))
+                  (unless dry
+                    (goto-char beg)
+                    (delete-region beg end)
+                    (insert "file:" (file-relative-name target note-dir))))))))))
+    (list :links links :copied copied :bytes bytes :missing missing)))
+
+(defun +org-vault-collect-on-save-h ()
+  "Before a vault note is saved: its outside files into the vault."
+  (when (and +org-vault-collect-on-save (derived-mode-p 'org-mode) buffer-file-name)
+    (let* ((+org-vault--collect-planned nil)
+           (result (ignore-errors (+org-vault-collect-buffer))))
+      (when (and result (> (plist-get result :links) 0))
+        (message "Vault: %d linked file(s) now in %s" (plist-get result :links)
+                 +org-vault-collect-dir)))))
+
+(add-hook 'before-save-hook #'+org-vault-collect-on-save-h)
+
+;;;###autoload
+(defun +org-vault/collect (&optional dry)
+  "Make the vault self-contained: copy the files its notes link, fix the links.
+With a prefix arg (DRY), only say what there is to do.  A note with
+unsaved changes of yours gets its links fixed too and stays unsaved."
+  (interactive "P")
+  (let ((total (list :links 0 :copied 0 :bytes 0 :missing 0)) (notes 0) (unsaved 0)
+        (+org-vault--collect-planned nil))
+    (dolist (file (+org-vault--files))
+      (let* ((open (find-buffer-visiting file))
+             (buffer (or open (let ((org-inhibit-startup t) (enable-local-variables nil))
+                                (find-file-noselect file t)))))
+        (with-current-buffer buffer
+          (let ((modified (buffer-modified-p))
+                (result (+org-vault-collect-buffer dry)))
+            (when (> (plist-get result :links) 0)
+              (setq notes (1+ notes))
+              (unless dry
+                (if modified
+                    (setq unsaved (1+ unsaved))
+                  (let ((+org-vault-collect-on-save nil)) (save-buffer)))))
+            (dolist (key '(:links :copied :bytes :missing))
+              (plist-put total key (+ (plist-get total key) (plist-get result key))))))
+        (unless open (kill-buffer buffer))))
+    (message "Vault: %d link(s) in %d note(s) %s %s; %d file(s) %s (%.1f MB)%s%s"
+             (plist-get total :links) notes
+             (if dry "would point into" "now point into") +org-vault-collect-dir
+             (plist-get total :copied) (if dry "to copy" "copied")
+             (/ (plist-get total :bytes) 1e6)
+             (if (> (plist-get total :missing) 0)
+                 (format "; %d link(s) to files that are gone, left alone" (plist-get total :missing))
+               "")
+             (if (> unsaved 0) (format "; %d note(s) had unsaved changes and stay unsaved" unsaved) ""))
+    total))
+
+(map! :leader :desc "Collect linked files into the vault" "n r C" #'+org-vault/collect)
 
 ;;;; SPC n A — what you gave the agents
 

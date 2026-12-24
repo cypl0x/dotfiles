@@ -3804,6 +3804,62 @@ layout inside the picture."
                 (should (= (length (cdr drawn)) 5))))))
       (delete-directory dir t))))
 
+(ert-deftest org-vault/collect-copies-linked-files-and-fixes-the-links ()
+  ;; inbox 2026-12-24: the vault should be self-contained, screenshots first.
+  (require 'org)
+  (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
+  (load (expand-file-name "+org-vault" test-lisp-dir) nil t)
+  (let* ((dir (file-name-as-directory (make-temp-file "vault" t)))
+         (shots (file-name-as-directory (make-temp-file "shots" t)))
+         (+org-graph-directory dir)
+         (+org-vault-collect-from (list shots))
+         (note (expand-file-name "sub/note.org" dir))
+         (shot (expand-file-name "a.png" shots))
+         (find-file-hook nil) (org-mode-hook nil))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory note) t)
+          (write-region "PNG-A" nil shot)
+          (write-region "PNG-B" nil (expand-file-name "b.png" shots))
+          (write-region (format "One [[file:%sa.png]] and again [[file:%sa.png][the same]].\nSearch [[file:%sb.png::7]].\nGone [[file:%sgone.png]]. Elsewhere [[file:/etc/hostname]] [[file:other.org]].\nBare [[%sb.png]] [[id:abc]] [[https://example.org/x.png]]\n"
+                                shots shots shots shots shots)
+                        nil note)
+          (cl-letf (((symbol-function '+org-graph--ids) (lambda () (make-hash-table :test #'equal))))
+            ;; Dry: counted, nothing touched.
+            (let ((total (+org-vault/collect t)))
+              (should (equal total '(:links 4 :copied 2 :bytes 10 :missing 1))))
+            (should-not (file-exists-p (expand-file-name ".attach/screenshots/a.png" dir)))
+            (let ((total (+org-vault/collect)))
+              (should (= (plist-get total :links) 4))
+              (should (= (plist-get total :copied) 2))) ; a.png once
+            (should (equal (with-temp-buffer (insert-file-contents note) (buffer-string))
+                           (format "One [[file:../.attach/screenshots/a.png]] and again [[file:../.attach/screenshots/a.png][the same]].\nSearch [[file:../.attach/screenshots/b.png::7]].\nGone [[file:%sgone.png]]. Elsewhere [[file:/etc/hostname]] [[file:other.org]].\nBare [[file:../.attach/screenshots/b.png]] [[id:abc]] [[https://example.org/x.png]]\n" shots)))
+            (should (file-exists-p shot))   ; the original stays
+            (should (equal (with-temp-buffer (insert-file-contents (expand-file-name ".attach/screenshots/a.png" dir)) (buffer-string)) "PNG-A"))
+            ;; Again: nothing left to do.
+            (should (= (plist-get (+org-vault/collect) :links) 0))
+            ;; Another file of the same name gets its own.
+            (write-region "PNG-OTHER" nil shot)
+            (with-current-buffer (find-file-noselect note)
+              (unwind-protect
+                  (progn
+                    (org-mode)
+                    (goto-char (point-max))
+                    (insert (format "New [[file:%sa.png]]\n" shots))
+                    (save-buffer)       ; on save
+                    (should (string-match-p "New \\[\\[file:\\.\\./\\.attach/screenshots/a-[0-9a-f]\\{8\\}\\.png\\]\\]"
+                                            (buffer-string))))
+                (set-buffer-modified-p nil)
+                (kill-buffer)))
+            ;; A note outside the vault is none of its business.
+            (with-temp-buffer
+              (setq buffer-file-name (expand-file-name "x.org" shots))
+              (insert (format "[[file:%sb.png]]" shots))
+              (should (= (plist-get (+org-vault-collect-buffer) :links) 0))
+              (setq buffer-file-name nil))))
+      (delete-directory dir t)
+      (delete-directory shots t))))
+
 (ert-deftest org-vault/preview-links-tags-properties-unique-note ()
   "A link's note previews in eldoc; the links panel has backlinks with their
 line; tags and properties of the vault are found; a unique note is named
