@@ -7094,3 +7094,63 @@ the connection open and says nothing when ANSWER is nil."
           (goto-char (point-min)) (insert "x")
           (+diagnostics--mouse-point)
           (should (= looked 3)))))))
+
+;;; +popup-return: a closed popup gives back the one it replaced
+
+(load (expand-file-name "+popup-return" test-lisp-dir) nil t)
+(defvar +popup-buffer-mode nil)
+
+(defmacro test-popup-return--with (&rest body)
+  "Run BODY with a window `win' that showed buffer `a', then `b'.
+`shown' collects what `display-buffer' is asked for."
+  (declare (indent 0))
+  `(let ((a (generate-new-buffer "test-popup-a"))
+         (b (generate-new-buffer "test-popup-b"))
+         shown)
+     (unwind-protect
+         (save-window-excursion
+           (delete-other-windows)
+           (let ((win (split-window)))
+             (set-window-buffer win a)
+             (set-window-buffer win b)
+             (cl-letf (((symbol-function '+popup-window-p) (lambda (&optional _) t))
+                       ((symbol-function 'display-buffer)
+                        (lambda (buffer &rest _) (push buffer shown) (selected-window))))
+               ,@body)))
+       (kill-buffer a)
+       (kill-buffer b))))
+
+(defun test-popup-return--close (window _force)
+  (delete-window window)
+  t)
+
+(ert-deftest popup-return/the-popup-that-was-replaced-comes-back ()
+  (test-popup-return--with
+    (with-current-buffer a (setq-local +popup-buffer-mode t))
+    (should (eq a (+popup-return--previous win)))
+    (should (+popup-return-a #'test-popup-return--close win nil))
+    (should (equal shown (list a)))))
+
+(ert-deftest popup-return/only-a-popup-comes-back ()
+  ;; A buffer that is no popup (any more) is not pulled into one.
+  (test-popup-return--with
+    (should-not (+popup-return--previous win))
+    (should (+popup-return-a #'test-popup-return--close win nil))
+    (should-not shown)))
+
+(ert-deftest popup-return/nothing-comes-back-when-nothing-was-closed ()
+  (test-popup-return--with
+    (with-current-buffer a (setq-local +popup-buffer-mode t))
+    ;; The popup refused to close (its :quit is nil): nothing is shown.
+    (should-not (+popup-return-a (lambda (&rest _) nil) win nil))
+    (should-not shown)
+    ;; Switched off.
+    (let ((+popup-return nil))
+      (should (+popup-return-a #'test-popup-return--close win nil))
+      (should-not shown))))
+
+(ert-deftest popup-return/a-popup-shown-elsewhere-stays-where-it-is ()
+  (test-popup-return--with
+    (with-current-buffer a (setq-local +popup-buffer-mode t))
+    (set-window-buffer (selected-window) a)
+    (should-not (+popup-return--previous win))))

@@ -384,6 +384,14 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
            (let ((kill-buffer-query-functions nil))
              (kill-buffer ,answer)))))))
 
+;; The first lookup of a session waited for leo and what it needs to load:
+;; 1.2 to 1.4 s in the record of slow commands, 1.0 s measured in a fresh
+;; Emacs (the lookup itself is asynchronous and returns after 5 to 7 ms).
+;; Loaded with Doom's other deferred packages instead: at the daemon's
+;; start, or piece by piece while idle.
+(when (fboundp 'doom-load-packages-incrementally)
+  (doom-load-packages-incrementally '(aio leo)))
+
 (after! leo
   (aio-defun +prose--leo-parse-xml-a (url)
     "Parse the XML retrieved from URL, decoded as UTF-8."

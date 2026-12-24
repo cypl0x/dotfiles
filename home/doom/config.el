@@ -623,6 +623,7 @@
 (load! "lisp/+org-cheatsheet") ;; SPC m ?: Org by example, from the manual
 (load! "lisp/+org-ai-capture") ;; SPC m C: write headings, AI files them where they belong
 (load! "lisp/+http-leftovers") ;; HTTP requests whose buffers stayed (plz, powerthesaurus)
+(load! "lisp/+popup-return")   ;; a closed popup gives back the popup whose window it took
 (load! "lisp/+suggest")      ;; ghost-text suggestions in code (minuet, Claude): TAB takes them
 (load! "lisp/+zoxide")       ;; SPC f z: zoxide ranking in Emacs; Emacs visits feed it
 (load! "lisp/+tailscale")    ;; SPC o n: tailnet peers, settings transient, tailscaled log
