@@ -60,13 +60,51 @@ several."
     (goto-char (point-min))
     (ignore-errors (json-parse-buffer :object-type 'plist :array-type 'list :null-object nil :false-object nil))))
 
+(defun +hyprland--lua-string (string)
+  "STRING as a Lua string literal."
+  (concat "\"" (replace-regexp-in-string "[\\\"]" "\\\\\\&" (or string "") t) "\""))
+
+(defun +hyprland--lua-expr (dispatcher &optional arg)
+  "The hl.dsp.* call doing what the hyprlang DISPATCHER does with ARG, or nil.
+With the Lua config `hyprctl dispatch' takes a Lua expression, and the
+hyprlang form (focuswindow address:0x…) is a syntax error there.  The
+dispatchers the Emacs side uses are known; the same table for the shell
+scripts is hyprland/scripts/hypr-dispatch.sh."
+  (let ((q #'+hyprland--lua-string))
+    (pcase dispatcher
+      ("focuswindow" (format "hl.dsp.focus({ window = %s })" (funcall q arg)))
+      ("workspace" (format "hl.dsp.focus({ workspace = %s })" (funcall q arg)))
+      ("togglespecialworkspace" (format "hl.dsp.workspace.toggle_special(%s)" (funcall q arg)))
+      ((or "movetoworkspacesilent" "movetoworkspace")
+       (let* ((comma (string-search "," (or arg "")))
+              (workspace (if comma (substring arg 0 comma) arg))
+              (window (and comma (substring arg (1+ comma)))))
+         (format "hl.dsp.window.move({ workspace = %s, follow = %s%s })"
+                 (funcall q workspace)
+                 (if (equal dispatcher "movetoworkspace") "true" "false")
+                 (if window (format ", window = %s" (funcall q window)) ""))))
+      ("togglefloating" (format "hl.dsp.window.float({ action = \"toggle\"%s })"
+                                (if arg (format ", window = %s" (funcall q arg)) "")))
+      ("pin" (format "hl.dsp.window.pin({%s})"
+                     (if arg (format " window = %s " (funcall q arg)) "")))
+      ("closewindow" (format "hl.dsp.window.close({ window = %s })" (funcall q arg)))
+      ("fullscreen" (format "hl.dsp.window.fullscreen({ mode = %s })"
+                            (funcall q (if (equal arg "1") "maximized" "fullscreen")))))))
+
 (defun +hyprland--dispatch (&rest args)
-  "hyprctl dispatch ARGS; say if it failed."
+  "hyprctl dispatch ARGS, a hyprlang dispatcher and its argument; t if it worked.
+With the Lua config the call is translated (`+hyprland--lua-expr').  A
+failure is shown and gives nil."
   (+hyprland-ensure-env)
-  (with-temp-buffer
-    (apply #'call-process "hyprctl" nil t nil "dispatch" args)
-    (let ((out (string-trim (buffer-string))))
-      (unless (equal out "ok") (message "hyprctl dispatch %s: %s" (string-join args " ") out)))))
+  (let* ((lua (+hyprland-lua-p))
+         (expr (and lua (apply #'+hyprland--lua-expr args))))
+    (if (and lua (not expr))
+        (ignore (message "Hyprland (Lua config): no translation for dispatcher %s" (car args)))
+      (with-temp-buffer
+        (apply #'call-process "hyprctl" nil t nil "dispatch" (if lua (list expr) args))
+        (let ((out (string-trim (buffer-string))))
+          (or (equal out "ok")
+              (ignore (message "hyprctl dispatch %s: %s" (string-join args " ") out))))))))
 
 ;;;; Windows
 

@@ -167,13 +167,20 @@ Keys: :socket :kitty-pid :os-window :tab :tab-title :id :title :cwd
 
 ;;;; Commands
 
+(declare-function +hyprland--dispatch "+hyprland" (&rest args))
+
+(defun +kitty--raise (pid)
+  "Ask Hyprland for the kitty OS window of process PID (a number or string).
+Through `+hyprland--dispatch', which knows the Lua config's call syntax."
+  (when (and pid (executable-find "hyprctl") (fboundp '+hyprland--dispatch))
+    (+hyprland--dispatch "focuswindow" (format "pid:%s" pid))))
+
 (defun +kitty/focus (w)
   "Go to kitty window W (picked)."
   (interactive (list (+kitty-read-window "Kitty window: ")))
   (+kitty--call (plist-get w :socket) nil "focus-window" "--match" (+kitty--match w))
   ;; kitty focuses the window inside; the compositor raises its OS window.
-  (when (executable-find "hyprctl")
-    (call-process "hyprctl" nil 0 nil "dispatch" "focuswindow" (format "pid:%d" (plist-get w :kitty-pid)))))
+  (+kitty--raise (plist-get w :kitty-pid)))
 
 (defun +kitty-send-text (w text)
   "Type TEXT into kitty window W."
@@ -213,10 +220,8 @@ history, and the tab stays when it ends).  Returns (SOCKET . ID)."
     (when command
       ;; The shell needs a moment to show its prompt; text typed before is kept.
       (+kitty--call socket (concat command "\r") "send-text" "--match" (format "id:%d" id) "--stdin"))
-    (when (executable-find "hyprctl")
-      (call-process "hyprctl" nil 0 nil "dispatch" "focuswindow"
-                    (format "pid:%s" (and (string-match "kitty-\\([0-9]+\\)\\'" socket)
-                                          (match-string 1 socket)))))
+    (+kitty--raise (and (string-match "kitty-\\([0-9]+\\)\\'" socket)
+                        (match-string 1 socket)))
     (cons socket id)))
 
 (defun +kitty/run (command)
