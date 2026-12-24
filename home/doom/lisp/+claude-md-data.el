@@ -49,9 +49,21 @@
 A file deployed by home-manager is a link into the store; its age (git
 blame) and every change to it belong to the sources.")
 
-(defvar +claude-md-token-budget 2500
-  "Tokens an instruction file may have before it counts as heavy.
-The whole file is sent with every request of every session.")
+(defvar +claude-md-line-budget 200
+  "Lines an instruction file may have before it counts as heavy.
+The whole file is sent with every request of every session.  The figure
+is Claude Code's own (https://code.claude.com/docs/en/memory, read on
+2026-12-24): \"target under 200 lines per CLAUDE.md file\", and \"Files
+over 200 lines consume more context and may reduce adherence.\"  It is
+the same for every project: a larger project gets rule files for its
+parts (.claude/rules, loaded with the files they are about), not a longer
+file.")
+
+(defvar +claude-md-char-limit 40000
+  "Characters at which Claude Code itself warns about an instruction file.
+From the same page: \"With a 200K context window, the warning starts at
+40,000 characters per file.\"  It catches the file that stays under
+`+claude-md-line-budget' with very long lines.")
 
 (defvar +claude-md-chars-per-token 3.7
   "Characters per token, for the estimates (English prose with code).")
@@ -111,6 +123,22 @@ please thanks thank okay sure maybe think look looks take takes"))
   "About how many tokens TEXT-OR-CHARS (a string or a length) is."
   (ceiling (/ (if (stringp text-or-chars) (length text-or-chars) text-or-chars)
               +claude-md-chars-per-token)))
+
+(defun +claude-md-line-count (text)
+  "Lines of TEXT as `wc -l' counts them, a last one without a newline too."
+  (let ((n 0) (start 0))
+    (while (string-match "\n" text start)
+      (setq n (1+ n) start (match-end 0)))
+    (if (< start (length text)) (1+ n) n)))
+
+(defun +claude-md-load (result)
+  "How full RESULT's file is: 1.0 is at the limit, 2.0 twice over it.
+The larger of its lines against `+claude-md-line-budget' and its
+characters against `+claude-md-char-limit'."
+  (max (/ (float (or (plist-get result :lines) 0)) +claude-md-line-budget)
+       (/ (float (or (plist-get result :chars)
+                     (* (or (plist-get result :tokens) 0) +claude-md-chars-per-token)))
+          +claude-md-char-limit)))
 
 (defun +claude-md--iso (time)
   "TIME as the logs write it: UTC, so that strings compare like times."
@@ -849,7 +877,8 @@ Each gets :count and :sessions; said most often first, then newest."
 :adherence (rules with a check that were not broken in 30 days), :coverage
 \(what you told the model for good that a rule says), :relevance (rules
 whose subject came up), :clarity (no vague words, no shouting, short
-enough), :economy (tokens against `+claude-md-token-budget')."
+enough), :economy (the file's size against the recommended one, see
+`+claude-md-load': full marks up to the limit, none at twice the limit)."
   (let* ((rules (plist-get result :rules))
          (now (plist-get result :generated))
          (month-ago (+claude-md--iso (- now (* 30 86400))))
@@ -868,12 +897,11 @@ enough), :economy (tokens against `+claude-md-token-budget')."
          (unclear (seq-filter (lambda (r) (or (> (plist-get r :vague) 0) (> (plist-get r :emphasis) 0)
                                               (> (plist-get r :words) 70)))
                               rules))
-         (tokens (plist-get result :tokens))
          (marks (list :adherence (if checked (* 100.0 (- 1 (/ (float (length broken)) (length checked)))) 100.0)
                       :coverage (if standing (* 100.0 (/ (float (length covered)) (length standing))) 100.0)
                       :relevance (if acting (* 100.0 (/ (float (length alive)) (length acting))) 100.0)
                       :clarity (if rules (* 100.0 (- 1 (/ (float (length unclear)) (length rules)))) 100.0)
-                      :economy (max 0.0 (min 100.0 (* 100.0 (- 2 (/ (float tokens) +claude-md-token-budget))))))))
+                      :economy (max 0.0 (min 100.0 (* 100.0 (- 2 (+claude-md-load result))))))))
     (append marks
             (list :total (/ (+ (plist-get marks :adherence) (plist-get marks :coverage)
                                (plist-get marks :relevance) (plist-get marks :clarity)
@@ -966,7 +994,8 @@ time of the analysis.  Returns the plist `+claude-md/analytics' draws."
                (result
                 (list :file file :root root :generated now
                       :tokens (+claude-md-tokens text)
-                      :lines (length (split-string text "\n"))
+                      :chars (length text)
+                      :lines (+claude-md-line-count text)
                       :rules rules
                       :sections (+claude-md-sections rules)
                       :chain chain
@@ -1141,11 +1170,17 @@ nil: the end)."
                          (format "line %d" (nth 1 d))))
                (list "said twice is sent twice with every request; the two will drift apart")
                :line (nth 0 d) :op 'delete :old (plist-get rule :raw))))
-      (when (> (plist-get result :tokens) +claude-md-token-budget)
-        (add 'heavy "budget" (+ 30 (min 40 (/ (- (plist-get result :tokens) +claude-md-token-budget) 100)))
-             (format "The file is about %d tokens, over the budget of %d"
-                     (plist-get result :tokens) +claude-md-token-budget)
-             (list "it is sent with every request of every session; the quiet lines above are the first to go"))))
+      (let ((load (+claude-md-load result))
+            (lines (or (plist-get result :lines) 0)))
+        (when (> load 1.0)
+          (add 'heavy "budget" (+ 30 (min 40 (round (* 40 (- load 1.0)))))
+               (if (> lines +claude-md-line-budget)
+                   (format "The file has %d lines, over the %d Claude Code recommends"
+                           lines +claude-md-line-budget)
+                 (format "The file is past the %d characters at which Claude Code warns"
+                         +claude-md-char-limit))
+               (list "it is sent with every request of every session, and a long file is followed less well"
+                     "the quiet lines above are the first to go; what is about one part of the project can move to a rule file for that part (.claude/rules)")))))
     (sort out (lambda (a b) (> (plist-get a :impact) (plist-get b :impact))))))
 
 ;;;; The batch entry

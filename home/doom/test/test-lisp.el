@@ -6155,6 +6155,55 @@ The file loaded last wins without a word; SPC n r C was two things."
                  ("b" "t2" "always research first never guess anything")
                  ("c" "t3" ";; always research first never guess anything")))))
 
+(ert-deftest claude-md/heavy-is-what-claude-code-calls-heavy ()
+  "The size is measured as Claude Code's documentation does: 200 lines
+recommended for one file, a warning at 40,000 characters."
+  (test-claude-md--load)
+  (should (= +claude-md-line-budget 200))
+  (should (= +claude-md-char-limit 40000))
+  (should (= (+claude-md-line-count "") 0))
+  (should (= (+claude-md-line-count "a\nb\n") 2))
+  (should (= (+claude-md-line-count "a\nb") 2))
+  (cl-flet ((economy (lines chars)
+              (plist-get (+claude-md-score (list :generated 0.0 :lines lines :chars chars :tokens 0))
+                         :economy))
+            (heavy (lines chars)
+              (seq-find (lambda (s) (eq (plist-get s :kind) 'heavy))
+                        (+claude-md-suggestions (list :generated 0.0 :lines lines :chars chars :tokens 0)))))
+    ;; Full marks up to the limit, none at twice the limit.
+    (should (= (economy 88 4551) 100.0))
+    (should (= (economy 200 9000) 100.0))
+    (should (= (economy 300 9000) 50.0))
+    (should (= (economy 400 9000) 0.0))
+    ;; Few lines, but very long ones: the characters count.
+    (should (= (economy 20 60000) 50.0))
+    (should-not (heavy 200 9000))
+    (should (string-search "201 lines, over the 200" (plist-get (heavy 201 9000) :title)))
+    (should (string-search "40000 characters" (plist-get (heavy 20 60000) :title)))
+    ;; A result from before the characters were kept: the tokens stand in.
+    (should (= (+claude-md-load '(:lines 10 :tokens 21622)) (/ (* 21622 3.7) 40000)))))
+
+(ert-deftest claude-md/a-page-of-figures-is-not-offered-as-a-file ()
+  "The prompt for the instruction file offers the buffer one is in only if
+it is text."
+  (test-claude-md--load)
+  (cl-flet ((offered ()
+              (let (seen)
+                (cl-letf (((symbol-function 'completing-read)
+                           (lambda (_prompt choices &rest _)
+                             (setq seen (mapcar #'car choices))
+                             (car (seq-find (lambda (c) (string-prefix-p "Global" (car c))) choices))))
+                          ((symbol-function '+claude-md-chain) #'ignore))
+                  (+claude-md--read-target))
+                seen)))
+    (with-temp-buffer
+      (rename-buffer "draft" t)
+      (text-mode)
+      (should (seq-some (lambda (c) (string-prefix-p "This buffer" c)) (offered)))
+      (special-mode)
+      (should-not (seq-some (lambda (c) (string-prefix-p "This buffer" c)) (offered)))
+      (should (seq-some (lambda (c) (string-prefix-p "Global" c)) (offered))))))
+
 (ert-deftest claude-md/figures-and-suggestions-from-events ()
   (test-claude-md--load)
   (let* ((dir (make-temp-file "claude-md" t))

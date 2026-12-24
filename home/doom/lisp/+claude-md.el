@@ -58,7 +58,8 @@
 (defvar doom-user-dir)
 ;; The data library's, for the compiler (it is loaded above, not required).
 (defvar +claude-md-global-file)
-(defvar +claude-md-token-budget)
+(defvar +claude-md-line-budget)
+(defvar +claude-md-char-limit)
 (defvar +claude-md-quiet-days)
 (defvar +claude-md-cache-directory)
 (defvar +claude-md-log-directory)
@@ -90,7 +91,7 @@
 
 (defconst +claude-md--settings
   '(+claude-md-log-directory +claude-md-cache-directory +claude-md-global-file
-    +claude-md-sources +claude-md-token-budget +claude-md-chars-per-token
+    +claude-md-sources +claude-md-line-budget +claude-md-char-limit +claude-md-chars-per-token
     +claude-md-quiet-days +claude-md-checks +claude-md-ignored-entrypoints
     +claude-md-ignored-directories)
   "The options the batch Emacs is told.")
@@ -184,8 +185,11 @@
   (let* ((root (+claude-md--project-root))
          (choices
           (append
-           (list (cons (format "This buffer: %s" (buffer-name)) (current-buffer))
-                 (cons (format "Global: %s" (abbreviate-file-name +claude-md-global-file))
+           ;; A buffer of text can be an instruction file or a draft of
+           ;; one; a page of figures or a listing cannot.
+           (and (or buffer-file-name (not (derived-mode-p 'special-mode 'dired-mode 'comint-mode)))
+                (list (cons (format "This buffer: %s" (buffer-name)) (current-buffer))))
+           (list (cons (format "Global: %s" (abbreviate-file-name +claude-md-global-file))
                        +claude-md-global-file))
            (mapcar (lambda (c) (cons (format "%s: %s" (capitalize (nth 0 c)) (abbreviate-file-name (nth 1 c)))
                                      (nth 1 c)))
@@ -349,7 +353,7 @@
     (:coverage "Coverage" "of what you told the model for good, how much a file says")
     (:relevance "Relevance" "rules whose subject came up lately")
     (:clarity "Clarity" "rules without vague words, shouting or great length")
-    (:economy "Economy" "tokens against the budget")))
+    (:economy "Economy" "lines against the 200 Claude Code recommends for one file")))
 
 (defun +claude-md--insert-score (result)
   (let* ((score (plist-get result :score))
@@ -464,15 +468,20 @@ dismissed or applied; most worth it first."
          (first (plist-get result :first)) (last (plist-get result :last))
          (days (if (and first last)
                    (max 1.0 (/ (- (+claude-md--time last) (+claude-md--time first)) 86400.0))
-                 1.0)))
-    (insert (format "  This file: about %s tokens in %d lines.  Loaded with it: %s tokens in %d file%s.\n"
+                 1.0))
+         ;; The recommended size is in lines; on a bar of tokens it stands
+         ;; where this file would be with that many lines of its own length.
+         (budget (round (* tokens (/ (float +claude-md-line-budget)
+                                     (max 1 (plist-get result :lines)))))))
+    (insert (format "  This file: about %s tokens in %d lines (recommended: under %d).  Loaded with it: %s tokens in %d file%s.\n"
                     (propertize (+claude-md--k tokens) 'face 'bold) (plist-get result :lines)
+                    +claude-md-line-budget
                     (propertize (+claude-md--k total) 'face 'bold) (length chain)
                     (if (cdr chain) "s" "")))
     (when (+claude-md--graphic-p)
       (let* ((colors (+claude-md--colors))
              (w (+claude-md--width)) (svg (svg-create w 46))
-             (scale (/ (float (- w 20)) (max total +claude-md-token-budget 1)))
+             (scale (/ (float (- w 20)) (max total budget 1)))
              (palette (list (plist-get colors :accent) (plist-get colors :good) (plist-get colors :other)
                             (plist-get colors :warn) (plist-get colors :dim)))
              (x 0) (i 0))
@@ -483,10 +492,13 @@ dismissed or applied; most worth it first."
             (when (> width 60)
               (+claude-md--svg-text svg colors (nth 0 c) (+ x 5) 19 :font-size 10 :fill "#111111"))
             (setq x (+ x width 1) i (1+ i))))
-        (let ((bx (* scale +claude-md-token-budget)))
+        (let ((bx (* scale budget))
+              (label (format "the recommended %d lines, as long as this file's: about %s tokens"
+                             +claude-md-line-budget (+claude-md--k budget))))
           (svg-line svg bx 0 bx 30 :stroke (plist-get colors :fg) :stroke-width 1 :stroke-dasharray "3,2")
-          (+claude-md--svg-text svg colors (format "budget for one file: %d" +claude-md-token-budget)
-                                (min (- w 180) (+ bx 4)) 42 :font-size 10 :fill (plist-get colors :dim)))
+          (+claude-md--svg-text svg colors label
+                                (max 0 (min (- w (* 6 (length label)) 10) (+ bx 4))) 42
+                                :font-size 10 :fill (plist-get colors :dim)))
         (+claude-md--insert-svg svg "[weight]")))
     (dolist (c chain)
       (insert (format "  %-14s %6s tokens %5d lines  %s\n" (nth 0 c) (+claude-md--k (nth 2 c)) (nth 3 c)
