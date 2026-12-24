@@ -60,6 +60,10 @@
   :after org-agenda
   :config
   (org-super-agenda-mode)
+  ;; A group's header line carries this keymap, a copy of Org's own agenda
+  ;; keys (j = go to date, k = capture).  It shadows evil's, so j stopped at
+  ;; the first header.  Empty: the header has the keys of every other line.
+  (setq org-super-agenda-header-map (make-sparse-keymap))
   (setq org-super-agenda-groups
         '((:name "Urgent"
            :priority "A"

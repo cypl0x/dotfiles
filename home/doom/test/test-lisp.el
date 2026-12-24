@@ -5624,6 +5624,12 @@ recent, undated and half-done ones stay."
           (should (equal (+hyprland-ensure-env) "new_2")))
       (delete-directory run t))))
 
+(ert-deftest org-power/agenda-group-headers-shadow-no-keys ()
+  "org-super-agenda's header keymap must be empty, or j/k die on a header."
+  (with-temp-buffer
+    (insert-file-contents (expand-file-name "+org-power.el" test-lisp-dir))
+    (should (search-forward "(setq org-super-agenda-header-map (make-sparse-keymap))" nil t))))
+
 (ert-deftest hyprland/dispatchers-become-lua-calls ()
   "With the Lua config `hyprctl dispatch' takes hl.dsp.* calls, not hyprlang."
   (load (expand-file-name "+hyprland" test-lisp-dir) nil t)
