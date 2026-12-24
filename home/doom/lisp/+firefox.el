@@ -365,17 +365,18 @@ Nil too without BroTab, or while its add-on is not connected."
                        (call-process bt nil '(t nil) nil "list"))))
         (goto-char (point-min))
         ;; Lines of ID TAB TITLE TAB URL.
-        (cl-loop while (re-search-forward "^\\([^\t\n]+\\)\t[^\t\n]*\t\\(.*\\)$" nil t)
-                 when (equal (match-string 2) url) return (match-string 1))))))
+        (cl-loop while (re-search-forward "^\\([^\t\n]+\\)\t\\([^\t\n]*\\)\t\\(.*\\)$" nil t)
+                 when (equal (match-string 3) url)
+                 return (propertize (match-string 1) '+firefox-title (match-string 2)))))))
 
 ;; Chosen further down; named here for the status command.
 (defvar +firefox-tab-backend)
 
 (defun +firefox--brotab-switch (url)
-  "Have BroTab show the open tab with URL; non-nil if it has one."
+  "Have BroTab show the open tab with URL; its title if it has one, else nil."
   (when-let* ((id (+firefox--brotab-tab url)))
-    (call-process +firefox-brotab-program nil 0 nil "activate" "--focused" id)
-    t))
+    (call-process +firefox-brotab-program nil 0 nil "activate" "--focused" (substring-no-properties id))
+    (or (get-text-property 0 '+firefox-title id) "")))
 
 ;;;; The Tridactyl bridge
 
@@ -434,8 +435,9 @@ Nil when no bridge waits, or none answers within SECONDS (default 2)."
         answer))))
 
 (defun +firefox--tridactyl-switch (url)
-  "Have the bridge show the open tab with URL; non-nil if it has one."
-  (alist-get 'found (+firefox-bridge-request "switch" `((url . ,url)) 4)))
+  "Have the bridge show the open tab with URL; its title if it has one, else nil."
+  (let ((answer (+firefox-bridge-request "switch" `((url . ,url)) 4)))
+    (and (alist-get 'found answer) (or (alist-get 'title answer) ""))))
 
 ;;;###autoload
 (defun +firefox/install-tridactyl-bridge ()
@@ -493,26 +495,55 @@ waiting, else BroTab.  nil: neither; the page is opened again."
   :type '(choice (const :tag "Whichever answers" auto) (const tridactyl) (const brotab)
                  (const :tag "None" nil)))
 
-(defcustom +firefox-focus-command
-  (and (executable-find "hyprctl") '("hyprctl" "dispatch" "focuswindow" "class:^(firefox)$"))
-  "Command (a list) run after a tab was switched to, to bring Firefox up.
-A Wayland compositor does not let Firefox raise itself.  nil for none."
-  :type '(choice (const nil) (repeat string)))
+(defcustom +firefox-focus-function #'+firefox-focus-hyprland
+  "Function bringing Firefox's window to the front after a tab was switched to.
+A Wayland compositor does not let Firefox raise itself: it only marks the
+window as wanting attention.  Called with the tab's title; nil for none."
+  :type '(choice (const nil) function))
+
+(declare-function +hyprland--json "+hyprland" (&rest args))
+(declare-function +hyprland--dispatch "+hyprland" (&rest args))
+
+(defun +firefox--window-for (title clients)
+  "The Firefox window among CLIENTS (hyprctl's) that shows the tab TITLE.
+Its title starts with the tab's.  Without such a one: the only Firefox
+window, or of several the one used last."
+  (let ((firefox (seq-filter (lambda (c) (string-match-p "firefox" (downcase (or (plist-get c :class) ""))))
+                             clients)))
+    (or (and title (not (string-empty-p title))
+             (seq-find (lambda (c) (string-prefix-p title (or (plist-get c :title) ""))) firefox))
+        (car (sort firefox (lambda (a b) (< (or (plist-get a :focusHistoryID) 0)
+                                            (or (plist-get b :focusHistoryID) 0))))))))
+
+(defun +firefox-focus-hyprland (title)
+  "Focus the Firefox window showing the tab TITLE, on whatever workspace it is.
+Hyprland only; elsewhere nothing happens."
+  (when (and (fboundp '+hyprland--json) (executable-find "hyprctl"))
+    ;; The window takes the tab's title a moment after the switch.
+    (let ((deadline (+ (float-time) 0.4)) clients window)
+      (while (progn (setq clients (+hyprland--json "clients")
+                          window (+firefox--window-for title clients))
+                    (and window title
+                         (not (string-prefix-p title (or (plist-get window :title) "")))
+                         (< (float-time) deadline)))
+        (sleep-for 0.05))
+      (when window
+        (+hyprland--dispatch "focuswindow" (concat "address:" (plist-get window :address)))))))
 
 (defvar +firefox-last-switch nil
   "How the last tab was shown: `tridactyl', `brotab', or nil (opened again).")
 
 (defun +firefox--switch (url)
   "Switch Firefox to the open tab with URL; the backend that did it, or nil."
-  (setq +firefox-last-switch
-        (pcase +firefox-tab-backend
-          ('tridactyl (and (+firefox--tridactyl-switch url) 'tridactyl))
-          ('brotab (and (+firefox--brotab-switch url) 'brotab))
-          ('auto (cond ((+firefox--tridactyl-switch url) 'tridactyl)
-                       ((+firefox--brotab-switch url) 'brotab)))))
-  (when (and +firefox-last-switch +firefox-focus-command)
-    (ignore-errors (apply #'call-process (car +firefox-focus-command) nil 0 nil
-                          (cdr +firefox-focus-command))))
+  (let (title)
+    (setq +firefox-last-switch
+          (pcase +firefox-tab-backend
+            ('tridactyl (and (setq title (+firefox--tridactyl-switch url)) 'tridactyl))
+            ('brotab (and (setq title (+firefox--brotab-switch url)) 'brotab))
+            ('auto (cond ((setq title (+firefox--tridactyl-switch url)) 'tridactyl)
+                         ((setq title (+firefox--brotab-switch url)) 'brotab)))))
+    (when (and +firefox-last-switch +firefox-focus-function)
+      (ignore-errors (funcall +firefox-focus-function title))))
   +firefox-last-switch)
 
 (defun +firefox--browse (url)

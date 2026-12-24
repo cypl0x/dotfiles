@@ -5438,7 +5438,7 @@ recent, undated and half-done ones stay."
          (log (expand-file-name "log" dir))
          (+firefox-brotab-program (expand-file-name "bt" dir))
          (+firefox-tab-backend 'brotab)
-         (+firefox-focus-command nil)
+         (+firefox-focus-function nil)
          (tab (propertize (+firefox--candidate "Open" "https://example.org/open" nil) '+firefox-tab t))
          opened)
     (unwind-protect
@@ -5527,7 +5527,7 @@ recent, undated and half-done ones stay."
   (let* ((dir (directory-file-name (make-temp-file "bridge" t)))
          (process-environment (cons (concat "EMACS_FIREFOX_BRIDGE_DIR=" dir) process-environment))
          (+firefox-tab-backend 'tridactyl)
-         (+firefox-focus-command nil)
+         (+firefox-focus-function nil)
          (tab (propertize (+firefox--candidate "Open" "https://example.org/open" nil) '+firefox-tab t))
          opened reader)
     (unwind-protect
@@ -5564,6 +5564,48 @@ recent, undated and half-done ones stay."
           (should-not (+firefox-bridge-alive-p)))
       (when (process-live-p reader) (delete-process reader))
       (delete-directory dir t))))
+
+(ert-deftest firefox/the-window-showing-the-tab-is-the-one-focused ()
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  (let ((clients '((:class "kitty" :title "Docs — Mozilla Firefox" :address "0x1" :focusHistoryID 0)
+                   (:class "firefox" :title "News — Mozilla Firefox" :address "0x2" :focusHistoryID 3)
+                   (:class "firefox" :title "Docs — Mozilla Firefox" :address "0x3" :focusHistoryID 5)
+                   (:class "Firefox" :title "Mail — Mozilla Firefox" :address "0x4" :focusHistoryID 1))))
+    ;; By the tab's title, among Firefox's windows only, wherever it is.
+    (should (equal (plist-get (+firefox--window-for "Docs" clients) :address) "0x3"))
+    ;; No window shows it (yet): the Firefox window used last.
+    (should (equal (plist-get (+firefox--window-for "Gone" clients) :address) "0x4"))
+    (should (equal (plist-get (+firefox--window-for "" clients) :address) "0x4"))
+    (should-not (+firefox--window-for "Docs" '((:class "kitty" :title "Docs")))))
+  ;; After a switch the focus function gets the tab's title.
+  (let ((+firefox-tab-backend 'tridactyl) seen)
+    (cl-letf (((symbol-function '+firefox--tridactyl-switch) (lambda (_url) "Docs")))
+      (let ((+firefox-focus-function (lambda (title) (push title seen))))
+        (should (eq (+firefox--switch "https://example.org/") 'tridactyl))
+        (should (equal seen '("Docs")))))))
+
+(ert-deftest hyprland/a-daemon-finds-the-hyprland-that-runs-now ()
+  (load (expand-file-name "+hyprland" test-lisp-dir) nil t)
+  (let* ((run (file-name-as-directory (make-temp-file "run" t)))
+         (process-environment (append (list (concat "XDG_RUNTIME_DIR=" run)
+                                            "HYPRLAND_INSTANCE_SIGNATURE=old_1")
+                                      process-environment)))
+    (unwind-protect
+        (progn
+          ;; No Hyprland at all: left alone.
+          (should-not (+hyprland-ensure-env))
+          (should (equal (getenv "HYPRLAND_INSTANCE_SIGNATURE") "old_1"))
+          ;; The old one is gone (its directory may stay), a new one runs.
+          (make-directory (concat run "hypr/old_1") t)
+          (make-directory (concat run "hypr/new_2") t)
+          (with-temp-file (concat run "hypr/new_2/.socket.sock"))
+          (should (equal (+hyprland-ensure-env) "new_2"))
+          (should (equal (getenv "HYPRLAND_INSTANCE_SIGNATURE") "new_2"))
+          ;; One that still runs is kept, whatever else is there.
+          (make-directory (concat run "hypr/other_3") t)
+          (with-temp-file (concat run "hypr/other_3/.socket.sock"))
+          (should (equal (+hyprland-ensure-env) "new_2")))
+      (delete-directory run t))))
 
 (ert-deftest firefox/candidates-carry-the-url ()
   (load (expand-file-name "+firefox" test-lisp-dir) nil t)

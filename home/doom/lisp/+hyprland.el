@@ -31,7 +31,30 @@
   (not (string-match-p "only supported with the lua config"
                        (with-output-to-string (call-process "hyprctl" nil standard-output nil "repl" "return 1")))))
 
+(defun +hyprland-ensure-env ()
+  "Point this Emacs at the Hyprland that runs now; its signature, or nil.
+An Emacs daemon outlives a Hyprland: started under one, it keeps that one's
+HYPRLAND_INSTANCE_SIGNATURE, and every hyprctl it runs fails once Hyprland
+was started again.  The one whose socket exists is taken, the newest of
+several."
+  (let* ((dir (expand-file-name "hypr" (or (getenv "XDG_RUNTIME_DIR") "/nonexistent")))
+         (socket (lambda (signature) (expand-file-name (concat signature "/.socket.sock") dir)))
+         (now (getenv "HYPRLAND_INSTANCE_SIGNATURE")))
+    (if (and now (file-exists-p (funcall socket now)))
+        now
+      (when-let* (((file-directory-p dir))
+                  (live (seq-filter (lambda (signature) (file-exists-p (funcall socket signature)))
+                                    (directory-files dir nil "\\`[^.]")))
+                  (newest (car (sort live
+                                     (lambda (a b)
+                                       (time-less-p
+                                        (file-attribute-modification-time (file-attributes (funcall socket b)))
+                                        (file-attribute-modification-time (file-attributes (funcall socket a)))))))))
+        (setenv "HYPRLAND_INSTANCE_SIGNATURE" newest)
+        newest))))
+
 (defun +hyprland--json (&rest args)
+  (+hyprland-ensure-env)
   (with-temp-buffer
     (apply #'call-process "hyprctl" nil t nil (append args '("-j")))
     (goto-char (point-min))
@@ -39,6 +62,7 @@
 
 (defun +hyprland--dispatch (&rest args)
   "hyprctl dispatch ARGS; say if it failed."
+  (+hyprland-ensure-env)
   (with-temp-buffer
     (apply #'call-process "hyprctl" nil t nil "dispatch" args)
     (let ((out (string-trim (buffer-string))))
