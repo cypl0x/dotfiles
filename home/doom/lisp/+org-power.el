@@ -307,6 +307,30 @@ and whatever packages added (vellumory's V) stay."
 (after! org
   (setq org-capture-templates (+org-capture--merge org-capture-templates)))
 
+;; ibuffer (SPC b i) did list a capture in progress, but not where one
+;; looks: `CAPTURE-inbox.org' sat among the vault's sixty buffers and
+;; `*capture → vault*' (SPC X) at the very bottom, both without a file
+;; name.  They get a group of their own, on top.
+
+(defvar ibuffer-filter-groups)
+(declare-function ibuffer-update "ibuffer")
+
+(defconst +org-capture-ibuffer-group
+  '("Capture" (or (name . "\\`CAPTURE-") (name . "\\`\\*capture ")))
+  "The ibuffer group of captures in progress.")
+
+(defun +org-capture-ibuffer-group-h ()
+  "Put the captures in progress on top of this ibuffer."
+  (require 'ibuf-ext)                   ; the groups are buffer-local from there
+  (setq ibuffer-filter-groups
+        (cons +org-capture-ibuffer-group
+              (seq-remove (lambda (group) (equal (car group) "Capture"))
+                          ibuffer-filter-groups)))
+  (ibuffer-update nil t))
+
+;; After ibuffer-projectile has set its groups (it replaces the list).
+(add-hook 'ibuffer-hook #'+org-capture-ibuffer-group-h 90)
+
 ;;;; Keybindings — SPC n (notes) ─────────────────────────────────────────────
 
 (map! :leader
