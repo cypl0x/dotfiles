@@ -7450,15 +7450,23 @@ collecting the files `org-roam-db-update-file' is asked for."
                                 :largest (("*transcript*" . 8000000) ("small" . 10)) :http 40)
                      :memory '(:rss 3000000 :swapped 2097152 :swap-total 8388608 :swap-free 4194304)
                      :compiled '(100 3 2)
-                     :timers '(("+leaky-timer" . 30) ("other" . 1)) :processes 9 :notes nil))
+                     :timers '(("+leaky-timer" . 30) ("other" . 1)) :processes 9 :notes nil
+                     :frequent-timers '(("+busy" 0.1 nil) ("+when-idle" 0.2 t) ("+calm" 2 nil))
+                     :process-list '(("agent" 600000 "claude") ("socket" nil nil))))
          (suggestions (+perf-analytics-suggestions busy))
          (ids (mapcar (lambda (s) (plist-get s :id)) suggestions))
          (impacts (mapcar (lambda (s) (plist-get s :impact)) suggestions)))
     (should (null (+perf-analytics-suggestions quiet)))
     (should (equal impacts (sort (copy-sequence impacts) #'>)))
     (dolist (id '("freezes" "slow:+slow-one" "gc" "buffer:*transcript*" "http"
-                  "timers:+leaky-timer" "swapped" "compile" "watch"))
+                  "timers:+leaky-timer" "swapped" "compile" "watch" "frequent-timers"
+                  "processes"))
       (should (member id ids)))
+    ;; Of the timers only the one that fires on its own counts as frequent.
+    (should (string-prefix-p "1 timer fires"
+                             (plist-get (seq-find (lambda (s) (equal (plist-get s :id) "frequent-timers"))
+                                                  suggestions)
+                                        :title)))
     (should-not (member "slow:+fast-one" ids))
     (should-not (member "buffer:small" ids))
     (let ((freezes (seq-find (lambda (s) (equal (plist-get s :id) "freezes")) suggestions)))
@@ -7575,12 +7583,36 @@ that only goes up and down is not, and too few notes say nothing."
                      :buffers '(:count 1 :bytes 1 :largest ((" *hidden*" . 10)) :http 0)
                      :memory '(:rss 1 :swapped 0) :compiled '(0 0 0)
                      :timers '(("foo" . 2)) :processes 0
+                     :process-list '(("agent" 2048 "claude") ("socket" nil nil))
                      :notes '((60.0 1500 10 1000 5 1 2 0.25))))))
     (let ((tables (+analytics-export-perf-tables)))
       (should (equal (mapcar #'car tables)
-                     '("suggestions" "freezes" "slow_commands" "largest_buffers" "timers" "watched")))
+                     '("suggestions" "freezes" "slow_commands" "largest_buffers" "timers"
+                       "processes" "watched")))
       (dolist (table tables)                 ; every row as wide as its header
         (dolist (row (nth 2 table))
           (should (= (length row) (length (nth 1 table))))))
       (should (equal (car (nth 2 (assoc "freezes" tables))) '("2026-12-23 18:10:45" 26 "+foo (67%)")))
       (should (equal (car (nth 2 (assoc "largest_buffers" tables))) '("*hidden*" 10))))))
+
+(ert-deftest perf-analytics/frequent-timers-and-processes ()
+  "A timer that repeats quickly is found, one that runs once or slowly is
+not; a subprocess is listed with the memory it holds."
+  (load (expand-file-name "+perf-analytics" test-lisp-dir) nil t)
+  (let* ((fast (run-with-timer 100 0.2 #'ignore))
+         (slow (run-with-timer 100 60 #'ignore))
+         (once (run-with-timer 100 nil #'ignore))
+         (idle (run-with-idle-timer 0.3 t #'test-perf-analytics-idle))
+         (process (make-process :name "test-perf-analytics" :command '("sleep" "5") :noquery t)))
+    (unwind-protect
+        (let ((frequent (+perf-analytics--frequent-timers))
+              (row (assoc "test-perf-analytics" (+perf-analytics--processes))))
+          (should (member '("ignore" 0.2 nil) frequent))
+          (should-not (seq-find (lambda (timer) (equal (nth 1 timer) 60)) frequent))
+          (pcase-let ((`(,_ ,after ,when-idle) (assoc "test-perf-analytics-idle" frequent)))
+            (should (< (abs (- after 0.3)) 0.001))
+            (should when-idle))
+          (should (integerp (nth 1 row)))
+          (should (equal (nth 2 row) "sleep")))
+      (mapc #'cancel-timer (list fast slow once idle))
+      (delete-process process))))

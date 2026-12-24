@@ -13,14 +13,17 @@
 ;;   freezes      the freeze recorder's files (lisp/+perf.el), per day
 ;;   slow         commands of 0.25 s and more in the last 7 days
 ;;   buffers      how many, how large, the largest; HTTP leftovers
-;;   timers       which functions have the most timers
+;;   timers       which functions have the most timers, which fire often
+;;   processes    Emacs's subprocesses and the memory they hold
 ;;   memory       Emacs's own, and the machine's swap
 ;;   lisp         what the in-memory compiler has done
 ;;
 ;; RET on a suggestion or a freeze opens what it names (the slow-command
 ;; table, a freeze's report, a buffer, …); x dismisses a suggestion and U
 ;; brings the dismissed back; a asks an agent about the page; e exports
-;; it; g r reads everything again.
+;; it; g r reads everything again.  L and P start the two measurements of
+;; lisp/+attention.el (30 s of the keystroke path, 30 s of profiling),
+;; whose result goes to an agent.
 ;;
 ;; Watching (m on the page, or `+perf-analytics-watch-mode') is optional:
 ;; once a minute it notes memory, buffers, timers and garbage collection.
@@ -178,6 +181,40 @@ A function without a name counts as \"(a closure)\"."
     (maphash (lambda (name count) (push (cons name count) out)) counts)
     (sort out (lambda (a b) (> (cdr a) (cdr b))))))
 
+(defun +perf-analytics--frequent-timers ()
+  "Timers that fire every 2 s or more often: ((NAME SECONDS IDLE) …).
+IDLE is non-nil for one that runs after that long without input, each time
+Emacs falls idle.  The most frequent first."
+  (let (out)
+    (dolist (timer timer-list)
+      (when-let* ((every (timer--repeat-delay timer))
+                  ((numberp every))
+                  ((<= every 2)))
+        (push (list (timer--function timer) every nil) out)))
+    (dolist (timer timer-idle-list)
+      (let ((after (float-time (timer--time timer))))
+        (when (and (timer--repeat-delay timer) (<= after 0.5))
+          (push (list (timer--function timer) after t) out))))
+    (sort (mapcar (pcase-lambda (`(,function ,seconds ,idle))
+                    (list (if (and function (symbolp function)) (symbol-name function) "(a closure)")
+                          seconds idle))
+                  out)
+          (lambda (a b) (< (nth 1 a) (nth 1 b))))))
+
+(defun +perf-analytics--processes ()
+  "Emacs's subprocesses with the memory they hold: ((NAME KB COMMAND) …).
+KB is nil for one without a process of its own (a network connection).
+The largest first."
+  (sort (mapcar (lambda (process)
+                  (let ((pid (process-id process)))
+                    (list (process-name process)
+                          (and (integerp pid)
+                               (alist-get 'rss (ignore-errors (process-attributes pid))))
+                          (let ((command (process-command process)))
+                            (and (consp command) (file-name-nondirectory (car command)))))))
+                (process-list))
+        (lambda (a b) (> (or (nth 1 a) 0) (or (nth 1 b) 0)))))
+
 (defun +perf-analytics-data ()
   "Everything the page shows, as a plist (see the code for the keys)."
   (list :uptime (float-time (time-subtract nil before-init-time))
@@ -191,7 +228,9 @@ A function without a name counts as \"(a closure)\"."
         :compiled (bound-and-true-p +perf-compile-counts)
         :roam-pending (length (bound-and-true-p +org-roam--pending))
         :timers (+perf-analytics--timers)
+        :frequent-timers (+perf-analytics--frequent-timers)
         :processes (length (process-list))
+        :process-list (+perf-analytics--processes)
         :notes +perf-analytics--notes))
 
 ;;;; Suggestions
@@ -270,6 +309,25 @@ buffer to show)."
              (format "%d timers run %s" (cdr top) (car top))
              (list :command 'list-timers)
              "That many of one kind are seldom meant: something starts one and never cancels it."))
+      (when-let* ((frequent (seq-filter (lambda (timer) (and (not (nth 2 timer)) (<= (nth 1 timer) 0.5)))
+                                        (plist-get data :frequent-timers))))
+        (add "frequent-timers" (+perf-analytics--worth (length frequent) 6)
+             (format "%d timer%s fire%s twice a second or more often" (length frequent)
+                     (if (cdr frequent) "s" "") (if (cdr frequent) "" "s"))
+             (list :command 'list-timers)
+             (mapconcat (lambda (timer) (format "%s every %.2g s" (nth 0 timer) (nth 1 timer)))
+                        (seq-take frequent 4) ", ")
+             "Each wakes Emacs up whether or not there is anything to do, on battery too."))
+      (let* ((processes (plist-get data :process-list))
+             (total (apply #'+ 0 (mapcar (lambda (p) (or (nth 1 p) 0)) processes)))
+             (largest (car processes)))
+        (when (>= total 400000)
+          (add "processes" (+perf-analytics--worth (/ total 1024.0) 1500)
+               (format "Emacs's subprocesses hold %s" (+perf-analytics--gb total))
+               (list :command 'list-processes)
+               (format "%d of them; the largest is %s with %s." (length processes)
+                       (nth 0 largest) (+perf-analytics--gb (nth 1 largest)))
+               "One that waits for nothing can be stopped: RET lists them, d there deletes one.")))
       ;; Steady growth while watching: what a leak looks like.
       (pcase-dolist (`(,index ,id ,what ,unit ,scale ,least)
                      '((1 "rss" "Emacs's memory" "MB" 1024.0 20)
@@ -527,6 +585,24 @@ The lowest value is the lowest block, so a rise shows even when small."
     (+perf-analytics--bars (mapcar (lambda (timer) (list (car timer) (cdr timer) nil))
                                    (seq-take timers 6))
                            (lambda (v) (format "%d" v)))
+    (when-let* ((frequent (plist-get data :frequent-timers)))
+      (insert "\n" (propertize "  Firing often:\n" 'face 'shadow))
+      (pcase-dolist (`(,name ,seconds ,idle) (seq-take frequent 8))
+        (insert (format "  %-44s %s\n" (truncate-string-to-width name 44 nil nil "…")
+                        (if idle
+                            (format "%.2g s after the last input, every time" seconds)
+                          (format "every %.2g s" seconds))))))
+    (+perf-analytics--heading "Processes")
+    (if-let* ((processes (seq-filter #'cadr (plist-get data :process-list))))
+        (progn
+          (+perf-analytics--bars
+           (mapcar (pcase-lambda (`(,name ,kb ,command)) (list name kb command))
+                   (seq-take processes 8))
+           #'+perf-analytics--gb)
+          (insert (format "\n  %s in %d subprocesses with a process of their own.\n"
+                          (+perf-analytics--gb (apply #'+ 0 (mapcar #'cadr processes)))
+                          (length processes))))
+      (insert "  None.\n"))
     (+perf-analytics--heading "Memory")
     (insert (format "  Emacs holds %s, with %s more swapped out.\n  The machine: %s of %s free, %s of %s swap in use.\n"
                     (+perf-analytics--gb (plist-get memory :rss))
@@ -631,6 +707,20 @@ a freeze's report."
                "Watching: a note a minute.  Look again in half an hour (g r)."
              "Stopped watching; the notes stay until Emacs ends."))
   (when (derived-mode-p '+perf-analytics-mode) (+perf-analytics-refresh)))
+
+(defun +perf-analytics/measure-lag ()
+  "Measure the keystroke path for 30 s; an agent gets the result.
+This is `+attention/lag': type where it lags while it measures."
+  (interactive)
+  (if (fboundp '+attention/lag) (call-interactively '+attention/lag)
+    (user-error "The measurement (lisp/+attention.el) isn't loaded")))
+
+(defun +perf-analytics/profile ()
+  "Profile Emacs for 30 s; an agent gets the result.
+This is `+attention/slow': do what is slow while it measures."
+  (interactive)
+  (if (fboundp '+attention/slow) (call-interactively '+attention/slow)
+    (user-error "The measurement (lisp/+attention.el) isn't loaded")))
 
 (defun +perf-analytics--digest ()
   "The page's figures and suggestions as plain text, for a question."

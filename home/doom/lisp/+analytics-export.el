@@ -169,6 +169,9 @@ buffers, the timers, and the notes taken while watching."
                         (plist-get (plist-get data :buffers) :largest)))
           (list "timers" '("function" "count")
                 (mapcar (lambda (timer) (list (car timer) (cdr timer))) (plist-get data :timers)))
+          (list "processes" '("process" "rss_kb" "command")
+                (mapcar (pcase-lambda (`(,name ,kb ,command)) (list name (or kb "") (or command "")))
+                        (plist-get data :process-list)))
           (list "watched" '("time" "rss_kb" "buffers" "buffer_bytes" "timers" "processes"
                             "collections" "gc_seconds")
                 (mapcar (lambda (note)

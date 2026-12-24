@@ -114,7 +114,9 @@
             ("x" "Dismiss the suggestion" +perf-analytics/dismiss "dismiss")
             ("U" "Bring back the dismissed" +perf-analytics/undismiss)
             ("n" "Next suggestion" +perf-analytics/next-suggestion)
-            ("p" "Previous suggestion" +perf-analytics/previous-suggestion))))
+            ("p" "Previous suggestion" +perf-analytics/previous-suggestion)
+            ("L" "Typing lags: measure 30 s, an agent looks" +perf-analytics/measure-lag)
+            ("P" "Emacs is slow: profile 30 s, an agent looks" +perf-analytics/profile))))
   "The analytics pages: (ID . PLIST).
 :key, :name, :what, :command (opens the page), :mode (its major mode), a
 command for each verb of `+analytics-verbs' the page has, :tables (a
