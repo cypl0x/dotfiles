@@ -6937,3 +6937,73 @@ the connection open and says nothing when ANSWER is nil."
             (should (= ran 2))
             (should (equal +perf-idle-gc-counts '(2 . 2))))
         (when (timerp gcmh-idle-timer) (cancel-timer gcmh-idle-timer))))))
+
+;;; +perf: this configuration's Lisp is compiled in memory
+
+(ert-deftest perf/interpreted-functions-are-compiled-where-they-are ()
+  (skip-unless (fboundp 'interpreted-function-p))
+  (let* ((root (file-name-as-directory (make-temp-file "perf-compile" t)))
+         (elsewhere (file-name-as-directory (make-temp-file "perf-other" t)))
+         (+perf-compile-roots (list root))
+         (+perf-compile-counts (list 0 0 0))
+         (+perf-compile--refused (make-hash-table :test #'eq))
+         (doom-user-dir nil))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "mine.el" root)
+            (insert ";;; -*- lexical-binding: t; -*-\n"
+                    "(defun test-perf-compile-plain (x) (list x (* 2 x)))\n"
+                    "(defun test-perf-compile-early (x) (test-perf-compile-later x (1+ x)))\n"
+                    "(defmacro test-perf-compile-macro (x) `(list ,x ,x))\n"
+                    "(let ((kept 5)) (defun test-perf-compile-closure (x) (+ x kept)))\n"
+                    "(defun test-perf-compile-debugged (x) x)\n"))
+          (with-temp-file (expand-file-name "theirs.el" elsewhere)
+            (insert ";;; -*- lexical-binding: t; -*-\n"
+                    "(defun test-perf-compile-foreign (x) x)\n"))
+          (load (expand-file-name "mine.el" root) nil t)
+          (load (expand-file-name "theirs.el" elsewhere) nil t)
+          (put 'test-perf-compile-debugged 'edebug t)
+          (should (interpreted-function-p (symbol-function 'test-perf-compile-plain)))
+          ;; What came from the root, and only that; not what is being debugged.
+          (let ((candidates (+perf-compile--candidates)))
+            (should (memq 'test-perf-compile-plain candidates))
+            (should (memq 'test-perf-compile-macro candidates))
+            (should-not (memq 'test-perf-compile-foreign candidates))
+            (should-not (memq 'test-perf-compile-debugged candidates)))
+          (should (= (+perf-compile-some 5) 0))
+          (should (compiled-function-p (symbol-function 'test-perf-compile-plain)))
+          (should (equal (test-perf-compile-plain 3) '(3 6)))
+          (should (compiled-function-p (symbol-function 'test-perf-compile-closure)))
+          (should (= (test-perf-compile-closure 1) 6))
+          (should (compiled-function-p (cdr (symbol-function 'test-perf-compile-macro))))
+          (should (equal (macroexpand '(test-perf-compile-macro a)) '(list a a)))
+          (should (interpreted-function-p (symbol-function 'test-perf-compile-foreign)))
+          (should (interpreted-function-p (symbol-function 'test-perf-compile-debugged)))
+          ;; It calls something not defined yet, which turns out to be a macro:
+          ;; compiled, it would have called a function of that name.
+          (should (interpreted-function-p (symbol-function 'test-perf-compile-early)))
+          (should (= (nth 1 +perf-compile-counts) 1))
+          ;; Not tried over and over while nothing new was loaded.
+          (+perf-compile-some 5)
+          (should (= (nth 1 +perf-compile-counts) 1))
+          (with-temp-file (expand-file-name "later.el" root)
+            (insert ";;; -*- lexical-binding: t; -*-\n"
+                    "(defmacro test-perf-compile-later (a b) `(list ,a ,b))\n"))
+          (load (expand-file-name "later.el" root) nil t)
+          (should (equal (test-perf-compile-early 1) '(1 2)))
+          (+perf-compile-some 5)
+          (should (compiled-function-p (symbol-function 'test-perf-compile-early)))
+          (should (equal (test-perf-compile-early 1) '(1 2)))
+          ;; Evaluated again (a live patch): interpreted, then compiled again.
+          (eval '(defun test-perf-compile-plain (x) (list x)) t)
+          (should (interpreted-function-p (symbol-function 'test-perf-compile-plain)))
+          (+perf-compile-some 5)
+          (should (compiled-function-p (symbol-function 'test-perf-compile-plain)))
+          (should (equal (test-perf-compile-plain 3) '(3))))
+      (dolist (s '(test-perf-compile-plain test-perf-compile-early test-perf-compile-macro
+                   test-perf-compile-closure test-perf-compile-debugged
+                   test-perf-compile-foreign test-perf-compile-later))
+        (fmakunbound s))
+      (put 'test-perf-compile-debugged 'edebug nil)
+      (delete-directory root t)
+      (delete-directory elsewhere t))))

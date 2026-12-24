@@ -983,5 +983,159 @@ Returns nil like FN, so the file itself is still written."
   (add-hook 'kill-buffer-hook #'+perf-undo-save-pending-h)
   (add-hook 'kill-emacs-hook #'+perf-undo-save-all-pending-h))
 
+
+;;;; This configuration's Lisp, compiled in memory
+
+;; The files under lisp/ are loaded as source (`load!' from the checkout),
+;; so every function in them ran interpreted: the prompts page took 10.6 s
+;; where the same code compiled takes 2.3 s (2026-12-24, 90 of its 91
+;; functions interpreted).  Compiled files beside the sources would be the
+;; usual answer and the wrong one here: the sources are edited and loaded
+;; into the running Emacs all day, and a stale .elc silently wins at the
+;; next start.  So nothing is written: when Emacs is idle, the interpreted
+;; functions that came from these files are compiled where they are.  One
+;; evaluated again later (a live patch) is interpreted again, and compiled
+;; again at the next pause.
+;;
+;; A function is left as it is when it calls something not defined yet: that
+;; may be a macro of a package not loaded so far, which the interpreter
+;; expands when the call is reached and the compiler would turn into a call
+;; of a function.  It is tried again when more has been loaded.  Functions
+;; instrumented for edebug are left alone, and advised ones (what the
+;; symbol holds then is the advice).
+
+(require 'bytecomp)
+
+(defcustom +perf-compile-interpreted t
+  "Whether this configuration's interpreted functions are compiled at idle."
+  :type 'boolean :group 'convenience)
+
+(defcustom +perf-compile-roots nil
+  "Directories whose Lisp is compiled in memory, besides the Doom user directory.
+A function counts when the file that defined it (`load-history') lies in
+one of them; the directory `lisp' is also taken by its true name, since
+files loaded into the running Emacs come from the checkout."
+  :type '(repeat directory) :group 'convenience)
+
+(defvar +perf-compile-counts (list 0 0 0)
+  "Since start: functions (COMPILED PUT-OFF FAILED) by `+perf-compile-some'.")
+
+(defvar +perf-compile--refused (make-hash-table :test #'eq)
+  "Symbol → (DEFINITION . LOADS): not compiled as that definition.
+LOADS is how long `load-history' was then; nil when compiling failed for
+good.  Tried again once more has been loaded or it is defined anew.")
+
+(defvar +perf-compile--timer nil "The idle timer of `+perf-compile-idle'.")
+
+(defvar doom-user-dir)
+
+(defun +perf-compile--roots ()
+  "The directories whose functions are compiled in memory, as true names."
+  (let ((user (and (boundp 'doom-user-dir) doom-user-dir)))
+    (delete-dups
+     (mapcar (lambda (dir) (file-name-as-directory (file-truename dir)))
+             (append (and user (list user (expand-file-name "lisp" user)))
+                     +perf-compile-roots)))))
+
+(defun +perf-compile--definition (symbol)
+  "SYMBOL's interpreted function, if it has one and may be compiled.
+Of a macro, the function that expands it."
+  (and (fboundp 'interpreted-function-p)
+       (fboundp symbol)
+       (not (get symbol 'edebug))
+       (let* ((def (symbol-function symbol))
+              (fn (if (eq (car-safe def) 'macro) (cdr def) def)))
+         (and (interpreted-function-p fn) fn))))
+
+(defun +perf-compile--candidates ()
+  "The symbols with an interpreted function from one of the roots."
+  (let ((roots (+perf-compile--roots))
+        (names (make-hash-table :test #'equal))
+        found)
+    (dolist (entry load-history)
+      (when (and (stringp (car entry))
+                 (let ((known (gethash (file-name-directory (car entry)) names 'unknown)))
+                   (when (eq known 'unknown)
+                     ;; The true name of a directory, once: a file name per
+                     ;; entry would be a system call for each of thousands.
+                     (let ((dir (file-name-as-directory
+                                 (file-truename (file-name-directory (car entry))))))
+                       (setq known (and (seq-some (lambda (root) (string-prefix-p root dir))
+                                                  roots)
+                                        t))
+                       (puthash (file-name-directory (car entry)) known names)))
+                   known))
+        (dolist (item (cdr entry))
+          (when (and (memq (car-safe item) '(defun macro))
+                     (+perf-compile--definition (cdr item)))
+            (push (cdr item) found)))))
+    (delete-dups found)))
+
+(defun +perf-compile--try (symbol)
+  "Compile SYMBOL's interpreted function in memory.
+Return `compiled'; `put-off' when it calls something not defined yet;
+`failed' when the compiler gave up; nil when there is nothing to do."
+  (when-let* ((fn (+perf-compile--definition symbol)))
+    (let ((refused (gethash symbol +perf-compile--refused)))
+      (unless (and refused (eq (car refused) fn)
+                   (or (null (cdr refused))
+                       (= (cdr refused) (length load-history))))
+        (let* ((byte-compile-unresolved-functions nil)
+               (byte-compile-warnings '(callargs unresolved))
+               (byte-compile-log-warning-function #'ignore)
+               (byte-compile-verbose nil)
+               (inhibit-message t)
+               (compiled (condition-case nil (byte-compile fn) (error nil))))
+          (cond
+           ((not (compiled-function-p compiled))
+            (puthash symbol (cons fn nil) +perf-compile--refused)
+            (cl-incf (nth 2 +perf-compile-counts))
+            'failed)
+           (byte-compile-unresolved-functions
+            (puthash symbol (cons fn (length load-history)) +perf-compile--refused)
+            (cl-incf (nth 1 +perf-compile-counts))
+            'put-off)
+           ;; Defined anew while it was compiled (a timer, a process filter)?
+           ((not (eq fn (+perf-compile--definition symbol))) nil)
+           (t
+            (remhash symbol +perf-compile--refused)
+            (fset symbol (if (eq (car-safe (symbol-function symbol)) 'macro)
+                             (cons 'macro compiled)
+                           compiled))
+            (cl-incf (car +perf-compile-counts))
+            'compiled)))))))
+
+(defun +perf-compile-some (&optional seconds)
+  "Compile interpreted functions of this configuration for SECONDS (0.05).
+Return how many are still to do (those put off don't count)."
+  (let ((until (+ (float-time) (or seconds 0.05)))
+        (todo (+perf-compile--candidates))
+        (left 0))
+    (while todo
+      (if (> (float-time) until)
+          (setq left (length todo) todo nil)
+        (+perf-compile--try (pop todo))))
+    left))
+
+(defun +perf-compile-idle ()
+  "At idle: compile what is interpreted, a slice at a time while Emacs stays idle."
+  (when (and +perf-compile-interpreted (not (input-pending-p)))
+    (when (> (+perf-compile-some) 0)
+      (run-with-idle-timer 0.2 nil #'+perf-compile-idle))))
+
+(defun +perf/compile-now ()
+  "Compile this configuration's interpreted functions now; say what was done."
+  (interactive)
+  (let ((before (copy-sequence +perf-compile-counts)))
+    (while (> (+perf-compile-some 1.0) 0))
+    (message "%d compiled, %d wait for something not loaded yet, %d the compiler gave up on"
+             (- (car +perf-compile-counts) (car before))
+             (- (nth 1 +perf-compile-counts) (nth 1 before))
+             (- (nth 2 +perf-compile-counts) (nth 2 before)))))
+
+(when (and (not noninteractive) (fboundp 'interpreted-function-p))
+  (when (timerp +perf-compile--timer) (cancel-timer +perf-compile--timer))
+  (setq +perf-compile--timer (run-with-idle-timer 15 t #'+perf-compile-idle)))
+
 (provide '+perf)
 ;;; +perf.el ends here
