@@ -7653,3 +7653,61 @@ with it, and is gone with the mode."
               (funcall after-focus-change-function)
               (should-not +diagnostics--mouse-timer)))
         (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))))))
+
+(ert-deftest usage-flows/chains-inside-longer-ones-are-dropped-in-one-pass ()
+  "A chain that lies in a longer one seen as often is dropped, one seen
+more often than the longer one stays; and two thousand chains take no
+seconds (comparing each with each did)."
+  (load (expand-file-name "+usage-flows" test-lisp-dir) nil t)
+  (cl-flet ((flow (&rest commands)
+              (let ((time 0.0))
+                (mapcar (lambda (command) (list (cl-incf time) (+ time 0.5) command 1)) commands))))
+    ;; a b c d five times; b c d three times more on its own.
+    (let* ((flows (append (make-list 5 (flow 'cmd-a 'cmd-b 'cmd-c 'cmd-d))
+                          (make-list 3 (flow 'cmd-b 'cmd-c 'cmd-d))))
+           (chains (+usage-flows-chains flows)))
+      (should (equal (mapcar (lambda (c) (list (car c) (nth 1 c))) chains)
+                     ;; By times × length: 8 × 3 before 5 × 4.
+                     '(((cmd-b cmd-c cmd-d) 8) ((cmd-a cmd-b cmd-c cmd-d) 5))))
+      ;; a b c lies in a b c d, as often: not listed.
+      (should-not (assoc '(cmd-a cmd-b cmd-c) chains)))
+    ;; Many different chains, each often enough to count.
+    (let* ((flows (cl-loop for i below 700
+                           append (make-list 4 (flow (intern (format "cmd-%d" i))
+                                                     (intern (format "cmd-%d" (1+ i)))
+                                                     (intern (format "cmd-%d" (+ 2 i)))
+                                                     (intern (format "cmd-%d" (+ 3 i)))
+                                                     (intern (format "cmd-%d" (+ 4 i)))))))
+           (start (float-time))
+           (chains (+usage-flows-chains flows)))
+      (should (> (length chains) 600))
+      ;; Interpreted here; each with each took about 20 times as long.
+      (should (< (- (float-time) start) 2.0)))))
+
+(ert-deftest usage-analytics/days-and-typing-are-worked-out-once ()
+  "The day of an event comes out the same as asking for each event, also
+across midnight and a month's end; what types is remembered on the symbol."
+  (load (expand-file-name "+usage-analytics" test-lisp-dir) nil t)
+  (let* ((times (mapcar (lambda (s) (float-time (date-to-time s)))
+                        '("2026-11-30 23:59:58" "2026-11-30 23:59:59" "2026-12-01 00:00:00"
+                          "2026-12-01 12:00:00" "2026-12-03 08:00:00")))
+         (active (mapcar (lambda (time) (cons (list time (+ time 1) 'some-command 2) 3600)) times))
+         (days (+usage-analytics-days active)))
+    (should (equal (mapcar #'car days) '("2026-11-30" "2026-12-01" "2026-12-02" "2026-12-03")))
+    (should (equal (mapcar (lambda (d) (round (nth 1 d))) days) '(2 2 0 1)))
+    (should (equal (mapcar (lambda (d) (nth 2 d)) days) '(4 4 0 2))))
+  (should (+usage-analytics-typing-p 'self-insert-command))
+  (should (+usage-analytics-typing-p 'org-self-insert-command))
+  (should-not (+usage-analytics-typing-p 'find-file))
+  (should-not (+usage-analytics-typing-p nil))
+  (should-not (+usage-analytics-typing-p "self-insert"))
+  (should (eq (get 'find-file '+usage-analytics-typing) 'no))
+  ;; Asked twice about the same list of events: worked out once.
+  (let ((calls 0) (events (list (list 1.0 2.0 'find-file 1 "M-x"))))
+    (cl-letf* ((real (symbol-function '+usage-analytics--keys-to-learn))
+               ((symbol-function '+usage-analytics--keys-to-learn)
+                (lambda (events) (cl-incf calls) (funcall real events))))
+      (should (equal (+usage-analytics-keys-to-learn events) (+usage-analytics-keys-to-learn events)))
+      (should (= calls 1))
+      (+usage-analytics-keys-to-learn (copy-sequence events))
+      (should (= calls 2)))))

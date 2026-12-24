@@ -167,12 +167,24 @@ Typing, scrolling and cancelling are, unlike in `+usage-ignore' (the counts).")
   "Chains of 3-5 commands repeated at least MIN-COUNT (4) times in FLOWS:
 list of (CHAIN COUNT SECONDS), maximal ones, most frequent first.  Motion
 and typing aren't steps of a chain."
-  (let ((table (make-hash-table :test #'equal)))
+  (let ((table (make-hash-table :test #'equal))
+        ;; Whether a command is a step, asked once for each command and not
+        ;; once for each of tens of thousands of events.
+        (step-p (make-hash-table :test #'eq)))
     (dolist (f flows)
-      (let ((steps (vconcat (seq-remove (lambda (e) (or (+usage-flows--motion-p (nth 2 e))
-                                                        (eq (nth 2 e) 'self-insert-command)
-                                                        (string-prefix-p "org-self-insert" (symbol-name (nth 2 e)))))
-                                        f))))
+      (let ((steps (vconcat (seq-filter
+                             (lambda (e)
+                               (let* ((command (nth 2 e))
+                                      (known (gethash command step-p 'unknown)))
+                                 (if (not (eq known 'unknown))
+                                     known
+                                   (puthash command
+                                            (not (or (+usage-flows--motion-p command)
+                                                     (eq command 'self-insert-command)
+                                                     (string-prefix-p "org-self-insert"
+                                                                      (symbol-name command))))
+                                            step-p))))
+                             f))))
         (dotimes (i (length steps))
           (cl-loop for n from 3 to 5
                    while (<= (+ i n) (length steps))
@@ -185,14 +197,19 @@ and typing aren't steps of a chain."
                                      table))))))))
     (let (all)
       (maphash (lambda (chain v) (when (>= (car v) (or min-count 4)) (push (list chain (car v) (cadr v)) all))) table)
-      ;; Drop a chain inside a longer one seen as often.
-      (setq all (seq-remove
-                 (lambda (c)
-                   (cl-some (lambda (d) (and (> (length (car d)) (length (car c)))
-                                             (>= (nth 1 d) (nth 1 c))
-                                             (cl-search (car c) (car d))))
-                            all))
-                 all))
+      ;; Drop a chain inside a longer one seen as often.  Each longer chain
+      ;; says which shorter ones lie in it (at most five), so this is one
+      ;; pass; comparing every chain with every other took seconds for the
+      ;; two thousand chains of a month.
+      (let ((inside (make-hash-table :test #'equal)))
+        (pcase-dolist (`(,chain ,count ,_) all)
+          (let ((length (length chain)))
+            (cl-loop for n from 3 below length
+                     do (dotimes (i (1+ (- length n)))
+                          (let ((part (cl-subseq chain i (+ i n))))
+                            (when (> count (gethash part inside 0))
+                              (puthash part count inside)))))))
+        (setq all (seq-remove (lambda (c) (>= (gethash (car c) inside 0) (nth 1 c))) all)))
       (sort all (lambda (a b) (> (* (nth 1 a) (length (car a))) (* (nth 1 b) (length (car b)))))))))
 
 (defun +usage-flows-detours (events)

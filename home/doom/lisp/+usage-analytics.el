@@ -57,8 +57,12 @@ Each is (START END COMMAND COUNT KEYS MODE PROJECT EDITED)."
            1)))))
 
 (defun +usage-analytics-typing-p (command)
-  "Non-nil if COMMAND types a character (not counted as a command)."
-  (and (symbolp command) (string-match-p "self-insert" (symbol-name command))))
+  "Non-nil if COMMAND types a character (not counted as a command).
+Asked for every event of a range, so the answer is kept on the symbol."
+  (and command (symbolp command)
+       (eq 'yes (or (get command '+usage-analytics-typing)
+                    (put command '+usage-analytics-typing
+                         (if (string-match-p "self-insert" (symbol-name command)) 'yes 'no))))))
 
 (defun +usage-analytics-m-x-p (keys)
   "Non-nil if KEYS (a key description) say the command was run with M-x.
@@ -98,9 +102,19 @@ The pause before an event counts when shorter than `+usage-idle-gap'."
 
 (defun +usage-analytics-days (active)
   "Per day of ACTIVE: list of (DAY HOURS COMMANDS), oldest first, gaps filled."
-  (let ((table (make-hash-table :test #'equal)) days)
+  (let ((table (make-hash-table :test #'equal)) days
+        ;; The day of an event is worked out once per day, not per event:
+        ;; FROM to UNTIL is the day DAY names.
+        day (from 0) (until 0))
     (dolist (a active)
-      (let* ((day (format-time-string "%F" (nth 0 (car a))))
+      (let* ((time (nth 0 (car a)))
+             (_ (unless (and (<= from time) (< time until))
+                  (let ((decoded (decode-time time)))
+                    (setq day (format-time-string "%F" time)
+                          from (float-time (encode-time (list 0 0 0 (nth 3 decoded) (nth 4 decoded)
+                                                              (nth 5 decoded) nil -1 nil)))
+                          until (float-time (encode-time (list 0 0 0 (1+ (nth 3 decoded)) (nth 4 decoded)
+                                                               (nth 5 decoded) nil -1 nil)))))))
              (cell (or (gethash day table) (puthash day (list 0 0) table))))
         (cl-incf (car cell) (/ (cdr a) 3600.0))
         (unless (+usage-analytics-typing-p (nth 2 (car a)))
@@ -123,9 +137,22 @@ The pause before an event counts when shorter than `+usage-idle-gap'."
         (cl-incf (aref grid (+ (* 24 (mod (+ 6 (decoded-time-weekday d)) 7)) (decoded-time-hour d)))
                  (cdr a))))))
 
+(defvar +usage-analytics--learn-memo nil
+  "(EVENTS . RESULT) of the last `+usage-analytics-keys-to-learn'.
+The page asks twice for the same list of events, for a section and for
+the suggestions.")
+
 (defun +usage-analytics-keys-to-learn (events)
   "Commands of EVENTS run with M-x: (BOUND UNBOUND), lists of (COMMAND N KEY).
 BOUND have a key; UNBOUND are run with M-x three times or more and have none."
+  (if (and events (eq events (car +usage-analytics--learn-memo)))
+      (cdr +usage-analytics--learn-memo)
+    (let ((result (+usage-analytics--keys-to-learn events)))
+      (setq +usage-analytics--learn-memo (cons events result))
+      result)))
+
+(defun +usage-analytics--keys-to-learn (events)
+  "What `+usage-analytics-keys-to-learn' returns for EVENTS, worked out."
   (let ((table (make-hash-table :test #'eq)) bound unbound)
     (dolist (e events)
       ;; M-x itself as the command: an M-x left with C-g.
@@ -366,14 +393,26 @@ a key.")
   "CHAINS (CHAIN COUNT SECONDS) without those of typing and moving (see
 `+usage-analytics-chain-noise'), and with one, the most frequent, of those
 that are the same commands in another order or with more typing between."
-  (let (seen out)
+  (let ((seen (make-hash-table :test #'equal))
+        ;; Command → whether it is noise: a few hundred commands make up
+        ;; the thousands of chains.
+        (noise (make-hash-table :test #'eq))
+        out)
     (pcase-dolist (`(,chain ,n ,secs) chains)
       ;; What makes a chain: its commands other than the noise, in any order.
-      (let ((set (sort (seq-remove (lambda (step) (string-match-p +usage-analytics-chain-noise step))
-                                   (delete-dups (mapcar #'symbol-name chain)))
+      (let ((set (sort (mapcar #'symbol-name
+                               (seq-remove
+                                (lambda (step)
+                                  (eq 'yes (or (gethash step noise)
+                                               (puthash step
+                                                        (if (string-match-p +usage-analytics-chain-noise
+                                                                            (symbol-name step))
+                                                            'yes 'no)
+                                                        noise))))
+                                (delete-dups (copy-sequence chain))))
                        #'string<)))
-        (unless (or (member set seen) (< (length set) 2))
-          (push set seen)
+        (unless (or (gethash set seen) (< (length set) 2))
+          (puthash set t seen)
           (push (list chain n secs) out))))
     (nreverse out)))
 
