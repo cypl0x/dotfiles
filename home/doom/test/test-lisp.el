@@ -4821,6 +4821,22 @@ lighter on a dark background, darker on a light one; readable ones stay."
   (require 'transient)
   (load (expand-file-name "+agent" test-lisp-dir) nil t))
 
+(ert-deftest agent/attention-dashboard-header-names-the-keys-that-work ()
+  "Under evil the dashboard's header shows the keys bound for normal
+state, not the package's own (RET, j and g do something else there)."
+  (test-agent--load)
+  (let ((own "Awaiting:0  Running:1  Idle:1   RET: visit  o: other window  j: ambient dir  D: kill session  g: refresh"))
+    (dlet ((evil-mode t))
+      (let ((new (+agent--attention-header-a own)))
+        (should (string-prefix-p "Awaiting:0  Running:1  Idle:1   RET visit" new))
+        (should (string-match-p "gr refresh" new))
+        (should-not (string-match-p "j: ambient" new))))
+    (dlet ((evil-mode nil))
+      (should (equal (+agent--attention-header-a own) own)))
+    ;; A header of another shape (a later version of the package) is left alone.
+    (dlet ((evil-mode t))
+      (should (equal (+agent--attention-header-a "Sessions: 2") "Sessions: 2")))))
+
 (ert-deftest agent/prompt-box-hides-the-inline-prompt-while-open ()
   (test-agent--load)
   (let ((box (generate-new-buffer "box"))

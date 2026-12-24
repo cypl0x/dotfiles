@@ -692,10 +692,36 @@ A started shell lives until you kill its buffer."
   (when (listp agent-shell-agent-configs)
     (add-to-list 'agent-shell-agent-configs #'+agent-familiar-config t)))
 
+(defvar +agent-attention-dashboard-keys
+  "RET visit  o other window  - directory  D kill session  gr refresh  q quit"
+  "The dashboard's keys as bound below, shown in its header line.")
+
+(defun +agent--attention-header-a (header)
+  "Filter the dashboard's HEADER line: name the keys that work under evil.
+The package's own hint (RET, o, j, D, g) is for a keymap that evil's normal
+state covers: there RET and j only move and g is a prefix."
+  (if (and (stringp header) (bound-and-true-p evil-mode)
+           (string-match "   RET: visit.*\\'" header))
+      (concat (substring header 0 (match-beginning 0)) "   "
+              +agent-attention-dashboard-keys)
+    header))
+
 (use-package! agent-shell-attention
   :after agent-shell
   :config
-  (agent-shell-attention-mode 1))
+  (agent-shell-attention-mode 1)
+  ;; The dashboard's keys, in normal state.  j and k stay line motions, so
+  ;; the ambient directory moves to -, Doom's key for "the directory of
+  ;; this"; refresh is g r as in every other list.
+  (map! :map agent-shell-attention-dashboard-mode-map
+        :n "RET" #'agent-shell-attention-dashboard-visit
+        :n [return] #'agent-shell-attention-dashboard-visit
+        :n "o"   #'agent-shell-attention-dashboard-visit-other-window
+        :n "-"   #'agent-shell-attention-dashboard-open-ambient-directory
+        :n "D"   #'agent-shell-attention-dashboard-kill-session
+        :n "gr"  #'agent-shell-attention-dashboard-refresh)
+  (advice-add 'agent-shell-attention--dashboard-header-line
+              :filter-return #'+agent--attention-header-a))
 
 (use-package! agent-shell-math-renderer
   :after agent-shell)
