@@ -641,5 +641,91 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
 
 (map! :leader :desc "Waiting for your check" "n K" #'+org-vault/to-check)
 
+;;;; SPC n . / h / H — one heading alone
+
+;; One task, note or topic by itself: the heading with its children in a
+;; buffer of its own, as `org-edit-special' gives a source block.  It is an
+;; indirect buffer (Org's `org-tree-to-indirect-buffer'), so there is nothing
+;; to write back: every change is in the file's buffer at once, and saving
+;; here (SPC f s, :w) saves the file.  Several can be open at a time.
+;;
+;;   SPC n .   the heading at point
+;;   SPC n h   pick a heading of the vault (its outline path matches too)
+;;   SPC n H   search the vault's text, then the heading the match is under
+;;   C-c '     in such a buffer: save and close     C-c C-k   close
+(declare-function org-tree-to-indirect-buffer "org" (&optional arg))
+(declare-function org-before-first-heading-p "org" ())
+(declare-function consult-org-heading "ext:consult-org" (&optional match scope))
+(declare-function consult-ripgrep "ext:consult" (&optional dir initial))
+(defvar org-last-indirect-buffer)
+(defvar org-indirect-buffer-display)
+(defvar consult-ripgrep-args)
+
+(defun +org-focus/done ()
+  "Save the file this heading belongs to and close this view of it."
+  (interactive)
+  (save-buffer)
+  (kill-buffer))
+
+(defun +org-focus/close ()
+  "Close this view; what was changed stays in the file's buffer, unsaved."
+  (interactive)
+  (kill-buffer))
+
+(defvar-keymap +org-focus-mode-map
+  "C-c '" #'+org-focus/done
+  "C-c C-k" #'+org-focus/close)
+
+(define-minor-mode +org-focus-mode
+  "One heading with its children, alone in a buffer of its own.
+Changes are the file's at once; saving saves the file.
+\\{+org-focus-mode-map}"
+  :lighter " Focus"
+  (when +org-focus-mode
+    (setq header-line-format
+          (substitute-command-keys
+           (format " One heading of %s · \\[+org-focus/done] save and close · \\[+org-focus/close] close"
+                   (buffer-name (or (buffer-base-buffer) (current-buffer))))))))
+
+;;;###autoload
+(defun +org/focus-subtree ()
+  "Show the heading at point, with its children, alone in a buffer of its own."
+  (interactive)
+  (unless (derived-mode-p 'org-mode) (user-error "Not in an Org buffer"))
+  (when (org-before-first-heading-p) (user-error "No heading here"))
+  (let ((org-indirect-buffer-display 'current-window))
+    ;; The argument: a new buffer, the one made before stays.
+    (org-tree-to-indirect-buffer '(4)))
+  (when (buffer-live-p org-last-indirect-buffer)
+    (pop-to-buffer-same-window org-last-indirect-buffer)
+    (+org-focus-mode 1)))
+
+;;;###autoload
+(defun +org/focus-heading (&optional text)
+  "Pick a heading of the vault and show it alone.
+With TEXT (\\[universal-argument], or `+org/focus-text') search what the
+notes say instead, and show the heading the chosen line is under."
+  (interactive "P")
+  (require 'consult)
+  (if text
+      (let ((consult-ripgrep-args (if (stringp consult-ripgrep-args)
+                                      (concat consult-ripgrep-args " --glob=*.org")
+                                    (append consult-ripgrep-args '("--glob=*.org")))))
+        (consult-ripgrep org-directory))
+    (require 'consult-org)
+    (consult-org-heading nil (+org-vault--agent-files)))
+  (+org/focus-subtree))
+
+;;;###autoload
+(defun +org/focus-text ()
+  "Search the vault's text; show the heading the chosen line is under, alone."
+  (interactive)
+  (+org/focus-heading t))
+
+(map! :leader
+      :desc "This heading alone"        "n ." #'+org/focus-subtree
+      :desc "A heading alone (pick)"    "n h" #'+org/focus-heading
+      :desc "A heading alone (by text)" "n H" #'+org/focus-text)
+
 (provide '+org-vault)
 ;;; +org-vault.el ends here

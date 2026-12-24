@@ -23,10 +23,12 @@
 ;;   seconds) and kept until the file changes.  The first call after a
 ;;   change shows the tabs it had and brings the new ones for the next.
 ;;
-;; What it cannot do: switch Firefox to the tab that is already open.
-;; Firefox takes no such request from outside (that needs an extension with
-;; native messaging).  RET on a tab opens its page again; Firefox itself
-;; offers "Switch to Tab" when you type in its address bar.
+;; Switching to a tab that is already open: Firefox takes no such request
+;; from outside, an extension with native messaging does.  BroTab is one
+;; (its `bt' is installed here, home/launchers.nix); while its add-on is
+;; connected, RET on an open tab switches to that tab.  Without it RET opens
+;; the page again; Firefox itself offers "Switch to Tab" in its address
+;; bar.
 ;;
 ;;; Code:
 
@@ -312,8 +314,10 @@ STAMP is the modification time of the file the candidates came from.")
    'tabs (+firefox--tabs-file)
    (lambda ()
      (progn
-       (mapcar (lambda (tab) (+firefox--candidate (nth 0 tab) (nth 1 tab)
-                                                  (+firefox--age (/ (nth 2 tab) 1000.0))))
+       (mapcar (lambda (tab)
+                 (propertize (+firefox--candidate (nth 0 tab) (nth 1 tab)
+                                                  (+firefox--age (/ (nth 2 tab) 1000.0)))
+                             '+firefox-tab t))
                (+firefox--read-tabs))))))
 
 (defun +firefox--bookmark-candidates ()
@@ -333,12 +337,36 @@ STAMP is the modification time of the file the candidates came from.")
                                             (or (nth 3 row) 1))))
              (+firefox-history)))))
 
+(defcustom +firefox-brotab-program "bt"
+  "BroTab's command line client, which can switch Firefox to an open tab."
+  :type 'string)
+
+(defun +firefox--brotab-tab (url)
+  "The id BroTab has for an open tab showing URL, or nil.
+Nil too without BroTab, or while its add-on is not connected."
+  (when-let* ((bt (executable-find +firefox-brotab-program)))
+    (with-temp-buffer
+      ;; `timeout': with a browser that does not answer, bt waits.
+      (when (eql 0 (ignore-errors
+                     (if (executable-find "timeout")
+                         (call-process "timeout" nil '(t nil) nil "2" bt "list")
+                       (call-process bt nil '(t nil) nil "list"))))
+        (goto-char (point-min))
+        ;; Lines of ID TAB TITLE TAB URL.
+        (cl-loop while (re-search-forward "^\\([^\t\n]+\\)\t[^\t\n]*\t\\(.*\\)$" nil t)
+                 when (equal (match-string 2) url) return (match-string 1))))))
+
 (defun +firefox-open (candidate)
-  "Open CANDIDATE's page in Firefox."
+  "Show CANDIDATE's page in Firefox.
+An open tab is switched to when BroTab can (see the commentary); anything
+else, and a tab otherwise, is opened."
   (let ((url (+firefox--url candidate)))
-    (if (executable-find "firefox")
-        (progn (require 'browse-url) (browse-url-firefox url))
-      (browse-url url))))
+    (if-let* ((id (and (get-text-property 0 '+firefox-tab candidate)
+                       (+firefox--brotab-tab url))))
+        (call-process +firefox-brotab-program nil 0 nil "activate" "--focused" id)
+      (if (executable-find "firefox")
+          (progn (require 'browse-url) (browse-url-firefox url))
+        (browse-url url)))))
 
 (defun +firefox--source (name narrow items)
   (list :name name :narrow narrow :category 'url :items items

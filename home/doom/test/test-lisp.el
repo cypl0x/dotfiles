@@ -4040,6 +4040,50 @@ layout inside the picture."
       (should (+org-vault--check-older-p (at "* TODO b") (at "* TODO a")))
       (should-not (+org-vault--check-older-p (at "* TODO a") (at "* TODO b"))))))
 
+(ert-deftest org-vault/one-heading-alone-edits-and-saves-the-file ()
+  (require 'org)
+  (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
+  (load (expand-file-name "+org-vault" test-lisp-dir) nil t)
+  (let* ((file (make-temp-file "focus" nil ".org" "* A\ntext a\n* TODO B\ntext b\n** child\n* C\n"))
+         (base (find-file-noselect file))
+         view)
+    (unwind-protect
+        (save-window-excursion
+          (switch-to-buffer base)
+          (goto-char (point-min))
+          (search-forward "text b")
+          (+org/focus-subtree)
+          (setq view (current-buffer))
+          (should (eq (buffer-base-buffer view) base))
+          (should +org-focus-mode)
+          ;; Only this heading and its child.
+          (should (equal (buffer-string) "* TODO B\ntext b\n** child"))
+          ;; A second one keeps the first.
+          (switch-to-buffer base)
+          (goto-char (point-min))
+          (+org/focus-subtree)
+          (should (buffer-live-p view))
+          (let ((first (current-buffer)))
+            (should (equal (buffer-string) "* A\ntext a"))
+            (+org-focus/close)
+            (should-not (buffer-live-p first)))
+          ;; What is typed there is the file's, and saved from there.
+          (switch-to-buffer view)
+          (goto-char (point-max))
+          (insert "\nmore")
+          (+org-focus/done)
+          (should-not (buffer-live-p view))
+          (should-not (buffer-modified-p base))
+          (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string))
+                         "* A\ntext a\n* TODO B\ntext b\n** child\nmore\n* C\n"))
+          ;; Before the first heading there is nothing to show.
+          (with-current-buffer base
+            (goto-char (point-min)) (insert "preamble\n") (goto-char (point-min))
+            (should-error (+org/focus-subtree) :type 'user-error)
+            (set-buffer-modified-p nil)))
+      (when (buffer-live-p base) (with-current-buffer base (set-buffer-modified-p nil)) (kill-buffer base))
+      (delete-file file))))
+
 (ert-deftest org-vault/preview-links-tags-properties-unique-note ()
   "A link's note previews in eldoc; the links panel has backlinks with their
 line; tags and properties of the vault are found; a unique note is named
@@ -5386,6 +5430,41 @@ recent, undated and half-done ones stay."
     (should (equal tabs '(("https://b.example/" "https://b.example/" 3000)
                           ("C" "https://c.example/" 2000)
                           ("A2" "https://a.example/2" 1000))))))
+
+(ert-deftest firefox/an-open-tab-is-switched-to-when-brotab-answers ()
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  (require 'browse-url)
+  (let* ((dir (file-name-as-directory (make-temp-file "bt" t)))
+         (log (expand-file-name "log" dir))
+         (+firefox-brotab-program (expand-file-name "bt" dir))
+         (tab (propertize (+firefox--candidate "Open" "https://example.org/open" nil) '+firefox-tab t))
+         opened)
+    (unwind-protect
+        (cl-letf (((symbol-function 'browse-url-firefox) (lambda (url &rest _) (push url opened)))
+                  ((symbol-function 'browse-url) (lambda (url &rest _) (push url opened))))
+          (with-temp-file +firefox-brotab-program
+            (insert "#!/bin/sh\nif [ \"$1\" = list ]; then\n"
+                    "printf 'a.1.7\\tOther\\thttps://example.org/open/else\\n'\n"
+                    "printf 'a.1.9\\tOpen\\thttps://example.org/open\\n'\n"
+                    "else echo \"$@\" > " (shell-quote-argument log) "; fi\n"))
+          (set-file-modes +firefox-brotab-program #o755)
+          ;; The tab with exactly this URL, by its id; nothing is opened.
+          (+firefox-open tab)
+          (with-timeout (5) (while (not (file-exists-p log)) (sleep-for 0.05)))
+          (should (equal (string-trim (with-temp-buffer (insert-file-contents log) (buffer-string)))
+                         "activate --focused a.1.9"))
+          (should-not opened)
+          ;; A bookmark is opened, whatever tabs there are.
+          (+firefox-open (+firefox--candidate "Open" "https://example.org/open" nil))
+          (should (equal opened '("https://example.org/open")))
+          ;; BroTab without a browser (no lines), or gone: the tab's page is opened.
+          (with-temp-file +firefox-brotab-program (insert "#!/bin/sh\necho\n"))
+          (+firefox-open tab)
+          (should (= (length opened) 2))
+          (let ((+firefox-brotab-program (expand-file-name "missing" dir)))
+            (+firefox-open tab)
+            (should (= (length opened) 3))))
+      (delete-directory dir t))))
 
 (ert-deftest firefox/candidates-carry-the-url ()
   (load (expand-file-name "+firefox" test-lisp-dir) nil t)
