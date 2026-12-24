@@ -217,8 +217,6 @@ Return the relative's name when anything was adopted, else nil."
   (dolist (tier familiar-models)
     (familiar-adopt-model (cdr tier))))
 
-(with-eval-after-load 'gptel-anthropic (familiar-adopt-models))
-
 (defun familiar-cost (model tokens)
   "USD cost of TOKENS (gptel's :tokens plist) on MODEL.
 Prices come from gptel's model table, else `familiar-model-prices'.  Cache
@@ -592,7 +590,7 @@ lookup would cost a round trip per request."
 
 ;;;###autoload
 (defun familiar-abort ()
-  "Stop every answer being waited for: requests to the API and agent turns.
+  "Stop every answer being waited for, from the API and from agents.
 An explain or review had no way to be stopped (`gptel-abort' wants the
 buffer it was asked from, an agent's turn none at all).  This stops all
 of them, gptel's own requests included; what has arrived stays."

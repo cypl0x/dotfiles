@@ -42,8 +42,8 @@
   "Tier for a request naming no known model.")
 
 (defvar familiar-openai-continue "Continue."
-  "The user's turn put where a conversation has none (see
-`familiar-openai-conversation').")
+  "The user's turn put where a conversation has none.
+See `familiar-openai-conversation'.")
 
 (defun familiar-openai--json (object)
   "OBJECT (an alist) as a JSON string."
