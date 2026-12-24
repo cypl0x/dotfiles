@@ -2853,12 +2853,15 @@ names the pages and the keys that work here."
       (dolist (more (plist-get (cdr page) :more))
         (should-not (member (car more) shared)))
       ;; One name for a page, +THING/analytics; the name of one day,
-      ;; +analytics/PAGE, is an obsolete alias of it.
+      ;; +analytics/PAGE, is an obsolete alias of it for the five pages
+      ;; there were that day, and a later page never gets one.
       (let ((name (+analytics--page-command page))
             (old (intern (format "+analytics/%s" (car page)))))
         (should (string-match-p "\\`\\+[a-z-]+/analytics\\'" (symbol-name name)))
-        (should (eq (symbol-function old) name))
-        (should (get old 'byte-obsolete-info)))))
+        (if (memq (car page) '(usage datapass prompts familiar claude-md))
+            (progn (should (eq (symbol-function old) name))
+                   (should (get old 'byte-obsolete-info)))
+          (should-not (fboundp old))))))
   ;; Opened by its own name a page behaves as from another page: in this
   ;; window when on a page, and remembered as the last.
   (let ((+analytics-last 'usage) how)
@@ -2906,7 +2909,7 @@ names the pages and the keys that work here."
       (should (string-match-p "Test has no scope"
                               (cadr (should-error (+analytics/scope) :type 'user-error))))
       (let ((line (substring-no-properties (+analytics--header))))
-        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  9 Test" line))
+        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  9 Test" line))
         (should (string-match-p "│  \\? all keys · r range · e export · a ask · Z zap · q close" line))
         (should-not (string-match-p "scope" line)))
       ;; The page's own key is in its own map.
@@ -7404,3 +7407,180 @@ collecting the files `org-roam-db-update-file' is asked for."
           (should (string-search "Nothing the records can show" (buffer-string)))
           (should (string-search "2 dismissed" (buffer-string))))
       (delete-file +usage-analytics-suggestions-file))))
+
+;;;; +perf-analytics: how Emacs itself is doing
+
+(ert-deftest perf-analytics/freezes-are-read-from-the-recorders-files ()
+  (load (expand-file-name "+perf-analytics" test-lisp-dir) nil t)
+  (let ((dir (make-temp-file "test-freezes" t)))
+    (unwind-protect
+        (progn
+          (with-temp-file (expand-file-name "freeze-20261223-181045.txt" dir)
+            (insert "Frozen for 26 s, recovered 2026-12-23 18:10:45\n"
+                    "Emacs computed 25.7 s of it (0.5 s collecting garbage): x\n"
+                    "Your code in it: +foo (67%), +bar (12%)\n"))
+          (with-temp-file (expand-file-name "freeze-20261224-090000.txt" dir)
+            (insert "Frozen for 4 s, recovered 2026-12-24 09:00:00\nEmacs computed 1 s of it\n"))
+          ;; Not a report: left alone.
+          (with-temp-file (expand-file-name "freeze-20261224-090000.prof" dir) (insert "x"))
+          (with-temp-file (expand-file-name "freeze-20261224-100000.txt" dir) (insert "torn"))
+          (let ((freezes (+perf-analytics-freezes dir)))
+            (should (equal (mapcar #'cadr freezes) '(4 26)))   ; newest first
+            (should (null (nth 2 (car freezes))))
+            (should (equal (nth 2 (cadr freezes)) "+foo (67%), +bar (12%)"))
+            (should (string-suffix-p "freeze-20261223-181045.txt" (nth 3 (cadr freezes))))))
+      (delete-directory dir t))))
+
+(ert-deftest perf-analytics/suggestions-most-worth-it-first ()
+  "What costs more stands higher; what is in order is not mentioned."
+  (load (expand-file-name "+perf-analytics" test-lisp-dir) nil t)
+  (let* ((now (current-time))
+         (quiet (list :uptime 7200.0 :gc-count 10 :gc-seconds 1.0 :freezes nil :slow nil
+                      :buffers '(:count 10 :bytes 1000 :largest (("a" . 1000)) :http 0)
+                      :memory '(:rss 500000 :swapped 0) :compiled '(5 0 0)
+                      :timers '(("foo" . 2)) :processes 1
+                      :notes '((1.0 1 1 1 1 1 1 1.0))))
+         (busy (list :uptime 7200.0 :gc-count 4000 :gc-seconds 400.0
+                     :freezes (list (list now 30 "+foo (80%)" "/tmp/freeze-a.txt")
+                                    (list (time-subtract now 3600) 5 nil "/tmp/freeze-b.txt")
+                                    ;; Older than a week: not this week's trouble.
+                                    (list (time-subtract now (* 20 86400)) 900 nil "/tmp/freeze-c.txt"))
+                     :slow '((+slow-one 12 6.0 2.1 (+culprit)) (+fast-one 1 0.3 0.3 nil))
+                     :buffers '(:count 900 :bytes 9000000
+                                :largest (("*transcript*" . 8000000) ("small" . 10)) :http 40)
+                     :memory '(:rss 3000000 :swapped 2097152 :swap-total 8388608 :swap-free 4194304)
+                     :compiled '(100 3 2)
+                     :timers '(("+leaky-timer" . 30) ("other" . 1)) :processes 9 :notes nil))
+         (suggestions (+perf-analytics-suggestions busy))
+         (ids (mapcar (lambda (s) (plist-get s :id)) suggestions))
+         (impacts (mapcar (lambda (s) (plist-get s :impact)) suggestions)))
+    (should (null (+perf-analytics-suggestions quiet)))
+    (should (equal impacts (sort (copy-sequence impacts) #'>)))
+    (dolist (id '("freezes" "slow:+slow-one" "gc" "buffer:*transcript*" "http"
+                  "timers:+leaky-timer" "swapped" "compile" "watch"))
+      (should (member id ids)))
+    (should-not (member "slow:+fast-one" ids))
+    (should-not (member "buffer:small" ids))
+    (let ((freezes (seq-find (lambda (s) (equal (plist-get s :id) "freezes")) suggestions)))
+      ;; Two of this week, 35 s; RET opens the report of the longest.
+      (should (string-search "2 freezes in the last 7 days, 35 s" (plist-get freezes :title)))
+      (should (equal (plist-get freezes :file) "/tmp/freeze-a.txt")))
+    (should (eq (plist-get (seq-find (lambda (s) (equal (plist-get s :id) "http")) suggestions)
+                           :command)
+                '+http-leftovers/sweep))))
+
+(ert-deftest perf-analytics/steady-growth-is-told-from-a-wobble ()
+  "Watching: memory that climbs all the way is suggested as a leak, memory
+that only goes up and down is not, and too few notes say nothing."
+  (load (expand-file-name "+perf-analytics" test-lisp-dir) nil t)
+  (cl-flet ((notes (rss-of)
+              ;; Two hours, a note a minute, newest first.
+              (let (out)
+                (dotimes (i 120)
+                  (push (list (* 60.0 i) (funcall rss-of i) 100 1000 20 3 i (* 0.1 i)) out))
+                out))
+            (data (notes)
+              (list :uptime 7200.0 :gc-count 1 :gc-seconds 0.1 :freezes nil :slow nil
+                    :buffers '(:count 1 :bytes 1 :largest nil :http 0)
+                    :memory '(:rss 1 :swapped 0) :compiled '(0 0 0) :timers nil :processes 0
+                    :notes notes)))
+    (let* ((leak (notes (lambda (i) (+ 1000000 (* i 2048)))))      ; 120 MB an hour
+           (wobble (notes (lambda (i) (+ 1000000 (* 50000 (% i 7))))))
+           (growth (+perf-analytics-growth leak 1)))
+      (should (< (abs (- (/ (car growth) 1024.0) 120)) 3))
+      (should (= (nth 4 growth) 1.0))
+      (should (equal (mapcar (lambda (s) (plist-get s :id))
+                             (+perf-analytics-suggestions (data leak)))
+                     '("grows:rss")))
+      (should (null (+perf-analytics-suggestions (data wobble))))
+      (should (null (+perf-analytics-growth (seq-take leak 5) 1))))))
+
+(ert-deftest perf-analytics/a-note-is-taken-and-old-ones-go ()
+  (load (expand-file-name "+perf-analytics" test-lisp-dir) nil t)
+  (let ((+perf-analytics--notes nil)
+        (+perf-analytics-watch-keep 3))
+    (dotimes (_ 5) (+perf-analytics--note))
+    (should (= (length +perf-analytics--notes) 3))
+    (pcase-let ((`(,time ,rss ,buffers ,bytes ,timers ,processes ,gcs ,gc-seconds)
+                 (car +perf-analytics--notes)))
+      (should (floatp time))
+      (should (and (integerp rss) (integerp bytes) (integerp timers) (integerp processes)))
+      (should (>= buffers 1))
+      (should (= gcs gcs-done))
+      (should (numberp gc-seconds)))))
+
+(ert-deftest perf-analytics/the-page-renders-and-a-dismissed-suggestion-stays-away ()
+  (load (expand-file-name "+perf-analytics" test-lisp-dir) nil t)
+  (let* ((+perf-analytics-dismissed-file (make-temp-file "test-perf-sug" nil ".eld"))
+         (+perf-freeze-dir (make-temp-file "test-freezes" t))
+         (+perf-analytics--notes nil)
+         (now (current-time))
+         (data (list :uptime 7200.0 :gc-count 4000 :gc-seconds 400.0
+                     :freezes (list (list now 30 "+foo (80%)" "/tmp/freeze-a.txt"))
+                     :slow '((+slow-one 12 6.0 2.1 (+culprit)))
+                     :buffers '(:count 9 :bytes 9000000 :largest (("*transcript*" . 8000000)) :http 0)
+                     :memory '(:rss 3000000 :swapped 0 :total 16000000 :free 8000000
+                               :swap-total 8388608 :swap-free 8388608)
+                     :compiled '(100 3 0) :timers '(("foo" . 2)) :processes 9 :roam-pending 0
+                     :gc-threshold 16777216
+                     :notes '((120.0 2000 11 1000 5 1 3 0.3) (60.0 1500 10 1000 5 1 2 0.2)
+                             (0.0 1000 10 1000 5 1 1 0.1)))))
+    (unwind-protect
+        (cl-letf (((symbol-function '+perf-analytics-data) (lambda () data)))
+          (with-temp-buffer
+            (+perf-analytics-mode)
+            (+perf-analytics--render)
+            (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+              (dolist (part '("Figures" "Suggestions" "Watching" "3 notes over 2 min"
+                              "Freezes (30 days)" "Slow commands (7 days)" "+slow-one"
+                              "Largest buffers" "*transcript*" "Timers" "Memory"
+                              "Compiled in memory: 100 functions"))
+                (should (string-search part text))))
+            ;; The suggestions in order of worth; n goes to the first.
+            (goto-char (point-min))
+            (+perf-analytics/next-suggestion)
+            (let ((first (plist-get (+perf-analytics--suggestion-at-point) :id)))
+              (should (equal first "gc"))
+              (+perf-analytics/dismiss)
+              (should (equal (+perf-analytics--dismissed) '("gc")))
+              (should (string-search "1 dismissed are not shown" (buffer-string)))
+              (goto-char (point-min))
+              (+perf-analytics/next-suggestion)
+              (should-not (equal (plist-get (+perf-analytics--suggestion-at-point) :id) "gc"))
+              (+perf-analytics/undismiss)
+              (should-not (string-search "dismissed are not shown" (buffer-string))))
+            ;; A line of a freeze carries its report.
+            (goto-char (point-min))
+            (search-forward "The latest")
+            (forward-line 1)
+            (should (equal (get-text-property (point) '+perf-analytics-file) "/tmp/freeze-a.txt"))))
+      (delete-file +perf-analytics-dismissed-file)
+      (delete-directory +perf-freeze-dir t))))
+
+(ert-deftest perf-analytics/sparkline-and-export ()
+  (load (expand-file-name "+perf-analytics" test-lisp-dir) nil t)
+  (load (expand-file-name "+analytics-export" test-lisp-dir) nil t)
+  (should (equal (+perf-analytics--sparkline '(0 1 2 3 4 5 6 7) 8) "▁▂▃▄▅▆▇█"))
+  (should (= (length (+perf-analytics--sparkline (number-sequence 1 500) 48)) 48))
+  (should (equal (+perf-analytics--sparkline '(5 5 5) 48) "▁▁▁"))
+  ;; Evidence longer than the page is wide is broken between words.
+  (let ((lines (+perf-analytics--wrap (mapconcat #'identity (make-list 40 "word") " ") 30)))
+    (should (> (length lines) 1))
+    (should (seq-every-p (lambda (line) (<= (length line) 30)) lines)))
+  (cl-letf (((symbol-function '+perf-analytics-data)
+             (lambda ()
+               (list :uptime 7200.0 :gc-count 1 :gc-seconds 0.1
+                     :freezes (list (list (date-to-time "2026-12-23 18:10:45") 26 "+foo (67%)" "/x"))
+                     :slow '((+slow-one 12 6.0 2.1 (+culprit)))
+                     :buffers '(:count 1 :bytes 1 :largest ((" *hidden*" . 10)) :http 0)
+                     :memory '(:rss 1 :swapped 0) :compiled '(0 0 0)
+                     :timers '(("foo" . 2)) :processes 0
+                     :notes '((60.0 1500 10 1000 5 1 2 0.25))))))
+    (let ((tables (+analytics-export-perf-tables)))
+      (should (equal (mapcar #'car tables)
+                     '("suggestions" "freezes" "slow_commands" "largest_buffers" "timers" "watched")))
+      (dolist (table tables)                 ; every row as wide as its header
+        (dolist (row (nth 2 table))
+          (should (= (length row) (length (nth 1 table))))))
+      (should (equal (car (nth 2 (assoc "freezes" tables))) '("2026-12-23 18:10:45" 26 "+foo (67%)")))
+      (should (equal (car (nth 2 (assoc "largest_buffers" tables))) '("*hidden*" 10))))))

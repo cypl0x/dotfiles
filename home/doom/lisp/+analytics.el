@@ -4,7 +4,7 @@
 ;;
 ;; The analytics pages (how Emacs is used, mobile data, prompts, familiar's
 ;; requests, a CLAUDE.md) grew one by one, each with keys of its own.  Here
-;; they become one thing with five pages:
+;; they become one thing with six pages:
 ;;
 ;;   - The same key means the same on every page:
 ;;
@@ -12,7 +12,7 @@
 ;;       s    scope (which data)          f    another file
 ;;       e    export                      a    ask an agent about the figures
 ;;       g r  refresh (g without evil)    q    close
-;;       1-5  the other pages             ?    every key of this page
+;;       1-6  the other pages             ?    every key of this page
 ;;
 ;;     A page that has no range says so; it does not do something else.
 ;;     What only one page can do has a capital or a key of its own there
@@ -28,7 +28,7 @@
 ;;     +usage/analytics, +datapass/analytics, +prompt/analytics,
 ;;     +familiar/analytics, +claude-md/analytics.  M-x analytics lists them
 ;;     all, M-x usage analytics finds one.  By whichever way a page is
-;;     opened (its name, a key 1-5, the menu, M-x +analytics/go), it
+;;     opened (its name, a key 1-6, the menu, M-x +analytics/go), it
 ;;     behaves the same: in this window when you are on a page, and
 ;;     remembered as the page `+analytics' opens next.  +analytics/ is for
 ;;     what belongs to all pages: the verbs (+analytics/range, …),
@@ -104,7 +104,17 @@
             ("R" "Ask a model to review" +claude-md/review "review")
             ("n" "Next suggestion" +claude-md/next-suggestion)
             ("p" "Previous suggestion" +claude-md/previous-suggestion)
-            ("TAB" "Next section" +claude-md/next-section))))
+            ("TAB" "Next section" +claude-md/next-section)))
+    (perf
+     :key "6" :name "Emacs" :what "how Emacs itself is doing"
+     :command +perf/analytics :mode +perf-analytics-mode
+     :act +perf-analytics/open :refresh +perf-analytics-refresh :ask +perf-analytics/ask
+     :tables +analytics-export-perf-tables
+     :more (("m" "Watch memory, buffers and timers (or stop)" +perf-analytics/watch "watch")
+            ("x" "Dismiss the suggestion" +perf-analytics/dismiss "dismiss")
+            ("U" "Bring back the dismissed" +perf-analytics/undismiss)
+            ("n" "Next suggestion" +perf-analytics/next-suggestion)
+            ("p" "Previous suggestion" +perf-analytics/previous-suggestion))))
   "The analytics pages: (ID . PLIST).
 :key, :name, :what, :command (opens the page), :mode (its major mode), a
 command for each verb of `+analytics-verbs' the page has, :tables (a
@@ -203,19 +213,20 @@ See `+analytics--open-page-a'." (car page)))
 
 ;; The names of one day (2026-12-24), +analytics/PAGE.
 (defmacro +analytics--define-old-names ()
-  "Make +analytics/ID an obsolete alias of each page's command."
+  "Make +analytics/ID an obsolete alias of the command of each page that
+was once called so (the five there were on 2026-12-24)."
   `(progn
      ,@(mapcar
-        (lambda (page)
+        (lambda (id)
           `(define-obsolete-function-alias
-             ',(intern (format "+analytics/%s" (car page)))
-             ',(+analytics--page-command page) "2026-12-24"))
-        +analytics-pages)))
+             ',(intern (format "+analytics/%s" id))
+             ',(+analytics--page-command (assq id +analytics-pages)) "2026-12-24"))
+        '(usage datapass prompts familiar claude-md))))
 (+analytics--define-old-names)
 
 ;;;###autoload
 (defun +analytics ()
-  "Open analytics: the page you were on last (1-5 there go to the others)."
+  "Open analytics: the page you were on last (1-6 there go to the others)."
   (interactive)
   (+analytics/go +analytics-last))
 
@@ -309,7 +320,7 @@ See `+analytics--open-page-a'." (car page)))
 (defun +analytics/close ()
   "Close analytics: the window goes, whichever pages it has shown.
 `quit-window' alone went back to the page looked at before, one q for
-every page visited with 1 to 5."
+every page visited with 1 to 6."
   (interactive)
   (let ((window (selected-window)) (left 10))
     (if (and (fboundp '+popup-window-p) (+popup-window-p window))

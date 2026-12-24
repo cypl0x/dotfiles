@@ -1186,5 +1186,10 @@ Return how many of this round are still to look at."
   ;; someone at work is rarely idle for much longer than that.
   (setq +perf-compile--timer (run-with-idle-timer 3 t #'+perf-compile-idle)))
 
+;; The page that puts all of this side by side, with what to do about it.
+(when (bound-and-true-p doom-user-dir)
+  (autoload '+perf/analytics (expand-file-name "lisp/+perf-analytics" doom-user-dir) nil t)
+  (autoload '+perf-analytics-watch-mode (expand-file-name "lisp/+perf-analytics" doom-user-dir) nil t))
+
 (provide '+perf)
 ;;; +perf.el ends here

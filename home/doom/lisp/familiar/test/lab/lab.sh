@@ -82,7 +82,8 @@ EOF
        (when (boundp '+perf-slow-file)
          (setq +perf-slow-file \"$LAB/state/slow-commands.eld\"
                +perf-freeze-dir \"$LAB/state/freezes/\"
-               +perf-freeze-threshold most-positive-fixnum))
+               +perf-freeze-threshold most-positive-fixnum
+               +perf-analytics-dismissed-file \"$LAB/state/perf-suggestions.eld\"))
        (savehist-mode -1) (recentf-mode -1)
        ;; No ghost-text suggestions: each would be a paid request to the API.
        (remove-hook 'prog-mode-hook 'minuet-auto-suggestion-mode)

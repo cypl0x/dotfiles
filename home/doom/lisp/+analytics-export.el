@@ -55,6 +55,8 @@
 (declare-function +prompt-analytics-turn-keywords "+prompt-analytics" (turn))
 (declare-function familiar-analytics-table "familiar-analytics" ())
 (declare-function +claude-md--all-suggestions "+claude-md" ())
+(declare-function +perf-analytics-data "+perf-analytics" ())
+(declare-function +perf-analytics-suggestions "+perf-analytics" (data))
 (declare-function +claude-md--age "+claude-md" (birth now))
 (declare-function +claude-md--day "+claude-md" (iso))
 
@@ -143,6 +145,36 @@ the page's suggestions (the dismissed ones too)."
   "The data of familiar's page: every request in its ledger."
   (pcase-let ((`(,columns . ,rows) (familiar-analytics-table)))
     (list (list "requests" columns rows))))
+
+(defun +analytics-export-perf-tables ()
+  "The Emacs page's data: suggestions, freezes, slow commands, the largest
+buffers, the timers, and the notes taken while watching."
+  (let ((data (+perf-analytics-data)))
+    (list (list "suggestions" '("worth" "suggestion" "evidence")
+                (mapcar (lambda (s)
+                          (list (plist-get s :impact) (plist-get s :title)
+                                (mapconcat #'identity (plist-get s :why) " ")))
+                        (+perf-analytics-suggestions data)))
+          (list "freezes" '("recovered" "seconds" "your_code")
+                (mapcar (lambda (f)
+                          (list (format-time-string "%F %T" (car f)) (cadr f) (or (nth 2 f) "")))
+                        (plist-get data :freezes)))
+          (list "slow_commands" '("command" "times" "seconds" "worst" "your_code")
+                (mapcar (pcase-lambda (`(,command ,n ,total ,worst ,culprits))
+                          (list (format "%s" command) n (format "%.2f" total) (format "%.2f" worst)
+                                (mapconcat (lambda (c) (format "%s" c)) culprits " ")))
+                        (plist-get data :slow)))
+          (list "largest_buffers" '("buffer" "bytes")
+                (mapcar (lambda (b) (list (string-trim (car b)) (cdr b)))
+                        (plist-get (plist-get data :buffers) :largest)))
+          (list "timers" '("function" "count")
+                (mapcar (lambda (timer) (list (car timer) (cdr timer))) (plist-get data :timers)))
+          (list "watched" '("time" "rss_kb" "buffers" "buffer_bytes" "timers" "processes"
+                            "collections" "gc_seconds")
+                (mapcar (lambda (note)
+                          (cons (format-time-string "%F %T" (car note))
+                                (append (seq-subseq note 1 7) (list (format "%.2f" (nth 7 note))))))
+                        (reverse (plist-get data :notes)))))))
 
 (defun +analytics-export-claude-md-tables ()
   "The CLAUDE.md page's data: the marks, the suggestions, every rule."
