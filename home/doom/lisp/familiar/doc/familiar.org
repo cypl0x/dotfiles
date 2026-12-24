@@ -314,6 +314,23 @@ started when the prompt opens, if the agent is to answer.  Nothing is sent
 before you ask.  A process started and not asked ends after
 =familiar-ask-agent-prewarm-idle= seconds.
 
+** Processes nobody waits for
+
+An agent's process holds some hundred megabytes while it runs.  Once a
+minute, for as long as there are any, familiar looks at them:
+
+- One that has waited unasked for =familiar-agent-idle-timeout= seconds
+  (half an hour; =nil=: never) is ended.  Nothing is lost: the agent keeps
+  the session, and the conversation takes it up again with the next
+  question, at the price of a start of a few seconds.
+- One whose conversation buffer is gone is ended.
+- A single request (=familiar-agent-request=: a commit message, a fix)
+  that has heard nothing for =familiar-agent-request-timeout= seconds (a
+  quarter of an hour, counted from the last sign of life) fails with that
+  reason, and its process is ended.
+
+In a conversation =C-c ?= =E= ends its process at once.
+
 ** The subscription's limits
 
 The agent reports how much of the subscription's window is used.  familiar

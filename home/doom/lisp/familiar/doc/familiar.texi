@@ -74,6 +74,7 @@ The agent
 * Models and effort::
 * Emacs' tools for the agent::
 * Starting ahead::
+* Processes nobody waits for::
 * The subscription's limits::
 * Billing::
 * Running a particular Claude Code::
@@ -410,6 +411,7 @@ previews for tools of your own.
 * Models and effort::
 * Emacs' tools for the agent::
 * Starting ahead::
+* Processes nobody waits for::
 * The subscription's limits::
 * Billing::
 * Running a particular Claude Code::
@@ -492,6 +494,29 @@ With @samp{familiar-ask-agent-prewarm} (the default)@comma{} the agent's process
 started when the prompt opens@comma{} if the agent is to answer.  Nothing is sent
 before you ask.  A process started and not asked ends after
 @samp{familiar-ask-agent-prewarm-idle} seconds.
+
+@node Processes nobody waits for
+@section Processes nobody waits for
+
+An agent's process holds some hundred megabytes while it runs.  Once a
+minute@comma{} for as long as there are any@comma{} familiar looks at them:
+
+@itemize
+@item
+One that has waited unasked for @samp{familiar-agent-idle-timeout} seconds
+(half an hour; @samp{nil}: never) is ended.  Nothing is lost: the agent keeps
+the session@comma{} and the conversation takes it up again with the next
+question@comma{} at the price of a start of a few seconds.
+@item
+One whose conversation buffer is gone is ended.
+@item
+A single request (@samp{familiar-agent-request}: a commit message@comma{} a fix)
+that has heard nothing for @samp{familiar-agent-request-timeout} seconds (a
+quarter of an hour@comma{} counted from the last sign of life) fails with that
+reason@comma{} and its process is ended.
+@end itemize
+
+In a conversation @samp{C-c ?} @samp{E} ends its process at once.
 
 @node The subscription's limits
 @section The subscription's limits

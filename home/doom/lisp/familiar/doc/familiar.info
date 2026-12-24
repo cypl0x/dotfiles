@@ -59,6 +59,7 @@ The agent
 * Models and effort::
 * Emacs' tools for the agent::
 * Starting ahead::
+* Processes nobody waits for::
 * The subscription's limits::
 * Billing::
 * Running a particular Claude Code::
@@ -393,6 +394,7 @@ File: familiar.info,  Node: The agent,  Next: Tasks,  Prev: Asking,  Up: Top
 * Models and effort::
 * Emacs' tools for the agent::
 * Starting ahead::
+* Processes nobody waits for::
 * The subscription's limits::
 * Billing::
 * Running a particular Claude Code::
@@ -476,7 +478,7 @@ off in a conversation.  ‘familiar-ask-agent-builtin-tools’ turns some
 on, by the names Claude Code has for them: ‘("WebSearch" "WebFetch")’.
 
 
-File: familiar.info,  Node: Starting ahead,  Next: The subscription's limits,  Prev: Emacs' tools for the agent,  Up: The agent
+File: familiar.info,  Node: Starting ahead,  Next: Processes nobody waits for,  Prev: Emacs' tools for the agent,  Up: The agent
 
 4.5 Starting ahead
 ==================
@@ -487,9 +489,30 @@ sent before you ask.  A process started and not asked ends after
 ‘familiar-ask-agent-prewarm-idle’ seconds.
 
 
-File: familiar.info,  Node: The subscription's limits,  Next: Billing,  Prev: Starting ahead,  Up: The agent
+File: familiar.info,  Node: Processes nobody waits for,  Next: The subscription's limits,  Prev: Starting ahead,  Up: The agent
 
-4.6 The subscription's limits
+4.6 Processes nobody waits for
+==============================
+
+An agent's process holds some hundred megabytes while it runs.  Once a
+minute, for as long as there are any, familiar looks at them:
+
+   • One that has waited unasked for ‘familiar-agent-idle-timeout’
+     seconds (half an hour; ‘nil’: never) is ended.  Nothing is lost:
+     the agent keeps the session, and the conversation takes it up again
+     with the next question, at the price of a start of a few seconds.
+   • One whose conversation buffer is gone is ended.
+   • A single request (‘familiar-agent-request’: a commit message, a
+     fix) that has heard nothing for ‘familiar-agent-request-timeout’
+     seconds (a quarter of an hour, counted from the last sign of life)
+     fails with that reason, and its process is ended.
+
+   In a conversation ‘C-c ?’ ‘E’ ends its process at once.
+
+
+File: familiar.info,  Node: The subscription's limits,  Next: Billing,  Prev: Processes nobody waits for,  Up: The agent
+
+4.7 The subscription's limits
 =============================
 
 The agent reports how much of the subscription's window is used.
@@ -501,7 +524,7 @@ resets.
 
 File: familiar.info,  Node: Billing,  Next: Running a particular Claude Code,  Prev: The subscription's limits,  Up: The agent
 
-4.7 Billing
+4.8 Billing
 ===========
 
 Claude Code bills the API instead of the subscription when an API key is
@@ -517,7 +540,7 @@ questions, and their tokens out of each turn.
 
 File: familiar.info,  Node: Running a particular Claude Code,  Next: Another agent over ACP,  Prev: Billing,  Up: The agent
 
-4.8 Running a particular Claude Code
+4.9 Running a particular Claude Code
 ====================================
 
 ‘familiar-agent-claude-command’ is the program and the arguments that
@@ -529,8 +552,8 @@ come first.  For the newest build without installing it:
 
 File: familiar.info,  Node: Another agent over ACP,  Prev: Running a particular Claude Code,  Up: The agent
 
-4.9 Another agent over ACP
-==========================
+4.10 Another agent over ACP
+===========================
 
      (require 'familiar-agent-acp)
      (setq familiar-agent-transport 'acp
@@ -961,40 +984,41 @@ work, without touching your session.  See ‘test/lab/README.org’.
 
 Tag Table:
 Node: Top215
-Node: Overview1438
-Node: Installation2998
-Node: Vanilla Emacs3805
-Node: Doom Emacs4580
-Node: Asking5029
-Node: What goes along5579
-Node: Words in the prompt6480
-Node: The conversation8067
-Node: While an answer is written10300
-Node: An answer that waits to be read11153
-Node: What an answer took and how it is answered11848
-Node: Earlier conversations12608
-Node: Tools13723
-Node: The agent15086
-Node: What it is15419
-Node: Choosing who answers16285
-Node: Models and effort16930
-Node: Emacs' tools for the agent17612
-Node: Starting ahead18589
-Node: The subscription's limits19018
-Node: Billing19462
-Node: Running a particular Claude Code20144
-Node: Another agent over ACP20584
-Node: Tasks21401
-Node: Completion22384
-Node: Org source blocks23488
-Node: Magit24933
-Node: The menu28016
-Node: Cost and analytics29587
-Node: History and prompts30338
-Node: Bridges32901
-Node: The socket and the bridge34950
-Node: Writing a transport38462
-Node: Development40226
+Node: Overview1469
+Node: Installation3029
+Node: Vanilla Emacs3836
+Node: Doom Emacs4611
+Node: Asking5060
+Node: What goes along5610
+Node: Words in the prompt6511
+Node: The conversation8098
+Node: While an answer is written10331
+Node: An answer that waits to be read11184
+Node: What an answer took and how it is answered11879
+Node: Earlier conversations12639
+Node: Tools13754
+Node: The agent15117
+Node: What it is15481
+Node: Choosing who answers16347
+Node: Models and effort16992
+Node: Emacs' tools for the agent17674
+Node: Starting ahead18651
+Node: Processes nobody waits for19081
+Node: The subscription's limits20100
+Node: Billing20556
+Node: Running a particular Claude Code21238
+Node: Another agent over ACP21678
+Node: Tasks22497
+Node: Completion23480
+Node: Org source blocks24584
+Node: Magit26029
+Node: The menu29112
+Node: Cost and analytics30683
+Node: History and prompts31434
+Node: Bridges33997
+Node: The socket and the bridge36046
+Node: Writing a transport39558
+Node: Development41322
 
 End Tag Table
 
