@@ -7145,8 +7145,9 @@ the connection open and says nothing when ANSWER is nil."
 (defvar +popup-buffer-mode nil)
 
 (defmacro test-popup-return--with (&rest body)
-  "Run BODY with a window `win' that showed buffer `a', then `b'.
-`shown' collects what `display-buffer' is asked for."
+  "Run BODY with popup buffers `a' and `b', a window `win' showing `a',
+and `shown' collecting what `display-buffer' is asked for.
+`test-popup-return--take' displays a buffer in `win' as a popup would."
   (declare (indent 0))
   `(let ((a (generate-new-buffer "test-popup-a"))
          (b (generate-new-buffer "test-popup-b"))
@@ -7156,48 +7157,83 @@ the connection open and says nothing when ANSWER is nil."
            (delete-other-windows)
            (let ((win (split-window)))
              (set-window-buffer win a)
-             (set-window-buffer win b)
+             (dolist (buffer (list a b))
+               (with-current-buffer buffer (setq-local +popup-buffer-mode t)))
              (cl-letf (((symbol-function '+popup-window-p) (lambda (&optional _) t))
+                       ((symbol-function '+popup-windows) (lambda () (list win)))
                        ((symbol-function 'display-buffer)
                         (lambda (buffer &rest _) (push buffer shown) (selected-window))))
                ,@body)))
        (kill-buffer a)
        (kill-buffer b))))
 
+(defun test-popup-return--take (window buffer)
+  "Display BUFFER in WINDOW the way a popup rule with the same slot does."
+  (+popup-return-note-a (lambda (buf &rest _) (set-window-buffer window buf) window) buffer))
+
 (defun test-popup-return--close (window _force)
   (delete-window window)
   t)
 
-(ert-deftest popup-return/the-popup-that-was-replaced-comes-back ()
+(ert-deftest popup-return/the-popup-that-was-taken-over-comes-back ()
   (test-popup-return--with
-    (with-current-buffer a (setq-local +popup-buffer-mode t))
-    (should (eq a (+popup-return--previous win)))
+    (test-popup-return--take win b)
+    (should (equal (+popup-return--previous win) (list a)))
     (should (+popup-return-a #'test-popup-return--close win nil))
     (should (equal shown (list a)))))
 
-(ert-deftest popup-return/only-a-popup-comes-back ()
-  ;; A buffer that is no popup (any more) is not pulled into one.
+(ert-deftest popup-return/a-buffer-switched-to-in-the-window-replaces-it ()
+  ;; An analytics page switched to another one in its window: q closes,
+  ;; and the page before does not come back.
   (test-popup-return--with
+    (with-selected-window win
+      (let ((display-buffer-overriding-action '(display-buffer-same-window)))
+        (test-popup-return--take win b)))
     (should-not (+popup-return--previous win))
     (should (+popup-return-a #'test-popup-return--close win nil))
     (should-not shown)))
 
-(ert-deftest popup-return/nothing-comes-back-when-nothing-was-closed ()
+(ert-deftest popup-return/a-popup-in-a-window-of-its-own-gives-nothing-back ()
   (test-popup-return--with
-    (with-current-buffer a (setq-local +popup-buffer-mode t))
-    ;; The popup refused to close (its :quit is nil): nothing is shown.
+    ;; The window was made for it: what an earlier window of that name
+    ;; remembered does not count.
+    (set-window-parameter win '+popup-return (list b))
+    (cl-letf (((symbol-function '+popup-windows) (lambda () nil)))
+      (test-popup-return--take win a))
+    (should-not (window-parameter win '+popup-return))))
+
+(ert-deftest popup-return/popups-taken-over-in-turn-come-back-in-turn ()
+  (test-popup-return--with
+    (let ((c (generate-new-buffer "test-popup-c")))
+      (unwind-protect
+          (progn
+            (with-current-buffer c (setq-local +popup-buffer-mode t))
+            (test-popup-return--take win b)
+            (test-popup-return--take win c)
+            (should (equal (+popup-return--previous win) (list b a)))
+            ;; Closing c shows b, in a window that remembers a.
+            (should (+popup-return-a #'test-popup-return--close win nil))
+            (should (equal shown (list b)))
+            (should (equal (window-parameter (selected-window) '+popup-return) (list a))))
+        (kill-buffer c)))))
+
+(ert-deftest popup-return/nothing-comes-back-that-should-not ()
+  (test-popup-return--with
+    (test-popup-return--take win b)
+    ;; The popup refused to close (its :quit is nil).
     (should-not (+popup-return-a (lambda (&rest _) nil) win nil))
     (should-not shown)
+    ;; No popup any more, or on screen elsewhere.
+    (with-current-buffer a (setq-local +popup-buffer-mode nil))
+    (should-not (+popup-return--previous win))
+    (with-current-buffer a (setq-local +popup-buffer-mode t))
+    (set-window-buffer (selected-window) a)
+    (should-not (+popup-return--previous win))
     ;; Switched off.
+    (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
     (let ((+popup-return nil))
       (should (+popup-return-a #'test-popup-return--close win nil))
       (should-not shown))))
-
-(ert-deftest popup-return/a-popup-shown-elsewhere-stays-where-it-is ()
-  (test-popup-return--with
-    (with-current-buffer a (setq-local +popup-buffer-mode t))
-    (set-window-buffer (selected-window) a)
-    (should-not (+popup-return--previous win))))
 
 ;;; +org-roam: the database is brought up to date when idle
 
