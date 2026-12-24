@@ -7007,3 +7007,23 @@ the connection open and says nothing when ANSWER is nil."
       (put 'test-perf-compile-debugged 'edebug nil)
       (delete-directory root t)
       (delete-directory elsewhere t))))
+
+(ert-deftest perf/a-function-the-compiler-refuses-opens-no-window ()
+  ;; (lambda (t) ...) runs interpreted and cannot be compiled: the compiler's
+  ;; log window came up in the middle of the work.
+  (skip-unless (fboundp 'interpreted-function-p))
+  (let ((+perf-compile-counts (list 0 0 0))
+        (+perf-compile--refused (make-hash-table :test #'eq)))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (eval '(defun test-perf-compile-refused (list) (mapcar (lambda (t) t) list)) t)
+          (should (eq (+perf-compile--try 'test-perf-compile-refused) 'failed))
+          (should (interpreted-function-p (symbol-function 'test-perf-compile-refused)))
+          (should (equal (test-perf-compile-refused '(1 2)) '(1 2)))
+          (should (= (length (window-list)) 1))
+          (should-not (get-buffer-window "*Compile-Log*"))
+          ;; Not tried again as long as it is the same definition.
+          (should-not (+perf-compile--try 'test-perf-compile-refused))
+          (should (= (nth 2 +perf-compile-counts) 1)))
+      (fmakunbound 'test-perf-compile-refused))))

@@ -1083,6 +1083,11 @@ Return `compiled'; `put-off' when it calls something not defined yet;
         (let* ((byte-compile-unresolved-functions nil)
                (byte-compile-warnings '(callargs unresolved))
                (byte-compile-log-warning-function #'ignore)
+               ;; What the compiler refuses outright it reports in its log
+               ;; and shows that: a hidden log, and no window for it.
+               (byte-compile-log-buffer " *+perf-compile-log*")
+               (display-buffer-overriding-action
+                '(display-buffer-no-window (allow-no-window . t)))
                (byte-compile-verbose nil)
                (inhibit-message t)
                (compiled (condition-case nil (byte-compile fn) (error nil))))
