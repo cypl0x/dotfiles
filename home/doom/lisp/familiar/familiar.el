@@ -60,9 +60,11 @@
 
 (defcustom familiar-models
   '((fast . claude-haiku-5-5)
-    (smart . claude-sonnet-5-5)
+    (smart . claude-sonnet-5-6)
     (deep . claude-opus-5-5))
-  "Model for each tier, cheapest first.  A prefix argument escalates one tier."
+  "Model for each tier, cheapest first.  A prefix argument escalates one tier.
+Exact model IDs: the API has no name that follows the newest model of a
+family (no \"sonnet\"), so a new one is a change here."
   :type '(alist :key-type symbol :value-type symbol))
 
 (defcustom familiar-task-tiers
@@ -129,12 +131,15 @@ Its summary of files and line counts stays whole."
 
 (defcustom familiar-model-prices
   '((claude-haiku-5-5 0.10 0.50)
+    (claude-sonnet-5-6 2.0 10.0)
     (claude-sonnet-5-5 2.0 10.0)
+    (claude-opus-5-6 4.0 20.0)
     (claude-opus-5-5 4.0 20.0)
+    (claude-fable-5-2 8.0 40.0)
     (claude-fable-5-1 10.0 50.0))
   "Fallback (MODEL INPUT OUTPUT) prices in USD per million tokens.
 Used when gptel's model table has no price for MODEL, e.g. with a gptel
-older than the model.  From platform.claude.com, 2026-10."
+older than the model.  From platform.claude.com, 2026-12."
   :type '(repeat (list symbol number number)))
 
 (defvar familiar--unpriced-warned nil "Models already warned about.")

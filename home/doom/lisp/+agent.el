@@ -547,7 +547,7 @@ A started shell lives until you kill its buffer."
   ;;   machine api.anthropic.com login apikey password sk-ant-...
   ;; The key is looked up per request, so editing ~/.authinfo needs no reload.
   ;; Models come from gptel's own table (with context/cost metadata).
-  (setq gptel-model 'claude-sonnet-5-5
+  (setq gptel-model 'claude-sonnet-5-6
         gptel-backend
         (gptel-make-anthropic "Claude"
           :stream t
