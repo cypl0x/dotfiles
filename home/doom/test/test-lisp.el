@@ -4021,6 +4021,25 @@ layout inside the picture."
       (delete-directory dir t)
       (delete-directory shots t))))
 
+(ert-deftest org-vault/check-note-date-orders-what-waits-for-a-check ()
+  (require 'org)
+  (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
+  (load (expand-file-name "+org-vault" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (org-mode)
+    (insert "* TODO a\n*Done, check pending [2026-12-05 Sat 14:20] (X):* text\n"
+            "* TODO b\n*Done, check pending [2026-12-05 Sat 13:45] (X):* text\n"
+            "* TODO c\nnothing\n")
+    (cl-flet ((at (heading) (save-excursion
+                              (goto-char (point-min))
+                              (search-forward heading)
+                              (list 'headline (list :org-marker (copy-marker (line-beginning-position)))))))
+      (should (equal (+org-vault--check-date (at "* TODO a")) "2026-12-05 Sat 14:20"))
+      ;; The note of the entry itself, not of the next one.
+      (should (equal (+org-vault--check-date (at "* TODO c")) ""))
+      (should (+org-vault--check-older-p (at "* TODO b") (at "* TODO a")))
+      (should-not (+org-vault--check-older-p (at "* TODO a") (at "* TODO b"))))))
+
 (ert-deftest org-vault/preview-links-tags-properties-unique-note ()
   "A link's note previews in eldoc; the links panel has backlinks with their
 line; tags and properties of the vault are found; a unique note is named
