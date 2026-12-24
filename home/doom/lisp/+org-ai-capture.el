@@ -164,34 +164,53 @@ heading as (MARKER LEVEL TITLE)."
   (interactive)
   (quit-window t))
 
+(defun +org-ai-capture--park ()
+  "Put the capture buffer out of sight, not away; return it.
+What was written is needed again if the request fails."
+  (let ((buffer (current-buffer)))
+    (quit-window)
+    buffer))
+
+(defun +org-ai-capture--settle (buffer response)
+  "After the request for capture BUFFER came back as RESPONSE.
+Answered (a string): the buffer has done its work.  Failed or aborted:
+show it again, so nothing written is lost.  Return non-nil when answered."
+  (cond ((stringp response)
+         (when (buffer-live-p buffer) (kill-buffer buffer))
+         t)
+        ((memq response '(nil abort))
+         (when (buffer-live-p buffer)
+           (pop-to-buffer buffer)
+           (message "Filing failed; your entries are still here (C-c C-c tries again)"))
+         nil)))
+
 (defun +org-ai-capture-finish ()
   "File what was written into the target buffer."
   (interactive)
   (let* ((target +org-ai-capture--target)
          (entries (+org-ai-capture--entries (buffer-string))))
     (unless entries (user-error "Nothing written"))
-    (when (eq target 'vault) (+vault-capture--finish entries))
-    (unless (eq target 'vault)
-    (unless (buffer-live-p target) (user-error "The Org buffer is gone"))
-    (let ((outline (with-current-buffer target (+org-ai-capture--outline))))
-      (quit-window t)
-      (message "Filing %d entr%s…" (length entries) (if (cdr entries) "ies" "y"))
-      (familiar-request
-       (+org-ai-capture--request outline entries)
-       :task 'capture :system +org-ai-capture-system
-       :callback
-       (lambda (response _info)
-         (when (and (stringp response) (buffer-live-p target))
-           (let ((answer (ignore-errors
-                           (json-parse-string
-                            (replace-regexp-in-string "\\`[^{]*\\|[^}]*\\'" "" response)
-                            :object-type 'plist :array-type 'list))))
-             (with-current-buffer target
-               (let ((places (+org-ai-capture--apply
-                              (+org-ai-capture--plan answer outline entries))))
-                 (message "Filed: %s  (undo takes it back)"
-                          (mapconcat (lambda (p) (format "→ %s" p)) places ", "))))))))))))
-
+    (if (eq target 'vault)
+        (+vault-capture--finish entries nil (+org-ai-capture--park))
+      (unless (buffer-live-p target) (user-error "The Org buffer is gone"))
+      (let ((outline (with-current-buffer target (+org-ai-capture--outline)))
+            (capture (+org-ai-capture--park)))
+        (message "Filing %d entr%s…" (length entries) (if (cdr entries) "ies" "y"))
+        (familiar-request
+         (+org-ai-capture--request outline entries)
+         :task 'capture :system +org-ai-capture-system
+         :callback
+         (lambda (response _info)
+           (when (and (+org-ai-capture--settle capture response) (buffer-live-p target))
+             (let ((answer (ignore-errors
+                             (json-parse-string
+                              (replace-regexp-in-string "\\`[^{]*\\|[^}]*\\'" "" response)
+                              :object-type 'plist :array-type 'list))))
+               (with-current-buffer target
+                 (let ((places (+org-ai-capture--apply
+                                (+org-ai-capture--plan answer outline entries))))
+                   (message "Filed: %s  (undo takes it back)"
+                            (mapconcat (lambda (p) (format "→ %s" p)) places ", "))))))))))))
 
 ;;;; Into the whole vault
 
@@ -322,33 +341,70 @@ headings and files rarely.  Judge by meaning."
          " Entries for the vault; AI files each where it belongs   \\<+org-ai-capture-mode-map>\\[+org-ai-capture-finish] file · \\[+org-ai-capture-cancel] cancel"))
   (when (fboundp 'evil-insert-state) (evil-insert-state)))
 
-(defun +vault-capture--finish (entries &optional then)
+(defun +vault-capture--without (outline origin)
+  "OUTLINE without the headings of the subtree at marker ORIGIN.
+An item being refiled must not be offered as its own new place: put under
+itself, the copy was cut together with the original."
+  (if (not (and origin (marker-buffer origin)))
+      outline
+    (let* ((buffer (marker-buffer origin))
+           (end (with-current-buffer buffer
+                  (save-excursion (goto-char origin) (org-end-of-subtree t t) (point)))))
+      (seq-remove (lambda (item)
+                    (let ((marker (nth 2 item)))
+                      (and (markerp marker) (eq (marker-buffer marker) buffer)
+                           (<= origin marker) (< marker end))))
+                  outline))))
+
+(defun +vault-capture--tidy (opened)
+  "Kill the buffers of OPENED, ((BUFFER . TICK) …), that were only read.
+Reading the vault's outline visits every file of it; those nobody shows
+and nothing was filed into need not stay open."
+  (dolist (cell opened)
+    (let ((buffer (car cell)))
+      (when (and (buffer-live-p buffer)
+                 (not (buffer-modified-p buffer))
+                 (eql (buffer-chars-modified-tick buffer) (cdr cell))
+                 (not (get-buffer-window buffer t)))
+        (kill-buffer buffer)))))
+
+(defun +vault-capture--finish (entries &optional then capture origin)
   "File ENTRIES (Org subtrees as text) into the vault; THEN, if given, gets
-the filed places (as in the report) once they are in."
+the filed places (as in the report) once they are in.
+CAPTURE is the buffer they were written in: it goes when they are filed
+and comes back when the request fails.  ORIGIN, a marker, is the item
+being refiled: nothing is put under it."
   ;; The vault as it is now: the answer comes later.
-  (let ((outline (+vault-capture--outline)) (vault org-directory))
-    (quit-window t)
+  (let* ((before (buffer-list))
+         (outline (+vault-capture--without (+vault-capture--outline) origin))
+         (opened (mapcar (lambda (b) (cons b (buffer-chars-modified-tick b)))
+                         (seq-difference (buffer-list) before)))
+         (vault org-directory))
     (message "Filing %d entr%s into the vault…" (length entries) (if (cdr entries) "ies" "y"))
     (familiar-request
      (+vault-capture--request outline entries)
      :task 'capture :system +vault-capture-system
      :callback
      (lambda (response _info)
-       (when (stringp response)
-         (let* ((answer (ignore-errors
-                          (json-parse-string
-                           (replace-regexp-in-string "\\`[^{]*\\|[^}]*\\'" "" response)
-                           :object-type 'plist :array-type 'list)))
-                (result (let ((org-directory vault)) (+vault-capture--file answer outline entries))))
-           (when then (funcall then (car result)))
-           (+vault-capture-report (car result))
-           (message "Filed: %s%s"
-                    (mapconcat (lambda (p) (format "→ %s" (car p))) (car result) ", ")
-                    (if (cdr result)
-                        (format "  (not saved, you have edits there: %s)"
-                                (mapconcat #'buffer-name (cdr result) ", "))
-                      ""))))))))
-
+       (unwind-protect
+           (when (+org-ai-capture--settle capture response)
+             (let* ((answer (ignore-errors
+                              (json-parse-string
+                               (replace-regexp-in-string "\\`[^{]*\\|[^}]*\\'" "" response)
+                               :object-type 'plist :array-type 'list)))
+                    (result (let ((org-directory vault))
+                              (+vault-capture--file answer outline entries))))
+               (when then (funcall then (car result)))
+               (+vault-capture-report (car result))
+               (message "Filed: %s%s"
+                        (mapconcat (lambda (p) (format "→ %s" (car p))) (car result) ", ")
+                        (if (cdr result)
+                            (format "  (not saved, you have edits there: %s)"
+                                    (mapconcat #'buffer-name (cdr result) ", "))
+                          ""))))
+         (when (and (not capture) (memq response '(nil abort)))
+           (message "Filing into the vault failed; nothing was moved"))
+         (unless (consp response) (+vault-capture--tidy opened)))))))
 
 ;;;; Where it all went: the report
 
@@ -427,15 +483,31 @@ first and only then removed from here, so a failed request loses nothing."
   (unless (derived-mode-p 'org-mode) (user-error "Not in Org"))
   (save-excursion
     (org-back-to-heading t)
-    (let* ((origin (copy-marker (point)))
+    ;; The marker moves on when text goes in right at it: a copy filed just
+    ;; before the item (as the last child of the heading above) must not
+    ;; become what is cut.
+    (let* ((origin (copy-marker (point) t))
+           (subtree (lambda ()
+                      (buffer-substring-no-properties
+                       (point) (save-excursion (org-end-of-subtree t t) (point)))))
+           (before (funcall subtree))
            (text (progn (org-copy-subtree) org-subtree-clip)))
       (+vault-capture--finish
        (list text)
        (lambda (places)
          (when (and places (buffer-live-p (marker-buffer origin)))
            (with-current-buffer (marker-buffer origin)
-             (save-excursion (goto-char origin) (org-cut-subtree)))
-           (message "Moved to %s" (car (car places)))))))))
+             (save-excursion
+               (goto-char origin)
+               ;; Only what was copied is cut: should the buffer have
+               ;; changed under the request, the item stays.
+               (if (equal (funcall subtree) before)
+                   (progn (org-cut-subtree)
+                          (message "Moved to %s" (car (car places))))
+                 (message "Copied to %s; the item here has changed, so it stays"
+                          (car (car places)))))))
+         (set-marker origin nil))
+       nil origin))))
 
 ;;;###autoload
 (defun +vault/ai-capture-region (beg end)

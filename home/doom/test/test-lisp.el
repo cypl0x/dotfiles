@@ -3376,6 +3376,74 @@ in the background; nothing synchronous."
       (when (get-buffer "*Filed into the vault*") (kill-buffer "*Filed into the vault*"))
       (delete-directory org-directory t))))
 
+(ert-deftest org-ai-capture/refile-keeps-the-buffer-the-item-and-the-text ()
+  "Refile: the file's buffer stays, the item is not its own target, a copy
+filed right before it is not what gets cut, a failed request moves nothing;
+a capture whose request fails comes back with its text."
+  (load (expand-file-name "+org-ai-capture" test-lisp-dir) nil t)
+  (require 'org)
+  (let* ((org-directory (file-name-as-directory (make-temp-file "vault" t)))
+         (a (expand-file-name "a.org" org-directory))
+         (b (expand-file-name "b.org" org-directory))
+         (under "First") prompt-seen fail)
+    (with-temp-file a (insert "* Inbox\n** First\n** Buy light bulbs\n*** a child\n** Other\n"))
+    (with-temp-file b (insert "* Home\n"))
+    (unwind-protect
+        (cl-letf (((symbol-function 'familiar-request)
+                   (lambda (prompt &rest args)
+                     (setq prompt-seen prompt)
+                     (funcall (plist-get args :callback)
+                              (and (not fail)
+                                   (with-temp-buffer
+                                     (insert prompt) (goto-char (point-min))
+                                     (re-search-forward (format "\\[\\([0-9]+\\)\\] %s" under))
+                                     (format "{\"placements\": [{\"entry\": 1, \"under\": %s}]}"
+                                             (match-string 1))))
+                              nil)))
+                  ((symbol-function 'display-buffer) #'ignore))
+          (let ((buf (find-file-noselect a)))
+            ;; a failed request: nothing moves, the buffer is still there
+            (setq fail t)
+            (with-current-buffer buf
+              (goto-char (point-min)) (search-forward "Buy light")
+              (+vault/ai-refile))
+            (should (buffer-live-p buf))
+            (should (string-match-p "\\*\\* Buy light bulbs" (with-current-buffer buf (buffer-string))))
+            ;; the item and its child are not among the places offered
+            (should (string-match-p "\\[[0-9]+\\] First" prompt-seen))
+            (should-not (string-match-p "\\[[0-9]+\\] \\(Buy light bulbs\\|a child\\)" prompt-seen))
+            ;; b.org was opened only to read its outline: closed again
+            (should-not (get-file-buffer b))
+            ;; under the heading just above: the copy lands where the item starts
+            (setq fail nil)
+            (with-current-buffer buf
+              (goto-char (point-min)) (search-forward "Buy light")
+              (+vault/ai-refile)
+              (should (buffer-live-p buf))
+              (should (equal (buffer-string)
+                             "* Inbox\n** First\n*** Buy light bulbs\n**** a child\n** Other\n")))
+            ;; a capture whose request fails is shown again, text and all
+            (setq fail t)
+            (cl-letf (((symbol-function 'pop-to-buffer)
+                       (lambda (buffer &rest _) (set-buffer buffer))))
+              (with-current-buffer (get-buffer-create "*capture → vault*")
+                (org-mode)
+                (insert "* a thought\n")
+                (let ((capture (current-buffer)))
+                  (cl-letf (((symbol-function 'quit-window) #'ignore))
+                    (+vault-capture--finish (list "* a thought\n") nil capture))
+                  (should (buffer-live-p capture))
+                  (should (equal (with-current-buffer capture (buffer-string)) "* a thought\n"))
+                  (setq fail nil under "Home")
+                  (+vault-capture--finish (list "* a thought\n") nil capture)
+                  (should-not (buffer-live-p capture)))))))
+      (dolist (buf (buffer-list))
+        (when (and (buffer-file-name buf) (string-prefix-p org-directory (buffer-file-name buf)))
+          (with-current-buffer buf (set-buffer-modified-p nil)) (kill-buffer buf)))
+      (dolist (name '("*Filed into the vault*" "*capture → vault*"))
+        (when (get-buffer name) (kill-buffer name)))
+      (delete-directory org-directory t))))
+
 (ert-deftest usage-flows/record-split-chains-detours-retries-walks ()
   "Events fold runs and note edits; flows split at pauses; chains, detours,
 retries and walks come out of them."
