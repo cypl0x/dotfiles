@@ -592,6 +592,19 @@ A started shell lives until you kill its buffer."
 (defun +agent/send-reg ()
   "Send region." (interactive) (call-interactively #'agent-shell-send-region))
 
+;; transient loads every suffix command that is still an autoload before it
+;; shows a menu.  Opened before any agent shell, this one so loaded
+;; agent-shell, agent-recall and gptel's menu, 74 libraries: 1.7 s for the
+;; first SPC A of a session (measured in the lab by keys; 12 to 25 ms
+;; after).  They are loaded with Doom's deferred packages instead: when the
+;; daemon starts, and otherwise in idle moments after startup, a key press
+;; putting them off.
+(defconst +agent-menu-libraries '(shell-maker agent-shell agent-recall gptel-transient)
+  "What the first `+agent/menu' would load; loaded when idle instead.")
+
+(when (fboundp 'doom-load-packages-incrementally)
+  (doom-load-packages-incrementally +agent-menu-libraries))
+
 ;; Groups nested in a vector become columns (as in magit's dispatch), so the
 ;; menu is two rows of three columns instead of one screen-high stack.
 (transient-define-prefix +agent/menu ()
