@@ -718,7 +718,7 @@ Not an entry of the menu bar, a click or a remapping."
 (defconst +discover--rare-keys
   "\\`<\\(open\\|find\\|again\\|undo\\|redo\\|cut\\|copy\\|paste\\|execute\\|props\\|front\\|stop\\|cancel\\|help\\|menu\\|XF86[^>]*\\)>"
   "Keys few keyboards have (Emacs binds those of old workstations).
-A command's other keys are named before them.")
+They are named only for a command that has no other key.")
 
 (defun +discover-keys-of (command &optional limit)
   "The keys that run COMMAND from the current buffer, as strings.
@@ -737,8 +737,8 @@ evil state it is in), shortest first, at most LIMIT."
          ;; `sort' is stable: among keys of one length Emacs's order stays.
          (keys (sort keys (lambda (a b) (< (length (split-string a " " t))
                                            (length (split-string b " " t))))))
-         (keys (append (seq-remove (lambda (key) (string-match-p +discover--rare-keys key)) keys)
-                       (seq-filter (lambda (key) (string-match-p +discover--rare-keys key)) keys))))
+         (keys (or (seq-remove (lambda (key) (string-match-p +discover--rare-keys key)) keys)
+                   keys)))
     (if limit (seq-take keys limit) keys)))
 
 (defun +discover--menu-entries (layout)

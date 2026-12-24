@@ -4423,10 +4423,13 @@ cannot be typed or only double another; and the way through a menu."
       (should (equal (+discover-keys-of 'test-discover-target) '("<f9>" "C-c t t t")))
       (should (equal (+discover-keys-of 'test-discover-target 1) '("<f9>")))
       ;; M-SPC z doubles SPC z; M-SPC y stands alone and stays.
-      ;; A key of old workstations comes last, however short.
-      (should (equal (sort (seq-take (+discover-keys-of 'test-discover-other) 2) #'string<)
-                     '("M-SPC y" "SPC z")))
-      (should (equal (nth 2 (+discover-keys-of 'test-discover-other)) "<open>"))
+      ;; A key of old workstations is named only where there is no other.
+      (should (equal (sort (+discover-keys-of 'test-discover-other) #'string<) '("M-SPC y" "SPC z")))
+      (local-set-key [find] #'test-discover-menu)
+      (local-unset-key (kbd "C-c m"))
+      (should (equal (+discover-keys-of 'test-discover-menu) '("<find>")))
+      (local-unset-key [find])
+      (local-set-key (kbd "C-c m") #'test-discover-menu)
       ;; The menu's own key, then the entry's; a switch is not a command.
       (should (equal (+discover-menu-keys-of 'test-discover-target) '("C-c m ?")))
       (should (= (hash-table-count (+discover-menus))
