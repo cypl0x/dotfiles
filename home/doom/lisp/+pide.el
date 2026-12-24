@@ -146,6 +146,7 @@ language server, imenu asks it, and waits for the answer)."
           (+pide--outline-refresh source)
           (+pide--side "*pide outline*" 'left 0 0.2)
           (setq +pide--source source))
+        (when (timerp +pide--timer) (cancel-timer +pide--timer))
         (setq +pide--timer (run-with-idle-timer 0.5 t #'+pide--update)))
     (when +pide--timer (cancel-timer +pide--timer) (setq +pide--timer nil))
     (dolist (name '("*pide outline*" "*Flycheck errors*"))

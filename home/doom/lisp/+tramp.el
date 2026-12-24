@@ -87,7 +87,10 @@
         (insert "\n")
         ;; SSH config check
         (insert (propertize "SSH ControlMaster\n" 'face '(:weight bold)))
-        (let ((ssh-out (shell-command-to-string "ssh -G localhost 2>/dev/null | grep controlmaster")))
+        ;; This machine's ssh is asked: from a remote buffer the command
+        ;; would run over there and report that host's setting.
+        (let ((ssh-out (let ((default-directory temporary-file-directory))
+                         (shell-command-to-string "ssh -G localhost 2>/dev/null | grep controlmaster"))))
           (insert (format "  %s\n"
                           (if (string-match-p "auto" ssh-out)
                               "auto (good)" "NOT configured (slow!)")))))

@@ -5513,3 +5513,55 @@ The file loaded last wins without a word; SPC n r C was two things."
           (end-of-file nil))))
     (should (> (hash-table-count seen) 40))   ; it does read them
     (should-not clashes)))
+
+(ert-deftest watch/a-backtrace-is-of-the-error-that-was-reported ()
+  ;; (error "…") has no head to know it by; any later `error' was taken for it.
+  (load (expand-file-name "+watch" test-lisp-dir) nil t)
+  (should (equal (+watch--said "(error \"Marker 12 gone\")") "Marker N gone"))
+  (should-not (+watch--said "(wrong-type-argument timerp nil)"))
+  (let ((+watch--errors (make-hash-table :test 'equal))
+        (+watch--armed (list (list "k" 'error nil "Marker N gone")))
+        (signal-hook-function nil))
+    (puthash "k" (list :count 1) +watch--errors)
+    (cl-letf (((symbol-function '+watch--arm) #'ignore)
+              ((symbol-function '+watch--timer-values) #'ignore))
+      ;; another error altogether: still armed, nothing filed
+      (+watch--signal-h 'error '("Something else"))
+      (should +watch--armed)
+      (should-not (plist-get (gethash "k" +watch--errors) :backtrace))
+      ;; the one reported, other numbers: caught
+      (+watch--signal-h 'error '("Marker 99 gone"))
+      (should-not +watch--armed)
+      (should (stringp (plist-get (gethash "k" +watch--errors) :backtrace))))))
+
+(ert-deftest journal/keeps-a-limit-and-shows-what-journalctl-says ()
+  (load (expand-file-name "+systemd" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (let* ((+journal-max-lines 3)
+           (proc (make-pipe-process :name "fake-journal" :buffer (current-buffer) :noquery t)))
+      (unwind-protect
+          (cl-letf (((symbol-function '+journal--render)
+                     (lambda (entry) (concat (plist-get entry :MESSAGE) "\n"))))
+            (+journal--filter proc "{\"MESSAGE\":\"one\"}\n{\"MESSAGE\":\"two\"}\nFailed to parse timestamp: nope\n")
+            (should (equal (buffer-string) "one\ntwo\nFailed to parse timestamp: nope\n"))
+            (+journal--filter proc "{\"MESSAGE\":\"three\"}\n{\"MESSAGE\":\"four\"}\n{\"MESS")
+            (should (equal (buffer-string) "Failed to parse timestamp: nope\nthree\nfour\n"))
+            ;; half a line waits for its rest
+            (+journal--filter proc "AGE\":\"five\"}\n")
+            (should (equal (buffer-string) "three\nfour\nfive\n")))
+        (delete-process proc)))))
+
+(ert-deftest nav/closed-files-on-a-host-away-are-not-asked-for ()
+  (load (expand-file-name "+nav" test-lisp-dir) nil t)
+  (let* ((local (make-temp-file "closed"))
+         (+buffer-closed (list (list local) (list "/ssh:nowhere.invalid:/etc/hosts")
+                               (list "/nonexistent/file")))
+         asked)
+    (unwind-protect
+        (cl-letf* ((exists (symbol-function 'file-exists-p))
+                   ((symbol-function 'file-exists-p)
+                    (lambda (f) (push f asked) (and (not (file-remote-p f)) (funcall exists f)))))
+          (should (equal (mapcar #'car (+buffer--closed-open))
+                         (list local "/ssh:nowhere.invalid:/etc/hosts")))
+          (should-not (member "/ssh:nowhere.invalid:/etc/hosts" asked)))
+      (delete-file local))))

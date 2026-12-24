@@ -32,7 +32,16 @@
 (defvar +watch--errors (make-hash-table :test #'equal)
   "KEY → plist :where :error :count :first :last :backtrace :timer.")
 (defvar +watch--pos nil "Where in *Messages* the last look ended.")
-(defvar +watch--armed nil "(KEY SYMBOL HEAD): errors whose next signal is caught.")
+(defvar +watch--armed nil
+  "(KEY SYMBOL HEAD SAID): errors whose next signal is caught.
+SAID is the error's message with its numbers levelled, when it has one.")
+
+(defun +watch--said (error)
+  "The message in ERROR, the printed form (error \"Text\"), or nil.
+Numbers levelled: they differ from one time to the next."
+  (let ((form (ignore-errors (car (read-from-string error)))))
+    (when (and (consp form) (stringp (cadr form)))
+      (replace-regexp-in-string "[0-9]+" "N" (cadr form)))))
 (defvar +watch--capturing nil "Inside the signal hook (no recursion).")
 
 (defun +watch--key (where error)
@@ -78,7 +87,7 @@ symbol, its first argument (timerp of wrong-type-argument)."
 (defun +watch--first-seen (key where error)
   "Say once that something fails in the background; catch it next time."
   (when-let* ((sig (+watch--signature error)))
-    (push (list key (car sig) (cdr sig)) +watch--armed)
+    (push (list key (car sig) (cdr sig) (+watch--said error)) +watch--armed)
     (+watch--arm))
   (let ((text (format "⚠ In the background: %s: %s  (SPC h ! e)"
                       where (truncate-string-to-width error 80 nil nil "…"))))
@@ -110,10 +119,21 @@ is set: then nothing is caught)."
   "Catch the next signal of an armed error: its backtrace, once."
   (unless +watch--capturing
     (let ((+watch--capturing t))
-      (when-let* ((armed (cl-find-if (lambda (a) (and (eq (nth 1 a) sym)
-                                                      (or (null (nth 2 a))
-                                                          (eq (nth 2 a) (car-safe data)))))
-                                     +watch--armed)))
+      ;; The hook sees every signal, handled ones too, and (error "…") has
+      ;; no head to tell it by: the same symbol alone caught whichever
+      ;; `error' came next, anywhere, and filed its backtrace under this
+      ;; one.  So the message has to be the same as well.
+      (when-let* ((armed (cl-find-if
+                          (lambda (a)
+                            (and (eq (nth 1 a) sym)
+                                 (or (null (nth 2 a))
+                                     (eq (nth 2 a) (car-safe data)))
+                                 (or (null (nth 3 a))
+                                     (and (stringp (car-safe data))
+                                          (equal (nth 3 a)
+                                                 (replace-regexp-in-string
+                                                  "[0-9]+" "N" (car data)))))))
+                          +watch--armed)))
         (condition-case nil
             (progn
               (require 'backtrace)

@@ -265,6 +265,9 @@
              "\n")
      '+journal-entry entry)))
 
+(defvar +journal-max-lines 20000
+  "Lines the journal buffer keeps while it follows; older ones are dropped.")
+
 (defun +journal--filter (proc output)
   (when (buffer-live-p (process-buffer proc))
     (with-current-buffer (process-buffer proc)
@@ -276,8 +279,20 @@
             (save-excursion
               (goto-char (point-max))
               (dolist (line (butlast lines))
-                (when-let* ((entry (ignore-errors (json-parse-string line :object-type 'plist :null-object nil))))
-                  (insert (+journal--render entry)))))
+                (if-let* ((entry (ignore-errors (json-parse-string line :object-type 'plist :null-object nil))))
+                    (insert (+journal--render entry))
+                  ;; Not an entry: journalctl itself speaking (a bad
+                  ;; --since, no permission).  Dropped, the buffer stayed
+                  ;; empty with no word why.
+                  (unless (string-blank-p line)
+                    (insert (propertize (concat line "\n") 'face 'warning)))))
+              ;; Following for hours, the buffer only grew, each line with
+              ;; its whole entry attached: the oldest go.
+              (let ((excess (- (count-lines (point-min) (point-max)) +journal-max-lines)))
+                (when (> excess 0)
+                  (goto-char (point-min))
+                  (forward-line excess)
+                  (delete-region (point-min) (point)))))
             (when at-end (goto-char (point-max)))))))))
 
 (defun +journal--start ()

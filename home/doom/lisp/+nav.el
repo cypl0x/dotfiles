@@ -154,7 +154,14 @@
 
 (defun +buffer--closed-open ()
   "The remembered closed files that exist and aren't open now."
-  (seq-filter (lambda (e) (and (file-exists-p (car e)) (not (find-buffer-visiting (car e)))))
+  ;; A file on another machine counts as there unless its connection is
+  ;; already open: asking would connect, once per remembered file, and with
+  ;; the host away each try waits for its timeout.
+  (seq-filter (lambda (e)
+                (let* ((file (car e))
+                       (away (and (file-remote-p file) (not (file-remote-p file nil t)))))
+                  (and (or away (file-exists-p file))
+                       (not (if away (get-file-buffer file) (find-buffer-visiting file))))))
               +buffer-closed))
 
 (defun +buffer/reopen-closed (&optional pick)

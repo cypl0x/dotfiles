@@ -30,13 +30,17 @@
     (split-string (buffer-string) "\n" t)))
 
 (defun +desktop--run (program &rest args)
-  "Run PROGRAM ARGS; say what it said; refresh the list."
-  (with-temp-buffer
-    (let ((status (apply #'call-process program nil t nil args)))
-      (message "%s: %s" (file-name-nondirectory program)
-               (let ((out (string-trim (buffer-string))))
-                 (if (string-empty-p out) (if (zerop status) "done" "failed") out)))))
-  (when (derived-mode-p 'tabulated-list-mode) (revert-buffer)))
+  "Run PROGRAM ARGS; say what it said; refresh the list.
+Return non-nil if it succeeded."
+  (let (ok)
+    (with-temp-buffer
+      (let ((status (apply #'call-process program nil t nil args)))
+        (setq ok (eql status 0))
+        (message "%s: %s" (file-name-nondirectory program)
+                 (let ((out (string-trim (buffer-string))))
+                   (if (string-empty-p out) (if ok "done" "failed") out)))))
+    (when (derived-mode-p 'tabulated-list-mode) (revert-buffer))
+    ok))
 
 (defmacro +desktop-define-list (name title format rows &rest keys)
   "A tabulated list NAME (command +desktop/NAME) with FORMAT and ROWS (a
@@ -105,9 +109,16 @@ function), and KEYS: (KEY COMMAND) pairs."
                 (progn
                   (set-file-modes file #o600)
                   (with-temp-file file (insert "802-11-wireless-security.psk:" pw "\n"))
-                  (+desktop--run "nmcli" "connection" "add" "type" "wifi" "ifname" "*" "con-name" name
-                                 "ssid" name "wifi-sec.key-mgmt" "wpa-psk")
-                  (+desktop--run "nmcli" "connection" "up" name "passwd-file" file))
+                  (when (+desktop--run "nmcli" "connection" "add" "type" "wifi" "ifname" "*"
+                                       "con-name" name "ssid" name "wifi-sec.key-mgmt" "wpa-psk")
+                    ;; A wrong password must not leave the connection
+                    ;; behind: known by name, it was only brought "up" from
+                    ;; then on, failing each time without asking again.
+                    (unless (+desktop--run "nmcli" "connection" "up" name "passwd-file" file)
+                      (let ((said (current-message)))
+                        (+desktop--run "nmcli" "connection" "delete" name)
+                        (message "%s  (not kept: RET asks for the password again)"
+                                 (or said "Could not connect"))))))
               (delete-file file))))
         (clear-string pw)))))
 

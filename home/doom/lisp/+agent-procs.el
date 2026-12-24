@@ -218,6 +218,7 @@ longest running first."
         tabulated-list-entries #'+agent-procs--entries)
   (tabulated-list-init-header)
   (add-hook 'kill-buffer-hook #'+agent-procs--stop-timer nil t)
+  (+agent-procs--stop-timer)            ; the mode run again: one timer
   (when +agent-procs-refresh-seconds
     (setq +agent-procs--timer
           (run-at-time +agent-procs-refresh-seconds +agent-procs-refresh-seconds

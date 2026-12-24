@@ -241,10 +241,13 @@ PRESSED is the key that ran it, when known."
         (add-hook 'post-command-hook #'+usage--record-h)
         (add-hook 'kill-emacs-hook #'+usage-save)
         (add-hook 'kill-emacs-hook #'+usage--save-sequences)
+        ;; Switched on while on: not a second timer beside the first.
+        (when (timerp +usage--timer) (cancel-timer +usage--timer))
         (setq +usage--timer (run-with-idle-timer +usage-save-interval t
                                             (lambda () (+usage-save) (+usage--save-sequences)))))
     (remove-hook 'post-command-hook #'+usage--record-h)
-    (when +usage--timer (cancel-timer +usage--timer))
+    (when (timerp +usage--timer) (cancel-timer +usage--timer))
+    (setq +usage--timer nil)
     (+usage-save)
     (+usage--save-sequences)))
 
