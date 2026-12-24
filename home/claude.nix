@@ -1,0 +1,38 @@
+{
+  config,
+  lib,
+  osConfig ? { },
+  ...
+}:
+let
+  host = osConfig.networking.hostName or "";
+  part = name: lib.optionalString (builtins.pathExists name) (builtins.readFile name);
+  hooks = {
+    "statusline.sh" = ./claude/statusline.sh;
+    "context-watch.sh" = ./claude/context-watch.sh;
+    "precompact.sh" = ./claude/precompact.sh;
+  };
+in
+# Claude Code for the two people who use it: wap on the thinkpad, cypl0x on
+# inari.  The instructions every session reads, and the hook scripts.
+#
+# ~/.claude/settings.json is not managed: Claude Code writes it itself
+# (plugins, /config).  It names the scripts once, see home/claude/README.md.
+lib.mkIf
+  (builtins.elem config.home.username [
+    "wap"
+    "cypl0x"
+  ])
+  {
+    home.file = {
+      ".claude/CLAUDE.md".text =
+        builtins.readFile ./claude/CLAUDE.common.md + part (./claude + "/CLAUDE.${host}.md");
+    }
+    // lib.mapAttrs' (
+      name: source:
+      lib.nameValuePair ".claude/hooks/${name}" {
+        inherit source;
+        executable = true;
+      }
+    ) hooks;
+  }
