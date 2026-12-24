@@ -5221,3 +5221,68 @@ recent, undated and half-done ones stay."
         (when (and (buffer-file-name b) (string-prefix-p org-directory (buffer-file-name b)))
           (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b)))
       (delete-directory org-directory t))))
+
+(ert-deftest firefox/lz4-block-literals-matches-and-overlap ()
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  ;; "abc", then a match of 9 at offset 3 (it runs into itself), then "X"
+  (should (equal (+firefox-lz4-block (unibyte-string #x35 ?a ?b ?c 3 0 #x10 ?X) 0)
+                 "abcabcabcabcX"))
+  ;; 20 literals (15 in the token, 5 more), a match that does not overlap
+  (let ((text "0123456789abcdefghij"))
+    (should (equal (+firefox-lz4-block
+                    (concat (unibyte-string #xf0 5) text (unibyte-string 20 0 #x20 ?! ?!)) 0)
+                   (concat text "0123" "!!"))))
+  ;; an offset before the start is damage, not a crash
+  (should-error (+firefox-lz4-block (unibyte-string #x10 ?a 9 0 #x10 ?X) 0))
+  ;; the file form: magic, four bytes of size, the block; UTF-8 inside
+  (let ((file (make-temp-file "session" nil ".jsonlz4")))
+    (unwind-protect
+        (let ((coding-system-for-write 'binary)
+              (payload (encode-coding-string "{\"ä\":1}" 'utf-8)))
+          (write-region (concat "mozLz40\0" (unibyte-string 0 0 0 0)
+                                (unibyte-string (ash (length payload) 4)) payload)
+                        nil file nil 'silent)
+          (should (equal (+firefox-mozlz4-decode file) "{\"ä\":1}"))
+          (write-region "nope" nil file nil 'silent)
+          (should-error (+firefox-mozlz4-decode file)))
+      (delete-file file))))
+
+(ert-deftest firefox/session-tabs-current-page-newest-first ()
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  (let ((tabs (+firefox-session-tabs
+               "{\"windows\":[{\"tabs\":[
+                  {\"index\":2,\"lastAccessed\":1000,
+                   \"entries\":[{\"url\":\"https://a.example/1\",\"title\":\"A1\"},
+                                {\"url\":\"https://a.example/2\",\"title\":\"A2\"}]},
+                  {\"lastAccessed\":3000,\"entries\":[{\"url\":\"https://b.example/\",\"title\":\"\"}]},
+                  {\"lastAccessed\":4000,\"entries\":[{\"url\":\"about:newtab\",\"title\":\"New Tab\"}]},
+                  {\"lastAccessed\":5000,\"entries\":[]}]},
+                 {\"tabs\":[{\"index\":9,\"lastAccessed\":2000,
+                   \"entries\":[{\"url\":\"https://c.example/\",\"title\":\"C\"}]}]}]}")))
+    (should (equal tabs '(("https://b.example/" "https://b.example/" 3000)
+                          ("C" "https://c.example/" 2000)
+                          ("A2" "https://a.example/2" 1000))))))
+
+(ert-deftest firefox/candidates-carry-the-url ()
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  (let ((c (+firefox--candidate "A  page\nwith a break" "https://www.example.org/x?y=1" "3 h")))
+    (should (string-prefix-p "A page with a break" c))
+    (should (equal (+firefox--url c) "https://www.example.org/x?y=1"))
+    ;; the URL is in the candidate, so typing part of it matches, but hidden
+    (let ((at (string-search "https://" c)))
+      (should (get-text-property at 'invisible c)))
+    (should (string-search "www.example.org · 3 h" (+firefox--annotate c)))
+    (should (equal (+firefox--url "https://plain.example/") "https://plain.example/")))
+  ;; a copy is made when the database is newer, not otherwise
+  (let* ((dir (file-name-as-directory (make-temp-file "ff" t)))
+         (old (expand-file-name "old" dir)) (new (expand-file-name "new" dir)))
+    (unwind-protect
+        (progn
+          (write-region "" nil old nil 'silent)
+          (set-file-times old (time-subtract nil 100))
+          (write-region "" nil new nil 'silent)
+          (should (+firefox--newer-p new old))
+          (should-not (+firefox--newer-p old new))
+          (should (+firefox--newer-p new (expand-file-name "missing" dir)))
+          (should-not (+firefox--newer-p (expand-file-name "missing" dir) old)))
+      (delete-directory dir t))))

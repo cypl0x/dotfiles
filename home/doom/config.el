@@ -611,6 +611,7 @@
 (load! "lisp/+tldr")        ;; SPC h X: which -a + tldr examples + man, one buffer
 (load! "lisp/+proced")      ;; SPC o k: ps aux | rg, kill N, as live proced
 (load! "lisp/+screenshot")   ;; M-Y insert a screenshot, SPC o S browse them
+(load! "lisp/+firefox")      ;; SPC o w: Firefox's tabs, bookmarks, history
 (load! "lisp/+format")       ;; SPC c f: Org tidy (C-u canonical), eglot, indent
 (load! "lisp/+org-archive")  ;; finished tasks older than 30 days → ~/vault/archive.org (M-x +org/archive-old)
 (load! "lisp/+org-lint")     ;; Org style rules (markdownlint-like) in org-lint and flycheck
