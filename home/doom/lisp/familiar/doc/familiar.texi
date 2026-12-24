@@ -788,6 +788,21 @@ text)@comma{} @samp{familiar-trace-forget} (make text yours).  A file's marks ar
 in @samp{familiar-trace-directory} when it is saved@comma{} as positions and hashes@comma{}
 and put back on the next visit where the text is still the same.
 
+An agent's own file tools write the disk behind Emacs.  For those@comma{}
+@samp{familiar-trace-disk-write} takes the file@comma{} the agent and what was added
+(the hunks of a diff): a buffer that visits the file is read anew and
+marked@comma{} without one the marks wait for the next visit.  For Claude Code a
+@samp{PostToolUse} hook on @samp{Edit|Write|MultiEdit|NotebookEdit} does it: it
+writes what it was given (the session@comma{} the file's path and
+@samp{tool_response.structuredPatch} are enough) to a file and calls
+
+@example
+emacsclient -e '(familiar-trace-claude-hook "/path/to/that/file")'
+@end example
+
+The session has the same name and colour as on the MCP server.  A buffer
+with unsaved edits of yours is left alone: its lines are not the file's.
+
 @node Bridges
 @chapter Bridges
 

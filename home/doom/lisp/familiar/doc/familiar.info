@@ -763,6 +763,20 @@ text), ‘familiar-trace-forget’ (make text yours).  A file's marks are
 kept in ‘familiar-trace-directory’ when it is saved, as positions and
 hashes, and put back on the next visit where the text is still the same.
 
+   An agent's own file tools write the disk behind Emacs.  For those,
+‘familiar-trace-disk-write’ takes the file, the agent and what was added
+(the hunks of a diff): a buffer that visits the file is read anew and
+marked, without one the marks wait for the next visit.  For Claude Code
+a ‘PostToolUse’ hook on ‘Edit|Write|MultiEdit|NotebookEdit’ does it: it
+writes what it was given (the session, the file's path and
+‘tool_response.structuredPatch’ are enough) to a file and calls
+
+     emacsclient -e '(familiar-trace-claude-hook "/path/to/that/file")'
+
+   The session has the same name and colour as on the MCP server.  A
+buffer with unsaved edits of yours is left alone: its lines are not the
+file's.
+
 
 File: familiar.info,  Node: Bridges,  Next: Writing a transport,  Prev: History and prompts,  Up: Top
 
@@ -953,10 +967,10 @@ Node: Magit23287
 Node: The menu26370
 Node: Cost and analytics27941
 Node: History and prompts28692
-Node: Bridges30535
-Node: The socket and the bridge32584
-Node: Writing a transport36096
-Node: Development37860
+Node: Bridges31255
+Node: The socket and the bridge33304
+Node: Writing a transport36816
+Node: Development38580
 
 End Tag Table
 

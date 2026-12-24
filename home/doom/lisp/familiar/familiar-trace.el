@@ -166,9 +166,12 @@ Emacs's own working buffers, the minibuffer, and buffers that are read-only
       (string-prefix-p " " (buffer-name))
       (eq (current-buffer) (messages-buffer))))
 
+(defvar familiar-trace--unseen nil
+  "Non-nil while marks are put on text nobody looks at (a file read aside).")
+
 (defun familiar-trace--setup ()
   "Turn on the display of agents' text in the current buffer."
-  (unless familiar-trace--marked
+  (unless (or familiar-trace--marked familiar-trace--unseen)
     (setq familiar-trace--marked t)
     (jit-lock-register #'familiar-trace--fontify)))
 
@@ -178,7 +181,7 @@ Emacs's own working buffers, the minibuffer, and buffers that are read-only
     (familiar-trace--setup)
     (with-silent-modifications
       (put-text-property beg end 'familiar-trace stamp))
-    (jit-lock-refontify beg end)))
+    (unless familiar-trace--unseen (jit-lock-refontify beg end))))
 
 (defun familiar-trace--unmark (beg end)
   "Make the text from BEG to END nobody's."
@@ -446,7 +449,13 @@ Does nothing unless `familiar-trace-mode' is on and an agent acts."
 (defun familiar-trace--save ()
   "Write the agents' stretches of the current buffer's file to its store."
   (when (and familiar-trace-persist familiar-trace--marked buffer-file-name)
-    (let ((store (familiar-trace--store buffer-file-name))
+    (familiar-trace--save-marks buffer-file-name)))
+
+(defun familiar-trace--save-marks (file)
+  "Write the agents' stretches of the current buffer to the store of FILE.
+The buffer has to hold what FILE holds."
+  (when familiar-trace-persist
+    (let ((store (familiar-trace--store file))
           (runs (save-restriction (widen) (familiar-trace--runs))))
       (if (null runs)
           (when (file-exists-p store) (delete-file store))
@@ -462,7 +471,7 @@ Does nothing unless `familiar-trace-mode' is on and an agent acts."
                         runs)))
               (print-length nil) (print-level nil)
               (coding-system-for-write 'utf-8-unix))
-          (write-region (prin1-to-string (list :file buffer-file-name :marks marks))
+          (write-region (prin1-to-string (list :file file :marks marks))
                         nil store nil 'silent))))))
 
 (defun familiar-trace--find (beg len hash head)
@@ -489,8 +498,13 @@ the text is no longer there."
 
 (defun familiar-trace--restore ()
   "Reapply the stretches kept for the current buffer's file where the text is."
-  (when (and familiar-trace-persist buffer-file-name)
-    (let ((store (familiar-trace--store buffer-file-name)))
+  (when buffer-file-name
+    (familiar-trace--restore-marks buffer-file-name)))
+
+(defun familiar-trace--restore-marks (file)
+  "Reapply the stretches kept for FILE to the current buffer with its text."
+  (when familiar-trace-persist
+    (let ((store (familiar-trace--store file)))
       (when (file-exists-p store)
         (when-let* ((data (ignore-errors
                             (with-temp-buffer
@@ -509,6 +523,165 @@ the text is no longer there."
                                       (push (cons key s) stamps)
                                       s))))
                     (familiar-trace--mark at (+ at (- end beg)) stamp)))))))))))
+
+;;;; What an agent wrote on disk
+
+(defcustom familiar-trace-disk-max (* 2 1024 1024)
+  "Files larger than this many bytes are not accounted when written on disk."
+  :type 'natnum)
+
+(defun familiar-trace--mark-block (line old new stamp)
+  "Mark the lines NEW that begin at LINE and took the place of the lines OLD.
+STAMP says whose they are.  What NEW shares with OLD at its start and its
+end stays whose it was; lines that are not there (the file went on) are
+left alone.  Return non-nil if something was marked."
+  (let* ((text (string-join new "\n"))
+         (was (string-join old "\n"))
+         (beg (save-excursion
+                (goto-char (point-min))
+                (and (zerop (forward-line (1- line))) (point))))
+         (end (and beg (+ beg (length text)))))
+    (when (and end (<= end (point-max))
+               (string= (buffer-substring-no-properties beg end) text))
+      (if (null old)
+          ;; New lines: theirs with the line end.
+          (progn (familiar-trace--mark beg (min (1+ end) (point-max)) stamp) t)
+        (let* ((same (compare-strings was nil nil text nil nil))
+               (short (min (length was) (length text)))
+               (head (if (eq same t) short (1- (abs same))))
+               (tail 0))
+          (while (and (< (+ head tail) short)
+                      (eq (aref was (- (length was) tail 1))
+                          (aref text (- (length text) tail 1))))
+            (setq tail (1+ tail)))
+          (when (< (+ beg head) (- end tail))
+            (familiar-trace--mark (+ beg head) (- end tail) stamp)
+            t))))))
+
+(defun familiar-trace--mark-hunks (hunks stamp)
+  "Mark in the current buffer what HUNKS added, as the writing of STAMP's agent.
+Each hunk is an alist with `newStart' (a line) and `lines' (a sequence of
+the lines of a unified diff, each with its sign in front).  Return the
+position after the last stretch marked, or nil."
+  (let (last)
+    (dolist (hunk hunks)
+      (let ((line (alist-get 'newStart hunk))
+            (lines (append (alist-get 'lines hunk) nil))
+            old)
+        (while (and (integerp line) lines)
+          (let ((this (pop lines)))
+            (pcase (and (stringp this) (> (length this) 0) (aref this 0))
+              (?- (push (substring this 1) old))
+              (?+ (let ((new (list (substring this 1))))
+                    (while (and lines (string-prefix-p "+" (car lines)))
+                      (push (substring (pop lines) 1) new))
+                    (when (familiar-trace--mark-block line (reverse old) (reverse new) stamp)
+                      (setq last (save-excursion
+                                   (goto-char (point-min))
+                                   (forward-line (+ line (length new) -1))
+                                   (line-end-position 0))))
+                    (setq line (+ line (length new)) old nil)))
+              (?\\ nil)                 ; the diff's note on a missing last newline
+              (_ (setq line (1+ line) old nil)))))))
+    last))
+
+;;;###autoload
+(defun familiar-trace-disk-write (file id name hunks &optional whole)
+  "Account for what the agent ID called NAME wrote into FILE on disk.
+HUNKS says what it added (see `familiar-trace--mark-hunks'); with WHOLE
+non-nil the file is new and all of it is the agent's.  A buffer that
+visits FILE is read anew first, unless it has unsaved edits: then its
+lines are not the file's, and nothing is marked.  Without a buffer the
+marks are kept for the next visit.  Return non-nil if something was
+marked."
+  (when (bound-and-true-p familiar-trace-mode)
+    (let* ((file (expand-file-name file))
+           (stamp (familiar-trace--make-stamp id name (float-time)))
+           (buffer (find-buffer-visiting file)))
+      (cl-flet ((mark ()
+                  (save-restriction
+                    (widen)
+                    (if whole
+                        (progn (familiar-trace--mark (point-min) (point-max) stamp)
+                               (and (< (point-min) (point-max)) (point-max)))
+                      (familiar-trace--mark-hunks hunks stamp)))))
+        (cond
+         (buffer
+          (with-current-buffer buffer
+            (when (and (not (buffer-modified-p)) (file-exists-p file)
+                       (not (verify-visited-file-modtime buffer)))
+              (revert-buffer t t t))
+            (unless (buffer-modified-p)
+              (when-let* ((at (mark)))
+                (familiar-trace--save-marks file)
+                (familiar-trace--show-presence id name at "writing")
+                t))))
+         ((and (file-regular-p file)
+               (< (or (file-attribute-size (file-attributes file)) 0)
+                  familiar-trace-disk-max))
+          (with-temp-buffer
+            (insert-file-contents file)
+            (let ((familiar-trace--unseen t))
+              (familiar-trace--restore-marks file)
+              (when (mark)
+                (familiar-trace--save-marks file)
+                t)))))))))
+
+(defvar familiar-trace--claude-sessions nil
+  "Claude Code session ids to (TIME ID . NAME), as looked up last.")
+
+(defun familiar-trace--claude-session (session cwd)
+  "(ID . NAME) of the Claude Code session SESSION that works in CWD.
+The id is the one the MCP server gives the same session, so its text has
+one colour whichever way it was written."
+  (let ((known (cdr (assoc session familiar-trace--claude-sessions))))
+    (if (and known (< (- (float-time) (car known)) 30))
+        (cdr known)
+      (let* ((dir (expand-file-name "sessions" (or (getenv "CLAUDE_CONFIG_DIR") "~/.claude")))
+             (found
+              (cl-some
+               (lambda (file)
+                 (when-let* ((data (ignore-errors
+                                     (with-temp-buffer
+                                       (insert-file-contents file)
+                                       (json-parse-buffer))))
+                             ((equal (gethash "sessionId" data) session)))
+                   (cons (format "claude-code:%s" (gethash "pid" data))
+                         (let ((name (gethash "name" data)))
+                           (and (stringp name) (not (string-empty-p name)) name)))))
+               (and (file-directory-p dir) (directory-files dir t "\\.json\\'"))))
+             (agent (cons (or (car found)
+                              (format "claude-code:%s" (substring session 0 (min 8 (length session)))))
+                          (or (cdr found)
+                              (format "claude-code in %s"
+                                      (file-name-nondirectory
+                                       (directory-file-name (or cwd "~"))))))))
+        (setf (alist-get session familiar-trace--claude-sessions nil nil #'equal)
+              (cons (float-time) agent))
+        agent))))
+
+;;;###autoload
+(defun familiar-trace-claude-hook (json-file)
+  "Account for the file one of Claude Code's own tools just wrote.
+JSON-FILE holds what a PostToolUse hook was given (at least `session_id',
+`cwd', and of `tool_response': `filePath', `structuredPatch', `type');
+it is deleted.  For the hook that calls this see familiar's manual."
+  (let ((data (unwind-protect
+                  (ignore-errors
+                    (with-temp-buffer
+                      (insert-file-contents json-file)
+                      (json-parse-buffer :object-type 'alist :array-type 'list)))
+                (ignore-errors (delete-file json-file)))))
+    (when-let* ((response (alist-get 'tool_response data))
+                ((listp response))
+                (file (or (alist-get 'filePath response)
+                          (alist-get 'file_path (alist-get 'tool_input data))))
+                ((stringp file))
+                (session (alist-get 'session_id data))
+                (agent (familiar-trace--claude-session session (alist-get 'cwd data))))
+      (familiar-trace-disk-write file (car agent) (cdr agent)
+                                 (alist-get 'structuredPatch response)
+                                 (equal (alist-get 'type response) "create")))))
 
 ;;;; Commands
 

@@ -282,5 +282,107 @@ not where it is no longer the same."
       (familiar-trace-mode -1)
       (delete-directory dir t))))
 
+(defmacro familiar-trace-test--with-file (text &rest body)
+  "Run BODY with `file' holding TEXT, the mode on and a store of its own."
+  (declare (indent 1))
+  `(let* ((dir (make-temp-file "familiar-trace" t))
+          (file (expand-file-name "notes.txt" dir))
+          (familiar-trace-directory (expand-file-name "store/" dir))
+          (familiar-trace--colours (make-hash-table :test #'equal))
+          (familiar-trace--stamp nil)
+          (familiar-trace--presences nil)
+          (familiar-trace--presence-timer nil)
+          (familiar-trace-presence-seconds nil))
+     (unwind-protect
+         (progn
+           (familiar-trace-mode 1)
+           (let ((save-silently t)) (write-region ,text nil file nil 'silent))
+           ,@body)
+       (familiar-trace-mode -1)
+       (when-let* ((buffer (find-buffer-visiting file)))
+         (with-current-buffer buffer (set-buffer-modified-p nil))
+         (kill-buffer buffer))
+       (delete-directory dir t))))
+
+(defun familiar-trace-test--stretches ()
+  "The texts of the current buffer's stretches."
+  (mapcar (pcase-lambda (`(,b ,e ,_)) (buffer-substring-no-properties b e))
+          (familiar-trace--runs)))
+
+(defconst familiar-trace-test--hunks
+  '(((newStart . 1)
+     (lines " one" "-two words" "+two other words" " three" "+four" "+five" " six")))
+  "What a tool reports after changing a word in line 2 and adding two lines.")
+
+(ert-deftest familiar-trace/written-on-disk-is-marked-in-the-buffer ()
+  "A file an agent wrote with its own tools: the buffer is read anew, and
+what differs is the agent's, to the word."
+  (familiar-trace-test--with-file "one\ntwo words\nthree\nsix\n"
+    (with-current-buffer (find-file-noselect file)
+      (let ((familiar-footprint--actor "earlier")) (goto-char (point-max)) (insert "seven\n"))
+      (let ((save-silently t)) (save-buffer))
+      ;; The agent's tool writes the file behind Emacs.
+      (let ((save-silently t))
+        (write-region "one\ntwo other words\nthree\nfour\nfive\nsix\nseven\n" nil file nil 'silent))
+      (set-visited-file-modtime '(0 0))
+      (should (familiar-trace-disk-write file "claude-code:1" "A session"
+                                         familiar-trace-test--hunks))
+      (should (equal (buffer-string) "one\ntwo other words\nthree\nfour\nfive\nsix\nseven\n"))
+      (should (equal (familiar-trace-test--stretches) '("other " "four\nfive\n" "seven\n")))
+      (should-not (buffer-modified-p))
+      ;; With your unsaved edits the lines are not the file's: left alone.
+      (goto-char (point-min)) (insert "mine\n")
+      (should-not (familiar-trace-disk-write file "claude-code:1" "A session"
+                                             familiar-trace-test--hunks)))))
+
+(ert-deftest familiar-trace/written-on-disk-is-kept-for-the-next-visit ()
+  "Without a buffer the marks wait in the store; a hunk that is no longer
+there marks nothing."
+  (familiar-trace-test--with-file "one\ntwo other words\nthree\nfour\nfive\nsix\n"
+    (should (familiar-trace-disk-write file "claude-code:1" "A session"
+                                       familiar-trace-test--hunks))
+    (should-not (find-buffer-visiting file))
+    (should-not (familiar-trace-disk-write
+                 file "claude-code:1" "A session"
+                 '(((newStart . 3) (lines "+a line the file does not have")))))
+    ;; A new file is the agent's as a whole, on top of what was kept.
+    (with-current-buffer (find-file-noselect file)
+      (should (equal (familiar-trace-test--stretches) '("other " "four\nfive\n")))
+      (should (equal (plist-get (nth 2 (car (familiar-trace--runs))) :name) "A session"))
+      (kill-buffer))
+    (should (familiar-trace-disk-write file "claude-code:2" "Another" nil t))
+    (with-current-buffer (find-file-noselect file)
+      (should (equal (familiar-trace-test--stretches)
+                     '("one\ntwo other words\nthree\nfour\nfive\nsix\n"))))))
+
+(ert-deftest familiar-trace/claude-codes-hook-names-the-session ()
+  "What the hook hands over is read, deleted, and booked on the session:
+under the id the MCP server gives the same session."
+  (familiar-trace-test--with-file "one\ntwo other words\nthree\nfour\nfive\nsix\n"
+    (let* ((process-environment (cons (concat "CLAUDE_CONFIG_DIR=" dir) process-environment))
+           (familiar-trace--claude-sessions nil)
+           (json (expand-file-name "hook.json" dir)))
+      (make-directory (expand-file-name "sessions" dir))
+      (with-temp-file (expand-file-name "sessions/4711.json" dir)
+        (insert "{\"pid\":4711,\"sessionId\":\"abc-def\",\"name\":\"The session's title\"}"))
+      (with-temp-file json
+        (insert (json-serialize
+                 `((session_id . "abc-def") (cwd . "/tmp/project") (tool_name . "Edit")
+                   (tool_response
+                    . ((filePath . ,file)
+                       (structuredPatch
+                        . [((newStart . 1)
+                            (lines . [" one" "-two words" "+two other words" " three"
+                                      "+four" "+five" " six"]))])))))))
+      (should (familiar-trace-claude-hook json))
+      (should-not (file-exists-p json))
+      (with-current-buffer (find-file-noselect file)
+        (let ((stamp (nth 2 (car (familiar-trace--runs)))))
+          (should (equal (plist-get stamp :id) "claude-code:4711"))
+          (should (equal (plist-get stamp :name) "The session's title"))))
+      ;; A session Claude Code keeps no file for: by its directory.
+      (should (equal (familiar-trace--claude-session "zzz-unknown-session" "/tmp/project")
+                     '("claude-code:zzz-unkn" . "claude-code in project"))))))
+
 (provide 'familiar-trace-test)
 ;;; familiar-trace-test.el ends here
