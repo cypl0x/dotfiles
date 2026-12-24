@@ -373,6 +373,8 @@ a diagnostic overlay."
   (setq +diagnostics--focus-ov nil +diagnostics--focus-pos nil))
 
 (defvar +diagnostics--cursor-on-diag nil "Non-nil when cursor is on a diagnostic.")
+(defvar +diagnostics--misspelled-said nil
+  "(BUFFER . START) of the misspelling the echo area last spoke of.")
 
 (defun +diagnostics--focus-cursor-h ()
   "Focus box at point.  For jinx overlays, show a hint in the echo area
@@ -383,48 +385,59 @@ so it isn't drowned out by org heading breadcrumbs."
                (+diagnostics--focus-show (point))
                ;; Jinx: show the misspelled word in the echo area (org heading
                ;; breadcrumbs otherwise hide that anything is misspelled here).
+               ;; Once per word, and not into *Messages*: said at every
+               ;; command it filled the log and overwrote what else spoke.
                (when (eq (overlay-get diag 'category) 'jinx-overlay)
-                 (let ((word (buffer-substring-no-properties
-                              (overlay-start diag) (overlay-end diag))))
-                   (message "\"%s\" misspelled — RET corrects, z= alternatives" word))))
-      (setq +diagnostics--cursor-on-diag nil)
+                 (let ((here (cons (current-buffer) (overlay-start diag))))
+                   (unless (equal here +diagnostics--misspelled-said)
+                     (setq +diagnostics--misspelled-said here)
+                     (let ((message-log-max nil))
+                       (message "\"%s\" misspelled — RET corrects, z= alternatives"
+                                (buffer-substring-no-properties
+                                 (overlay-start diag) (overlay-end diag))))))))
+      (setq +diagnostics--cursor-on-diag nil
+            +diagnostics--misspelled-said nil)
       (+diagnostics--focus-clear))))
 
 (defvar +diagnostics--mouse-timer nil)
 (defvar +diagnostics--mouse-last nil "Last mouse buffer-position to avoid redundant work.")
 
+(defun +diagnostics--mouse-point ()
+  "(BUFFER . POSITION) of the text under the mouse, or nil.
+In pixels throughout: `mouse-position' counts character cells, which
+`posn-at-x-y' read as pixels, so the answer was always some place in
+the window's top left corner."
+  (pcase-let ((`(,frame ,x . ,y) (mouse-pixel-position)))
+    (when (and (framep frame) (numberp x) (numberp y))
+      (when-let* ((win (window-at-x-y x y frame))
+                  ((not (window-minibuffer-p win)))
+                  (edges (window-inside-pixel-edges win))
+                  (posn (ignore-errors
+                          (posn-at-x-y (- x (nth 0 edges)) (- y (nth 1 edges)) win)))
+                  (pos (posn-point posn))
+                  ;; over text, not past a line's end or below the last line
+                  ((not (posn-area posn))))
+        (cons (window-buffer win) pos)))))
+
 (defun +diagnostics--focus-mouse-tick ()
   "Poll mouse position and show/hide focus box."
   (when +diagnostics-focus-mode
-    (let* ((mpos (mouse-position))
-           (frame (car mpos))
-           (mx (cadr mpos))
-           (my (cddr mpos)))
-      (when (and frame mx my)
-        (let ((win (window-at mx my frame)))
-          (if (not win)
-              (unless (equal +diagnostics--mouse-last 'none)
-                (setq +diagnostics--mouse-last 'none))
-            (let* ((buf (window-buffer win))
-                   (buf-pos (ignore-errors
-                              (with-selected-window win
-                                (posn-point (posn-at-x-y
-                                             (- mx (window-left-column win))
-                                             (- my (window-top-line win))
-                                             win))))))
-              (when (and buf-pos (not (equal +diagnostics--mouse-last (cons buf buf-pos))))
-                (setq +diagnostics--mouse-last (cons buf buf-pos))
-                (if (+diagnostics--diag-at buf-pos buf)
-                    (+diagnostics--focus-show buf-pos buf)
-                  ;; Mouse not on diagnostic — keep box if cursor is on one
-                  (unless +diagnostics--cursor-on-diag
-                    (+diagnostics--focus-clear)))))))))))
+    (let ((at (+diagnostics--mouse-point)))
+      (unless (equal at +diagnostics--mouse-last)
+        (setq +diagnostics--mouse-last at)
+        (if (and at (+diagnostics--diag-at (cdr at) (car at)))
+            (+diagnostics--focus-show (cdr at) (car at))
+          ;; Mouse not on diagnostic — keep box if cursor is on one
+          (unless +diagnostics--cursor-on-diag
+            (+diagnostics--focus-clear)))))))
 
 (define-minor-mode +diagnostics-focus-mode
   "Box the diagnostic at point and under the mouse."
   :global t :group 'flymake
   (if +diagnostics-focus-mode
       (progn
+        ;; Global is enough: a buffer with its own `post-command-hook' runs
+        ;; the global one too (its t).  A second, local copy ran it twice.
         (add-hook 'post-command-hook #'+diagnostics--focus-cursor-h)
         ;; Mouse: poll every 200ms (not idle-timer — that only fires once per idle)
         (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
@@ -434,15 +447,6 @@ so it isn't drowned out by org heading breadcrumbs."
     (when (timerp +diagnostics--mouse-timer) (cancel-timer +diagnostics--mouse-timer))
     (setq +diagnostics--mouse-timer nil)
     (+diagnostics--focus-clear)))
-
-;; Ensure the cursor hook lands in buffer-local post-command-hook copies.
-(defun +diagnostics--ensure-focus-h ()
-  (when (and +diagnostics-focus-mode
-             (local-variable-p 'post-command-hook)
-             (not (memq #'+diagnostics--focus-cursor-h post-command-hook)))
-    (add-hook 'post-command-hook #'+diagnostics--focus-cursor-h nil t)))
-(add-hook 'doom-switch-buffer-hook #'+diagnostics--ensure-focus-h)
-(add-hook 'window-buffer-change-functions (lambda (_) (+diagnostics--ensure-focus-h)))
 
 (unless noninteractive (+diagnostics-focus-mode 1))
 
@@ -469,6 +473,13 @@ so it isn't drowned out by org heading breadcrumbs."
   (and (overlay-get ov 'flycheck-overlay)
        (memq (overlay-get ov 'category) '(flycheck-info-overlay))))
 
+(defun +diagnostics--own-face (ov)
+  "The face OV's category gives it.
+Flycheck's overlays get their face from the category.  A `face' of nil
+on the overlay itself does not mean \"as the category says\": it hides
+that, so \"shown\" has to be the category's face, put there."
+  (get (overlay-get ov 'category) 'face))
+
 (defun +diagnostics-calm-update (&rest _)
   "Show suggestions in the paragraph at point, calm them elsewhere."
   (when (and +diagnostics-calm-mode
@@ -479,13 +490,17 @@ so it isn't drowned out by org heading breadcrumbs."
         (setq +diagnostics--calm-region here)
         (dolist (ov (overlays-in (point-min) (point-max)))
           (when (+diagnostics--calm-overlay-p ov)
-            (overlay-put ov 'face (unless (and (< (overlay-start ov) (cdr here))
-                                               (> (overlay-end ov) (car here)))
+            (overlay-put ov 'face (if (and (< (overlay-start ov) (cdr here))
+                                           (> (overlay-end ov) (car here)))
+                                      (+diagnostics--own-face ov)
                                     '+diagnostics-calm))))))))
 
 (defun +diagnostics-calm-recheck-h ()
   "New overlays after a check: calm them too."
-  (setq +diagnostics--calm-region nil)
+  ;; Both: with only the region forgotten, the update saw point unmoved and
+  ;; left every new suggestion shown until the next motion.
+  (setq +diagnostics--calm-region nil
+        +diagnostics--calm-point nil)
   (+diagnostics-calm-update))
 
 (define-minor-mode +diagnostics-calm-mode
@@ -498,7 +513,8 @@ so it isn't drowned out by org heading breadcrumbs."
     (remove-hook 'post-command-hook #'+diagnostics-calm-update t)
     (remove-hook 'flycheck-after-syntax-check-hook #'+diagnostics-calm-recheck-h t)
     (dolist (ov (overlays-in (point-min) (point-max)))
-      (when (+diagnostics--calm-overlay-p ov) (overlay-put ov 'face nil)))
+      (when (+diagnostics--calm-overlay-p ov)
+        (overlay-put ov 'face (+diagnostics--own-face ov))))
     (setq +diagnostics--calm-region nil)))
 
 (add-hook 'text-mode-hook #'+diagnostics-calm-mode)
