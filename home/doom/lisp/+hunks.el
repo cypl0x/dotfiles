@@ -166,7 +166,7 @@
           (if (bound-and-true-p diff-hl-reference-revision)
               (format " (against %s)" diff-hl-reference-revision) "")))
 
-(transient-define-prefix +hunks-menu ()
+(transient-define-prefix +hunks/menu ()
   "This change (hunk), and the changes of this file."
   [:description +hunks--describe
    ["This change"
@@ -189,6 +189,7 @@
     ("R" "Compare against a revision…" +hunks/compare)
     ("a" "Amend view (since HEAD^)" +hunks/amend)
     ("D" "Change marks in dired" +hunks/dired-marks)]])
+(define-obsolete-function-alias '+hunks-menu #'+hunks/menu "2026-12-24")
 
 ;;;; Mouse: right-click a changed line
 
@@ -204,7 +205,7 @@
         (define-key-after menu [hunk-revert] '(menu-item "Revert this change" diff-hl-revert-hunk))
         (define-key-after menu [hunk-commit] '(menu-item "Commit just this change" +hunks/commit))
         (define-key-after menu [hunk-log] '(menu-item "History of these lines" +hunks/log))
-        (define-key-after menu [hunk-more] '(menu-item "More… (SPC g H)" +hunks-menu))
+        (define-key-after menu [hunk-more] '(menu-item "More… (SPC g H)" +hunks/menu))
         (define-key-after menu [hunk-sep] '(menu-item "--")))))
   menu)
 
@@ -252,7 +253,7 @@ Replaces `diff-hl-show-hunk--posframe-hide'."
   (diff-hl-show-hunk-mouse-mode (if diff-hl-mode 1 -1)))
 (add-hook 'diff-hl-mode-hook #'+hunks-mouse-h)
 
-(map! :leader :desc "This change (hunk)…" "g H" #'+hunks-menu)
+(map! :leader :desc "This change (hunk)…" "g H" #'+hunks/menu)
 
 ;;;; Who changed this line, in the echo area
 

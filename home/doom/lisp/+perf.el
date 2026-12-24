@@ -480,8 +480,8 @@ they cost; with the config's functions found in their CPU samples."
 (declare-function transient-get-suffix "transient" (prefix loc))
 
 (with-eval-after-load '+attention
-  (unless (ignore-errors (transient-get-suffix '+attention-menu "k"))
-    (transient-append-suffix '+attention-menu "a"
+  (unless (ignore-errors (transient-get-suffix '+attention/menu "k"))
+    (transient-append-suffix '+attention/menu "a"
       '("k" "slow keystrokes (today, this week)" +perf/slow-commands))))
 
 

@@ -503,7 +503,7 @@ other way).  QUESTION is sent right away."
   (setq +atuin-ai-run (if (eq +atuin-ai-run 'terminal) 'background 'terminal))
   (message "Atuin AI commands run: %s" +atuin-ai-run))
 
-(transient-define-prefix +atuin-ai-menu ()
+(transient-define-prefix +atuin-ai/menu ()
   "Atuin AI from Emacs."
   [:description (lambda () (format "Atuin AI   commands run: %s" +atuin-ai-run))
    ["Ask"
@@ -516,6 +516,7 @@ other way).  QUESTION is sent right away."
     ("w" "Why did it fail?"              +atuin-ai/why)
     ("r" "Switch how commands run"       +atuin-ai/toggle-run :transient t)
     ("h" "Shell history (Atuin)"         +atuin/history)]])
+(define-obsolete-function-alias '+atuin-ai-menu #'+atuin-ai/menu "2026-12-24")
 
 (when (fboundp 'set-popup-rule!)          ; Doom's popups
   (set-popup-rule! "^\\*Atuin AI\\*" :side 'bottom :size 0.4 :select t :quit nil :ttl 0 :modeline nil)
@@ -524,7 +525,7 @@ other way).  QUESTION is sent right away."
 (map! :leader
       :desc "Ask the shell (Atuin AI)" "!" #'+atuin-ai/ask
       (:prefix "o"
-       :desc "Atuin AI menu" "!" #'+atuin-ai-menu))
+       :desc "Atuin AI menu" "!" #'+atuin-ai/menu))
 (map! :map minibuffer-local-shell-command-map "?" #'+atuin-ai/question-mark)
 (map! :after eshell :map eshell-mode-map :i "?" #'+atuin-ai/question-mark)
 (map! :after shell :map shell-mode-map :i "?" #'+atuin-ai/question-mark)

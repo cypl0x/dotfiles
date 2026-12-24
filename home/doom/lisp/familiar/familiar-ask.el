@@ -2499,7 +2499,7 @@ replaced text with it)."
               (and familiar-ask--turn-effort (concat "--effort=" familiar-ask--turn-effort)))))
 
 (defun familiar-ask--transient-prompt (prompt args)
-  "PROMPT with the @keywords that ARGS of `familiar-ask-transient' stand for."
+  "PROMPT with the @keywords that ARGS of `familiar-ask-menu' stand for."
   (string-join
    (delq nil (list prompt
                    (when-let* ((where (transient-arg-value "--where=" args)))
@@ -2517,7 +2517,7 @@ replaced text with it)."
   "Read a label of `familiar-ask--model-choices' with PROMPT."
   (completing-read prompt (familiar-ask--model-choices) nil t))
 
-(transient-define-prefix familiar-ask-transient ()
+(transient-define-prefix familiar-ask-menu ()
   "How to ask the prompt written (@transient): where the answer goes,
 which conversation, who answers."
   [:description
@@ -2534,24 +2534,25 @@ which conversation, who answers."
    ["Ask"
     ("RET" "send" familiar-ask-transient-send)
     ("e" "edit the prompt first" familiar-ask-transient-edit)]])
+(define-obsolete-function-alias 'familiar-ask-transient #'familiar-ask-menu "0.1.1")
 
 (transient-define-suffix familiar-ask-transient-send (args)
   "Send the prompt as the transient says."
-  (interactive (list (transient-args 'familiar-ask-transient)))
+  (interactive (list (transient-args 'familiar-ask-menu)))
   (pcase-let ((`(,prompt ,origin) (transient-scope)))
     (familiar-ask (familiar-ask--transient-prompt prompt args) nil origin)))
 
 (transient-define-suffix familiar-ask-transient-edit (args)
   "Edit the prompt, with the transient's choices as @keywords, in a buffer."
-  (interactive (list (transient-args 'familiar-ask-transient)))
+  (interactive (list (transient-args 'familiar-ask-menu)))
   (pcase-let ((`(,prompt ,origin) (transient-scope)))
     (setq familiar-ask--origin origin)
     (familiar-ask--open-editor (familiar-ask--transient-prompt prompt args))))
 
 (defun familiar-ask--transient (prompt origin keywords spec)
-  "Open `familiar-ask-transient' for PROMPT (keywords out) asked at ORIGIN.
+  "Open `familiar-ask-menu' for PROMPT (keywords out) asked at ORIGIN.
 The prompt's KEYWORDS and @model SPEC set its starting arguments."
-  (transient-setup 'familiar-ask-transient nil nil
+  (transient-setup 'familiar-ask-menu nil nil
                    :scope (list prompt origin)
                    :value (familiar-ask--transient-value keywords spec)))
 

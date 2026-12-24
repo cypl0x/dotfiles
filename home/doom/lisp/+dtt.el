@@ -152,7 +152,7 @@ Useful outside Agda buffers for writing type theory in org-mode, etc."
 
 ;;;; Transient — DTT dispatch ────────────────────────────────────────────────
 
-(transient-define-prefix +dtt/transient ()
+(transient-define-prefix +dtt/menu ()
     "Dependently Typed Languages dispatch."
     ["Navigation"
      ("u" "Toggle Agda Unicode input" +dtt/toggle-agda-input)
@@ -162,11 +162,12 @@ Useful outside Agda buffers for writing type theory in org-mode, etc."
      ("l" "Lean file"  (lambda () (interactive) (find-file (read-file-name "Lean file: " nil nil nil nil (lambda (f) (string-suffix-p ".lean" f))))))
      ("c" "Coq file"   (lambda () (interactive) (find-file (read-file-name "Coq file: " nil nil nil nil (lambda (f) (string-suffix-p ".v" f))))))
      ("i" "Idris file" (lambda () (interactive) (find-file (read-file-name "Idris file: " nil nil nil nil (lambda (f) (string-suffix-p ".idr" f))))))])
+(define-obsolete-function-alias '+dtt/transient #'+dtt/menu "2026-12-24")
 ;;;; Keybindings ─────────────────────────────────────────────────────────────
 
 (map! :leader
       (:prefix ("D" . "DTT")
-       :desc "DTT menu"              "D" #'+dtt/transient
+       :desc "DTT menu"              "D" #'+dtt/menu
        :desc "Agda Unicode toggle"   "u" #'+dtt/toggle-agda-input
        :desc "Proof status"          "s" #'+dtt/proof-status))
 

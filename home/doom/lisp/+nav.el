@@ -61,7 +61,7 @@
 
 ;; The help menu that was here is C-ß / SPC ? now (lisp/+discover.el).
 
-(transient-define-prefix +nav/buffer-transient ()
+(transient-define-prefix +nav/buffer-menu ()
     "Buffer operations."
     ["Switch"
      ("b" "Switch buffer"       consult-buffer)
@@ -80,6 +80,7 @@
      ("o" "Outline"             consult-outline)
      ("i" "Imenu"               consult-imenu)
      ("m" "Bookmark"            consult-bookmark)])
+(define-obsolete-function-alias '+nav/buffer-transient #'+nav/buffer-menu "2026-12-24")
 
 ;;;; M-ö / M-ä — every buffer, in a ring ────────────────────────────────────
 ;;
@@ -245,7 +246,7 @@ With PICK (\\[universal-argument]), choose among those closed before."
 ;;;; Keybindings ─────────────────────────────────────────────────────────────
 
 (map! :leader
-      :desc "Buffer menu"         "," #'+nav/buffer-transient
+      :desc "Buffer menu"         "," #'+nav/buffer-menu
 
       ;; Append to existing window prefix — do NOT re-create with ("w" . "window").
       (:prefix "w"

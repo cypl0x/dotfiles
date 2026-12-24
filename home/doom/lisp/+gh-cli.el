@@ -381,7 +381,7 @@ checked out, and the issue assigned to you."
         (+gh-cli-async (list "issue" "edit" (number-to-string n) "-R" (+gh--repo-arg p) "--add-assignee" "@me")))
       (if (fboundp 'magit-status-setup-buffer) (magit-status-setup-buffer dir) (dired dir)))))
 
-(transient-define-prefix +gh-topic-menu ()
+(transient-define-prefix +gh/topic-menu ()
   "What to do with this issue or pull request."
   [:description (lambda () (pcase-let ((`(,k ,n ,p) (ignore-errors (+gh-cli--topic))))
                              (if n (format "%s %s#%d" (if (equal k "pr") "Pull request" "Issue") (+gh--repo-arg p) n) "GitHub")))
@@ -395,6 +395,7 @@ checked out, and the issue assigned to you."
     ("k" "Check out locally + magit" +gh/pr-checkout)]
    ["Issue"
     ("w" "Work on it (branch, assign)" +gh/issue-workon)]])
+(define-obsolete-function-alias '+gh-topic-menu #'+gh/topic-menu "2026-12-24")
 
 ;;;; Actions
 
@@ -703,30 +704,33 @@ is gone, and that hold no commits you'd lose."
   "What can be done with the row or page at point."
   (interactive)
   (pcase (car-safe (ignore-errors (+gh-list--id)))
-    (:run (+gh-run-menu))
-    (:workflow (+gh-workflow-menu))
-    (:ref (+gh-release-menu))
-    (_ (+gh-topic-menu))))
+    (:run (+gh/run-menu))
+    (:workflow (+gh/workflow-menu))
+    (:ref (+gh/release-menu))
+    (_ (+gh/topic-menu))))
 
-(transient-define-prefix +gh-run-menu ()
+(transient-define-prefix +gh/run-menu ()
   "This Actions run."
   ["Run"
    ("l" "Log of failed steps (C-u: all)" +gh/run-log)
    ("w" "Watch live" +gh/run-watch)
    ("r" "Rerun failed jobs (C-u: all)" +gh/run-rerun)
    ("x" "Cancel" +gh/run-cancel)])
+(define-obsolete-function-alias '+gh-run-menu #'+gh/run-menu "2026-12-24")
 
-(transient-define-prefix +gh-workflow-menu ()
+(transient-define-prefix +gh/workflow-menu ()
   "This workflow."
   ["Workflow"
    ("r" "Run on a ref" +gh/workflow-run)
    ("t" "Enable / disable" +gh/workflow-toggle)])
+(define-obsolete-function-alias '+gh-workflow-menu #'+gh/workflow-menu "2026-12-24")
 
-(transient-define-prefix +gh-release-menu ()
+(transient-define-prefix +gh/release-menu ()
   "This release."
   ["Release"
    ("v" "Notes, rendered" +gh-cli-release-notes)
    ("d" "Download an asset" +gh-cli-release-download)])
+(define-obsolete-function-alias '+gh-release-menu #'+gh/release-menu "2026-12-24")
 
 (with-eval-after-load '+gh-browse
   (advice-add '+gh-list-open :around #'+gh-cli-open-a))
@@ -738,39 +742,39 @@ is gone, and that hold no commits you'd lose."
 ;;;; In the GitHub menu
 
 (with-eval-after-load '+gh-browse
-  (transient-append-suffix '+gh-menu '(0 0 -1)
+  (transient-append-suffix '+gh/menu '(0 0 -1)
     '("x" "Any gh command…" +gh/run))
-  (transient-append-suffix '+gh-menu '(0 0 -1)
+  (transient-append-suffix '+gh/menu '(0 0 -1)
     '("g" "Grep code on GitHub" +gh/grep))
-  (transient-append-suffix '+gh-menu '(0 0 -1)
+  (transient-append-suffix '+gh/menu '(0 0 -1)
     '("A" "API request" +gh/api))
-  (transient-append-suffix '+gh-menu '(0 0 -1)
+  (transient-append-suffix '+gh/menu '(0 0 -1)
     '("N" "Notifications: all read" +gh/notifications-read-all))
-  (transient-append-suffix '+gh-menu '(0 1 -1)
+  (transient-append-suffix '+gh/menu '(0 1 -1)
     '("I" "New issue" +gh/issue-create))
-  (transient-append-suffix '+gh-menu '(0 1 -1)
+  (transient-append-suffix '+gh/menu '(0 1 -1)
     '("!" "Actions runs" +gh/runs))
-  (transient-append-suffix '+gh-menu '(0 2 -1)
+  (transient-append-suffix '+gh/menu '(0 2 -1)
     '("W" "Workflows" +gh/workflows))
-  (transient-append-suffix '+gh-menu '(0 2 -1)
+  (transient-append-suffix '+gh/menu '(0 2 -1)
     '("F" "Fork" +gh/fork))
-  (transient-append-suffix '+gh-menu '(0 2 -1)
+  (transient-append-suffix '+gh/menu '(0 2 -1)
     '("E" "Edit description, topics" +gh/repo-edit))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("P" "New pull request (this branch)" +gh/pr-create))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("!" "Actions runs" +gh/runs))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("k" "Gist of region/buffer (C-u public)" +gh/gist-create))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("K" "Your gists" +gh/gists))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("m" "Markdown preview, as GitHub" +gh/preview))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("D" "Clean merged/gone branches" +gh/clean-branches))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("C" "Create repository from here" +gh/repo-create))
-  (transient-append-suffix '+gh-menu '(0 3 -1)
+  (transient-append-suffix '+gh/menu '(0 3 -1)
     '("T" "Insert .gitignore / license" +gh/template)))
 
 (provide '+gh-cli)

@@ -307,7 +307,7 @@ function), and KEYS: (KEY COMMAND) pairs."
 
 ;;;; The menu
 
-(transient-define-prefix +desktop-menu ()
+(transient-define-prefix +desktop/menu ()
   "The machine: network, Bluetooth, audio, disks, generations, power, and more."
   [["Devices"
     ("n" "network" +desktop/network) ("b" "Bluetooth" +desktop/bluetooth) ("a" "audio" +desktop/audio)
@@ -319,8 +319,9 @@ function), and KEYS: (KEY COMMAND) pairs."
     ("h" "Hyprland windows" +hyprland/windows) ("t" "Tailscale" +tailscale/peers)
     ("m" "mobile data (datapass)" +datapass/dashboard)
     ("M" "mobile data analytics" +datapass/analytics)]])
+(define-obsolete-function-alias '+desktop-menu #'+desktop/menu "2026-12-24")
 
-(map! :leader :desc "System" "o y" #'+desktop-menu)
+(map! :leader :desc "System" "o y" #'+desktop/menu)
 
 
 ;;;; datapass — mobile data usage in the modeline ─────────────────────────────

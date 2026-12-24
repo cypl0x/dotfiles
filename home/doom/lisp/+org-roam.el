@@ -146,7 +146,7 @@ has none.  TARGET: a file or directory."
   (org-roam-db-update-file)
   (message "This heading is a note now: link to it from anywhere"))
 
-(transient-define-prefix +org-roam-menu ()
+(transient-define-prefix +org-roam/menu ()
   "Org-roam: the note here, and everything you can do from it."
   [:description +org-roam-menu--header
    ["Find and link"
@@ -192,6 +192,7 @@ has none.  TARGET: a file or directory."
     ("e" "Org-roam by example (a tour)" +org-roam/tour)
     ("?" "this setup's manual" +docs/org-roam)
     ("M" "Org-roam's manual" +docs/org-roam-manual)]])
+(define-obsolete-function-alias '+org-roam-menu #'+org-roam/menu "2026-12-24")
 
 ;;;; By example
 
@@ -301,7 +302,7 @@ command in it runs from here (RET or click)."
 ;; wipes every key bound under it before (+org-power names it, first).
 (map! :leader
       :desc "The workflow, step by step" "n r w" #'+org-roam/guide
-      :desc "Org-roam menu"           "n r m" #'+org-roam-menu
+      :desc "Org-roam menu"           "n r m" #'+org-roam/menu
       :desc "Make notes of files"     "n r I" #'+org-roam/init
       :desc "Org-roam by example"     "n r e" #'+org-roam/tour
       (:prefix ("n r d" . "dailies")

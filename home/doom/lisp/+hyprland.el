@@ -159,7 +159,7 @@ failure is shown and gives nil."
 (defvar-keymap +hyprland-mode-map
   "RET" #'+hyprland-focus  "m" #'+hyprland-move  "f" #'+hyprland-float  "F" #'+hyprland-fullscreen
   "p" #'+hyprland-pin  "c" #'+hyprland-close  "b" #'+hyprland/binds  "w" #'+hyprland/workspaces
-  "M" #'+hyprland/monitors  "g" #'+hyprland-refresh  "?" #'+hyprland-menu)
+  "M" #'+hyprland/monitors  "g" #'+hyprland-refresh  "?" #'+hyprland/menu)
 
 (define-derived-mode +hyprland-mode tabulated-list-mode "Hyprland"
   "Hyprland's windows."
@@ -313,7 +313,7 @@ failure is shown and gives nil."
       (special-mode))
     (pop-to-buffer (current-buffer))))
 
-(transient-define-prefix +hyprland-menu ()
+(transient-define-prefix +hyprland/menu ()
   "Hyprland from Emacs."
   [["The window here"
     ("RET" "focus" +hyprland-focus) ("m" "move to workspace" +hyprland-move)
@@ -321,6 +321,7 @@ failure is shown and gives nil."
     ("p" "pin" +hyprland-pin) ("c" "close" +hyprland-close)]
    ["Lists"
     ("b" "binds" +hyprland/binds) ("w" "workspaces" +hyprland/workspaces) ("M" "monitors" +hyprland/monitors)]])
+(define-obsolete-function-alias '+hyprland-menu #'+hyprland/menu "2026-12-24")
 
 (with-eval-after-load 'evil
   (dolist (map (list +hyprland-mode-map +hyprland-binds-mode-map +hyprland-workspaces-mode-map))

@@ -216,7 +216,7 @@ styles still match the word itself."
     ("dark mode, light mode" (+themes/toggle-dark))
     ("source control, git" (magit-status))
     ("git blame, who changed this line" (magit-blame-addition magit-blame))
-    ("this change: stage, revert, diff" (+hunks-menu))
+    ("this change: stage, revert, diff" (+hunks/menu))
     ("blame: who changed this line" (+hunks/blame-echo magit-blame-echo) "in the echo area as you move")
     ("run task, build" (projectile-compile-project compile))
     ("debug" (+debugger/start))
@@ -875,7 +875,7 @@ listed by its name (M-x)."
 (defun +discover--minibuffer-p ()
   (and (buffer-live-p +discover--from) (minibufferp +discover--from)))
 
-(transient-define-prefix +discover-menu ()
+(transient-define-prefix +discover/menu ()
   "Where to start looking."
   [:description +discover--here
    ["Search by words"
@@ -932,13 +932,14 @@ listed by its name (M-x)."
     ("g" "M-x searches given up"      +usage/mx-gave-up)
     ("U" "What I use (report)"        +usage/report)
     ("%" "How I use it (analytics)"   +usage/analytics)]])
+(define-obsolete-function-alias '+discover-menu #'+discover/menu "2026-12-24")
 
 ;;;###autoload
 (defun +discover ()
-  "C-ß: where to start looking (see `+discover-menu')."
+  "C-ß: where to start looking (see `+discover/menu')."
   (interactive)
   (setq +discover--from (current-buffer))
-  (transient-setup '+discover-menu))
+  (transient-setup '+discover/menu))
 
 (map! "C-ß" #'+discover)
 (map! :leader

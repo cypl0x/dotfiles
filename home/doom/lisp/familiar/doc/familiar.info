@@ -756,7 +756,7 @@ What you type or paste is yours, also inside an agent's text; undo
 brings back text with whose it was.  An agent on the MCP server goes by
 the name of its session (‘familiar-mcp-rpc-agent-name-functions’).
 
-   ‘familiar-menu-trace’ has the commands: ‘familiar-trace-at-point’
+   ‘familiar-trace-menu’ has the commands: ‘familiar-trace-at-point’
 (who wrote this), ‘familiar-trace-next’ and ‘familiar-trace-previous’,
 ‘familiar-trace-list’, ‘familiar-trace-tint’ (colour all of the agents'
 text), ‘familiar-trace-forget’ (make text yours).  A file's marks are

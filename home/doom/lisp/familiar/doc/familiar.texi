@@ -781,7 +781,7 @@ or paste is yours@comma{} also inside an agent's text; undo brings back text wit
 whose it was.  An agent on the MCP server goes by the name of its session
 (@samp{familiar-mcp-rpc-agent-name-functions}).
 
-@samp{familiar-menu-trace} has the commands: @samp{familiar-trace-at-point} (who
+@samp{familiar-trace-menu} has the commands: @samp{familiar-trace-at-point} (who
 wrote this)@comma{} @samp{familiar-trace-next} and @samp{familiar-trace-previous}@comma{}
 @samp{familiar-trace-list}@comma{} @samp{familiar-trace-tint} (colour all of the agents'
 text)@comma{} @samp{familiar-trace-forget} (make text yours).  A file's marks are kept

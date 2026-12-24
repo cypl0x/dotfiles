@@ -205,7 +205,7 @@ is set: then nothing is caught)."
      t)))
 
 (with-eval-after-load '+attention
-  (transient-append-suffix '+attention-menu "a"
+  (transient-append-suffix '+attention/menu "a"
     '("e" "errors in the background" +watch/errors)))
 
 (provide '+watch)

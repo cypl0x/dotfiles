@@ -22,11 +22,11 @@
   "Open org-ql views." (interactive) (call-interactively #'org-ql-view))
 
 ;; Groups nested as rows of columns (as in magit), not one screen-high stack.
-(transient-define-prefix +dashboard/hub ()
+(transient-define-prefix +dashboard/menu ()
     "Configuration & feature hub — the starting point for everything."
     [["AI Agents"
      ("x" "Ask anything (M-ß)"  familiar-ask)
-     ("a" "Agent menu (AI)"      +agent/transient)
+     ("a" "Agent menu (AI)"      +agent/menu)
      ("A" "Start Claude session" +dashboard/start-claude)
      ("g" "gptel (inline LLM)"  +dashboard/gptel-menu)]
     ["Knowledge"
@@ -35,11 +35,11 @@
      ("v" "Org-ql views"        +dashboard/ql-view)
      ("n" "Daily note"          +dashboard/roam-daily)]
     ["Proof Assistants"
-     ("D" "DTT menu"             +dtt/transient)
+     ("D" "DTT menu"             +dtt/menu)
      ("u" "Agda Unicode toggle"  +dtt/toggle-agda-input)
      ("s" "Proof status"         +dtt/proof-status)]]
     [["System"
-     ("N" "NixOS menu"           +nix/transient)
+     ("N" "NixOS menu"           +nix/menu)
      ("R" "Remote (TRAMP)"       +tramp/connection-info)
      ("F" "Font showcase"        +fonts/ligature-showcase)]
     ["Writing"
@@ -51,8 +51,9 @@
      ("L" "Learning path"        +docs/learn)
      ("i" "Manual (Info)"        +docs/info)
      ("?" "Find anything (C-ß)"  +discover)
-     ("b" "Buffer menu"          +nav/buffer-transient)
+     ("b" "Buffer menu"          +nav/buffer-menu)
      ("q" "Quit"                 transient-quit-one)]])
+(define-obsolete-function-alias '+dashboard/hub #'+dashboard/menu "2026-12-24")
 
 ;;;; Dashboard menu item ─────────────────────────────────────────────────────
 
@@ -64,7 +65,7 @@
   (add-to-list '+doom-dashboard-menu-sections
                '("Open Feature Hub"
                  :icon (nerd-icons-faicon "nf-fa-rocket" :face 'doom-dashboard-menu-title)
-                 :action +dashboard/hub)
+                 :action +dashboard/menu)
                t)
 
   ;; Also add quick launchers.
@@ -83,7 +84,7 @@
   (add-to-list '+doom-dashboard-menu-sections
                '("NixOS Operations"
                  :icon (nerd-icons-faicon "nf-fa-cog" :face 'doom-dashboard-menu-title)
-                 :action +nix/transient)
+                 :action +nix/menu)
                t))
 
 ;;;; System overview command ─────────────────────────────────────────────────
@@ -141,7 +142,7 @@
 ;;;; Keybindings ─────────────────────────────────────────────────────────────
 
 (map! :leader
-      :desc "Feature hub"       "H" #'+dashboard/hub
+      :desc "Feature hub"       "H" #'+dashboard/menu
       :desc "System overview"   "I" #'+dashboard/system-overview)
 
 (provide '+dashboard)

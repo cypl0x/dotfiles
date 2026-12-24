@@ -95,7 +95,7 @@ described prefix to a fresh empty keymap, wiping what was there."
     (should-not (nreverse bad))))
 
 (ert-deftest live/leader-keys ()
-  (should (eq (test-live--leader "A") '+agent/transient))
+  (should (eq (test-live--leader "A") '+agent/menu))
   (should (eq (test-live--leader "q R") '+daemon/sync-and-restart))
   (should (eq (test-live--leader "n V") '+vellumory/open-feedback)))
 

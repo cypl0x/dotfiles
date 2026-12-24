@@ -366,7 +366,7 @@ region instead, when one is active."
 ;;;; Keys
 
 (with-eval-after-load 'transient
-  (transient-define-prefix +kitty-menu ()
+  (transient-define-prefix +kitty/menu ()
     "Your kitty terminals."
     [["Go"
       ("w" "Go to a window" +kitty/focus)
@@ -378,9 +378,11 @@ region instead, when one is active."
      ["New, in this directory"
       ("r" "Run a command in a tab" +kitty/run)
       ("n" "Tab" +kitty/new-tab)
-      ("N" "Window" +kitty/new-window)]]))
+      ("N" "Window" +kitty/new-window)]])
+  ;; Quoted plainly: the menu is defined only once transient is there.
+  (define-obsolete-function-alias '+kitty-menu '+kitty/menu "2026-12-24"))
 
-(map! :leader :desc "kitty" "o K" #'+kitty-menu)
+(map! :leader :desc "kitty" "o K" #'+kitty/menu)
 (map! :map +kitty-output-mode-map :localleader "a" #'+kitty/ask-about-output)
 
 (provide '+kitty)

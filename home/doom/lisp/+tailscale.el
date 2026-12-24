@@ -177,8 +177,8 @@
     (define-key map "e" #'+tailscale-use-exit-node)
     (define-key map "E" #'+tailscale-no-exit-node)
     (define-key map "l" #'+tailscale/log)
-    (define-key map "m" #'+tailscale-menu)
-    (define-key map "?" #'+tailscale-menu)
+    (define-key map "m" #'+tailscale/menu)
+    (define-key map "?" #'+tailscale/menu)
     map))
 
 (define-derived-mode +tailscale-mode tabulated-list-mode "Tailscale"
@@ -220,7 +220,7 @@
 (defun +tailscale--state (key)
   (if (+tailscale--pref key) (propertize "on" 'face 'success) (propertize "off" 'face 'shadow)))
 
-(transient-define-prefix +tailscale-menu ()
+(transient-define-prefix +tailscale/menu ()
   "Tailscale's settings on this machine, as they are; each key changes one."
   [:description
    (lambda ()
@@ -254,6 +254,7 @@
     ("d" "down" (lambda () (interactive) (+tailscale--run "down")))
     ("l" "daemon log" +tailscale/log)
     ("p" "peers" +tailscale/peers)]])
+(define-obsolete-function-alias '+tailscale-menu #'+tailscale/menu "2026-12-24")
 
 (defun +tailscale-set-exit-node ()
   "Pick an exit node from the peers that offer one (or none)."

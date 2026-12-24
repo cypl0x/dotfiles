@@ -621,7 +621,7 @@ answered \"one \" \"two\" in chunks; BODY sees the buffer, the request in
               ((symbol-function 'familiar-ask--send) (lambda (&rest _) (error "Sent"))))
       (with-temp-buffer
         (familiar-ask "fix this @inline @transient @model:m-one")))
-    (should (eq (car setup) 'familiar-ask-transient))
+    (should (eq (car setup) 'familiar-ask-menu))
     (should (equal (car (plist-get (nthcdr 3 setup) :scope)) "fix this"))
     (should (equal (plist-get (nthcdr 3 setup) :value) '("--where=inline" "--model=m-one")))
     (let ((familiar-ask-follow-up t))

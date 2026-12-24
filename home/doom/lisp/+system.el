@@ -231,7 +231,7 @@
 ;;;; In the menu
 
 (with-eval-after-load '+desktop
-  (transient-append-suffix '+desktop-menu '(0 -1)
+  (transient-append-suffix '+desktop/menu '(0 -1)
     ["More"
      ("c" "containers" +desktop/containers) ("o" "listening ports" +desktop/ports)
      ("u" "USB" +desktop/usb) ("P" "PCI" +desktop/pci) ("T" "temperatures, fans" +desktop/sensors)

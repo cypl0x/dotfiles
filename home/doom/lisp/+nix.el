@@ -148,7 +148,7 @@ previous generation."
 
 ;;;; Transient — NixOS dispatch ──────────────────────────────────────────────
 
-(transient-define-prefix +nix/transient ()
+(transient-define-prefix +nix/menu ()
     "NixOS operations."
     ["Info"
      ("i" "System info"      +nix/system-info)
@@ -160,6 +160,7 @@ previous generation."
     ["Build"
      ("b" "Rebuild (nrs)"    +nix/rebuild)
      ("s" "Doom sync"        +nix/doom-sync)])
+(define-obsolete-function-alias '+nix/transient #'+nix/menu "2026-12-24")
 
 ;;;; Keybindings ─────────────────────────────────────────────────────────────
 
@@ -265,7 +266,7 @@ previous generation."
 
 (map! :leader
       (:prefix ("N" . "nix")
-       :desc "NixOS menu"     "N" #'+nix/transient
+       :desc "NixOS menu"     "N" #'+nix/menu
        :desc "System info"    "i" #'+nix/system-info
        :desc "Nix REPL"       "r" #'+nix/repl
        :desc "Dev shell into Emacs" "d" #'+nix/develop

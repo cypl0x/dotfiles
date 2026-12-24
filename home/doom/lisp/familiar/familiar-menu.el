@@ -296,7 +296,7 @@ Their conversations stay and are resumed when you follow one up."
    ("j" "History of every turn" familiar-history)
    ("r" "Replay a turn" familiar-history-replay)
    ("L" "What the AI changed" familiar-footprint)
-   ("M" "Whose text is whose" familiar-menu-trace)
+   ("M" "Whose text is whose" familiar-trace-menu)
    ("P" "Review my prompts" familiar-rate-prompts)
    ("u" "Update saved prompts" familiar-prompts-update)])
 
@@ -320,8 +320,8 @@ Their conversations stay and are resumed when you follow one up."
    ("T" "Task tiers…" familiar-menu-customize-task-tiers)
    ("," "All options…" familiar-menu-customize)])
 
-;;;###autoload (autoload 'familiar-menu-trace "familiar-menu" nil t)
-(transient-define-prefix familiar-menu-trace ()
+;;;###autoload (autoload 'familiar-trace-menu "familiar-menu" nil t)
+(transient-define-prefix familiar-trace-menu ()
   "Whose text is whose in this buffer: what agents wrote, and what you did."
   ["Whose text is whose (familiar-trace)"
    ("w" "Who wrote this" familiar-trace-at-point)
@@ -332,6 +332,7 @@ Their conversations stay and are resumed when you follow one up."
    ("f" "Make it mine (region, here; C-u: all)" familiar-trace-forget)
    ("L" "Every change, with what was there" familiar-footprint)
    ("m" "Marking on or off" familiar-trace-mode)])
+(define-obsolete-function-alias 'familiar-menu-trace #'familiar-trace-menu "0.1.1")
 
 ;;;###autoload (autoload 'familiar-menu "familiar-menu" nil t)
 (transient-define-prefix familiar-menu ()

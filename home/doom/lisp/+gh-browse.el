@@ -267,7 +267,7 @@ isn't one.  With URL-ONLY, only a github.com URL counts (links in files)."
   "RET" '(menu-item "" +gh-browse-follow :filter +gh-browse--link-filter)
   "C-c C-o" #'+gh-browse-follow
   "C-c C-v" #'+gh/render
-  "C-c ?" #'+gh-menu)
+  "C-c ?" #'+gh/menu)
 
 (define-minor-mode +gh-browse-mode
   "A buffer of a GitHub repository: links follow as on GitHub, SPC o G menu."
@@ -711,7 +711,7 @@ PLACE: the repository; MORE: fetches more rows; HOW: (FN . ARGS) to redo it."
   "RET" #'+gh-list-open  "<mouse-2>" #'+gh-list-mouse-open
   "o" #'+gh-list-web  "p" #'+gh-list-owner  "d" #'+gh-list-diff  "c" #'+gh-list-clone
   "/" #'+gh-list-filter  "S" #'+gh-list-sort  "+" #'+gh-list-more  "g" #'+gh-list-redo
-  "?" #'+gh-menu)
+  "?" #'+gh/menu)
 
 (define-derived-mode +gh-list-mode tabulated-list-mode "GitHub"
   "A list of GitHub things: rows open with RET or a click; headers sort."
@@ -766,12 +766,12 @@ PLACE: the repository; MORE: fetches more rows; HOW: (FN . ARGS) to redo it."
 
 (defun +gh/search (query &optional args)
   "Search repositories: QUERY plus the menu's filters (ARGS)."
-  (interactive (list (read-string "Search repositories: ") (transient-args '+gh-search-menu)))
+  (interactive (list (read-string "Search repositories: ") (transient-args '+gh/search-menu)))
   (+gh--search-repos (string-trim (concat query " " (+gh--qualifiers args))) (+gh--arg args "--sort=")))
 
 (defun +gh/trending (&optional args)
   "Trending: the most starred repositories created in the period (ARGS)."
-  (interactive (list (transient-args '+gh-search-menu)))
+  (interactive (list (transient-args '+gh/search-menu)))
   (let* ((days (string-to-number (or (+gh--arg args "--since=") "7")))
          (since (format-time-string "%Y-%m-%d" (time-subtract nil (* days 86400)))))
     (+gh--search-repos (string-trim (format "created:>%s %s" since (+gh--qualifiers args))) "stars"
@@ -949,7 +949,7 @@ PLACE: the repository; MORE: fetches more rows; HOW: (FN . ARGS) to redo it."
 
 (defvar-keymap +gh-render-mode-map
   :parent special-mode-map
-  "v" #'+gh-render-source  "I" #'+gh-render-images  "?" #'+gh-menu
+  "v" #'+gh-render-source  "I" #'+gh-render-images  "?" #'+gh/menu
   "TAB" #'shr-next-link  "<backtab>" #'shr-previous-link)
 
 (define-derived-mode +gh-render-mode special-mode "GitHub"
@@ -967,7 +967,7 @@ PLACE: the repository; MORE: fetches more rows; HOW: (FN . ARGS) to redo it."
 
 (defun +gh--in-repo-p () (and (or (+gh-browse--place-at) +gh-browse--list-place) t))
 
-(transient-define-prefix +gh-search-menu ()
+(transient-define-prefix +gh/search-menu ()
   "Search and trending, with filters."
   ["Filters"
    ("-l" "Language" "language:" :class transient-option
@@ -980,9 +980,10 @@ PLACE: the repository; MORE: fetches more rows; HOW: (FN . ARGS) to redo it."
   ["Find"
    ("s" "Search repositories" +gh/search)
    ("t" "Trending" +gh/trending)])
+(define-obsolete-function-alias '+gh-search-menu #'+gh/search-menu "2026-12-24")
 
-;;;###autoload (autoload '+gh-menu "+gh-browse" nil t)
-(transient-define-prefix +gh-menu ()
+;;;###autoload (autoload '+gh/menu "+gh-browse" nil t)
+(transient-define-prefix +gh/menu ()
   "GitHub: browse, this repository, discover, remember."
   [:description (lambda () (if-let* ((p (or (+gh-browse--place-at) +gh-browse--list-place)))
                                (format "GitHub · %s @ %s · /%s" (+gh--repo-arg p) (+gh-browse--ref p) (or (+gh-place-path p) ""))
@@ -992,7 +993,7 @@ PLACE: the repository; MORE: fetches more rows; HOW: (FN . ARGS) to redo it."
     ("d" "Dashboard" +gh/dashboard)
     ("n" "Notifications" +gh/notifications)
     ("p" "Profile" +gh/profile)
-    ("s" "Search, trending…" +gh-search-menu)
+    ("s" "Search, trending…" +gh/search-menu)
     ("*" "Your stars" +gh/stars)
     ("R" "Your repositories" +gh/repos)
     ("/" "As directories (/github/)" (lambda () (interactive) (dired (concat +gh-fs-root "/"))))
@@ -1016,11 +1017,12 @@ PLACE: the repository; MORE: fetches more rows; HOW: (FN . ARGS) to redo it."
     ("C" "Clone (how?) + open locally" +gh/clone)]
    ["Local" :if-not +gh--in-repo-p
     ("h" "This file/repository on GitHub" +gh/browse-here)]])
+(define-obsolete-function-alias '+gh-menu #'+gh/menu "2026-12-24")
 
 (with-eval-after-load 'evil
   (evil-make-overriding-map +gh-list-mode-map 'normal))
 
-(map! :leader :desc "GitHub" "o G" #'+gh-menu)
+(map! :leader :desc "GitHub" "o G" #'+gh/menu)
 
 (provide '+gh-browse)
 ;;; +gh-browse.el ends here

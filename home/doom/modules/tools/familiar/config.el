@@ -42,7 +42,7 @@
 (autoload 'familiar-prompts-update "familiar-prompts" nil t)
 (autoload 'familiar-complete "familiar-complete" nil t)
 (autoload 'familiar-footprint "familiar-footprint" nil t)
-(autoload 'familiar-menu-trace "familiar-menu" nil t)
+(autoload 'familiar-trace-menu "familiar-menu" nil t)
 (dolist (cmd '(familiar-trace-mode familiar-trace-at-point familiar-trace-next
                familiar-trace-previous familiar-trace-list familiar-trace-tint
                familiar-trace-forget))
@@ -52,7 +52,7 @@
   (autoload fn "familiar-peers" nil t))
 (with-eval-after-load '+agent
   ;; Write to your running Claude Code sessions (their own peer messaging).
-  (transient-append-suffix '+agent/transient '(1 -1)
+  (transient-append-suffix '+agent/menu '(1 -1)
     ["Claude Code sessions"
      ("w" "Write to a session" familiar-peers-send)
      ("W" "Sessions" familiar-peers)
@@ -74,7 +74,7 @@
                   :desc "familiar: new conversation" "o l n" #'familiar-ask-new
                   :desc "familiar: earlier conversations" "o l h" #'familiar-ask-sessions
                   :desc "familiar: the one that waits" "o l j" #'familiar-ask-jump
-                  :desc "familiar: whose text is whose" "o l w" #'familiar-menu-trace
+                  :desc "familiar: whose text is whose" "o l w" #'familiar-trace-menu
                   :desc "familiar: complete here" "o l TAB" #'familiar-complete)))
 
 ;;;; SPC z: everything familiar does, and who answers, in one menu
@@ -84,7 +84,7 @@
 (define-obsolete-function-alias '+familiar-menu #'familiar-menu "2026-12")
 (map! :leader :desc "familiar (everything)" "z" #'familiar-menu)
 (after! +agent
-  (transient-append-suffix '+agent/transient "$"
+  (transient-append-suffix '+agent/menu "$"
     '("Z" "All of familiar…" familiar-menu)))
 ;; C-S-SPC: AI completions at point, ranked and explained (corfu-popupinfo).
 (map! "C-S-SPC" #'familiar-complete

@@ -6740,3 +6740,30 @@ sessions and the transcripts are all filtered by the same names."
       (with-temp-buffer
         (+prompt-analytics-agents-insert (lambda (title) (insert title "\n")) nil '("nothing"))
         (should (string-search "No agent sessions in this range and these projects" (buffer-string)))))))
+
+;;; Menus: one way to name them
+
+(ert-deftest menus/are-named-one-way ()
+  "A transient menu of this configuration is +THING/menu (or
++THING/PART-menu); one of a package ends in -menu.  M-x \"menu\" then
+lists them all, and the word says what opens.  The names they had are
+kept as obsolete aliases."
+  (let ((case-fold-search nil) names)
+    (dolist (file (append (directory-files test-lisp-dir t "\\.el\\'")
+                          (directory-files (expand-file-name "familiar" test-lisp-dir) t "\\.el\\'")
+                          (directory-files (expand-file-name "well-formed" test-lisp-dir) t "\\.el\\'")))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (while (re-search-forward "^ *(\\(?:eval `(\\)?transient-define-prefix \\([^ \n]+\\)" nil t)
+          (push (match-string 1) names))))
+    (should (> (length names) 20))
+    (dolist (name names)
+      (should (string-match-p
+               (if (string-prefix-p "+" name)
+                   "\\`\\+[a-z-]+/\\(?:[a-z-]+-\\)?menu\\'\\|\\`\\+analytics--menu\\'"
+                 "\\`[a-z-]+-menu\\'")
+               name))))
+  ;; The old names still open the menus.
+  (load (expand-file-name "+hunks" test-lisp-dir) nil t)
+  (should (eq (indirect-function '+hunks-menu) (indirect-function '+hunks/menu)))
+  (should (get '+hunks-menu 'byte-obsolete-info)))

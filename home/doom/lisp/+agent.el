@@ -594,7 +594,7 @@ A started shell lives until you kill its buffer."
 
 ;; Groups nested in a vector become columns (as in magit's dispatch), so the
 ;; menu is two rows of three columns instead of one screen-high stack.
-(transient-define-prefix +agent/transient ()
+(transient-define-prefix +agent/menu ()
     "AI Agent dispatch menu."
     [["Agent Shell"
       ("s" "Start Claude"     +agent/start-claude)
@@ -625,7 +625,7 @@ A started shell lives until you kill its buffer."
       ("j" "History: all turns" familiar-history)
       ("p" "Review my prompts"  familiar-rate-prompts)
       ("L" "What the AI changed" familiar-footprint)
-      ("w" "Whose text is whose" familiar-menu-trace)
+      ("w" "Whose text is whose" familiar-trace-menu)
       ("x" "Explain"            familiar-explain)
       ("d" "Explain diagnostic" familiar-explain-diagnostic)
       ("F" "Fix (smerge)"       familiar-fix)
@@ -642,6 +642,7 @@ A started shell lives until you kill its buffer."
       ("R" "Browse transcripts"  agent-recall-browse)
       ("/" "Search transcripts"  agent-recall-search-live)
       ("X" "Reindex transcripts" agent-recall-reindex)]])
+(define-obsolete-function-alias '+agent/transient #'+agent/menu "2026-12-24")
 
 ;;;; monet + agent-shell bridge ──────────────────────────────────────────────
 
@@ -759,7 +760,7 @@ state covers: there RET and j only move and g is a prefix."
 ;; SPC o l is Doom's own llm prefix (:tools llm: a e f l L s m r o O): ai-code
 ;; goes into it, not over it.
 (map! :leader
-      :desc "AI agent menu"    "A" #'+agent/transient
+      :desc "AI agent menu"    "A" #'+agent/menu
       :desc "AI code menu"     "o l c" #'ai-code-menu)
 
 (provide '+agent)

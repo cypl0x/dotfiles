@@ -129,7 +129,7 @@ counted in :count; newest first."
   (funcall +gh-page--render))
 
 (defvar-keymap +gh-page-mode-map
-  "g" #'+gh-page-refresh  "?" #'+gh-menu)
+  "g" #'+gh-page-refresh  "?" #'+gh/menu)
 
 ;; magit-section loads with the first page, not at startup.
 (with-eval-after-load 'magit-section

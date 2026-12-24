@@ -330,7 +330,7 @@ one if there is (see `+attention--agent-for-job'), else a dedicated one."
   (interactive)
   (find-file (+attention-snapshot)))
 
-(transient-define-prefix +attention-menu ()
+(transient-define-prefix +attention/menu ()
   "Something is wrong right now: measure it, and an agent fixes it."
   [["Measure, then an agent fixes it"
     ("l" "typing lags (30 s of typing)" +attention/lag)
@@ -338,8 +338,9 @@ one if there is (see `+attention--agent-for-job'), else a dedicated one."
     ("f" "the last freeze (recorded)" +attention/last-freeze)]
    ["Look"
     ("a" "Emacs' state now" +attention/snapshot)]])
+(define-obsolete-function-alias '+attention-menu #'+attention/menu "2026-12-24")
 
-(map! :leader :desc "Attention: measure, agent fixes" "h !" #'+attention-menu)
+(map! :leader :desc "Attention: measure, agent fixes" "h !" #'+attention/menu)
 
 (provide '+attention)
 ;;; +attention.el ends here

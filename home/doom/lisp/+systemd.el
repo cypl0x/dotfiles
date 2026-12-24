@@ -172,7 +172,7 @@
   "s" #'+systemd-start  "S" #'+systemd-stop  "r" #'+systemd-restart  "R" #'+systemd-reload
   "e" #'+systemd-enable  "d" #'+systemd-disable
   "u" #'+systemd-toggle-scope  "a" #'+systemd-toggle-all  "f" #'+systemd-toggle-failed
-  "/" #'+systemd-filter  "t" #'+systemd/timers  "g" #'+systemd-refresh  "?" #'+systemd-menu)
+  "/" #'+systemd-filter  "t" #'+systemd/timers  "g" #'+systemd-refresh  "?" #'+systemd/menu)
 
 (define-derived-mode +systemd-mode tabulated-list-mode "systemd"
   "systemd units (see `+systemd/units')."
@@ -359,7 +359,7 @@
 
 (defvar-keymap +journal-mode-map
   "RET" #'+journal-entry  "p" #'+journal-priority  "u" #'+journal-unit  "b" #'+journal-boot
-  "/" #'+journal-grep  "s" #'+journal-since  "c" #'+journal-clear  "g" #'+journal-reload  "?" #'+journal-menu)
+  "/" #'+journal-grep  "s" #'+journal-since  "c" #'+journal-clear  "g" #'+journal-reload  "?" #'+journal/menu)
 
 (define-derived-mode +journal-mode special-mode "journal"
   "The systemd journal, following (see `+journal')."
@@ -379,7 +379,7 @@
 
 ;;;; Menus
 
-(transient-define-prefix +systemd-menu ()
+(transient-define-prefix +systemd/menu ()
   "systemd units: act on the one at point, change what's shown."
   [["The unit here"
     ("RET" "status" +systemd-status) ("l" "journal" +systemd-journal)
@@ -392,14 +392,16 @@
     ("/" "filter by name" +systemd-filter)
     ("t" "timers" +systemd/timers)
     ("j" "the journal" +journal)]])
+(define-obsolete-function-alias '+systemd-menu #'+systemd/menu "2026-12-24")
 
-(transient-define-prefix +journal-menu ()
+(transient-define-prefix +journal/menu ()
   "The journal: filters."
   [["Filter"
     ("p" "priority" +journal-priority) ("u" "unit" +journal-unit) ("b" "this boot / all" +journal-boot)
     ("/" "grep" +journal-grep) ("s" "since" +journal-since) ("c" "clear" +journal-clear)]
    ["Here"
     ("RET" "the entry's fields" +journal-entry) ("g" "reload" +journal-reload)]])
+(define-obsolete-function-alias '+journal-menu #'+journal/menu "2026-12-24")
 
 ;; In evil's normal state these keys (s, r, d, /, …) are evil's own; the
 ;; lists' maps come first (j and k still move).
