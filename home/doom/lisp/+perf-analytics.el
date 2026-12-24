@@ -274,9 +274,11 @@ buffer to show)."
                (format "%s cost %.1f s this week" command total)
                (list :command '+perf/slow-commands)
                (format "Slow %d time%s, %.1f s at worst." n (if (= n 1) "" "s") worst)
-               (and culprits
-                    (format "This configuration's code in it: %s"
-                            (mapconcat (lambda (c) (format "%s" c)) (seq-take culprits 3) ", "))))))
+               (and (eq (car culprits) 'garbage-collect)
+                    "Mostly the garbage collector, which ran inside it: the command itself is not the cause.")
+               (when-let* ((own (remq 'garbage-collect culprits)))
+                 (format "This configuration's code in it: %s"
+                         (mapconcat (lambda (c) (format "%s" c)) (seq-take own 3) ", "))))))
       (when (>= gc-per-hour 20)
         (add "gc" (+perf-analytics--worth gc-per-hour 120)
              (format "Garbage collection takes %.0f s of every hour" gc-per-hour)

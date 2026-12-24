@@ -464,6 +464,7 @@ says so, instead of an error every 30 seconds.  A restart clears it."
 FUNCTION → times named.")
 (defvar +perf--slow-dirty nil)
 (defvar +perf--command-start nil "(TIME . INPUT-EVENTS) when this command began.")
+(defvar +perf--command-start-gc 0 "`gc-elapsed' when this command began.")
 
 (defun +perf--slow-table ()
   (or +perf--slow
@@ -507,7 +508,25 @@ FUNCTION → times named.")
 (defun +perf--command-start-h ()
   (when (and +perf-freeze-recorder-mode (profiler-cpu-running-p))
     (+perf--cpu-log))
-  (setq +perf--command-start (cons (float-time) num-nonmacro-input-events)))
+  (setq +perf--command-start (cons (float-time) num-nonmacro-input-events)
+        +perf--command-start-gc gc-elapsed))
+
+;; A garbage collection falls into whatever command is running when the
+;; threshold is reached, and with a large heap it alone takes longer than
+;; the slow threshold (0.3 to 0.6 s measured): a typed letter then stands in
+;; the table as a slow command.  So the collector's part of the time is
+;; looked at.  Where the command would not have been slow without it, the
+;; collector is named in place of this configuration's functions (whatever
+;; the samples say then is chance); where it took at least half, it is named
+;; first.
+
+(defun +perf--slow-culprits (secs gc sampled)
+  "What a slow command of SECS is put down to: GC seconds of it were the
+collector's, SAMPLED is a function returning this configuration's
+functions in its CPU samples."
+  (cond ((< (- secs gc) +perf-slow-threshold) (list 'garbage-collect))
+        ((>= gc (/ secs 2.0)) (cons 'garbage-collect (funcall sampled)))
+        (t (funcall sampled))))
 
 (defun +perf--command-end-h ()
   (when-let* ((start +perf--command-start))
@@ -519,10 +538,14 @@ FUNCTION → times named.")
                  (not executing-kbd-macro)
                  ;; It read no more input: the time was Emacs's.
                  (= num-nonmacro-input-events (cdr start)))
-        (+perf-note-slow this-command secs
-                         (and +perf-freeze-recorder-mode
-                              (when-let* ((log (+perf--cpu-log)))
-                                (mapcar #'car (ignore-errors (+perf-freeze-culprits log 2))))))))))
+        (+perf-note-slow
+         this-command secs
+         (+perf--slow-culprits
+          secs (max 0.0 (- gc-elapsed +perf--command-start-gc))
+          (lambda ()
+            (and +perf-freeze-recorder-mode
+                 (when-let* ((log (+perf--cpu-log)))
+                   (mapcar #'car (ignore-errors (+perf-freeze-culprits log 2))))))))))))
 
 (defun +perf-slow-rows (days)
   "Slow commands of the last DAYS days, costliest first:
@@ -547,7 +570,8 @@ FUNCTION → times named.")
 ;;;###autoload
 (defun +perf/slow-commands ()
   "Commands that were slow (not frozen), today and this week, by the time
-they cost; with the config's functions found in their CPU samples."
+they cost; with the config's functions found in their CPU samples, or
+`garbage-collect' where the time was the collector's."
   (interactive)
   (with-current-buffer (get-buffer-create "*slow commands*")
     (let ((inhibit-read-only t))
@@ -555,7 +579,7 @@ they cost; with the config's functions found in their CPU samples."
       (insert (format "Commands taking %.2f s or more (and under a freeze), by the time they cost.\n"
                       +perf-slow-threshold))
       (pcase-dolist (`(,title . ,days) '(("Today" . 1) ("Last 7 days" . 7)))
-        (insert "\n* " title "\n| cost | times | worst | command | your code in it |\n|-\n")
+        (insert "\n* " title "\n| cost | times | worst | command | in it |\n|-\n")
         (let ((rows (seq-take (+perf-slow-rows days) 15)))
           (if (null rows) (insert "| | | | nothing slow | |\n")
             (pcase-dolist (`(,cmd ,n ,total ,worst ,culprits) rows)

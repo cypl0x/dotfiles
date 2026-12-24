@@ -1171,13 +1171,40 @@ and meanings learned before that are dropped."
         (+perf--command-start-h)
         (should (= read 1))))))
 
+(ert-deftest perf/a-collection-inside-a-command-is-named ()
+  ;; A letter typed while the collector ran is not a slow command of its own.
+  (let ((+perf-slow-threshold 0.25) (asked 0))
+    (cl-flet ((sampled () (cl-incf asked) (list '+mine)))
+      ;; 0.5 s of which 0.4 s collecting: without it, not slow.  The samples
+      ;; are not even read.
+      (should (equal (+perf--slow-culprits 0.5 0.4 #'sampled) '(garbage-collect)))
+      (should (= asked 0))
+      ;; 2 s of which 1.2 s collecting: both, the collector first.
+      (should (equal (+perf--slow-culprits 2.0 1.2 #'sampled) '(garbage-collect +mine)))
+      ;; 2 s with a short collection: the command's own doing.
+      (should (equal (+perf--slow-culprits 2.0 0.3 #'sampled) '(+mine)))
+      (should (equal (+perf--slow-culprits 2.0 0.0 #'sampled) '(+mine)))))
+  ;; End to end: the collector's time since the command began is what counts.
+  (let* ((+perf--slow (make-hash-table :test #'equal))
+         (+perf-slow-threshold 0.25)
+         (+perf-freeze-recorder-mode nil)
+         (this-command 'test-typed-letter))
+    (setq +perf--command-start (cons (- (float-time) 0.5) num-nonmacro-input-events)
+          +perf--command-start-gc (- gc-elapsed 0.45))
+    (+perf--command-end-h)
+    (pcase-let ((`((,cmd ,n ,_total ,_worst ,culprits)) (+perf-slow-rows 1)))
+      (should (eq cmd 'test-typed-letter))
+      (should (= n 1))
+      (should (equal culprits '(garbage-collect))))))
+
 (ert-deftest perf/slow-commands-counted-unless-they-read-input ()
   (let* ((+perf--slow (make-hash-table :test #'equal))
          (+perf-slow-threshold 0.2)
          (+perf-freeze-recorder-mode nil)
          (this-command 'test-slow-cmd))
     ;; Took 0.3 s and read nothing more: counted.
-    (setq +perf--command-start (cons (- (float-time) 0.3) num-nonmacro-input-events))
+    (setq +perf--command-start (cons (- (float-time) 0.3) num-nonmacro-input-events)
+          +perf--command-start-gc gc-elapsed)
     (+perf--command-end-h)
     ;; Took 0.1 s: not.
     (setq +perf--command-start (cons (- (float-time) 0.1) num-nonmacro-input-events))
