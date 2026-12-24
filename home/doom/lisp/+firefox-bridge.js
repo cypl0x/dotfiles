@@ -50,8 +50,15 @@ void (async function () {
     },
     // Show the tab that has URL; `found' says whether there was one.
     async switch({ url }) {
-      const tabs = await browser.tabs.query({});
-      const tab = tabs.find(t => t.url === url) || tabs.find(t => bare(t.url) === bare(url));
+      // Asked for by its address first: going through every tab takes a
+      // second with thousands of them.  Not every address is a pattern
+      // Firefox accepts (about:, a fragment), hence the second way.
+      let tab;
+      try { tab = (await browser.tabs.query({ url: bare(url) })).find(t => t.url === url); } catch (e) {}
+      if (!tab) {
+        const tabs = await browser.tabs.query({});
+        tab = tabs.find(t => t.url === url) || tabs.find(t => bare(t.url) === bare(url));
+      }
       if (!tab) return { found: false };
       await browser.tabs.update(tab.id, { active: true });
       await browser.windows.update(tab.windowId, { focused: true });

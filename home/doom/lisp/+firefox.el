@@ -415,7 +415,9 @@ Nil when no bridge waits, or none answers within SECONDS (default 2)."
            (deadline (+ (float-time) (or seconds 2)))
            answer)
       ;; `timeout': with nobody reading, opening a pipe to write waits for ever.
-      (when (eql 0 (call-process "timeout" nil nil nil "1" "sh" "-c"
+      ;; Two seconds: after a long answer (thousands of tabs) the bridge was
+      ;; seen to take one to wait again.
+      (when (eql 0 (call-process "timeout" nil nil nil "2" "sh" "-c"
                                  "printf '%s\\n' \"$1\" > \"$2\"" "sh"
                                  line (expand-file-name "cmd" dir)))
         (while (and (not answer) (< (float-time) deadline))
@@ -432,7 +434,7 @@ Nil when no bridge waits, or none answers within SECONDS (default 2)."
 
 (defun +firefox--tridactyl-switch (url)
   "Have the bridge show the open tab with URL; non-nil if it has one."
-  (alist-get 'found (+firefox-bridge-request "switch" `((url . ,url)))))
+  (alist-get 'found (+firefox-bridge-request "switch" `((url . ,url)) 4)))
 
 ;;;###autoload
 (defun +firefox/install-tridactyl-bridge ()
