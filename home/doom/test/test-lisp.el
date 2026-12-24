@@ -7027,3 +7027,28 @@ the connection open and says nothing when ANSWER is nil."
           (should-not (+perf-compile--try 'test-perf-compile-refused))
           (should (= (nth 2 +perf-compile-counts) 1)))
       (fmakunbound 'test-perf-compile-refused))))
+
+(ert-deftest diagnostics/a-resting-mouse-is-not-looked-up-again ()
+  (load (expand-file-name "+diagnostics" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (insert "some text here\n")
+    (save-window-excursion
+      (set-window-buffer (selected-window) (current-buffer))
+      (let ((+diagnostics--mouse-point nil)
+            (looked 0) (x 10))
+        (cl-letf (((symbol-function 'mouse-pixel-position)
+                   (lambda () (cons (selected-frame) (cons x 5))))
+                  ((symbol-function 'window-at-x-y) (lambda (&rest _) (selected-window)))
+                  ((symbol-function 'window-inside-pixel-edges) (lambda (&rest _) '(0 0 100 100)))
+                  ((symbol-function 'posn-at-x-y)
+                   (lambda (&rest _) (cl-incf looked) (list (selected-window) 3 '(0 . 0) 0))))
+          (should (equal (+diagnostics--mouse-point) (cons (current-buffer) 3)))
+          (should (equal (+diagnostics--mouse-point) (cons (current-buffer) 3)))
+          (should (= looked 1))
+          ;; The mouse moved, or the text under it changed: looked up again.
+          (setq x 11)
+          (+diagnostics--mouse-point)
+          (should (= looked 2))
+          (goto-char (point-min)) (insert "x")
+          (+diagnostics--mouse-point)
+          (should (= looked 3)))))))

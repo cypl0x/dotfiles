@@ -402,6 +402,9 @@ so it isn't drowned out by org heading breadcrumbs."
 (defvar +diagnostics--mouse-timer nil)
 (defvar +diagnostics--mouse-last nil "Last mouse buffer-position to avoid redundant work.")
 
+(defvar +diagnostics--mouse-point nil
+  "(WHERE . ANSWER) of the last `+diagnostics--mouse-point' that looked.")
+
 (defun +diagnostics--mouse-point ()
   "(BUFFER . POSITION) of the text under the mouse, or nil.
 In pixels throughout: `mouse-position' counts character cells, which
@@ -410,14 +413,23 @@ the window's top left corner."
   (pcase-let ((`(,frame ,x . ,y) (mouse-pixel-position)))
     (when (and (framep frame) (numberp x) (numberp y))
       (when-let* ((win (window-at-x-y x y frame))
-                  ((not (window-minibuffer-p win)))
-                  (edges (window-inside-pixel-edges win))
-                  (posn (ignore-errors
-                          (posn-at-x-y (- x (nth 0 edges)) (- y (nth 1 edges)) win)))
-                  (pos (posn-point posn))
-                  ;; over text, not past a line's end or below the last line
-                  ((not (posn-area posn))))
-        (cons (window-buffer win) pos)))))
+                  ((not (window-minibuffer-p win))))
+        ;; The mouse rests most of the time, and `posn-at-x-y' five times a
+        ;; second was 2 % of a day's CPU samples: while neither the mouse
+        ;; nor what the window shows has moved, the last answer stands.
+        (let ((where (list frame x y win (window-buffer win) (window-start win)
+                           (buffer-chars-modified-tick (window-buffer win)))))
+          (if (equal where (car +diagnostics--mouse-point))
+              (cdr +diagnostics--mouse-point)
+            (let ((at (when-let* ((edges (window-inside-pixel-edges win))
+                                  (posn (ignore-errors
+                                          (posn-at-x-y (- x (nth 0 edges)) (- y (nth 1 edges)) win)))
+                                  (pos (posn-point posn))
+                                  ;; over text, not past a line's end or below the last line
+                                  ((not (posn-area posn))))
+                        (cons (window-buffer win) pos))))
+              (setq +diagnostics--mouse-point (cons where at))
+              at)))))))
 
 (defun +diagnostics--focus-mouse-tick ()
   "Poll mouse position and show/hide focus box."
