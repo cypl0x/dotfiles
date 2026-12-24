@@ -679,6 +679,9 @@ elements containing secrets; the kill ring also loses huge entries."
 ;; (insert-image (create-image FILE nil nil :width 800)).  Here an image is
 ;; made smaller, never larger.
 
+;; An Emacs built without a display (CI's) has no `image-size' at all.
+(declare-function image-size "image.c" (spec &optional pixels frame))
+
 (defun +perf-image-natural-width (file-or-data &optional data-p)
   "The width in pixels of the image FILE-OR-DATA as it is, or nil.
 DATA-P: it is the image's data, not its file's name."
