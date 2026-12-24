@@ -788,6 +788,9 @@ datapass then fails, so the old number would otherwise claim data left."
 (autoload '+claude-md/analytics (expand-file-name "lisp/+claude-md" doom-user-dir) nil t)
 (autoload '+analytics-ask (expand-file-name "lisp/+analytics-ask" doom-user-dir))
 (map! :leader :desc "CLAUDE.md analytics" "o l C" #'+claude-md/analytics)
+;; Every analytics page behind one key, with the same keys on each (+analytics.el).
+(load (expand-file-name "+analytics" (file-name-directory (or load-file-name buffer-file-name))) nil t)
+(map! :leader :desc "Analytics: all pages" "o l $" #'+analytics)
 ;; "analytics" is the illustrated kind (charts, figures), "report" the plain one.
 (define-obsolete-function-alias '+datapass/report #'+datapass/analytics "2026-12-05")
 (define-obsolete-function-alias '+prompt-analytics/report #'+prompt/analytics "2026-12-05")

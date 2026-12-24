@@ -2782,6 +2782,50 @@ findings stand, following the text; once saved it runs again."
     (save-excursion (goto-char (point-min)) (insert "X") (delete-char -1))
     (should-not (car (+suggest-sane-a (list (list " and more.")))))))
 
+(ert-deftest analytics/one-set-of-keys-for-every-page ()
+  "Each page is described once; a verb it lacks says so, and the top line
+names the pages and the keys that work here."
+  (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+  ;; No key twice among the verbs and the pages, and none of a page's own
+  ;; keys takes one of them.
+  (let ((shared (append (mapcar #'cadr +analytics-verbs)
+                        (mapcar (lambda (page) (plist-get (cdr page) :key)) +analytics-pages)
+                        '("?" "q"))))
+    (should (= (length shared) (length (delete-dups (copy-sequence shared)))))
+    (dolist (page +analytics-pages)
+      (dolist (more (plist-get (cdr page) :more))
+        (should-not (member (car more) shared)))
+      (should (fboundp (intern (format "+analytics/%s" (car page)))))))
+  (define-derived-mode test-analytics-page-mode special-mode "Test page")
+  (let* ((ranged nil)
+         (+analytics-pages
+          (append +analytics-pages
+                  `((test :key "9" :name "Test" :what "a page for the test"
+                          :command ignore :mode test-analytics-page-mode
+                          :range ,(lambda () (interactive) (setq ranged t))
+                          :more (("Z" "Zap it" ignore "zap") ("Y" "Only in the menu" ignore)))))))
+    (with-temp-buffer
+      (test-analytics-page-mode)
+      (+analytics-keys-mode 1)
+      (should (eq +analytics-last 'test))
+      (+analytics/range)
+      (should ranged)
+      (should (string-match-p "Test has no scope"
+                              (cadr (should-error (+analytics/scope) :type 'user-error))))
+      (let ((line (substring-no-properties (+analytics--header))))
+        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  9 Test" line))
+        (should (string-match-p "│  \\? all keys · r range · a ask · Z zap · q close" line))
+        (should-not (string-match-p "scope\\|export" line)))
+      ;; The page's own key is in its own map.
+      (should (eq (lookup-key (current-local-map) "Z") 'ignore))
+      ;; The menu: the verbs it has, its own, the pages.
+      (let ((groups (+analytics--menu-groups)))
+        (should (equal (mapcar (lambda (g) (aref g 0)) groups)
+                       '("Test analytics" "Only here" "Pages")))
+        (should (equal (mapcar #'car (cdr (append (car groups) nil))) '("r" "a")))))
+    (with-temp-buffer
+      (should-error (+analytics/range) :type 'user-error))))
+
 (ert-deftest suggest/drops-garbled-ones-and-writes-org-markup ()
   "One word over and over is no suggestion; Markdown in Org is put right."
   (should (+suggest-garbled-p "the the the the the the"))

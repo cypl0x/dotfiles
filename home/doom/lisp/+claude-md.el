@@ -22,11 +22,12 @@
 ;; SPC o l C or M-x +claude-md/analytics   (C-u: choose the file)
 ;;
 ;;   RET  on a suggestion: its diff; on a rule: go to it in the file
-;;   a    apply the suggestion at point (C-u a: to another file of the chain)
+;;   A    apply the suggestion at point (C-u A: to another file of the chain)
 ;;   x    dismiss it (U brings all dismissed ones back)
 ;;   n p  next, previous suggestion        TAB  next section
 ;;   R    review by a model, added to the suggestions (marked ✦)
-;;   ?    ask an agent about all this; it may use its tools
+;;   a    ask an agent about all this; it may use its tools
+;;   ?    every key (the keys all analytics pages share: +analytics.el)
 ;;   s    sessions of this project / of all projects
 ;;   f    another file             e  the findings as an Org buffer
 ;;   gr   again                    q  close
@@ -436,7 +437,7 @@ dismissed or applied; most worth it first."
                   (if (eq (plist-get s :source) 'model) (propertize "✦ " 'face 'font-lock-constant-face) "")
                   (propertize (plist-get s :title) 'face 'bold)
                   (propertize (pcase (plist-get s :op)
-                                ('add "   [a: add]") ('replace "   [a: replace]") ('delete "   [a: delete]")
+                                ('add "   [A: add]") ('replace "   [A: replace]") ('delete "   [A: delete]")
                                 (_ "   [yours to word]"))
                               'face 'shadow)
                   "\n")
@@ -831,7 +832,7 @@ dismissed or applied; most worth it first."
                'face 'shadow))
       (+claude-md--heading "Mark")
       (+claude-md--insert-score result)
-      (+claude-md--heading "What to change" "most worth it first · RET diff · a apply · x dismiss · R ask a model")
+      (+claude-md--heading "What to change" "most worth it first · RET diff · A apply · x dismiss · R ask a model")
       (+claude-md--insert-suggestions)
       (+claude-md--heading "Weight" "what is sent with every request")
       (+claude-md--insert-weight result)
@@ -874,13 +875,14 @@ dismissed or applied; most worth it first."
         (kbd "TAB") #'+claude-md/next-section
         (kbd "<tab>") #'+claude-md/next-section
         (kbd "<backtab>") #'+claude-md/previous-section
-        "a" #'+claude-md/apply
+        ;; a (ask), ?, s, f, e, g r: the keys of every analytics page (+analytics.el).
+        "A" #'+claude-md/apply
         "x" #'+claude-md/dismiss
         "U" #'+claude-md/undismiss
         "n" #'+claude-md/next-suggestion
         "p" #'+claude-md/previous-suggestion
         "R" #'+claude-md/review
-        "?" #'+claude-md/ask
+        "a" #'+claude-md/ask
         "s" #'+claude-md/scope
         "f" #'+claude-md/other-file
         "e" #'+claude-md/export

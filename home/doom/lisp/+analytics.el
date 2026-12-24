@@ -1,0 +1,322 @@
+;;; lisp/+analytics.el --- One set of keys for every analytics page -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;;
+;; The analytics pages (how Emacs is used, mobile data, prompts, familiar's
+;; requests, a CLAUDE.md) grew one by one, each with keys of its own.  Here
+;; they become one thing with five pages:
+;;
+;;   - The same key means the same on every page:
+;;
+;;       RET  open what is at point       r    range of time
+;;       s    scope (which data)          f    another file
+;;       e    export                      a    ask an agent about the figures
+;;       g r  refresh (g without evil)    q    close
+;;       1-5  the other pages             ?    every key of this page
+;;
+;;     A page that has no range says so; it does not do something else.
+;;     What only one page can do has a capital or a key of its own there
+;;     (CLAUDE.md: A apply, x dismiss, U bring back, R review).
+;;
+;;   - The line at the top of the window names the pages and the keys that
+;;     work on this one; it stays while the page scrolls.
+;;
+;;   - `?' opens a menu with every key of the page.  `SPC o l $' (M-x
+;;     +analytics) opens the page you were on last.
+;;
+;;   - M-x +analytics/ lists everything: the pages (+analytics/usage,
+;;     +analytics/datapass, +analytics/prompts, +analytics/familiar,
+;;     +analytics/claude-md) and the verbs (+analytics/range, …).  The older
+;;     names stay.  familiar's page keeps the name of its package,
+;;     `familiar-analytics': a `+' marks what belongs to this configuration.
+;;
+;; A page is described once, in `+analytics-pages'; keys, the top line and
+;; the menu come from there.  A new page: add it to the list.
+;;
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+
+(declare-function evil-define-key* "ext:evil-core" (state keymap key def &rest bindings))
+(declare-function evil-normalize-keymaps "ext:evil-core" (&optional state))
+(declare-function transient-parse-suffixes "ext:transient" (prefix suffixes))
+(declare-function transient-setup "ext:transient" (&optional name layout edit &rest params))
+(declare-function +analytics-ask "+analytics-ask" (&rest args))
+
+;; Known when this file is compiled too: the commands are made from them.
+(eval-and-compile
+(defconst +analytics-verbs
+  '((:act     "RET" "open"    "Open what is at point")
+    (:range   "r"   "range"   "Range of time")
+    (:scope   "s"   "scope"   "Scope: which data")
+    (:file    "f"   "file"    "Another file")
+    (:export  "e"   "export"  "Export")
+    (:ask     "a"   "ask"     "Ask an agent about the figures")
+    (:refresh "g r" "refresh" "Refresh"))
+  "What every page may be able to do: (VERB KEY WORD DESCRIPTION)."))
+
+(eval-and-compile
+(defconst +analytics-pages
+  '((usage
+     :key "1" :name "Usage" :what "how you use Emacs"
+     :command +usage/analytics :mode +usage-analytics-mode
+     :range +usage-analytics-range :refresh +usage-analytics-refresh :ask +usage/suggest
+     :more (("S" "Suggestions across all tools" +usage/suggest-everywhere "suggest")))
+    (datapass
+     :key "2" :name "Data" :what "mobile data"
+     :command +datapass/analytics :mode +datapass-analytics-mode
+     :range +datapass-analytics--range :refresh +datapass-analytics-refresh
+     :export +datapass-analytics--export-csv :ask +datapass-analytics--ai-analyze)
+    (prompts
+     :key "3" :name "Prompts" :what "what you ask and what it costs"
+     :command +prompt/analytics :mode +prompt-analytics-mode
+     :range +prompt-analytics--range :refresh +prompt-analytics-refresh
+     :export +prompt-analytics--export-csv :ask +prompt-analytics--ai-ask)
+    (familiar
+     :key "4" :name "familiar" :what "familiar's requests"
+     :command familiar-analytics :mode familiar-analytics-mode
+     :act familiar-analytics-visit :range familiar-analytics-range
+     :refresh familiar-analytics-refresh :export familiar-analytics-csv)
+    (claude-md
+     :key "5" :name "CLAUDE.md" :what "an instruction file beside your sessions"
+     :command +claude-md/analytics :mode +claude-md-mode
+     :act +claude-md/act :scope +claude-md/scope :file +claude-md/other-file
+     :export +claude-md/export :ask +claude-md/ask :refresh +claude-md/refresh
+     :more (("A" "Apply the suggestion" +claude-md/apply "apply")
+            ("x" "Dismiss it" +claude-md/dismiss "dismiss")
+            ("U" "Bring back the dismissed" +claude-md/undismiss)
+            ("R" "Ask a model to review" +claude-md/review "review")
+            ("n" "Next suggestion" +claude-md/next-suggestion)
+            ("p" "Previous suggestion" +claude-md/previous-suggestion)
+            ("TAB" "Next section" +claude-md/next-section))))
+  "The analytics pages: (ID . PLIST).
+:key, :name, :what, :command (opens the page), :mode (its major mode), a
+command for each verb of `+analytics-verbs' the page has, and :more, its
+own keys as (KEY DESCRIPTION COMMAND [WORD]); with WORD the key is named in
+the line at the top, the others only in the menu."))
+
+(defvar +analytics-last 'usage "The page looked at last (an id of `+analytics-pages').")
+
+(defun +analytics--page (&optional mode)
+  "The page (ID . PLIST) of MODE, by default of the current buffer."
+  (let ((mode (or mode major-mode)))
+    (cl-find-if (lambda (page) (provided-mode-derived-p mode (plist-get (cdr page) :mode)))
+                +analytics-pages)))
+
+(defun +analytics--do (verb)
+  "Do VERB on the current page, or say that the page has none."
+  (let* ((page (or (+analytics--page) (user-error "Not an analytics page")))
+         (command (plist-get (cdr page) verb))
+         (word (nth 2 (assq verb +analytics-verbs))))
+    (cond
+     (command (call-interactively command))
+     ;; Any page can be asked about: the agent is given what it shows.
+     ((eq verb :ask)
+      (require '+analytics-ask
+               (expand-file-name "+analytics-ask" (file-name-directory
+                                                   (or load-file-name buffer-file-name
+                                                       (locate-library "+analytics")))))
+      (+analytics-ask :title (format "%s analytics" (plist-get (cdr page) :name))
+                      :buffer (current-buffer)))
+     (t (user-error "%s has no %s (? shows what it has)" (plist-get (cdr page) :name) word)))))
+
+(defmacro +analytics--define-verbs ()
+  "Define a command +analytics/WORD for each of `+analytics-verbs'."
+  `(progn
+     ,@(mapcar
+        (pcase-lambda (`(,verb ,_key ,word ,description))
+          `(defun ,(intern (format "+analytics/%s" (if (eq verb :act) "open" word))) ()
+             ,(format "%s, on the analytics page you are on." description)
+             (interactive)
+             (+analytics--do ,verb)))
+        +analytics-verbs)))
+(+analytics--define-verbs)
+
+;;;; The pages
+
+(defun +analytics/go (id)
+  "Open the analytics page ID, in this window when you are on a page."
+  (interactive
+   (list (let* ((rows (mapcar (lambda (page)
+                                (cons (format "%-10s %s" (plist-get (cdr page) :name)
+                                              (plist-get (cdr page) :what))
+                                      (car page)))
+                              +analytics-pages))
+                (pick (completing-read "Analytics: " rows nil t)))
+           (cdr (assoc pick rows)))))
+  (let* ((page (or (assq id +analytics-pages) (user-error "No analytics page %s" id)))
+         (command (plist-get (cdr page) :command))
+         (display-buffer-overriding-action
+          (if (+analytics--page) '(display-buffer-same-window) display-buffer-overriding-action)))
+    (unless (commandp command) (user-error "%s is not available" command))
+    (setq +analytics-last id)
+    (call-interactively command)))
+
+(defmacro +analytics--define-pages ()
+  "Define a command +analytics/ID for each of `+analytics-pages'."
+  `(progn
+     ,@(mapcar
+        (lambda (page)
+          `(defun ,(intern (format "+analytics/%s" (car page))) ()
+             ,(format "The analytics page %s: %s." (plist-get (cdr page) :name)
+                      (plist-get (cdr page) :what))
+             (interactive)
+             (+analytics/go ',(car page))))
+        +analytics-pages)))
+(+analytics--define-pages)
+
+;; For the name the others have: the page itself is familiar's.
+(defalias '+familiar/analytics #'+analytics/familiar)
+
+;;;###autoload
+(defun +analytics ()
+  "Open analytics: the page you were on last (1-5 there go to the others)."
+  (interactive)
+  (+analytics/go +analytics-last))
+
+;;;; The line at the top
+
+(defgroup +analytics nil
+  "One set of keys for every analytics page."
+  :group 'tools)
+
+(defface +analytics-tab '((t :inherit shadow))
+  "A page's name in the line at the top."
+  :group '+analytics)
+(defface +analytics-tab-current '((t :inherit (bold mode-line-emphasis)))
+  "The current page's name in the line at the top."
+  :group '+analytics)
+(defface +analytics-key '((t :inherit help-key-binding))
+  "A key in the line at the top."
+  :group '+analytics)
+
+(defun +analytics--keys-here (page)
+  "The keys that work on PAGE: a list of (KEY . WORD), the verbs first."
+  (append
+   (cl-loop for (verb key word) in +analytics-verbs
+            when (or (plist-get (cdr page) verb) (eq verb :ask))
+            collect (cons key word))
+   (cl-loop for (key _description _command word) in (plist-get (cdr page) :more)
+            when word collect (cons key word))))
+
+(defun +analytics--header ()
+  "The line at the top of an analytics page: the pages, then its keys."
+  (let ((here (+analytics--page)))
+    (concat
+     " "
+     (mapconcat
+      (lambda (page)
+        (let ((current (eq (car page) (car here))))
+          (concat (propertize (plist-get (cdr page) :key) 'face '+analytics-key) " "
+                  (propertize (plist-get (cdr page) :name)
+                              'face (if current '+analytics-tab-current '+analytics-tab)))))
+      +analytics-pages "  ")
+     "   │  "
+     ;; The way to all keys first: the end of the line may be cut off.
+     (mapconcat (lambda (key)
+                  (concat (propertize (car key) 'face '+analytics-key) " " (cdr key)))
+                (append '(("?" . "all keys"))
+                        (and here (+analytics--keys-here here))
+                        '(("q" . "close")))
+                " · "))))
+
+;;;; The menu
+
+(defun +analytics--menu-groups ()
+  "The groups of the menu for the current page, as transient reads them."
+  (let* ((page (+analytics--page))
+         (verbs (cl-loop for (verb key _word description) in +analytics-verbs
+                         when (or (plist-get (cdr page) verb) (eq verb :ask))
+                         collect (list (if (eq verb :refresh) "g" key) description
+                                       (intern (format "+analytics/%s"
+                                                       (if (eq verb :act) "open"
+                                                         (nth 2 (assq verb +analytics-verbs))))))))
+         (more (plist-get (cdr page) :more)))
+    (delq nil
+          (list (vconcat (list (format "%s analytics" (plist-get (cdr page) :name))) verbs)
+                (and more (vconcat (list "Only here")
+                                   (mapcar (lambda (m) (seq-take m 3)) more)))
+                (vconcat (list "Pages")
+                         (mapcar (lambda (p)
+                                   (list (plist-get (cdr p) :key)
+                                         (format "%s: %s" (plist-get (cdr p) :name)
+                                                 (plist-get (cdr p) :what))
+                                         (intern (format "+analytics/%s" (car p)))))
+                                 +analytics-pages))))))
+
+(defun +analytics/menu ()
+  "Show every key of the analytics page you are on, and the other pages."
+  (interactive)
+  (unless (+analytics--page) (user-error "Not an analytics page"))
+  (require 'transient)
+  ;; Made anew each time: what it holds depends on the page.
+  (eval `(transient-define-prefix +analytics--menu ()
+           "The keys of an analytics page."
+           [,@(+analytics--menu-groups)])
+        t)
+  (transient-setup '+analytics--menu))
+
+;;;; The keys
+
+(defvar +analytics-keys-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'+analytics/open)
+    (define-key map "r" #'+analytics/range)
+    (define-key map "s" #'+analytics/scope)
+    (define-key map "f" #'+analytics/file)
+    (define-key map "e" #'+analytics/export)
+    (define-key map "a" #'+analytics/ask)
+    (define-key map "g" #'+analytics/refresh)
+    (define-key map "?" #'+analytics/menu)
+    (define-key map "h" #'+analytics/menu)
+    (dolist (page +analytics-pages)
+      (define-key map (plist-get (cdr page) :key) (intern (format "+analytics/%s" (car page)))))
+    map)
+  "The keys every analytics page has.")
+
+(with-eval-after-load 'evil
+  (when (fboundp 'evil-define-key*)
+    (evil-define-key* 'normal +analytics-keys-mode-map
+      (kbd "RET") #'+analytics/open
+      (kbd "<return>") #'+analytics/open
+      "r" #'+analytics/range
+      "s" #'+analytics/scope
+      "f" #'+analytics/file
+      "e" #'+analytics/export
+      "a" #'+analytics/ask
+      "gr" #'+analytics/refresh
+      "?" #'+analytics/menu
+      "q" #'quit-window)
+    (dolist (page +analytics-pages)
+      (evil-define-key* 'normal +analytics-keys-mode-map
+        (plist-get (cdr page) :key) (intern (format "+analytics/%s" (car page)))))))
+
+(define-minor-mode +analytics-keys-mode
+  "The keys and the top line every analytics page has (see +analytics.el)."
+  :lighter nil :keymap +analytics-keys-mode-map :group '+analytics
+  (if +analytics-keys-mode
+      (progn
+        (setq-local header-line-format '(:eval (+analytics--header)))
+        (when-let* ((page (+analytics--page)))
+          (setq +analytics-last (car page))
+          ;; The page's own keys, into its own map.
+          (when-let* ((map (current-local-map)))
+            (pcase-dolist (`(,key ,_ ,command . ,_) (plist-get (cdr page) :more))
+              (define-key map (kbd key) command)
+              (when (fboundp 'evil-define-key*)
+                (evil-define-key* 'normal map (kbd key) command)))))
+        (when (fboundp 'evil-normalize-keymaps) (evil-normalize-keymaps)))
+    (kill-local-variable 'header-line-format)))
+
+(dolist (page +analytics-pages)
+  (add-hook (intern (format "%s-hook" (plist-get (cdr page) :mode))) #'+analytics-keys-mode))
+
+;; Pages that are open already.
+(dolist (buffer (buffer-list))
+  (with-current-buffer buffer
+    (when (and (+analytics--page) (not +analytics-keys-mode))
+      (+analytics-keys-mode 1))))
+
+(provide '+analytics)
+;;; +analytics.el ends here

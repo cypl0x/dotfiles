@@ -428,7 +428,7 @@
 
     ;; 1. Title
     (insert (propertize "datapass: analytics" 'face '(:weight bold :height 1.4 :foreground "#89b4fa"))
-            (propertize (format "   %s · r range · gr refresh · a AI · e CSV · q close\n"
+            (propertize (format "   %s\n"
                                 (pcase +datapass-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
                         'face 'shadow))
 
@@ -594,10 +594,15 @@
   :interactive nil
   (setq buffer-read-only t))
 
+(defun +datapass-analytics-refresh ()
+  "Draw the page anew."
+  (interactive)
+  (+datapass-analytics--render))
+
 (when (fboundp 'evil-set-initial-state)
   (evil-set-initial-state '+datapass-analytics-mode 'normal)
   (evil-define-key 'normal +datapass-analytics-mode-map
-    "gr" (lambda () (interactive) (+datapass-analytics--render))
+    "gr" #'+datapass-analytics-refresh
     "r" #'+datapass-analytics--range
     "e" #'+datapass-analytics--export-csv
     "a" #'+datapass-analytics--ai-analyze

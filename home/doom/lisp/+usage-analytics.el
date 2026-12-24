@@ -327,7 +327,7 @@ BOUND have a key; UNBOUND are run with M-x three times or more and have none."
          (cancelled (plist-get (+usage--events-merged) :cancelled)))
     (erase-buffer)
     (insert (propertize "Usage analytics" 'face '(:inherit bold :height 1.5)) "\n"
-            (propertize (format "%s of flows · counts all time · local only · r range · g r refresh · q close\n"
+            (propertize (format "%s of flows · counts all time · local only\n"
                                 (if +usage-analytics-days (format "last %d days" +usage-analytics-days) "all days"))
                         'face 'shadow))
     (if (null events)

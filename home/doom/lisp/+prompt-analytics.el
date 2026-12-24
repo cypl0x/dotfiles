@@ -794,7 +794,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 
     ;; 1. Title
     (insert (propertize "prompt: analytics" 'face '(:weight bold :height 1.4 :foreground "#cba6f7"))
-            (propertize (format "   %s · r range · gr refresh · a ask AI · e CSV · q close\n"
+            (propertize (format "   %s\n"
                                 (pcase +prompt-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
                         'face 'shadow))
 
@@ -993,11 +993,17 @@ Its keys are bound in evil normal state to avoid conflicts."
   :interactive nil
   (setq buffer-read-only t))
 
+(defun +prompt-analytics-refresh ()
+  "Read the prompts anew and draw the page."
+  (interactive)
+  (setq +prompt-analytics--cache nil)
+  (+prompt-analytics--render)
+  (+prompt-analytics--agents-refresh))
+
 (when (fboundp 'evil-set-initial-state)
   (evil-set-initial-state '+prompt-analytics-mode 'normal)
   (evil-define-key 'normal +prompt-analytics-mode-map
-    "gr" (lambda () (interactive) (setq +prompt-analytics--cache nil) (+prompt-analytics--render)
-           (+prompt-analytics--agents-refresh))
+    "gr" #'+prompt-analytics-refresh
     "r" #'+prompt-analytics--range
     "a" #'+prompt-analytics--ai-ask
     "e" #'+prompt-analytics--export-csv
