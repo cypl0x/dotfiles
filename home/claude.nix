@@ -11,6 +11,7 @@
     "statusline.sh" = ./claude/statusline.sh;
     "context-watch.sh" = ./claude/context-watch.sh;
     "precompact.sh" = ./claude/precompact.sh;
+    "trace-edit.sh" = ./claude/trace-edit.sh;
   };
 in
   # Claude Code for the two people who use it: wap on the thinkpad, cypl0x on
