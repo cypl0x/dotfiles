@@ -18,9 +18,11 @@
       enable = true;
       openFirewall = false;
       mutableSettings = false;
-      host = "127.0.0.1";
-      port = 3000;
       settings = {
+        # The web interface, behind nginx only. (`host` and `port` beside
+        # `settings` are deprecated for this.)
+        http.address = "127.0.0.1:3000";
+
         users = [
           {
             name = "admin";
