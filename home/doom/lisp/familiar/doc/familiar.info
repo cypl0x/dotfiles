@@ -46,7 +46,7 @@ Asking
 * What goes along::
 * Words in the prompt::
 * The conversation::
-* While the agent answers::
+* While an answer is written::
 * An answer that waits to be read::
 * What an answer took, and how it is answered: What an answer took and how it is answered.
 * Earlier conversations::
@@ -181,7 +181,7 @@ active minibuffer included.
 * What goes along::
 * Words in the prompt::
 * The conversation::
-* While the agent answers::
+* While an answer is written::
 * An answer that waits to be read::
 * What an answer took, and how it is answered: What an answer took and how it is answered.
 * Earlier conversations::
@@ -236,7 +236,7 @@ follow-up moves the conversation over, and the one taking over is given
 what was said so far.
 
 
-File: familiar.info,  Node: The conversation,  Next: While the agent answers,  Prev: Words in the prompt,  Up: Asking
+File: familiar.info,  Node: The conversation,  Next: While an answer is written,  Prev: Words in the prompt,  Up: Asking
 
 3.3 The conversation
 ====================
@@ -244,10 +244,13 @@ File: familiar.info,  Node: The conversation,  Next: While the agent answers,  P
 An Org buffer.  It is saved under ‘familiar-ask-directory’, one file a
 conversation.  Once the prompt is sent its window is selected, at the
 end, so the answer can be read and followed up at once; with
-‘familiar-ask-select’ nil you stay where you asked.
+‘familiar-ask-select’ nil you stay where you asked.  A window follows
+the answer while its cursor is in the last line written, like ‘tail -f’:
+move up to read and it stays, go back to the end and it follows again
+(‘familiar-ask-auto-scroll’: ‘tail’, ‘t’ for always, ‘nil’ for never).
 
 Key         Command
--------------------------------------------------------------------
+----------------------------------------------------------------------------
 ‘RET’       at the end: follow up
 ‘C-c C-c’   send the follow-up
 ‘C-c C-k’   stop the answer being written
@@ -255,20 +258,23 @@ Key         Command
 ‘C-c $’     apply the first
 ‘C-c C-e’   export
 ‘C-c C-w’   show the conversation in a regular window
+‘C-c +’     ask the next prompt here; it waits while an answer is written
 
    In the prompt: ‘C-c '’ edits it in a buffer of its own (many lines),
 ‘C-r’ picks an earlier prompt, ‘C-SPC’ completes.
 
 
-File: familiar.info,  Node: While the agent answers,  Next: An answer that waits to be read,  Prev: The conversation,  Up: Asking
+File: familiar.info,  Node: While an answer is written,  Next: An answer that waits to be read,  Prev: The conversation,  Up: Asking
 
-3.4 While the agent answers
-===========================
+3.4 While an answer is written
+==============================
 
-A follow-up asked while the agent is still answering is not lost and
+A follow-up asked while an answer is still being written is not lost and
 does not interrupt: it waits, and is asked when the answer is complete.
 Several are asked in the order given.  The header line says how many
-wait.
+wait.  In the conversation ‘C-c +’ (‘familiar-ask-continue’) asks the
+next prompt this way; from elsewhere a follow-up does (‘@follow-up’, or
+the prefix argument).
 
    ‘M-x familiar-ask-queue’ shows them; one can be taken out, or asked
 before the others.  With a prefix argument all are taken out.  After you
@@ -276,7 +282,7 @@ stopped an answer (‘C-c C-k’) they wait until you ask one from there:
 what was asked next may no longer hold.
 
 
-File: familiar.info,  Node: An answer that waits to be read,  Next: What an answer took and how it is answered,  Prev: While the agent answers,  Up: Asking
+File: familiar.info,  Node: An answer that waits to be read,  Next: What an answer took and how it is answered,  Prev: While an answer is written,  Up: Asking
 
 3.5 An answer that waits to be read
 ===================================
@@ -939,40 +945,40 @@ work, without touching your session.  See ‘test/lab/README.org’.
 
 Tag Table:
 Node: Top215
-Node: Overview1435
-Node: Installation2995
-Node: Vanilla Emacs3802
-Node: Doom Emacs4577
-Node: Asking5026
-Node: What goes along5573
-Node: Words in the prompt6474
-Node: The conversation8061
-Node: While the agent answers9013
-Node: An answer that waits to be read9683
-Node: What an answer took and how it is answered10375
-Node: Earlier conversations11135
-Node: Tools12250
-Node: The agent13613
-Node: What it is13946
-Node: Choosing who answers14812
-Node: Models and effort15457
-Node: Emacs' tools for the agent16139
-Node: Starting ahead17116
-Node: The subscription's limits17545
-Node: Billing17989
-Node: Running a particular Claude Code18671
-Node: Another agent over ACP19111
-Node: Tasks19928
-Node: Completion20911
-Node: Org source blocks22015
-Node: Magit23460
-Node: The menu26543
-Node: Cost and analytics28114
-Node: History and prompts28865
-Node: Bridges31428
-Node: The socket and the bridge33477
-Node: Writing a transport36989
-Node: Development38753
+Node: Overview1438
+Node: Installation2998
+Node: Vanilla Emacs3805
+Node: Doom Emacs4580
+Node: Asking5029
+Node: What goes along5579
+Node: Words in the prompt6480
+Node: The conversation8067
+Node: While an answer is written9361
+Node: An answer that waits to be read10214
+Node: What an answer took and how it is answered10909
+Node: Earlier conversations11669
+Node: Tools12784
+Node: The agent14147
+Node: What it is14480
+Node: Choosing who answers15346
+Node: Models and effort15991
+Node: Emacs' tools for the agent16673
+Node: Starting ahead17650
+Node: The subscription's limits18079
+Node: Billing18523
+Node: Running a particular Claude Code19205
+Node: Another agent over ACP19645
+Node: Tasks20462
+Node: Completion21445
+Node: Org source blocks22549
+Node: Magit23994
+Node: The menu27077
+Node: Cost and analytics28648
+Node: History and prompts29399
+Node: Bridges31962
+Node: The socket and the bridge34011
+Node: Writing a transport37523
+Node: Development39287
 
 End Tag Table
 

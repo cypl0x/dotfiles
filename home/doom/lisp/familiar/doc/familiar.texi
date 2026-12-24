@@ -61,7 +61,7 @@ Asking
 * What goes along::
 * Words in the prompt::
 * The conversation::
-* While the agent answers::
+* While an answer is written::
 * An answer that waits to be read::
 * What an answer took@comma{} and how it is answered: What an answer took and how it is answered. 
 * Earlier conversations::
@@ -201,7 +201,7 @@ minibuffer included.
 * What goes along::
 * Words in the prompt::
 * The conversation::
-* While the agent answers::
+* While an answer is written::
 * An answer that waits to be read::
 * What an answer took@comma{} and how it is answered: What an answer took and how it is answered. 
 * Earlier conversations::
@@ -271,9 +271,12 @@ what was said so far.
 An Org buffer.  It is saved under @samp{familiar-ask-directory}@comma{} one file a
 conversation.  Once the prompt is sent its window is selected@comma{} at the end@comma{}
 so the answer can be read and followed up at once; with
-@samp{familiar-ask-select} nil you stay where you asked.
+@samp{familiar-ask-select} nil you stay where you asked.  A window follows the
+answer while its cursor is in the last line written@comma{} like @samp{tail -f}: move
+up to read and it stays@comma{} go back to the end and it follows again
+(@samp{familiar-ask-auto-scroll}: @samp{tail}@comma{} @samp{t} for always@comma{} @samp{nil} for never).
 
-@multitable {aaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@multitable {aaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem Key
 @tab Command
 @item @samp{RET}
@@ -290,17 +293,22 @@ so the answer can be read and followed up at once; with
 @tab export
 @item @samp{C-c C-w}
 @tab show the conversation in a regular window
+@item @samp{C-c +}
+@tab ask the next prompt here; it waits while an answer is written
 @end multitable
 
 In the prompt: @samp{C-c '} edits it in a buffer of its own (many lines)@comma{}
 @samp{C-r} picks an earlier prompt@comma{} @samp{C-SPC} completes.
 
-@node While the agent answers
-@section While the agent answers
+@node While an answer is written
+@section While an answer is written
 
-A follow-up asked while the agent is still answering is not lost and does
-not interrupt: it waits@comma{} and is asked when the answer is complete.  Several
-are asked in the order given.  The header line says how many wait.
+A follow-up asked while an answer is still being written is not lost and
+does not interrupt: it waits@comma{} and is asked when the answer is complete.
+Several are asked in the order given.  The header line says how many wait.
+In the conversation @samp{C-c +} (@samp{familiar-ask-continue}) asks the next
+prompt this way; from elsewhere a follow-up does (@samp{@@follow-up}@comma{} or the
+prefix argument).
 
 @samp{M-x familiar-ask-queue} shows them; one can be taken out@comma{} or asked before
 the others.  With a prefix argument all are taken out.  After you stopped an

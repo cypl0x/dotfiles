@@ -2266,3 +2266,91 @@ REPORT-FN is flymake's."
               (should (eobp))
               (should (= (length (window-list)) 2))))
         (kill-buffer conversation)))))
+
+(defvar gptel--request-alist)
+(ert-deftest familiar-ask/a-follow-up-waits-behind-an-answer-over-the-api ()
+  ;; Only the agent's answers were waited for: over the API a follow-up was
+  ;; sent into the answer still being written.
+  (skip-unless test-familiar-available)
+  (test-familiar-ask--asking
+   (let* ((sent 0)
+          (conversation (familiar-ask "one @api"))
+          (gptel--request-alist
+           (list (list 'a-process (gptel-make-fsm :info (list :buffer conversation)) #'ignore))))
+     (cl-letf (((symbol-function 'gptel-send) (lambda (&rest _) (cl-incf sent))))
+       (should (familiar-ask--answering-p conversation))
+       (familiar-ask-continue "two")
+       (should (= sent 0))
+       (with-current-buffer conversation
+         (should (= (length familiar-ask--queue) 1))
+         (should-not (string-match-p "two" (buffer-string))))
+       ;; Still answering: it goes on waiting.
+       (familiar-ask--queue-next conversation)
+       (should (= sent 0))
+       ;; The answer is complete: asked now.
+       (setq gptel--request-alist nil)
+       (should-not (familiar-ask--answering-p conversation))
+       (familiar-ask--queue-next conversation)
+       (should (= sent 1))
+       (with-current-buffer conversation
+         (should-not familiar-ask--queue)
+         (should (string-match-p "^\\*\\* two" (buffer-string))))))
+   ;; In the conversation the key for it.
+   (should (eq (lookup-key familiar-ask-mode-map (kbd "C-c +")) #'familiar-ask-continue))))
+
+(ert-deftest familiar-ask/a-window-follows-the-answer-while-at-its-end ()
+  (skip-unless test-familiar-available)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (insert "** question\n\nfirst line of the answer")
+      (let* ((reading (selected-window))
+             (other (split-window))
+             (add (lambda (text)
+                    (let ((before (point-max)))
+                      (save-excursion (goto-char (point-max)) (insert text))
+                      (familiar-ask--follow before (point-max))))))
+        (set-window-buffer reading (current-buffer))
+        (set-window-buffer other (current-buffer))
+        (let ((familiar-ask-auto-scroll 'tail))
+          ;; One window at the end, one further up reading the question.
+          (set-window-point reading (point-max))
+          (set-window-point other 3)
+          (funcall add ", going on\nand a second line")
+          (should (= (window-point reading) (point-max)))
+          (should (= (window-point other) 3))
+          ;; In the last line but not after its last character (evil's
+          ;; normal state): still following.
+          (set-window-point reading (- (point-max) 4))
+          (funcall add "\n\nthird")
+          (should (= (window-point reading) (point-max)))
+          ;; Gone up to read: left alone.  Back in the last line: again.
+          (set-window-point reading 5)
+          (funcall add " more")
+          (should (= (window-point reading) 5))
+          (set-window-point reading (- (point-max) 2))
+          (funcall add " and more")
+          (should (= (window-point reading) (point-max))))
+        ;; Always, and never.
+        (let ((familiar-ask-auto-scroll t))
+          (funcall add "!")
+          (should (= (window-point other) (point-max))))
+        (let ((familiar-ask-auto-scroll nil))
+          (set-window-point reading (point-max))
+          (funcall add "?")
+          (should (= (window-point reading) (1- (point-max)))))
+        ;; Over the API: the piece before point is followed.
+        (let ((familiar-ask-auto-scroll 'tail))
+          (set-window-point reading (point-max))
+          (set-window-point other 3)
+          (dotimes (_ 2)
+            (save-excursion
+              (goto-char (point-max))
+              (insert (propertize " piece\nof it" 'gptel 'response))
+              (familiar-ask--follow-stream))
+            ;; Followed a moment later, outside gptel's `save-excursion'.
+            (should familiar-ask--follow-timer)
+            (sleep-for 0.02)
+            (should-not familiar-ask--follow-timer))
+          (should (= (window-point reading) (point-max)))
+          (should (= (window-point other) 3)))))))

@@ -74,9 +74,16 @@
   "Where conversations are saved, one Org file each."
   :type 'directory :group 'familiar)
 
-(defcustom familiar-ask-auto-scroll nil
-  "Whether the conversation window follows the answer as it streams."
-  :type 'boolean :group 'familiar)
+(defcustom familiar-ask-auto-scroll 'tail
+  "Whether the conversation's windows follow the answer as it is written.
+`tail': a window follows while its cursor is in the last line written or
+below, like `tail -f'.  Move up to read and it stays where you are; go
+back to the end and it follows again.  t: always, wherever the cursor is.
+nil: never."
+  :type '(choice (const :tag "While the cursor is at the end" tail)
+                 (const :tag "Always" t)
+                 (const :tag "Never" nil))
+  :group 'familiar)
 
 (defcustom familiar-ask-select t
   "Whether asking moves to the conversation's window.
@@ -780,6 +787,7 @@ Loading this file again (a live reload) must not wrap them a second time.")
     (define-key map (kbd "C-c !") #'familiar-ask-apply)
     (define-key map (kbd "C-c $") #'familiar-ask-apply-first)
     (define-key map (kbd "C-c C-w") #'familiar-ask-raise)
+    (define-key map (kbd "C-c +") #'familiar-ask-continue)
     map)
   "Keymap of `familiar-ask-mode'.")
 
@@ -936,8 +944,7 @@ win over this mode's map;
       (setq familiar-ask--backend (familiar-ask--kept-backend)))
     (add-hook 'gptel-post-response-functions #'familiar-ask--after-response nil t)
     ;; Follow the answer as it streams, if wanted.
-    (when familiar-ask-auto-scroll
-      (add-hook 'gptel-post-stream-hook #'gptel-auto-scroll nil t))
+    (add-hook 'gptel-post-stream-hook #'familiar-ask--follow-stream nil t)
     ;; % doubled: a header line reads %-constructs in what :eval returns
     ;; ("56% of the week's window" showed as "56of …").
     (setq header-line-format
@@ -969,10 +976,27 @@ win over this mode's map;
 (defvar-local familiar-ask--echo nil
   "Non-nil when the answer being written goes to the echo area (@echo).")
 
+(defvar-local familiar-ask--stream-end nil
+  "Up to where the answer over the API has been followed, a marker.")
+
+(defvar-local familiar-ask--stream-now nil
+  "Where the answer over the API ends now, a marker.")
+
+(defvar-local familiar-ask--follow-timer nil
+  "The timer that lets the windows follow the pieces inserted since.")
+
 (defun familiar-ask--after-response (_beg _end)
   "Save the conversation (next tick: after the converter flush below).
 gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
   (let ((buf (current-buffer)))
+    (when (markerp familiar-ask--stream-end)
+      (set-marker familiar-ask--stream-end nil)
+      (setq familiar-ask--stream-end nil))
+    ;; What was asked meanwhile (`familiar-ask-continue'), after the
+    ;; saving below.  An answer over the API only: the end of an agent's
+    ;; turn asks its own, and not after the answer was stopped.
+    (unless (eq familiar-ask--backend 'agent)
+      (run-at-time 0.1 nil (lambda () (familiar-ask--queue-next buf))))
     (run-at-time 0 nil (lambda ()
                          (when (buffer-live-p buf)
                            (with-current-buffer buf
@@ -1682,14 +1706,57 @@ or, after Emacs restarted, the prompts after the count kept in the file."
   "Insert TEXT at the end of the turn being written, as PROPERTY wrote it.
 PROPERTY is the value of the `gptel' text property: `response' (default),
 or `ignore' for what a later API turn shouldn't be sent."
-  (let ((end (plist-get familiar-ask--agent-turn :end))
-        (inhibit-read-only t))
+  (let* ((end (plist-get familiar-ask--agent-turn :end))
+         (before (marker-position end))
+         (inhibit-read-only t))
     (save-excursion
       (goto-char end)
       (insert (propertize text 'gptel (or property 'response) 'front-sticky '(gptel))))
-    (when familiar-ask-auto-scroll
+    (familiar-ask--follow before (marker-position end))))
+
+(defun familiar-ask--follow (before end)
+  "Move this buffer's windows to END, where the answer now ends.
+BEFORE is where it ended a moment ago.  Which windows: see
+`familiar-ask-auto-scroll'.  With `tail', those whose cursor was in the
+last line written or below it (in evil's normal state the cursor cannot
+be after the last character, so \"at the very end\" would never hold)."
+  (when familiar-ask-auto-scroll
+    (let ((tail (save-excursion
+                  (goto-char before)
+                  (skip-chars-backward " \t\n")
+                  (line-beginning-position))))
       (dolist (win (get-buffer-window-list (current-buffer) nil t))
-        (set-window-point win (marker-position end))))))
+        (when (or (eq familiar-ask-auto-scroll t)
+                  (>= (window-point win) tail))
+          (set-window-point win end))))))
+
+(defun familiar-ask--follow-stream ()
+  "On `gptel-post-stream-hook': follow the piece just inserted before point.
+A moment later, not here: gptel inserts inside `save-excursion', which
+would put the selected window's cursor back where it was."
+  (let ((end (point))
+        (buf (current-buffer)))
+    (unless (markerp familiar-ask--stream-end)
+      ;; The first piece: followed from where the answer began.
+      (setq familiar-ask--stream-end
+            (copy-marker (or (previous-single-property-change end 'gptel) end))))
+    (if (markerp familiar-ask--stream-now)
+        (set-marker familiar-ask--stream-now end)
+      (setq familiar-ask--stream-now (copy-marker end)))
+    (unless familiar-ask--follow-timer
+      (setq familiar-ask--follow-timer
+            (run-at-time
+             0 nil
+             (lambda ()
+               (when (buffer-live-p buf)
+                 (with-current-buffer buf
+                   (setq familiar-ask--follow-timer nil)
+                   (when (and (markerp familiar-ask--stream-end)
+                              (markerp familiar-ask--stream-now))
+                     (familiar-ask--follow (marker-position familiar-ask--stream-end)
+                                           (marker-position familiar-ask--stream-now))
+                     (set-marker familiar-ask--stream-end
+                                 (marker-position familiar-ask--stream-now)))))))))))
 
 (defun familiar-ask--agent-tool (event)
   "Show the tool call EVENT in the turn being written, folded, like gptel's."
@@ -2065,13 +2132,23 @@ indented.  NAME may carry an MCP server's prefix."
              (length familiar-ask--queue)))
   buf)
 
+(defvar gptel--request-alist)
+
+(defun familiar-ask--answering-p (buf)
+  "Non-nil while an answer is being written in BUF: by the agent, or over the API."
+  (or (buffer-local-value 'familiar-ask--agent-turn buf)
+      (and (boundp 'gptel--request-alist)
+           (cl-some (lambda (request)
+                      (eq (plist-get (gptel-fsm-info (cadr request)) :buffer) buf))
+                    gptel--request-alist))))
+
 (defun familiar-ask--queue-next (buf)
-  "Ask the oldest prompt waiting in BUF, if its agent is free.
+  "Ask the oldest prompt waiting in BUF, if nothing is being answered there.
 Only while BUF is the running conversation: a follow-up goes to that one."
   (when (buffer-live-p buf)
     (with-current-buffer buf
       (when (and familiar-ask--queue
-                 (not familiar-ask--agent-turn)
+                 (not (familiar-ask--answering-p buf))
                  (eq buf (get-buffer familiar-ask--buffer-name)))
         (let ((args (pop familiar-ask--queue)))
           (force-mode-line-update)
@@ -2809,8 +2886,8 @@ add tools for this turn (`familiar-ask-turn-tools-functions'); MODEL
 BACKEND `agent': the coding agent answers (MODEL then (claude . NAME), or a
 tier named in PROMPT), else gptel."
   (if-let* ((running (and follow (get-buffer familiar-ask--buffer-name)))
-            ((buffer-local-value 'familiar-ask--agent-turn running)))
-      ;; The agent is still writing there: this is asked when it is done.
+            ((familiar-ask--answering-p running)))
+      ;; An answer is still being written there: this is asked when it is done.
       (familiar-ask--enqueue
        running (list prompt follow echo origin keywords model backend))
     (familiar-ask--send-now prompt follow echo origin keywords model backend)))
@@ -2907,7 +2984,10 @@ ORIGIN is where it was asked from, as `familiar-ask--capture' describes."
 ;;;###autoload
 (defun familiar-ask-continue (prompt &optional origin)
   "Ask PROMPT in the running conversation (like @follow-up).
-ORIGIN is where it was asked from, as `familiar-ask--capture' describes."
+At once when nothing is being answered there; else it waits its turn and
+is asked when the answer is complete (`familiar-ask-queue' shows what
+waits).  ORIGIN is where it was asked from, as `familiar-ask--capture'
+describes."
   (interactive
    (let ((origin (familiar-ask--capture)))
      (setq familiar-ask--origin origin)

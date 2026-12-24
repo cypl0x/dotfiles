@@ -138,7 +138,10 @@ what was said so far.
 An Org buffer.  It is saved under =familiar-ask-directory=, one file a
 conversation.  Once the prompt is sent its window is selected, at the end,
 so the answer can be read and followed up at once; with
-=familiar-ask-select= nil you stay where you asked.
+=familiar-ask-select= nil you stay where you asked.  A window follows the
+answer while its cursor is in the last line written, like =tail -f=: move
+up to read and it stays, go back to the end and it follows again
+(=familiar-ask-auto-scroll=: =tail=, =t= for always, =nil= for never).
 
 | Key       | Command                                                    |
 |-----------+------------------------------------------------------------|
@@ -149,15 +152,19 @@ so the answer can be read and followed up at once; with
 | =C-c $=   | apply the first                                            |
 | =C-c C-e= | export                                                     |
 | =C-c C-w= | show the conversation in a regular window                  |
+| =C-c +=   | ask the next prompt here; it waits while an answer is written |
 
 In the prompt: =C-c '= edits it in a buffer of its own (many lines),
 =C-r= picks an earlier prompt, =C-SPC= completes.
 
-** While the agent answers
+** While an answer is written
 
-A follow-up asked while the agent is still answering is not lost and does
-not interrupt: it waits, and is asked when the answer is complete.  Several
-are asked in the order given.  The header line says how many wait.
+A follow-up asked while an answer is still being written is not lost and
+does not interrupt: it waits, and is asked when the answer is complete.
+Several are asked in the order given.  The header line says how many wait.
+In the conversation =C-c += (=familiar-ask-continue=) asks the next
+prompt this way; from elsewhere a follow-up does (=@follow-up=, or the
+prefix argument).
 
 =M-x familiar-ask-queue= shows them; one can be taken out, or asked before
 the others.  With a prefix argument all are taken out.  After you stopped an
