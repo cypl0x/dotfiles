@@ -1047,10 +1047,17 @@ Of a macro, the function that expands it."
               (fn (if (eq (car-safe def) 'macro) (cdr def) def)))
          (and (interpreted-function-p fn) fn))))
 
+(defvar +perf-compile--dirs (make-hash-table :test #'equal)
+  "Directory of a loaded file → whether it lies in one of the roots.
+Kept between scans: finding it out is a system call per directory.")
+
+(defvar +perf-compile--queue nil
+  "The symbols still to look at in this round of `+perf-compile-some'.")
+
 (defun +perf-compile--candidates ()
   "The symbols with an interpreted function from one of the roots."
   (let ((roots (+perf-compile--roots))
-        (names (make-hash-table :test #'equal))
+        (names +perf-compile--dirs)
         found)
     (dolist (entry load-history)
       (when (and (stringp (car entry))
@@ -1112,15 +1119,19 @@ Return `compiled'; `put-off' when it calls something not defined yet;
 
 (defun +perf-compile-some (&optional seconds)
   "Compile interpreted functions of this configuration for SECONDS (0.05).
-Return how many are still to do (those put off don't count)."
+Return how many of this round are still to look at."
+  ;; The list is made once a round and worked off over the slices: making
+  ;; it takes longer than a slice in a long-lived Emacs, and a slice that
+  ;; started with it never got to compile anything.
+  (unless +perf-compile--queue
+    (setq +perf-compile--queue (+perf-compile--candidates)))
   (let ((until (+ (float-time) (or seconds 0.05)))
-        (todo (+perf-compile--candidates))
-        (left 0))
-    (while todo
-      (if (> (float-time) until)
-          (setq left (length todo) todo nil)
-        (+perf-compile--try (pop todo))))
-    left))
+        (worked nil))
+    (while (and +perf-compile--queue
+                (or (not worked) (< (float-time) until)))
+      (setq worked t)
+      (+perf-compile--try (pop +perf-compile--queue)))
+    (length +perf-compile--queue)))
 
 (defun +perf-compile-idle ()
   "At idle: compile what is interpreted, a slice at a time while Emacs stays idle."

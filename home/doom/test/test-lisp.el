@@ -6947,6 +6947,8 @@ the connection open and says nothing when ANSWER is nil."
          (+perf-compile-roots (list root))
          (+perf-compile-counts (list 0 0 0))
          (+perf-compile--refused (make-hash-table :test #'eq))
+         (+perf-compile--dirs (make-hash-table :test #'equal))
+         (+perf-compile--queue nil)
          (doom-user-dir nil))
     (unwind-protect
         (progn
@@ -6970,7 +6972,14 @@ the connection open and says nothing when ANSWER is nil."
             (should (memq 'test-perf-compile-macro candidates))
             (should-not (memq 'test-perf-compile-foreign candidates))
             (should-not (memq 'test-perf-compile-debugged candidates)))
-          (should (= (+perf-compile-some 5) 0))
+          ;; A slice with no time at all still does one, and the round goes
+          ;; on from there: the list is not made again for every slice.
+          (let ((left (+perf-compile-some 0)))
+            (should (= left (length (+perf-compile--candidates))))
+            (cl-letf (((symbol-function '+perf-compile--candidates)
+                       (lambda () (error "listed again within a round"))))
+              (should (= (+perf-compile-some 0) (1- left)))
+              (should (= (+perf-compile-some 5) 0))))
           (should (compiled-function-p (symbol-function 'test-perf-compile-plain)))
           (should (equal (test-perf-compile-plain 3) '(3 6)))
           (should (compiled-function-p (symbol-function 'test-perf-compile-closure)))
