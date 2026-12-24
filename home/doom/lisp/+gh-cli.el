@@ -84,8 +84,10 @@
     (compilation-start command 'compilation-mode
                        (lambda (_) (or name (format "*gh %s*" (string-join (seq-take args 2) " ")))))))
 
-(defun +gh-cli-async (args &optional done)
-  "Run gh with ARGS in the background; DONE gets the output on success."
+(defun +gh-cli-async (args &optional done failed)
+  "Run gh with ARGS in the background; DONE gets the output on success.
+FAILED, if given, gets it when gh exits with an error (which the echo
+area reports either way)."
   (let ((buf (generate-new-buffer " *gh*"))
         (default-directory temporary-file-directory))
     (make-process :name "gh" :buffer buf :command (cons "gh" args) :noquery t
@@ -94,8 +96,8 @@
                                 (let ((out (with-current-buffer buf (string-trim (buffer-string)))))
                                   (kill-buffer buf)
                                   (if (zerop (process-exit-status proc))
-                                      (if done (funcall done out) (message "gh: %s" (car (last (split-string out "\n" t))))))
-                                  (unless (zerop (process-exit-status proc))
+                                      (if done (funcall done out) (message "gh: %s" (car (last (split-string out "\n" t)))))
+                                    (when failed (funcall failed out))
                                     (message "gh %s failed: %s" (car args) out))))))))
 
 ;;;; Every command: the palette
@@ -194,15 +196,27 @@ With TITLE-P the first line is the title.  INITIAL: text to start with."
     (when (fboundp 'evil-insert-state) (evil-insert-state))
     buf))
 
+(defvar +gh-compose--sending nil
+  "While a compose buffer sends: nil, or t once a background gh has it.
+`+gh-cli--send' sets it: the buffer then lives until gh has succeeded.")
+
 (defun +gh-compose-send ()
-  "Send what's written."
+  "Send what's written.
+The buffer goes out of sight and is killed once GitHub has taken the
+text; should gh fail (offline, a rejected title), it comes back as it
+was, so nothing written is lost."
   (interactive)
   (let* ((text (string-trim (buffer-string)))
          (title (and +gh-compose--title-p (car (split-string text "\n"))))
-         (body (if +gh-compose--title-p (string-trim (string-join (cdr (split-string text "\n")) "\n")) text)))
+         (body (if +gh-compose--title-p (string-trim (string-join (cdr (split-string text "\n")) "\n")) text))
+         (buffer (current-buffer))
+         (+gh-compose--sending buffer))
     (when (and +gh-compose--title-p (string-empty-p (or title ""))) (user-error "The first line (the title) is empty"))
     (funcall +gh-compose--send title body)
-    (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer))))
+    (if (eq +gh-compose--sending t)
+        (when-let* ((window (get-buffer-window buffer)))
+          (quit-window nil window))
+      (let ((kill-buffer-query-functions nil)) (set-buffer-modified-p nil) (kill-buffer buffer)))))
 
 (defun +gh-compose-cancel ()
   "Drop what's written."
@@ -214,11 +228,22 @@ With TITLE-P the first line is the title.  INITIAL: text to start with."
   (make-temp-file "gh-body" nil ".md" body))
 
 (defun +gh-cli--send (args body &optional then)
-  "gh ARGS with BODY as --body-file, in the background; THEN gets the output."
-  (let ((file (+gh-cli--body-file body)))
+  "gh ARGS with BODY as --body-file, in the background; THEN gets the output.
+Called while a compose buffer sends, that buffer is kept until gh is
+through: killed on success, shown again on failure."
+  (let ((file (+gh-cli--body-file body))
+        (compose (and (bufferp +gh-compose--sending) +gh-compose--sending)))
+    (when compose (setq +gh-compose--sending t))
     (+gh-cli-async (append args (list "--body-file" file))
-                   (lambda (out) (delete-file file)
-                     (if then (funcall then out) (message "GitHub: %s" (car (last (split-string out "\n" t)))))))))
+                   (lambda (out)
+                     (delete-file file)
+                     (when (buffer-live-p compose)
+                       (with-current-buffer compose (set-buffer-modified-p nil))
+                       (let ((kill-buffer-query-functions nil)) (kill-buffer compose)))
+                     (if then (funcall then out) (message "GitHub: %s" (car (last (split-string out "\n" t))))))
+                   (lambda (_out)
+                     (delete-file file)
+                     (when (buffer-live-p compose) (pop-to-buffer compose))))))
 
 (defun +gh/issue-create (place)
   "Write a new issue for PLACE's repository."
@@ -250,13 +275,16 @@ With TITLE-P the first line is the title.  INITIAL: text to start with."
   "A gist of the region BEG..END (the buffer without one); PUBLIC with a prefix."
   (interactive (if (use-region-p) (list (region-beginning) (region-end) current-prefix-arg)
                  (list (point-min) (point-max) current-prefix-arg)))
-  (let* ((name (if buffer-file-name (file-name-nondirectory buffer-file-name) "snippet.txt"))
-         (dir (make-temp-file "gist" t))
-         (file (expand-file-name name dir)))
-    (write-region beg end file nil 'silent)
+  (let ((name (if buffer-file-name (file-name-nondirectory buffer-file-name) "snippet.txt")))
+    ;; Asked first: the copy for gh is written only once it is wanted, and
+    ;; removed again whether gh takes it or not.
     (when (y-or-n-p (format "Create a %s gist of %s (%d characters)? " (if public "PUBLIC" "secret") name (- end beg)))
-      (+gh-cli-async (append (list "gist" "create" file) (and public '("--public")))
-                     (lambda (url) (delete-directory dir t) (kill-new url) (message "Gist: %s (copied)" url))))))
+      (let* ((dir (make-temp-file "gist" t))
+             (file (expand-file-name name dir)))
+        (write-region beg end file nil 'silent)
+        (+gh-cli-async (append (list "gist" "create" file) (and public '("--public")))
+                       (lambda (url) (delete-directory dir t) (kill-new url) (message "Gist: %s (copied)" url))
+                       (lambda (_out) (delete-directory dir t)))))))
 
 ;;;; Issues and pull requests: actions
 
@@ -590,16 +618,27 @@ checked out, and the issue assigned to you."
     (display-buffer buf)
     buf))
 
+(defvar-local +gh-preview--target nil
+  "(REPO . NAME) of this buffer's GitHub preview: REPO for links, NAME its buffer.")
+
+(defun +gh-preview-refresh-h ()
+  "On save: render this buffer's preview again, while that is still open.
+Its preview closed, the buffer stops asking GitHub at every save."
+  (if (and +gh-preview--target (get-buffer (cdr +gh-preview--target)))
+      (+gh-cli--render-markdown (buffer-string) (car +gh-preview--target) (cdr +gh-preview--target))
+    (setq +gh-preview--target nil)
+    (remove-hook 'after-save-hook #'+gh-preview-refresh-h t)))
+
 (defun +gh/preview ()
-  "This Markdown buffer as GitHub renders it, refreshed on each save."
+  "This Markdown buffer as GitHub renders it, refreshed on each save.
+Kill the preview buffer to stop that."
   (interactive)
-  (let* ((src (current-buffer))
-         (repo (ignore-errors (+gh--repo-arg (+gh--remote-place (+gh--local-repo-dir)))))
-         (name (format "*GitHub preview: %s*" (buffer-name)))
-         (render (lambda () (+gh-cli--render-markdown (with-current-buffer src (buffer-string)) repo name))))
-    (funcall render)
-    (add-hook 'after-save-hook render nil t)
-    (message "Preview refreshes when you save")))
+  (let ((repo (ignore-errors (+gh--repo-arg (+gh--remote-place (+gh--local-repo-dir)))))
+        (name (format "*GitHub preview: %s*" (buffer-name))))
+    (setq +gh-preview--target (cons repo name))
+    (+gh-cli--render-markdown (buffer-string) repo name)
+    (add-hook 'after-save-hook #'+gh-preview-refresh-h nil t)
+    (message "Preview refreshes when you save; kill it to stop")))
 
 ;;;; Local branches: clean up what's merged or gone
 

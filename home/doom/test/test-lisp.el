@@ -5354,3 +5354,73 @@ recent, undated and half-done ones stay."
           (should (+firefox--newer-p new (expand-file-name "missing" dir)))
           (should-not (+firefox--newer-p (expand-file-name "missing" dir) old)))
       (delete-directory dir t))))
+
+(ert-deftest gh-cli/what-you-wrote-survives-a-failing-gh ()
+  ;; The compose buffer was killed as soon as gh started; offline or with a
+  ;; rejected title only the echo area knew, and the text was gone.
+  (load (expand-file-name "+gh-cli" test-lisp-dir) nil t)
+  (let (calls sent buffer)
+    (cl-letf (((symbol-function '+gh-cli-async)
+               (lambda (args &optional done failed) (push (list args done failed) calls)))
+              ((symbol-function 'pop-to-buffer) (lambda (b &rest _) (set-buffer b)))
+              ((symbol-function 'quit-window) #'ignore)
+              ((symbol-function 'evil-insert-state) #'ignore))
+      (unwind-protect
+          (progn
+            (setq buffer
+                  (+gh-compose "*test compose*" "New issue"
+                               (lambda (title body)
+                                 (setq sent (list title body))
+                                 (+gh-cli--send (list "issue" "create" "--title" title) body))
+                               t))
+            (with-current-buffer buffer
+              (insert "A title\n\nThe body\nof it")
+              (+gh-compose-send))
+            (should (equal sent '("A title" "The body\nof it")))
+            ;; gh runs: the buffer is still there
+            (should (buffer-live-p buffer))
+            (let* ((call (car calls))
+                   (file (car (last (car call)))))
+              (should (equal (seq-take (car call) 4) '("issue" "create" "--title" "A title")))
+              (should (file-exists-p file))
+              ;; gh failed: the body file goes, the text stays
+              (funcall (nth 2 call) "HTTP 422")
+              (should-not (file-exists-p file))
+              (should (buffer-live-p buffer))
+              (should (string-search "The body" (with-current-buffer buffer (buffer-string)))))
+            ;; again, and this time GitHub takes it
+            (with-current-buffer buffer (+gh-compose-send))
+            (let ((file (car (last (car (car calls))))))
+              (funcall (nth 1 (car calls)) "https://github.com/o/r/issues/1")
+              (should-not (file-exists-p file))
+              (should-not (buffer-live-p buffer)))
+            ;; a sender that does not go through gh in the background: as before
+            (setq buffer (+gh-compose "*test compose 2*" "x" (lambda (_title _body) nil)))
+            (with-current-buffer buffer (insert "text") (+gh-compose-send))
+            (should-not (buffer-live-p buffer)))
+        (dolist (name '("*test compose*" "*test compose 2*"))
+          (when (get-buffer name)
+            (with-current-buffer name (set-buffer-modified-p nil))
+            (kill-buffer name)))))))
+
+(ert-deftest gh-cli/preview-hook-is-one-and-goes-with-the-preview ()
+  (load (expand-file-name "+gh-cli" test-lisp-dir) nil t)
+  (let (rendered)
+    (cl-letf (((symbol-function '+gh-cli--render-markdown)
+               (lambda (_text _repo name) (push name rendered) (get-buffer-create name)))
+              ((symbol-function '+gh--local-repo-dir) (lambda () (error "No repository"))))
+      (with-temp-buffer
+        (rename-buffer "preview-src" t)
+        (insert "# hi")
+        (+gh/preview)
+        (+gh/preview)
+        (let ((name (cdr +gh-preview--target)))
+          (should (equal (seq-count (lambda (f) (eq f '+gh-preview-refresh-h)) after-save-hook) 1))
+          (should (= (length rendered) 2))
+          (run-hooks 'after-save-hook)
+          (should (= (length rendered) 3))
+          ;; the preview closed: the next save renders nothing and unhooks
+          (kill-buffer name)
+          (run-hooks 'after-save-hook)
+          (should (= (length rendered) 3))
+          (should-not (memq '+gh-preview-refresh-h after-save-hook)))))))
