@@ -62,14 +62,27 @@ With it, the agent section shows what the subscription saved.")
 
 ;;;; Prices
 
+(defvar +prompt-analytics-agents--price-memo nil
+  "(PRICES . HASH): for the price table PRICES, model → its prices or `none'.
+A page asks for the price of each of tens of thousands of answers, which
+name a handful of models.")
+
 (defun +prompt-analytics-agents-prices-for (model)
   "(INPUT OUTPUT CACHE-READ) for MODEL (a string), or nil."
-  (let (best)
-    (dolist (p +prompt-analytics-agents-prices)
-      (when (and (string-prefix-p (car p) model)
-                 (or (null best) (> (length (car p)) (length (car best)))))
-        (setq best p)))
-    (cdr best)))
+  (unless (eq (car +prompt-analytics-agents--price-memo) +prompt-analytics-agents-prices)
+    (setq +prompt-analytics-agents--price-memo
+          (cons +prompt-analytics-agents-prices (make-hash-table :test #'equal))))
+  (let* ((memo (cdr +prompt-analytics-agents--price-memo))
+         (known (gethash model memo)))
+    (cond ((eq known 'none) nil)
+          (known)
+          (t (let (best)
+               (dolist (p +prompt-analytics-agents-prices)
+                 (when (and (string-prefix-p (car p) model)
+                            (or (null best) (> (length (car p)) (length (car best)))))
+                   (setq best p)))
+               (puthash model (or (cdr best) 'none) memo)
+               (cdr best))))))
 
 (defun +prompt-analytics-agents-cost (row)
   "What ROW (one answer) would have cost at API prices, in USD."
@@ -208,17 +221,33 @@ Each row ends with SESSION (the log's name) and PROJECT."
               (setq out (append (directory-files tdir t "\\.md\\'") out)))))))
     (delete-dups out)))
 
+(defvar +prompt-analytics-agents--prompt-times (make-hash-table :test #'equal)
+  "Transcript FILE → (SIZE MTIME TIMES): the prompts in it, once read.
+A transcript that has not changed is not read again for every drawing.")
+
+(defun +prompt-analytics-agents--file-prompt-times (file)
+  "Times of the prompts typed in the agent-shell transcript FILE."
+  (let* ((attributes (file-attributes file))
+         (size (file-attribute-size attributes))
+         (mtime (file-attribute-modification-time attributes))
+         (known (gethash file +prompt-analytics-agents--prompt-times)))
+    (if (and known (equal (nth 0 known) size) (equal (nth 1 known) mtime))
+        (nth 2 known)
+      (let (times)
+        (with-temp-buffer
+          (insert-file-contents file)
+          (goto-char (point-min))
+          (while (re-search-forward "^## User (\\([0-9-]+ [0-9:]+\\))" nil t)
+            (push (float-time (date-to-time (match-string 1))) times)))
+        (puthash file (list size mtime times) +prompt-analytics-agents--prompt-times)
+        times))))
+
 (defun +prompt-analytics-agents-prompt-times (files &optional since)
   "Times of the prompts typed in agent-shell FILES, at or after SINCE."
   (let ((since (and since (float-time since))) out)
-    (with-temp-buffer
-      (dolist (f files)
-        (erase-buffer)
-        (insert-file-contents f)
-        (goto-char (point-min))
-        (while (re-search-forward "^## User (\\([0-9-]+ [0-9:]+\\))" nil t)
-          (let ((time (float-time (date-to-time (match-string 1)))))
-            (unless (and since (< time since)) (push time out))))))
+    (dolist (file files)
+      (dolist (time (+prompt-analytics-agents--file-prompt-times file))
+        (unless (and since (< time since)) (push time out))))
     out))
 
 ;;;; Drawing
@@ -357,16 +386,23 @@ With PROJECTS (names), only what was asked and answered in those."
         (cl-flet ((table (title groups)
                     (insert "\n" (propertize (format "  %-24s %9s %8s %8s %10s\n" title "sessions" "answers" "out" "API $")
                                              'face 'shadow))
-                    (dolist (g (seq-take (sort groups (lambda (a b)
-                                                        (> (apply #'+ (mapcar #'+prompt-analytics-agents-cost (cdr a)))
-                                                           (apply #'+ (mapcar #'+prompt-analytics-agents-cost (cdr b))))))
-                                         8))
+                    ;; A group's cost is added up once, not in every comparison
+                    ;; of the sort: that was 760 000 additions for a page.
+                    (pcase-dolist (`(,cost . ,g)
+                                   (seq-take
+                                    (sort (mapcar (lambda (g)
+                                                    (cons (apply #'+ 0 (mapcar #'+prompt-analytics-agents-cost
+                                                                               (cdr g)))
+                                                          g))
+                                                  groups)
+                                          (lambda (a b) (> (car a) (car b))))
+                                    8))
                       (insert (format "  %-24s %9d %8s %8s %10.2f\n"
                                       (truncate-string-to-width (format "%s" (car g)) 24 nil nil "…")
                                       (length (delete-dups (mapcar (lambda (r) (nth 9 r)) (cdr g))))
                                       (+prompt-analytics-agents--k (length (cdr g)))
                                       (+prompt-analytics-agents--k (funcall sum 5 (cdr g)))
-                                      (apply #'+ (mapcar #'+prompt-analytics-agents-cost (cdr g))))))))
+                                      cost)))))
           (table "From" by-source)
           (table "Model" by-model)
           (table "Project" by-project))))))

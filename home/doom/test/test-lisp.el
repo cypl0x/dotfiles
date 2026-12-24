@@ -7711,3 +7711,39 @@ across midnight and a month's end; what types is remembered on the symbol."
       (should (= calls 1))
       (+usage-analytics-keys-to-learn (copy-sequence events))
       (should (= calls 2)))))
+
+(ert-deftest prompt-analytics-agents/prices-and-transcripts-are-looked-up-once ()
+  "A model's price is remembered until the price table changes, also that
+a model has none; a transcript is read again only when it has changed."
+  (load (expand-file-name "+prompt-analytics-agents" test-lisp-dir) nil t)
+  (let ((+prompt-analytics-agents--price-memo nil))
+    (should (equal (+prompt-analytics-agents-prices-for "claude-opus-5-5") '(4.0 20.0 0.20)))
+    (should-not (+prompt-analytics-agents-prices-for "gpt-9"))
+    (should-not (+prompt-analytics-agents-prices-for "gpt-9"))
+    (should (equal (+prompt-analytics-agents-prices-for "claude-opus-5-5") '(4.0 20.0 0.20)))
+    (let ((+prompt-analytics-agents-prices '(("gpt" 1.0 2.0 0.1))))
+      (should (equal (+prompt-analytics-agents-prices-for "gpt-9") '(1.0 2.0 0.1)))
+      (should-not (+prompt-analytics-agents-prices-for "claude-opus-5-5"))))
+  (let ((file (make-temp-file "transcript" nil ".md"))
+        (+prompt-analytics-agents--prompt-times (make-hash-table :test #'equal))
+        (reads 0))
+    (unwind-protect
+        (cl-letf* ((real (symbol-function 'insert-file-contents))
+                   ((symbol-function 'insert-file-contents)
+                    (lambda (&rest args) (cl-incf reads) (apply real args))))
+          (with-temp-file file
+            (insert "## User (2026-12-01 10:00:00)\nfirst\n\n## User (2026-12-20 10:00:00)\nsecond\n"))
+          (setq reads 0)
+          (should (= (length (+prompt-analytics-agents-prompt-times (list file))) 2))
+          (should (= (length (+prompt-analytics-agents-prompt-times
+                              (list file) (date-to-time "2026-12-10 00:00:00")))
+                     1))
+          (should (= reads 1))
+          ;; It grew: read again.
+          (with-temp-file file
+            (insert "## User (2026-12-01 10:00:00)\nfirst\n\n## User (2026-12-20 10:00:00)\nsecond\n"
+                    "\n## User (2026-12-24 10:00:00)\nthird\n"))
+          (setq reads 0)
+          (should (= (length (+prompt-analytics-agents-prompt-times (list file))) 3))
+          (should (= reads 1)))
+      (delete-file file))))
