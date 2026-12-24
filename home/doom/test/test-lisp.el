@@ -1157,6 +1157,20 @@ and meanings learned before that are dropped."
     (puthash (vector 'test-perf-later-fn nil) 10 log)
     (should-not (+perf-freeze-culprits log))))
 
+(ert-deftest perf/a-command-starts-with-no-samples-of-earlier-ones ()
+  ;; What is read at a slow command's end is that command's alone.
+  (let ((read 0) (+perf--command-start nil))
+    (cl-letf (((symbol-function 'profiler-cpu-running-p) (lambda () t))
+              ((symbol-function '+perf--cpu-log) (lambda () (cl-incf read) nil)))
+      (let ((+perf-freeze-recorder-mode t))
+        (+perf--command-start-h)
+        (should (= read 1))
+        (should +perf--command-start))
+      ;; Without the recorder there is no profile to touch.
+      (let ((+perf-freeze-recorder-mode nil))
+        (+perf--command-start-h)
+        (should (= read 1))))))
+
 (ert-deftest perf/slow-commands-counted-unless-they-read-input ()
   (let* ((+perf--slow (make-hash-table :test #'equal))
          (+perf-slow-threshold 0.2)

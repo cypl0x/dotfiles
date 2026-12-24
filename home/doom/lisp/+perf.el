@@ -496,7 +496,17 @@ FUNCTION → times named.")
              (+perf--slow-table))
     (setq +perf--slow-dirty t)))
 
+;; The samples read at a slow command's end must be that command's.  They
+;; used to be whatever had run since the recorder's last look, up to a
+;; minute: a slow `find-file' was put down to the sorting of an earlier
+;; completion, and most rows named the recorder itself.  So the samples
+;; taken before a command are dropped when it starts (0.13 ms and about
+;; 200 bytes with a short log).  A freeze loses nothing by it: its samples
+;; come after the start of the command it happens in or follows.
+
 (defun +perf--command-start-h ()
+  (when (and +perf-freeze-recorder-mode (profiler-cpu-running-p))
+    (+perf--cpu-log))
   (setq +perf--command-start (cons (float-time) num-nonmacro-input-events)))
 
 (defun +perf--command-end-h ()

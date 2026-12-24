@@ -76,6 +76,13 @@ EOF
              savehist-file \"$LAB/state/savehist\"
              recentf-save-file \"$LAB/state/recentf\")
        (when (boundp 'persp-auto-save-opt) (setq persp-auto-save-opt 0))
+       ;; A configuration's own recorders of slow commands and freezes: the
+       ;; lab's are not yours, and a freeze here must not be announced on
+       ;; your desktop.
+       (when (boundp '+perf-slow-file)
+         (setq +perf-slow-file \"$LAB/state/slow-commands.eld\"
+               +perf-freeze-dir \"$LAB/state/freezes/\"
+               +perf-freeze-threshold most-positive-fixnum))
        (savehist-mode -1) (recentf-mode -1)
        ;; No ghost-text suggestions: each would be a paid request to the API.
        (remove-hook 'prog-mode-hook 'minuet-auto-suggestion-mode)
