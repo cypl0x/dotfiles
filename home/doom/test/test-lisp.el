@@ -7747,3 +7747,22 @@ a model has none; a transcript is read again only when it has changed."
           (should (= (length (+prompt-analytics-agents-prompt-times (list file))) 3))
           (should (= reads 1)))
       (delete-file file))))
+
+(ert-deftest org-lint/a-conversation-with-a-model-is-not-linted ()
+  "Your own Org buffer is linted as you write; one that holds a
+conversation (a minor mode of `+org-lint-not-in-modes' is on) is not, and
+neither is one that is too large."
+  (load (expand-file-name "+org-lint" test-lisp-dir) nil t)
+  (defvar test-org-lint-conversation-mode nil)
+  (with-temp-buffer
+    (insert "** a prompt\n\nan answer\n")
+    (let ((+org-lint-not-in-modes '(test-org-lint-conversation-mode a-mode-that-is-not-there))
+          (+org-lint-max-size 1000))
+      (should (+org-lint-wanted-p))
+      (setq-local test-org-lint-conversation-mode t)
+      (should-not (+org-lint-wanted-p))
+      (setq-local test-org-lint-conversation-mode nil)
+      (should (+org-lint-wanted-p))
+      (insert (make-string 1000 ?x))
+      (should-not (+org-lint-wanted-p))))
+  (should (memq 'familiar-ask-mode (default-value '+org-lint-not-in-modes))))

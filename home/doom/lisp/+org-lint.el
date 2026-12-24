@@ -394,6 +394,19 @@ longer is linted once saved, not between keystrokes: the cost follows the
 buffer and the Emacs (natively compiled or not), not a fixed size."
   :type 'number :group 'org)
 
+(defcustom +org-lint-not-in-modes '(familiar-ask-mode gptel-mode)
+  "Minor modes in whose buffers Org isn't linted as you write.
+Conversations with a model: their text and structure aren't yours to
+correct (a conversation's prompts are second-level headings under no
+first, which the heading rule reports on every one)."
+  :type '(repeat symbol) :group 'org)
+
+(defun +org-lint-wanted-p ()
+  "Whether this buffer is linted as you write: small enough, and yours."
+  (and (< (buffer-size) +org-lint-max-size)
+       (not (seq-some (lambda (mode) (and (boundp mode) (symbol-value mode)))
+                      +org-lint-not-in-modes))))
+
 (defvar-local +org-lint--cost nil "Seconds this buffer's last lint took.")
 (defvar-local +org-lint--last nil
   "This buffer's last findings, with markers: shown again while a lint waits.")
@@ -459,7 +472,7 @@ more than `+org-lint-max-per-rule' findings gives its first, with a count."
                                   (+org-lint-current)))
                (error (funcall callback 'errored (error-message-string err)))))
     :modes '(org-mode)
-    :predicate (lambda () (< (buffer-size) +org-lint-max-size)))
+    :predicate #'+org-lint-wanted-p)
   (add-to-list 'flycheck-checkers '+org-lint)
   (setq-default flycheck-disabled-checkers
                 (cons 'org-lint (default-value 'flycheck-disabled-checkers))))
