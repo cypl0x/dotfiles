@@ -4668,6 +4668,7 @@ instead of going to the desktop, and `watching' saying whether you look."
 ;;; +prose: reading mode
 
 (ert-deftest prose/reading-mode-lays-out-and-restores-exactly ()
+  (require 'org)                        ; alone, the let below would be first to bind its hook
   (load (expand-file-name "+prose" test-lisp-dir) nil t)
   (with-temp-buffer
     (let ((org-mode-hook nil)) (org-mode))
@@ -4685,6 +4686,29 @@ instead of going to the desktop, and `watching' saying whether you look."
     (should-not (local-variable-p 'line-spacing))
     (should-not (local-variable-p 'org-hide-emphasis-markers))
     (should-not visual-line-mode)))
+
+(ert-deftest prose/reading-column-grows-to-the-widest-table ()
+  (require 'org)
+  (load (expand-file-name "+prose" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (let ((org-mode-hook nil)) (org-mode))
+    (insert "Some prose.\n")
+    (should-not (+prose--reading-table-width))
+    (should (= (+prose--reading-column) +prose-reading-width))
+    ;; The row with a link is longer in the file than on screen: the rule is widest.
+    (insert "| a | b |\n|" (make-string 98 ?-) "|\n"
+            "| [[https://example.org/" (make-string 150 ?x) "][link]] | b |\n")
+    (should (= (+prose--reading-table-width) 100))
+    (should (= (+prose--reading-column) 101))
+    (+prose/reading-mode 1)
+    (should (= visual-fill-column-width 101))
+    (+prose/reading-mode -1)
+    (should-not (local-variable-p 'visual-fill-column-width)))
+  ;; A row wider than its rule (a table not aligned yet) counts as well.
+  (with-temp-buffer
+    (let ((org-mode-hook nil)) (org-mode))
+    (insert "|---|\n| " (make-string 90 ?y) " |\n")
+    (should (= (+prose--reading-table-width) 94))))
 
 ;;; +usage-analytics
 

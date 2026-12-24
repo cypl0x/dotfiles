@@ -211,6 +211,11 @@
 
 (package! elisp-demos)         ;; Inject usage examples into *help* buffers
 
+;; Tables that scroll sideways inside a wrapped buffer (lisp/+prose.el, reading mode)
+(package! phscroll
+  :recipe (:host github :repo "misohena/phscroll")
+  :pin "bf7d159f9ecfdbcbdfb8ba1b6a54563ecf7b88df") ; master, 2026-10-19
+
 ;; ---------------------------------------------------------------------------
 ;; Disabled / under evaluation
 ;; ---------------------------------------------------------------------------

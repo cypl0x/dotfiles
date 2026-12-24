@@ -432,6 +432,12 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
 ;; `\alpha' α), revealed at point while you edit (org-appear), and
 ;; org-modern draws headings, lists and blocks.  Off again: exactly the
 ;; state before, mode by mode and variable by variable.
+;;
+;; Tables (Org): a wrapped row is unreadable, and Emacs cannot leave single
+;; lines unwrapped.  So the column grows to the widest table of the buffer
+;; (`+prose--reading-table-width'; visual-fill-column stops at the window by
+;; itself), and a table wider than that scrolls sideways under the cursor
+;; with its rows whole (phscroll: C-x < and C-x >, or just move along the row).
 
 (defvar +prose-reading-modes
   '(flycheck-mode flymake-mode flyspell-mode jinx-mode well-formed-mode
@@ -443,15 +449,43 @@ Shows Flesch Reading Ease, Flesch-Kincaid Grade Level, and Coleman-Liau Index."
   '(visual-line-mode visual-fill-column-mode mixed-pitch-mode)
   "Modes `+prose/reading-mode' turns on (where they exist), and off afterwards.")
 
-(defvar +prose-reading-org-modes '(org-modern-mode org-appear-mode)
+(defvar +prose-reading-org-modes '(org-modern-mode org-appear-mode org-phscroll-mode)
   "Modes turned on in Org buffers too.")
 
 (defvar +prose-reading-width 78 "Characters per line while reading.")
 
+;; Loading org-phscroll turns it on for every Org buffer; here it belongs to
+;; reading mode only.
+(after! org-phscroll
+  (remove-hook 'org-mode-hook #'org-phscroll-mode))
+
+(defun +prose--reading-table-width ()
+  "Columns of the widest Org table in this buffer, or nil when it has none.
+A link counts as what it shows (its description), not as what the file
+holds."
+  (when (derived-mode-p 'org-mode)
+    (save-excursion
+      (save-restriction
+        (widen)
+        (goto-char (point-min))
+        (let ((widest 0))
+          (while (re-search-forward "^[ \t]*|.*$" nil t)
+            (let ((line (match-string-no-properties 0)))
+              (setq line (replace-regexp-in-string
+                          "\\[\\[[^]]*\\]\\[\\([^]]*\\)\\]\\]" "\\1" line))
+              (setq line (replace-regexp-in-string
+                          "\\[\\[\\([^]]*\\)\\]\\]" "\\1" line))
+              (setq widest (max widest (string-width line)))))
+          (and (> widest 0) widest))))))
+
+(defun +prose--reading-column ()
+  "Characters per line here: `+prose-reading-width', or the widest table."
+  (max +prose-reading-width (1+ (or (+prose--reading-table-width) 0))))
+
 (defun +prose--reading-variables ()
   "Buffer-local settings while reading: (VARIABLE . VALUE)."
   (append
-   `((visual-fill-column-width . ,+prose-reading-width)
+   `((visual-fill-column-width . ,(+prose--reading-column))
      (visual-fill-column-center-text . t)
      (line-spacing . 0.25)
      (header-line-format . nil)
