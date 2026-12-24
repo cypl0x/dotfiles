@@ -1524,7 +1524,8 @@ FORK: as a session of its own that starts as ID's."
 (defun familiar-ask--agent-spare-take (model effort dir)
   "Make the process started ahead this conversation's, if it fits.
 It fits when it runs MODEL with EFFORT in DIR and was told of the tools this
-conversation has.  Returns its session, or nil."
+conversation has, Emacs' and those of its own, which
+`familiar-ask-agent-builtin-tools' names.  Returns its session, or nil."
   (when (familiar-ask--agent-spare-fits-p model effort dir)
     (let* ((spare familiar-ask--agent-spare)
            (session (plist-get spare :session))
@@ -1533,8 +1534,12 @@ conversation has.  Returns its session, or nil."
       ;; Its offer serves this conversation's tools from here on; they must
       ;; be the ones the process was started with.
       (setcar cell (current-buffer))
-      (if (not (equal (and offer (familiar-agent-tools-names offer))
-                      (plist-get (familiar-agent-session-options session) :emacs-tools)))
+      (if (not (and (equal (and offer (familiar-agent-tools-names offer))
+                           (plist-get (familiar-agent-session-options session) :emacs-tools))
+                    ;; And the agent's own: a caller may bind
+                    ;; `familiar-ask-agent-builtin-tools' for one conversation.
+                    (equal familiar-ask-agent-builtin-tools
+                           (plist-get (familiar-agent-session-options session) :tools))))
           (progn (setcar cell nil) nil)
         (setq familiar-ask--agent-spare nil)
         (when (timerp (plist-get spare :timer)) (cancel-timer (plist-get spare :timer)))
@@ -1621,7 +1626,9 @@ resumed), nil when it kept or resumed it."
                  (equal effort (familiar-agent-session-effort session))
                  ;; It learned its tools when it started: other ones (an
                  ;; @server's this turn), another process.
-                 (equal names (plist-get (familiar-agent-session-options session) :emacs-tools)))
+                 (equal names (plist-get (familiar-agent-session-options session) :emacs-tools))
+                 (equal familiar-ask-agent-builtin-tools
+                        (plist-get (familiar-agent-session-options session) :tools)))
             (cons session nil)
           ;; Another model or effort, other tools, or no process: a new one,
           ;; taking up the session the agent kept on disk when there is one.

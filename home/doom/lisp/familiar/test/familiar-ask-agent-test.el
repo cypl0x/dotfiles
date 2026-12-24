@@ -650,6 +650,27 @@ started ahead ends when its time is up, or with the next that doesn't fit."
         (should-not (familiar-agent-live-p spare))
         (should (= (length (familiar-agent-sessions)) 1))))))
 
+(ert-deftest familiar-ask-agent/started-ahead-without-the-tools-asked-for ()
+  "A caller binds tools of the agent's own for one conversation: the process
+started ahead has none of them, so the conversation gets its own."
+  (test-ask-agent--with "claude-pong.jsonl" nil
+    (let ((familiar-ask-backend 'agent))
+      (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
+      (let ((spare (plist-get familiar-ask--agent-spare :session)))
+        (let ((deadline (+ (float-time) 5)))
+          (while (and (string-empty-p (test-ask-agent--file args)) (< (float-time) deadline))
+            (accept-process-output nil 0.02)))
+        (write-region "" nil args)
+        (let ((familiar-ask-agent-builtin-tools '("Read" "Grep")))
+          (familiar-ask "what is this" nil (with-current-buffer origin (familiar-ask--capture))))
+        (test-ask-agent--wait)
+        (with-current-buffer (test-ask-agent--conversation)
+          (should-not (eq familiar-ask--agent-session spare))
+          (should (equal (test-ask-agent--arg args "--tools") "Read,Grep"))
+          (should (equal (test-ask-agent--arg args "--allowedTools") "Read,Grep"))
+          (should (equal (familiar-ask--answer-text (familiar-ask--last-answer-bounds)) "pong")))
+        (should (eq spare (plist-get familiar-ask--agent-spare :session)))))))
+
 (ert-deftest familiar-ask-agent/started-ahead-only-when-the-agent-answers ()
   (test-ask-agent--with "claude-pong.jsonl" nil
     ;; The API is the default: nothing.
