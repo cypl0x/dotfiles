@@ -2850,6 +2850,30 @@ names the pages and the keys that work here."
     (with-temp-buffer
       (should-error (+analytics/range) :type 'user-error))))
 
+(ert-deftest suggest/a-question-in-a-note-is-not-answered ()
+  "After a question of the writer's, a suggestion that answers it is dropped;
+one that writes on is kept, and so is the same opening anywhere else."
+  (load (expand-file-name "+suggest" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (text-mode)
+    (insert "* TODO Is it possible to limit the vault to the daemon? ")
+    (let ((+suggest--asked nil) (+suggest--recalling nil))
+      (should (equal (car (+suggest-sane-a
+                           (list (list "Yes, you can do that with a systemd unit."
+                                       "You could bind-mount it." "Ja, das geht."
+                                       "Other processes should not see it."))))
+                     '("Other processes should not see it."))))
+    (erase-buffer)
+    (insert "The answer was short. ")
+    (should-not (+suggest-answering-p "Yes, it said, and nothing else.")))
+  (with-temp-buffer
+    (prog-mode)
+    (insert "// does it work? ")
+    (should-not (+suggest-answering-p "Yes")))
+  ;; The examples are pairs of a writer's text and its continuation.
+  (should (cl-evenp (length +suggest-prose-fewshots)))
+  (should (string-match-p "<cursorPosition>" (plist-get (car +suggest-prose-fewshots) :content))))
+
 (ert-deftest suggest/drops-garbled-ones-and-writes-org-markup ()
   "One word over and over is no suggestion; Markdown in Org is put right."
   (should (+suggest-garbled-p "the the the the the the"))

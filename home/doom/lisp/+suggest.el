@@ -149,13 +149,68 @@ longer one (finish the paragraph or block) and one taking another direction.
 6. Output only the text to insert: never explain, never think aloud, never mention the cursor or these markers."
   "minuet's guidelines in prose buffers.")
 
+;; The model is the writer's hand, not their reader.  A note that asks
+;; something ("Is it possible to …?") was answered ("Yes, you can …"),
+;; which reads as being talked to (2026-12-24).  Said in the prompt, shown
+;; by example (minuet's own examples are code), and caught when it happens.
+(defconst +suggest-prose-voice
+  "You write as the writer, in the first person where they do.  The text is \
+their own note, not a message to you: when it asks a question or asks for \
+something, do not answer it and do not address the writer.  Continue what \
+they are writing: the rest of the question, what they would add to it, or \
+nothing."
+  "What the model is told about whose text it is.")
+
+(defconst +suggest-prose-fewshots
+  '((:role "user"
+     :content "# language: org
+<contextAfterCursor>
+
+* TODO Renew the certificate
+<contextBeforeCursor>
+* TODO Is it possible to limit the backup to the home directory? <cursorPosition>")
+    (:role "assistant"
+     :content "The system files can be rebuilt, so only my own files need it.
+<endCompletion>
+")
+    (:role "user"
+     :content "# language: org
+<contextAfterCursor>
+
+<contextBeforeCursor>
+- bread
+- milk
+- <cursorPosition>")
+    (:role "assistant"
+     :content "eggs
+<endCompletion>
+"))
+  "Examples for prose: a question is continued, not answered.")
+
+(defconst +suggest-answer-re
+  (concat "\\`[ \t\n]*\\(?:Yes\\|No\\|Ja\\|Nein\\|Sure\\|Certainly\\|Absolutely\\|"
+          "\\(?:Good\\|Great\\) question\\|It depends\\|That depends\\|"
+          "You \\(?:can\\|could\\|should\\|might\\|may\\|need\\|would\\)\\|"
+          "Du \\(?:kannst\\|könntest\\|solltest\\|musst\\)\\|Sie können\\|"
+          "I \\(?:would\\|'d\\) \\(?:recommend\\|suggest\\)\\|To answer\\)\\b")
+  "How a suggestion begins that answers the writer instead of writing on.")
+
+(defun +suggest-answering-p (suggestion)
+  "Non-nil if SUGGESTION answers a question the text before point asks."
+  (and (derived-mode-p 'text-mode)
+       (save-excursion
+         (skip-chars-backward " \t\n")
+         (eq (char-before) ??))
+       (let ((case-fold-search nil))
+         (string-match-p +suggest-answer-re suggestion))))
+
 (defun +suggest-prose-h ()
   "Inline suggestions in this prose buffer, asked for prose."
   (when (and (require 'minuet nil t) (boundp 'minuet-claude-options))
     (setq-local minuet-claude-options
                 (plist-put (copy-tree minuet-claude-options) :system
                            (list :template 'minuet-default-system-template
-                                 :prompt +suggest-prose-prompt
+                                 :prompt (concat +suggest-prose-prompt "\n" +suggest-prose-voice "\n")
                                  ;; Which markup: said outright, since the
                                  ;; model wrote `backticks` into Org
                                  ;; (2026-12-24) when it only read "keep the
@@ -165,6 +220,8 @@ longer one (finish the paragraph or block) and one taking another direction.
                                                          +suggest-org-markup-rule
                                                        +suggest-markdown-markup-rule))
                                  :n-completions-template 'minuet-default-n-completion-template)))
+    (setq-local minuet-claude-options
+                (plist-put minuet-claude-options :fewshots '+suggest-prose-fewshots))
     (setq-local minuet-auto-suggestion-block-predicates
                 (cons #'+suggest-prose-mid-line-p (default-value 'minuet-auto-suggestion-block-predicates)))
     (minuet-auto-suggestion-mode 1)))
@@ -332,7 +389,8 @@ One brought back (`+suggest/again') was checked when it first came."
     (let* ((all (seq-filter #'stringp (car args)))
            (items (mapcar #'+suggest-org-markup
                           (seq-remove (lambda (s) (or (string-match-p +suggest-meta-re s)
-                                                      (+suggest-garbled-p s)))
+                                                      (+suggest-garbled-p s)
+                                                      (+suggest-answering-p s)))
                                       all)))
            (stale (and +suggest--asked (eq (point) (car +suggest--asked))
                        (/= (buffer-chars-modified-tick) (cdr +suggest--asked)))))
