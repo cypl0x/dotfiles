@@ -2956,16 +2956,12 @@ names the pages and the keys that work here."
     (dolist (page +analytics-pages)
       (dolist (more (plist-get (cdr page) :more))
         (should-not (member (car more) shared)))
-      ;; One name for a page, +THING/analytics; the name of one day,
-      ;; +analytics/PAGE, is an obsolete alias of it for the five pages
-      ;; there were that day, and a later page never gets one.
+      ;; One name for a page, +THING/analytics, and no second one: the
+      ;; aliases +analytics/PAGE of 2026-12-24 only confused.
       (let ((name (+analytics--page-command page))
             (old (intern (format "+analytics/%s" (car page)))))
         (should (string-match-p "\\`\\+[a-z-]+/analytics\\'" (symbol-name name)))
-        (if (memq (car page) '(usage datapass prompts familiar claude-md))
-            (progn (should (eq (symbol-function old) name))
-                   (should (get old 'byte-obsolete-info)))
-          (should-not (fboundp old))))))
+        (should-not (fboundp old)))))
   ;; Opened by its own name a page behaves as from another page: in this
   ;; window when on a page, and remembered as the last.
   (let ((+analytics-last 'usage) how)

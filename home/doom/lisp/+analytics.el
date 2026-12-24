@@ -32,10 +32,9 @@
 ;;     behaves the same: in this window when you are on a page, and
 ;;     remembered as the page `+analytics' opens next.  +analytics/ is for
 ;;     what belongs to all pages: the verbs (+analytics/range, …),
-;;     +analytics/menu and +analytics/go.  For one day the pages were
-;;     also called +analytics/usage and so on; those names are obsolete
-;;     aliases.  familiar's page is `familiar-analytics' in its package,
-;;     where a `+' would be wrong; +familiar/analytics is its name here.
+;;     +analytics/menu and +analytics/go; no page is called so.
+;;     familiar's page is `familiar-analytics' in its package, where a `+'
+;;     would be wrong; +familiar/analytics is its name here.
 ;;
 ;; A page is described once, in `+analytics-pages'; keys, the top line and
 ;; the menu come from there.  A new page: add it to the list.
@@ -212,19 +211,6 @@ remembered as the page looked at last."
       (format "Around the command of the analytics page %s.
 See `+analytics--open-page-a'." (car page)))
     (advice-add (plist-get (cdr page) :command) :around name)))
-
-;; The names of one day (2026-12-24), +analytics/PAGE.
-(defmacro +analytics--define-old-names ()
-  "Make +analytics/ID an obsolete alias of the command of each page that
-was once called so (the five there were on 2026-12-24)."
-  `(progn
-     ,@(mapcar
-        (lambda (id)
-          `(define-obsolete-function-alias
-             ',(intern (format "+analytics/%s" id))
-             ',(+analytics--page-command (assq id +analytics-pages)) "2026-12-24"))
-        '(usage datapass prompts familiar claude-md))))
-(+analytics--define-old-names)
 
 ;;;###autoload
 (defun +analytics ()
