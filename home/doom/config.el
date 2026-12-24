@@ -598,6 +598,7 @@
 ;; familiar (AI woven into magit, flycheck, smerge, embark): the module
 ;; :tools familiar (modules/tools/familiar/), the package in lisp/familiar/.
 (load! "lisp/+agent")       ;; AI agent integration, gptel, transient
+(load! "lisp/+agent-notify") ;; agent-shell: sticky desktop notifications when it needs you
 (load! "lisp/+brave-search") ;; Brave Web Search API
 (load! "lisp/+persist")     ;; Persistent scratch/new buffers (Sublime-like)
 (load! "lisp/+nav")         ;; Navigation, discovery, help, pulsar

@@ -4491,6 +4491,85 @@ lighter on a dark background, darker on a light one; readable ones stay."
       (set-window-buffer window old)
       (kill-buffer viewport))))
 
+;;; +agent-notify: the desktop hears when a session needs you
+
+(defmacro test-agent-notify--with (&rest body)
+  "BODY in a session buffer, with sending recorded in `sent' and `closed'
+instead of going to the desktop, and `watching' saying whether you look."
+  (declare (indent 0))
+  `(progn
+     (load (expand-file-name "+agent-notify" test-lisp-dir) nil t)
+     (let* ((sent nil) (closed nil) (watching nil) (n 0)
+            (+agent-notify-kinds '(question permission error done))
+            (+agent-notify-done-min-seconds 20)
+            (+agent-notify-watching-function (lambda (_) watching))
+            (+agent-notify-send-function
+             (lambda (_buffer kind title body)
+               (push (list kind title body) sent) (cl-incf n)))
+            (+agent-notify-close-function (lambda (id) (push id closed))))
+       (ignore watching)
+       (with-current-buffer (generate-new-buffer "*Claude Code Agent @ dotfiles*")
+         (unwind-protect (progn ,@body)
+           (kill-buffer (current-buffer)))))))
+
+(ert-deftest agent-notify/a-question-is-announced-and-closed-when-answered ()
+  (test-agent-notify--with
+    (+agent-notify--on-event '((:event . elicitation-request)
+                               (:data . ((:request-id . 7) (:message . "Which\n  colour?")))))
+    (should (equal sent '((question "Claude Code Agent @ dotfiles asks" "Which colour?"))))
+    (should (equal +agent-notify--open '((question . 1))))
+    (+agent-notify--on-event '((:event . elicitation-response) (:data . ((:request-id . 7)))))
+    (should (equal closed '(1)))
+    (should-not +agent-notify--open)))
+
+(ert-deftest agent-notify/nothing-while-you-are-looking ()
+  (test-agent-notify--with
+    (setq watching t)
+    (+agent-notify--on-event '((:event . permission-request)
+                               (:data . ((:tool-call . ((:title . "rm -rf build")))))))
+    (should-not sent)
+    (setq watching nil)
+    (+agent-notify--on-event '((:event . permission-request)
+                               (:data . ((:tool-call . ((:title . "rm -rf build")))))))
+    (should (equal (car sent) '(permission "Claude Code Agent @ dotfiles needs permission" "rm -rf build")))
+    ;; Looking at it closes what is still showing.
+    (setq watching t)
+    (+agent-notify-seen-h)
+    (should (equal closed '(1)))
+    (should-not +agent-notify--open)))
+
+(ert-deftest agent-notify/only-long-turns-are-announced-as-done ()
+  (test-agent-notify--with
+    ;; No turn of ours (a restored session): silent.
+    (+agent-notify--on-event '((:event . turn-complete)))
+    (should-not sent)
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) 1000.0)))
+      (+agent-notify--on-event '((:event . input-submitted))))
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) 1005.0)))
+      (+agent-notify--on-event '((:event . turn-complete))))
+    (should-not sent)
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) 2000.0)))
+      (+agent-notify--on-event '((:event . input-submitted))))
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) 2200.0)))
+      (+agent-notify--on-event '((:event . turn-complete))))
+    (should (equal sent '((done "Claude Code Agent @ dotfiles is waiting for you" "Finished after 3 min"))))
+    ;; The next prompt takes it away.
+    (+agent-notify--on-event '((:event . input-submitted)))
+    (should (equal closed '(1)))))
+
+(ert-deftest agent-notify/one-of-a-kind-and-kinds-can-be-switched-off ()
+  (test-agent-notify--with
+    (+agent-notify--on-event '((:event . error) (:data . ((:message . "overloaded")))))
+    (+agent-notify--on-event '((:event . error) (:data . ((:message . "overloaded again")))))
+    (should (= (length sent) 2))
+    (should (equal closed '(1)))        ; the first made way for the second
+    (should (equal +agent-notify--open '((error . 2))))
+    (let ((+agent-notify-kinds '(question)))
+      (+agent-notify--on-event '((:event . error) (:data . ((:message . "third"))))))
+    (should (= (length sent) 2))
+    (should (equal (+agent-notify--duration 45) "45 s"))
+    (should (equal (+agent-notify--duration 3900) "1 h 05 min"))))
+
 (ert-deftest agent/compose-highlights-markdown ()
   (test-agent--load)
   (with-temp-buffer
