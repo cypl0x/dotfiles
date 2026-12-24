@@ -60,6 +60,25 @@ emacs-check: ## Lint (warnings are errors) and test home/doom/lisp, no Doom need
 	home/doom/test/run.sh
 
 # ============================================================================
+# What CI checks, here
+# ============================================================================
+
+# Every CI failure so far came from one of these three (formatting and flake
+# checks, the Emacs suite, familiar's MELPA checks), never from the host
+# builds.  .githooks/pre-push runs this before a push leaves the machine.
+.PHONY: ci
+ci: ## Run what CI checks (flake checks incl. formatting, Emacs tests, familiar)
+	@echo "${GREEN}[1/3] flake checks (formatting, statix, deadnix, shellcheck, markdownlint, elisp)...${RESET}"
+	$(NIX) flake check $(NIX_FLAGS)
+	@echo "${GREEN}[2/3] Emacs lint and tests...${RESET}"
+	home/doom/test/run.sh >/tmp/dotfiles-ci-emacs.log 2>&1 || { tail -40 /tmp/dotfiles-ci-emacs.log; exit 1; }
+	@grep -E '^(lint:|Ran )' /tmp/dotfiles-ci-emacs.log
+	@echo "${GREEN}[3/3] familiar: package-lint, checkdoc, compile, tests...${RESET}"
+	$(MAKE) -C home/doom/lisp/familiar melpa test >/tmp/dotfiles-ci-familiar.log 2>&1 || { tail -40 /tmp/dotfiles-ci-familiar.log; exit 1; }
+	@grep -E '^Ran ' /tmp/dotfiles-ci-familiar.log || true
+	@echo "${GREEN}ci: all green${RESET}"
+
+# ============================================================================
 # Maintenance
 # ============================================================================
 

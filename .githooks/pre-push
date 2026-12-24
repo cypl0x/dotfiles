@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Before a push leaves the machine: run what CI runs (make ci).  A red run
+# stops the push, so the failure mail never gets written.
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+# Skip for one push:       git push --no-verify
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# The checks read the working tree; a push of something else would be
+# judged by the wrong files.
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  echo "pre-push: uncommitted changes; the checks would not see what is pushed." >&2
+  echo "pre-push: commit them, or push with --no-verify." >&2
+  exit 1
+fi
+exec make ci
