@@ -4703,6 +4703,71 @@ lighter on a dark background, darker on a light one; readable ones stay."
             (should (string-match-p "this turn +echo 'hi' ⏎ sleep 5" (buffer-string))))
         (+agent-procs--stop-timer)))))
 
+;;; +agent-rate: the prompt rated while it is written
+
+(ert-deftest agent-rate/rates-the-prompt-and-offers-a-rewrite ()
+  ;; inbox 2026-12-23: agent-shell prompt rating and improvement(s).
+  (load (expand-file-name "+agent-rate" test-lisp-dir) nil t)
+  (let* (asked reply
+         (+agent-rate-request-function
+          (lambda (text session callback) (push (cons text session) asked) (funcall callback reply))))
+    (with-temp-buffer
+      (rename-buffer "Claude @ x" t)
+      (+agent-rate-mode 1)
+      (unwind-protect
+          (cl-flet ((shown () (substring-no-properties
+                               (or (overlay-get +agent-rate--overlay 'after-string) ""))))
+            ;; Too short: not asked.
+            (insert "fix it")
+            (+agent-rate--run (current-buffer))
+            (should-not asked)
+            (erase-buffer)
+            (insert "  make the tables in reading mode better somehow  ")
+            (setq reply "```json\n{\"score\": 2, \"tip\": \"Say what better means\", \"better\": \"Line one\\nLine two\\nLine three\"}\n```")
+            (+agent-rate--run (current-buffer))
+            (should (equal (car asked) (cons "make the tables in reading mode better somehow" (buffer-name))))
+            (should (string-match-p "★★☆☆☆ Say what better means\n↳ Line one\n  Line two …\n  C-c C-r takes it"
+                                    (shown)))
+            ;; The same text is not asked again.
+            (+agent-rate--run (current-buffer))
+            (should (= (length asked) 1))
+            ;; Taking the rewrite: all of it, and it is not rated again.
+            (+agent/rate-take)
+            (should (equal (buffer-string) "Line one\nLine two\nLine three"))
+            (should (equal (shown) ""))
+            (+agent-rate--run (current-buffer))
+            (should (= (length asked) 1))
+            (should-error (+agent/rate-take) :type 'user-error)
+            ;; Fine as it is: stars only; a rewrite equal to the prompt is none.
+            (erase-buffer)
+            (insert "A and B, the download is fine.")
+            (setq reply "{\"score\": 5, \"tip\": \"\", \"better\": \"A and B, the download is fine.\"}")
+            (+agent-rate--run (current-buffer))
+            (should (equal (shown) "\n★★★★★"))
+            (should-not +agent-rate--better)
+            ;; An answer for a prompt that changed meanwhile is dropped.
+            (erase-buffer)
+            (insert "a first long enough prompt here")
+            (let ((+agent-rate-request-function
+                   (lambda (_text _session callback)
+                     (insert " and more")
+                     (funcall callback "{\"score\": 1, \"tip\": \"stale\"}"))))
+              (+agent-rate--run (current-buffer)))
+            (should (equal (shown) ""))
+            ;; Nonsense from the model shows nothing.
+            (erase-buffer)
+            (insert "another prompt that is long enough")
+            (setq reply "I think this prompt is fine.")
+            (+agent-rate--run (current-buffer))
+            (should (equal (shown) ""))
+            ;; Off: nothing is asked.
+            (let ((+agent-rate-live nil) (n (length asked)))
+              (erase-buffer)
+              (insert "yet another prompt that is long enough")
+              (+agent-rate--run (current-buffer))
+              (should (= (length asked) n))))
+        (+agent-rate-mode -1)))))
+
 (defmacro test-agent-notify--with (&rest body)
   "BODY in a session buffer, with sending recorded in `sent' and `closed'
 instead of going to the desktop, and `watching' saying whether you look."

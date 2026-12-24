@@ -600,6 +600,7 @@
 (load! "lisp/+agent")       ;; AI agent integration, gptel, transient
 (load! "lisp/+agent-notify") ;; agent-shell: sticky desktop notifications when it needs you
 (load! "lisp/+agent-procs")  ;; agent-shell: the shells sessions are running (SPC A B)
+(load! "lisp/+agent-rate")   ;; agent-shell: the prompt rated while you write it
 (load! "lisp/+brave-search") ;; Brave Web Search API
 (load! "lisp/+persist")     ;; Persistent scratch/new buffers (Sublime-like)
 (load! "lisp/+nav")         ;; Navigation, discovery, help, pulsar
