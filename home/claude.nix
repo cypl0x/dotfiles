@@ -2,6 +2,7 @@
   config,
   lib,
   osConfig ? { },
+  pkgs,
   ...
 }:
 let
@@ -31,8 +32,20 @@ lib.mkIf
     // lib.mapAttrs' (
       name: source:
       lib.nameValuePair ".claude/hooks/${name}" {
-        inherit source;
         executable = true;
+        # Their tools come with them: a hook runs with whatever PATH the
+        # session has, and inari's has no jq.
+        text = ''
+          #!${pkgs.bash}/bin/bash
+          export PATH=${
+            lib.makeBinPath [
+              pkgs.bash
+              pkgs.jq
+              pkgs.coreutils
+            ]
+          }:$PATH
+          exec ${pkgs.bash}/bin/bash ${source} "$@"
+        '';
       }
     ) hooks;
   }
