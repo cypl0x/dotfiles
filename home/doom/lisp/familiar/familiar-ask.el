@@ -228,6 +228,32 @@ Reply in Markdown (gptel converts it to Org for this buffer): `code` inline, \
 (defvar familiar-ask--origin nil
   "Plist describing where the pending prompt was asked from.")
 
+(defvar-local familiar-ask--conversation-origin nil
+  "Where this conversation's running turn was asked from (in its buffer).
+`familiar-ask--origin' is one for all of Emacs and moves on with the next
+ask; a tool the model calls minutes later acted on whatever buffer was
+asked from last, not on its own.  gptel runs tools with the conversation's
+buffer current, so they read this one.  Besides the origin's own keys it
+has :marker, the place asked from, which stays with its text.")
+
+(defun familiar-ask--origin-now ()
+  "The origin for a tool running now: this conversation's, else the last."
+  (or familiar-ask--conversation-origin familiar-ask--origin))
+
+(defun familiar-ask--origin-keep (origin)
+  "Make ORIGIN this conversation buffer's own; return ORIGIN."
+  (when-let* ((old (plist-get familiar-ask--conversation-origin :marker)))
+    (set-marker old nil))
+  (setq familiar-ask--conversation-origin
+        (let ((buffer (plist-get origin :buffer))
+              (point (plist-get origin :point)))
+          (if (and (buffer-live-p buffer) (integerp point))
+              (append (list :marker (with-current-buffer buffer
+                                      (copy-marker (min (max point (point-min)) (point-max)))))
+                      origin)
+            origin)))
+  origin)
+
 (defvar familiar-ask--draft nil
   "A prompt edited in a buffer and kept for later.
 See `familiar-ask-edit-keep'.")
@@ -451,7 +477,7 @@ region or, without one, around point; at most `familiar-ask-images'."
 
 (defun familiar-ask-insert-at-prompt (text)
   "Put TEXT at the prompt (or point) of the buffer asked from; don't run it."
-  (let* ((origin familiar-ask--origin)
+  (let* ((origin (familiar-ask--origin-now))
          (buf (plist-get origin :buffer)))
     (unless (buffer-live-p buf) (error "The buffer asked from is gone"))
     (with-current-buffer buf
@@ -467,7 +493,12 @@ region or, without one, around point; at most `familiar-ask-images'."
              (comint-delete-input)
              (insert text))
             (t (save-excursion
-                 (goto-char (plist-get origin :point))
+                 ;; The marker: text typed there while the model thought
+                 ;; has moved the place a number would still point at.
+                 (goto-char (let ((marker (plist-get origin :marker)))
+                              (if (and (markerp marker) (eq (marker-buffer marker) buf))
+                                  marker
+                                (plist-get origin :point))))
                  (insert text)))))
     (format "Inserted into %s, not run" (buffer-name buf))))
 
@@ -559,8 +590,8 @@ BUFFER is a name (default: the buffer asked from); SINCE as the tool
 `diagnostics' describes.  Waits for the checkers, five seconds at most."
   (let ((buf (cond ((and (stringp buffer) (not (string-empty-p buffer)))
                     (familiar-ask--get-buffer buffer))
-                   ((buffer-live-p (plist-get familiar-ask--origin :buffer))
-                    (plist-get familiar-ask--origin :buffer))
+                   ((buffer-live-p (plist-get (familiar-ask--origin-now) :buffer))
+                    (plist-get (familiar-ask--origin-now) :buffer))
                    (t (error "Which buffer?  Name one"))))
         (tries 0)
         timer)
@@ -681,7 +712,7 @@ BUFFER is a name (default: the buffer asked from); SINCE as the tool
     :description "Replace the input of the minibuffer the user asked from (e.g. write orderless syntax into an M-x prompt). Only when the context shows an active minibuffer."
     :args '((:name "text" :type string :description "New minibuffer input"))
     :function (lambda (text)
-                (let ((mb (plist-get familiar-ask--origin :minibuffer)))
+                (let ((mb (plist-get (familiar-ask--origin-now) :minibuffer)))
                   (unless (and mb (buffer-live-p mb) (minibufferp mb))
                     (error "No minibuffer to write into"))
                   ;; It may have closed while the model thought (C-g, or RET).
@@ -2772,6 +2803,7 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
                 (familiar-ask--new-buffer))))
     (setq familiar-ask--origin origin)
     (with-current-buffer buf
+      (familiar-ask--origin-keep origin)
       (goto-char (point-max))
       ;; gptel left an empty "** " (a bare "**" in older files): ask there.
       (skip-chars-backward " \t\n")

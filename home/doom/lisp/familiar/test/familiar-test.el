@@ -798,3 +798,34 @@ a refusal is an MCP error, not a hang."
             (should-not (familiar-adopt-model 'claude-test-5-6))))
       (setplist 'claude-test-5-6 nil)
       (setplist 'claude-test-9-1 nil))))
+
+(ert-deftest familiar/an-older-answer-does-not-write-into-the-newer-one ()
+  ;; Explain, then explain again before the first has finished: both
+  ;; streams wrote into *familiar*, interleaved.
+  (cl-letf (((symbol-function 'display-buffer) #'ignore))
+    (unwind-protect
+        (let* ((first (familiar--stream-into (familiar--output-buffer "one")))
+               (buf (get-buffer "*familiar*")))
+          (funcall first "A1 " nil)
+          (should (equal (with-current-buffer buf (buffer-string)) "A1 "))
+          (let ((second (familiar--stream-into (familiar--output-buffer "two"))))
+            (funcall first "A2 " nil)
+            (funcall second "B1" nil)
+            (funcall first nil '(:status "late failure"))
+            (funcall first t nil)
+            (should (equal (with-current-buffer buf (buffer-string)) "B1"))))
+      (when (get-buffer "*familiar*") (kill-buffer "*familiar*")))))
+
+(ert-deftest familiar/fix-survives-its-buffer-being-killed ()
+  (let (callback)
+    (cl-letf (((symbol-function 'familiar-request)
+               (lambda (_prompt &rest args) (setq callback (plist-get args :callback))))
+              ((symbol-function 'familiar--propose)
+               (lambda (&rest _) (error "Proposed into a dead buffer"))))
+      (with-temp-buffer
+        (emacs-lisp-mode)
+        (insert "(defun f () 1)\n")
+        (goto-char 3)
+        (familiar-fix "make it 2"))
+      ;; the buffer is gone; the answer arrives
+      (funcall callback "(defun f () 2)" nil))))

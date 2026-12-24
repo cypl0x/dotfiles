@@ -68,6 +68,10 @@ Concise Markdown, no preamble."
 
 ;;;; Commit
 
+(defvar familiar-magit-wait 300
+  "Seconds a commit buffer may take to open and still get its message.
+Time for the hooks git runs first; after that the request is forgotten.")
+
 (defun familiar-magit--commit (args rationale &optional instructions thorough escalate)
   "Commit with ARGS; the message is written into the buffer that opens.
 RATIONALE, if any, is why the change was made; INSTRUCTIONS, THOROUGH and
@@ -75,14 +79,20 @@ ESCALATE as for `familiar-commit-message'."
   ;; With --all nothing need be staged: the message is about all of it.
   (let* ((all (seq-some (lambda (a) (member a '("--all" "-a"))) args))
          (dir default-directory)
+         (asked (float-time))
          write)
     (setq write
           (lambda ()
             (remove-hook 'git-commit-setup-hook write)
             ;; Another commit's buffer (a rebase's, a second repository's)
-            ;; isn't the one asked for.
-            (when (file-equal-p (or (magit-toplevel) default-directory)
-                                (or (magit-toplevel dir) dir))
+            ;; isn't the one asked for.  Nor is one that opens long after:
+            ;; `magit-commit-create' can return without a buffer and
+            ;; without an error ("Commit all?" answered no, a pre-commit
+            ;; hook failing), and the next plain commit then got a message
+            ;; nobody had asked for, billed.
+            (when (and (< (- (float-time) asked) familiar-magit-wait)
+                       (file-equal-p (or (magit-toplevel) default-directory)
+                                     (or (magit-toplevel dir) dir)))
               (let ((familiar-commit-diff-args (if all '("HEAD") '("--cached"))))
                 (condition-case err
                     (familiar-commit-message escalate rationale instructions thorough)

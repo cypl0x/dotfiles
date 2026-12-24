@@ -2096,3 +2096,32 @@ REPORT-FN is flymake's."
       (should (equal (buffer-string) "x = other"))
       (let ((completion-in-region-mode nil))
         (should-error (familiar-complete-accept-word) :type 'user-error)))))
+
+(ert-deftest familiar-ask/a-tool-acts-on-its-own-conversations-buffer ()
+  (skip-unless test-familiar-available)
+  ;; One global origin for all conversations: a tool called by conversation A
+  ;; after B had been asked from elsewhere wrote into B's buffer.
+  (let ((a (generate-new-buffer "origin-a")) (b (generate-new-buffer "origin-b"))
+        (conv-a (generate-new-buffer "conv-a")) (conv-b (generate-new-buffer "conv-b")))
+    (unwind-protect
+        (progn
+          (with-current-buffer a (insert "aaaa"))
+          (with-current-buffer b (insert "bbbb"))
+          (let ((origin-a (list :buffer a :point 3))
+                (origin-b (list :buffer b :point 1)))
+            (with-current-buffer conv-a (familiar-ask--origin-keep origin-a))
+            (with-current-buffer conv-b (familiar-ask--origin-keep origin-b))
+            (setq familiar-ask--origin origin-b)      ; B was asked last
+            ;; typed in A's buffer while the model thought
+            (with-current-buffer a (goto-char 1) (insert "NEW "))
+            (with-current-buffer conv-a
+              (should (eq (plist-get (familiar-ask--origin-now) :buffer) a))
+              (familiar-ask-insert-at-prompt "X"))
+            ;; into A, at the place asked from (between the second and third a)
+            (should (equal (with-current-buffer a (buffer-string)) "NEW aaXaa"))
+            (should (equal (with-current-buffer b (buffer-string)) "bbbb"))
+            ;; outside any conversation: the last origin, as before
+            (with-temp-buffer
+              (should (eq (plist-get (familiar-ask--origin-now) :buffer) b)))))
+      (mapc #'kill-buffer (list a b conv-a conv-b))
+      (setq familiar-ask--origin nil))))

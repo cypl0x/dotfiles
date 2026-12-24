@@ -595,12 +595,19 @@ lookup would cost a round trip per request."
 
 ;;;; Output buffer
 
+(defvar-local familiar--output-turn 0
+  "Counts the answers shown in this buffer; see `familiar--stream-into'.")
+(put 'familiar--output-turn 'permanent-local t)
+
 (defun familiar--output-buffer (title)
   "Fresh read-only buffer for a streamed answer about TITLE."
   (let ((buf (get-buffer-create "*familiar*")))
     (with-current-buffer buf
-      (let ((inhibit-read-only t))
+      (let ((inhibit-read-only t)
+            (turn (1+ familiar--output-turn)))
         (erase-buffer)
+        ;; Permanent-local: the mode set below would reset it otherwise.
+        (setq familiar--output-turn turn)
         (if (fboundp 'gfm-view-mode) (gfm-view-mode) (special-mode))
         (when (bound-and-true-p display-line-numbers-mode)
           (display-line-numbers-mode -1))
@@ -609,9 +616,14 @@ lookup would cost a round trip per request."
     buf))
 
 (defun familiar--stream-into (buf)
-  "Callback streaming a response into BUF."
-  (lambda (response info)
-    (when (buffer-live-p buf)
+  "Callback streaming a response into BUF.
+Only while BUF still shows the answer this was made for: asked again
+before the first had finished, both streams wrote into the one buffer,
+their words mixed.  The older one now ends in silence."
+  (let ((turn (buffer-local-value 'familiar--output-turn buf)))
+   (lambda (response info)
+    (when (and (buffer-live-p buf)
+               (eql turn (buffer-local-value 'familiar--output-turn buf)))
       (with-current-buffer buf
         (let ((inhibit-read-only t))
           (cond ((stringp response)
@@ -632,7 +644,7 @@ lookup would cost a round trip per request."
                 ((null response)
                  (save-excursion
                    (goto-char (point-max))
-                   (insert (format "\n\n[request failed: %s]" (plist-get info :status)))))))))))
+                   (insert (format "\n\n[request failed: %s]" (plist-get info :status))))))))))))
 
 
 ;;;; Explain
@@ -805,8 +817,12 @@ the diagnostics at point.  With prefix arg ESCALATE, use the next model tier."
              (familiar--fenced (buffer-substring-no-properties beg end)))
      :task 'fix :escalate escalate :system familiar--fix-system
      :callback (lambda (response _info)
-                 (when (stringp response)
-                   (familiar--propose buf beg end (familiar--unfence response)))))))
+                 ;; The buffer may be gone by the time the answer is here.
+                 (when (and (stringp response) (buffer-live-p buf))
+                   (familiar--propose buf beg end (familiar--unfence response)))
+                 (unless (consp response)   ; answered, failed or aborted
+                   (set-marker beg nil)
+                   (set-marker end nil))))))
 
 
 ;;;; Hand-off to agents
@@ -929,6 +945,7 @@ then offer to save it under a suggested path."
   (let* ((buf (current-buffer))
          (suggestion nil)
          (mb nil)
+         (answered nil)
          (name
           (minibuffer-with-setup-hook
               (lambda ()
@@ -937,15 +954,20 @@ then offer to save it under a suggested path."
                   (familiar--name-suggestion
                    (lambda (s)
                      (setq suggestion s)
-                     ;; Only into an untouched prompt.
-                     (when (and (buffer-live-p mb) (minibufferp mb)
+                     ;; Only into an untouched prompt, and only this one:
+                     ;; Emacs uses the same minibuffer again for the next
+                     ;; prompt, so a late suggestion once landed in M-x.
+                     (when (and (not answered)
+                                (buffer-live-p mb) (minibufferp mb t)
                                 (string-empty-p (with-current-buffer mb
                                                   (minibuffer-contents-no-properties))))
                        (with-current-buffer mb
                          (insert (car s))
                          (when-let* ((w (get-buffer-window mb t)))
                            (set-window-point w (point-max)))))))))
-            (read-string (format "Rename %s to (suggestion on its way): " (buffer-name))))))
+            (unwind-protect
+                (read-string (format "Rename %s to (suggestion on its way): " (buffer-name)))
+              (setq answered t)))))
     (unless (string-blank-p name)
       (rename-buffer name t))
     (when save
