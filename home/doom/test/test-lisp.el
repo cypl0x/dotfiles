@@ -2874,6 +2874,21 @@ names the pages and the keys that work here."
   (dolist (page +analytics-pages)
     (should (advice-member-p (intern (format "+analytics-page-%s" (car page)))
                              (plist-get (cdr page) :command))))
+  ;; q closes the window; it does not go back through the pages visited.
+  (should (eq (lookup-key +analytics-keys-mode-map "q") '+analytics/close))
+  (let ((one (generate-new-buffer "test-page-1")) (two (generate-new-buffer "test-page-2")))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (let ((win (split-window)))
+            (set-window-buffer win one)
+            (set-window-buffer win two)
+            (cl-letf (((symbol-function '+analytics--page)
+                       (lambda (&optional _) (and (memq (current-buffer) (list one two)) '(usage)))))
+              (with-selected-window win (+analytics/close)))
+            (should-not (memq (and (window-live-p win) (window-buffer win)) (list one two)))))
+      (kill-buffer one)
+      (kill-buffer two)))
   (define-derived-mode test-analytics-page-mode special-mode "Test page")
   (let* ((ranged nil)
          (+analytics-pages

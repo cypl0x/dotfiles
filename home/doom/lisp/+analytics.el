@@ -301,6 +301,24 @@ See `+analytics--open-page-a'." (car page)))
         t)
   (transient-setup '+analytics--menu))
 
+;;;; Closing
+
+(declare-function +popup-window-p "ext:popup" (&optional window))
+(declare-function +popup/close "ext:popup" (&optional window force-p))
+
+(defun +analytics/close ()
+  "Close analytics: the window goes, whichever pages it has shown.
+`quit-window' alone went back to the page looked at before, one q for
+every page visited with 1 to 5."
+  (interactive)
+  (let ((window (selected-window)) (left 10))
+    (if (and (fboundp '+popup-window-p) (+popup-window-p window))
+        (+popup/close window t)
+      (while (and (> left 0) (window-live-p window)
+                  (with-current-buffer (window-buffer window) (+analytics--page)))
+        (setq left (1- left))
+        (quit-window nil window)))))
+
 ;;;; The keys
 
 (defvar +analytics-keys-mode-map
@@ -314,6 +332,7 @@ See `+analytics--open-page-a'." (car page)))
     (define-key map "g" #'+analytics/refresh)
     (define-key map "?" #'+analytics/menu)
     (define-key map "h" #'+analytics/menu)
+    (define-key map "q" #'+analytics/close)
     (dolist (page +analytics-pages)
       (define-key map (plist-get (cdr page) :key) (+analytics--page-command page)))
     map)
@@ -331,7 +350,7 @@ See `+analytics--open-page-a'." (car page)))
       "a" #'+analytics/ask
       "gr" #'+analytics/refresh
       "?" #'+analytics/menu
-      "q" #'quit-window)
+      "q" #'+analytics/close)
     (dolist (page +analytics-pages)
       (evil-define-key* 'normal +analytics-keys-mode-map
         (plist-get (cdr page) :key) (+analytics--page-command page)))))
