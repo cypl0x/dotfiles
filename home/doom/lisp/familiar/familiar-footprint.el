@@ -9,8 +9,10 @@
 ;;
 ;; Every change the model makes in Emacs, recorded outside the buffers: by
 ;; its tools (replace_in_buffer, insert_at_prompt, set_minibuffer, and
-;; whatever eval_elisp does) and by @inline / @replace.  Nothing is marked in
-;; the text; your own edits are never recorded.
+;; whatever eval_elisp does), by @inline / @replace, and by the agents on
+;; the MCP server (each under its session's name).  Your own edits are never
+;; recorded.  familiar-trace.el is the other half: it marks the agents' text
+;; where it stands.
 ;;
 ;;   M-x familiar-footprint   the ledger, newest first
 ;;     RET   go there          =   the change, old and new
@@ -40,7 +42,10 @@
 
 (defun familiar-footprint--before-h (beg end)
   "While familiar acts, keep the text between BEG and END before it is changed."
-  (when familiar-footprint--actor
+  (when (and familiar-footprint--actor
+             ;; Not Emacs's own working buffers (a tool's `with-temp-buffer').
+             (not (string-prefix-p " " (buffer-name)))
+             (not (minibufferp)))
     (setq familiar-footprint--before (cons beg (buffer-substring-no-properties beg end)))))
 
 (defun familiar-footprint--after-h (beg end _len)

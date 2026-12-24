@@ -136,6 +136,62 @@ Each tool is a plist:
 (defvar familiar-mcp-rpc--call nil
   "The call whose tool runs now (for `familiar-mcp-rpc-progress').")
 
+;;;; Who an agent is
+
+(defvar familiar-footprint--actor nil
+  "What of familiar's changes buffers right now (a tool name, \"@inline\"), or nil.
+Changes made meanwhile go in familiar-footprint.el's ledger.")
+
+(defcustom familiar-mcp-rpc-agent-name-functions
+  '(familiar-mcp-rpc-claude-session-name)
+  "Functions that name the agent on a connection, tried in order.
+Each is called with the connection (see `familiar-mcp-rpc-conn-hello' and
+`familiar-mcp-rpc-conn-client-info') and returns a name or nil.  With none
+the agent is called by its client and its directory."
+  :type 'hook :group 'familiar-mcp-rpc)
+
+(defvar familiar-mcp-rpc--names (make-hash-table :test #'eq :weakness 'key)
+  "Connection to (TIME . NAME): the agent's name as asked last.")
+
+(defun familiar-mcp-rpc-claude-session-name (conn)
+  "The name Claude Code gives the session on CONN, or nil.
+Read from the file Claude Code keeps for each of its processes."
+  (when-let* ((pid (alist-get 'pid (familiar-mcp-rpc-conn-hello conn)))
+              (file (expand-file-name (format "sessions/%s.json" pid)
+                                      (or (getenv "CLAUDE_CONFIG_DIR") "~/.claude")))
+              ((file-readable-p file))
+              (name (ignore-errors
+                      (with-temp-buffer
+                        (insert-file-contents file)
+                        (gethash "name" (json-parse-buffer))))))
+    (and (stringp name) (not (string-empty-p name)) name)))
+
+(defun familiar-mcp-rpc-agent-id (conn)
+  "Return an id for the agent on CONN alone: its client and its process."
+  (let ((hello (familiar-mcp-rpc-conn-hello conn)))
+    ;; Without a process to go by (a call from a shell), the client alone.
+    (concat (format "%s" (or (alist-get 'name (familiar-mcp-rpc-conn-client-info conn))
+                             (alist-get 'client hello) "agent"))
+            (when-let* ((pid (alist-get 'pid hello))) (format ":%s" pid)))))
+
+(defun familiar-mcp-rpc-agent-name (conn)
+  "What to call the agent on CONN (asked anew at most every half minute)."
+  (let ((known (gethash conn familiar-mcp-rpc--names)))
+    (if (and known (< (- (float-time) (car known)) 30))
+        (cdr known)
+      (let* ((hello (familiar-mcp-rpc-conn-hello conn))
+             (cwd (alist-get 'cwd hello))
+             (client (or (alist-get 'name (familiar-mcp-rpc-conn-client-info conn))
+                         (alist-get 'client hello) "agent"))
+             (name (or (run-hook-with-args-until-success
+                        'familiar-mcp-rpc-agent-name-functions conn)
+                       (if (and (stringp cwd) (not (string-empty-p cwd)))
+                           (format "%s in %s" client
+                                   (file-name-nondirectory (directory-file-name cwd)))
+                         (format "%s" client)))))
+        (puthash conn (cons (float-time) name) familiar-mcp-rpc--names)
+        name))))
+
 (defun familiar-mcp-rpc-connect (send &rest props)
   "A new connection sending each message with SEND, a function of its bytes.
 PROPS: :close (a function ending the transport), :label."
@@ -554,8 +610,12 @@ first redisplays its frames, a millisecond or more for every message."
           (familiar-mcp-rpc--run call tool values)))))))
 
 (defun familiar-mcp-rpc--run (call tool values)
-  "Run TOOL's function for CALL with VALUES; quitting fails only the call."
+  "Run TOOL's function for CALL with VALUES; quitting fails only the call.
+What it changes in buffers meanwhile is the calling agent's
+\(`familiar-footprint--actor')."
   (let ((familiar-mcp-rpc--call call)
+        (familiar-footprint--actor
+         (familiar-mcp-rpc-agent-name (familiar-mcp-rpc-call-conn call)))
         (fn (plist-get tool :function)))
     (condition-case err
         (let ((inhibit-quit nil))

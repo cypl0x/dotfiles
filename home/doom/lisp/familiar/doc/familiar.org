@@ -531,6 +531,24 @@ the next.  =familiar-prompts-update= fetches Fabric's patterns.
 what the model changed in your buffers, apart from your own edits, and
 takes a change back.
 
+=familiar-trace-mode= shows in the buffers themselves whose text is whose.
+What an agent writes (through the MCP server's =edit_file= and
+=eval_elisp=, familiar's own tools, =@inline=) is marked as that agent's,
+in a buffer with or without a file, saved or not.  The text is not
+changed.  Beside it you see: a thin bar in the fringe, in the agent's
+colour; who wrote the line the cursor rests on, and when; and for a while
+a cursor with the agent's name where it wrote or read last.  What you type
+or paste is yours, also inside an agent's text; undo brings back text with
+whose it was.  An agent on the MCP server goes by the name of its session
+(=familiar-mcp-rpc-agent-name-functions=).
+
+=familiar-menu-trace= has the commands: =familiar-trace-at-point= (who
+wrote this), =familiar-trace-next= and =familiar-trace-previous=,
+=familiar-trace-list=, =familiar-trace-tint= (colour all of the agents'
+text), =familiar-trace-forget= (make text yours).  A file's marks are kept
+in =familiar-trace-directory= when it is saved, as positions and hashes,
+and put back on the next visit where the text is still the same.
+
 * Bridges
 
 For other programs to reach Emacs:

@@ -41,6 +41,7 @@
 (require 'imenu)
 (require 'familiar-mcp-rpc)
 
+(declare-function familiar-trace-seen "familiar-trace" (buffer &optional line))
 (declare-function mcp-server-lib-register-server "ext:mcp-server-lib" (&rest properties))
 (declare-function mcp-server-lib-unregister-server "ext:mcp-server-lib" (server-id))
 (defvar mcp-server-lib--running)
@@ -234,6 +235,9 @@ MCP Parameters:
                  (and (file-name-absolute-p buffer) (find-buffer-visiting buffer))
                  (familiar-mcp--throw "No buffer %s (a file not open in Emacs: read it from disk)"
                                       buffer))))
+    ;; The reader's cursor, for who watches the buffer (familiar-trace.el).
+    (when (fboundp 'familiar-trace-seen)
+      (familiar-trace-seen buf (familiar-mcp--number start "start")))
     (with-current-buffer buf
       (familiar-mcp--cut (familiar-mcp--lines (familiar-mcp--number start "start")
                                               (familiar-mcp--number end "end"))))))
@@ -316,9 +320,20 @@ MCP Parameters:
                           (familiar-mcp--throw (if (zerop count) "old not found in %s"
                                                  "old occurs %d times in %s; give more context")
                                                (if (zerop count) path count) path))
-                        (goto-char at)
-                        (delete-char (length old))
-                        (insert new))))))
+                        ;; Only what differs is changed: what OLD and NEW
+                        ;; begin and end with alike stays as it is, whose it
+                        ;; was (familiar-trace.el), and undo takes back less.
+                        (let* ((same (compare-strings old nil nil new nil nil))
+                               (short (min (length old) (length new)))
+                               (head (if (eq same t) short (1- (abs same))))
+                               (tail 0))
+                          (while (and (< (+ head tail) short)
+                                      (eq (aref old (- (length old) tail 1))
+                                          (aref new (- (length new) tail 1))))
+                            (setq tail (1+ tail)))
+                          (goto-char (+ at head))
+                          (delete-char (- (length old) head tail))
+                          (insert (substring new head (- (length new) tail)))))))))
       (format "%s: %s" (abbreviate-file-name path)
               (if (eq result 'saved) "changed and saved"
                 "changed in its buffer, not saved (it has unsaved edits)")))))

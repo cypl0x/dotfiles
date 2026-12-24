@@ -919,6 +919,9 @@ shown, until `completion-in-region-mode' is set to nil."
   (let ((familiar-footprint--log nil))
     (unwind-protect
         (with-temp-buffer
+          ;; A buffer with a name of its own: Emacs's working buffers
+          ;; (a name that starts with a space) are not recorded.
+          (rename-buffer "fp-rows-test" t)
           (insert "one two")
           (let ((familiar-footprint--actor "first")) (goto-char (point-max)) (insert " A"))
           (with-current-buffer (get-buffer-create "*familiar footprint*")

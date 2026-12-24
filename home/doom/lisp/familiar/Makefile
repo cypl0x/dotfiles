@@ -20,6 +20,7 @@ test:
 	  -l test/familiar-agent-tools-test.el -l test/familiar-menu-test.el \
 	  -l test/familiar-magit-test.el -l test/familiar-agent-acp-test.el \
 	  -l test/familiar-babel-test.el -l test/familiar-mcp-rpc-test.el \
+	  -l test/familiar-trace-test.el \
 	  -f ert-run-tests-batch-and-exit
 
 compile:

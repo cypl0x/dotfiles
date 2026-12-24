@@ -770,6 +770,24 @@ the next.  @samp{familiar-prompts-update} fetches Fabric's patterns.
 what the model changed in your buffers@comma{} apart from your own edits@comma{} and
 takes a change back.
 
+@samp{familiar-trace-mode} shows in the buffers themselves whose text is whose.
+What an agent writes (through the MCP server's @samp{edit_file} and
+@samp{eval_elisp}@comma{} familiar's own tools@comma{} @samp{@@inline}) is marked as that agent's@comma{}
+in a buffer with or without a file@comma{} saved or not.  The text is not
+changed.  Beside it you see: a thin bar in the fringe@comma{} in the agent's
+colour; who wrote the line the cursor rests on@comma{} and when; and for a while
+a cursor with the agent's name where it wrote or read last.  What you type
+or paste is yours@comma{} also inside an agent's text; undo brings back text with
+whose it was.  An agent on the MCP server goes by the name of its session
+(@samp{familiar-mcp-rpc-agent-name-functions}).
+
+@samp{familiar-menu-trace} has the commands: @samp{familiar-trace-at-point} (who
+wrote this)@comma{} @samp{familiar-trace-next} and @samp{familiar-trace-previous}@comma{}
+@samp{familiar-trace-list}@comma{} @samp{familiar-trace-tint} (colour all of the agents'
+text)@comma{} @samp{familiar-trace-forget} (make text yours).  A file's marks are kept
+in @samp{familiar-trace-directory} when it is saved@comma{} as positions and hashes@comma{}
+and put back on the next visit where the text is still the same.
+
 @node Bridges
 @chapter Bridges
 

@@ -56,6 +56,9 @@
                  ("familiar-analytics" familiar-analytics)
                  ("familiar-history" familiar-history familiar-history-replay)
                  ("familiar-footprint" familiar-footprint)
+                 ("familiar-trace" familiar-trace-mode familiar-trace-at-point
+                  familiar-trace-next familiar-trace-previous familiar-trace-list
+                  familiar-trace-tint familiar-trace-forget)
                  ("familiar-rate" familiar-rate-prompts)
                  ("familiar-mcp-http" familiar-mcp-http-start familiar-mcp-http-stop)
                  ("familiar-acp" familiar-acp-start familiar-acp-stop)
@@ -293,6 +296,7 @@ Their conversations stay and are resumed when you follow one up."
    ("j" "History of every turn" familiar-history)
    ("r" "Replay a turn" familiar-history-replay)
    ("L" "What the AI changed" familiar-footprint)
+   ("M" "Whose text is whose" familiar-menu-trace)
    ("P" "Review my prompts" familiar-rate-prompts)
    ("u" "Update saved prompts" familiar-prompts-update)])
 
@@ -315,6 +319,19 @@ Their conversations stay and are resumed when you follow one up."
    ("t" "Models and tiers…" familiar-menu-customize-models)
    ("T" "Task tiers…" familiar-menu-customize-task-tiers)
    ("," "All options…" familiar-menu-customize)])
+
+;;;###autoload (autoload 'familiar-menu-trace "familiar-menu" nil t)
+(transient-define-prefix familiar-menu-trace ()
+  "Whose text is whose in this buffer: what agents wrote, and what you did."
+  ["Whose text is whose (familiar-trace)"
+   ("w" "Who wrote this" familiar-trace-at-point)
+   ("n" "Next of an agent's" familiar-trace-next :transient t)
+   ("p" "Previous" familiar-trace-previous :transient t)
+   ("l" "Pick one of the buffer's" familiar-trace-list)
+   ("t" "Colour all of it (toggle)" familiar-trace-tint)
+   ("f" "Make it mine (region, here; C-u: all)" familiar-trace-forget)
+   ("L" "Every change, with what was there" familiar-footprint)
+   ("m" "Marking on or off" familiar-trace-mode)])
 
 ;;;###autoload (autoload 'familiar-menu "familiar-menu" nil t)
 (transient-define-prefix familiar-menu ()

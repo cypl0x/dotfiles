@@ -794,7 +794,7 @@ a refusal is an MCP error, not a hang."
   (require 'familiar-menu) (require 'familiar-magit) (require 'familiar-complete)
   (require 'familiar-analytics) (require 'familiar-history) (require 'familiar-prompts)
   (require 'familiar-rate) (require 'familiar-footprint) (require 'familiar-mcp-http)
-  (require 'familiar-babel) (require 'familiar-mcp-socket)
+  (require 'familiar-babel) (require 'familiar-mcp-socket) (require 'familiar-trace)
   (let ((org (expand-file-name
               "doc/familiar.org"
               (file-name-directory (file-truename (locate-library "familiar")))))
