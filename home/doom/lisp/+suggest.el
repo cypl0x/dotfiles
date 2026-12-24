@@ -108,6 +108,18 @@ asks before every request)."
 (declare-function minuet-next-suggestion "ext:minuet" ())
 (declare-function minuet-previous-suggestion "ext:minuet" ())
 
+(defconst +suggest-org-markup-rule
+  "This buffer is Org, not Markdown.  Write Org markup only: code, commands \
+and keys as =verbatim= or ~code~ (never in backticks), bold as *bold* (never \
+**bold**), emphasis as /so/, links as [[target][text]], headings with leading \
+stars, source as #+begin_src LANG ... #+end_src (never fenced with ```)."
+  "What the model is told about markup in an Org buffer.")
+
+(defconst +suggest-markdown-markup-rule
+  "This buffer is Markdown.  Write Markdown markup only: code in backticks, \
+bold as **bold**, links as [text](target), headings with leading #."
+  "What the model is told about markup in a Markdown buffer.")
+
 (defconst +suggest-prose-prompt
   "You complete writing in an Emacs buffer (Org or Markdown), like an inline \
 suggestion in an editor.  Continue from the cursor with what the writer most \
@@ -144,7 +156,14 @@ longer one (finish the paragraph or block) and one taking another direction.
                 (plist-put (copy-tree minuet-claude-options) :system
                            (list :template 'minuet-default-system-template
                                  :prompt +suggest-prose-prompt
-                                 :guidelines +suggest-prose-guidelines
+                                 ;; Which markup: said outright, since the
+                                 ;; model wrote `backticks` into Org
+                                 ;; (2026-12-24) when it only read "keep the
+                                 ;; document's markup".
+                                 :guidelines (concat +suggest-prose-guidelines "\n7. "
+                                                     (if (derived-mode-p 'org-mode)
+                                                         +suggest-org-markup-rule
+                                                       +suggest-markdown-markup-rule))
                                  :n-completions-template 'minuet-default-n-completion-template)))
     (setq-local minuet-auto-suggestion-block-predicates
                 (cons #'+suggest-prose-mid-line-p (default-value 'minuet-auto-suggestion-block-predicates)))
@@ -252,6 +271,42 @@ push it sideways, so in prose only M-n asks for one."
           "\\|</?\\(?:cursorPosition\\|contextAfterCursor\\|contextBeforeCursor\\|endCompletion\\)>")
   "Suggestions matching this are the model talking, not text to insert.")
 
+;; And garbled: one word or a few over and over ("the the the the …" came
+;; as a suggestion on a heading line, 2026-12-24).
+(defun +suggest-garbled-p (suggestion)
+  "Non-nil if SUGGESTION says the same one to three words over and over.
+Four times one word in a row, or three times a pair or a triple."
+  (let* ((words (split-string (downcase suggestion) "[^[:alnum:]]+" t))
+         (n (length words))
+         (found nil))
+    (dolist (size '(1 2 3))
+      (let ((need (if (= size 1) 4 3))
+            (i 0))
+        (while (and (not found) (<= (+ i (* size need)) n))
+          (let ((unit (seq-subseq words i (+ i size)))
+                (k 1))
+            (while (and (< k need)
+                        (equal unit (seq-subseq words (+ i (* k size)) (+ i (* (1+ k) size)))))
+              (setq k (1+ k)))
+            (when (= k need) (setq found t)))
+          (setq i (1+ i)))))
+    found))
+
+;; And Markdown in Org, whatever the prompt says: what can be put right is.
+(declare-function org-in-src-block-p "org" (&optional inside element))
+(defun +suggest-org-markup (suggestion)
+  "SUGGESTION with Markdown's code and bold turned into Org's.
+`code` becomes =code= and **bold** becomes *bold*; a suggestion with a
+code fence is left as it is.  Not inside a src block, where a backtick is
+the language's."
+  (if (or (not (derived-mode-p 'org-mode))
+          (string-match-p "```" suggestion)
+          (org-in-src-block-p))
+      suggestion
+    (replace-regexp-in-string
+     "\\*\\*\\([^*\n]+?\\)\\*\\*" "*\\1*"
+     (replace-regexp-in-string "`\\([^`\n]+?\\)`" "=\\1=" suggestion))))
+
 (defvar-local +suggest--asked nil
   "(POINT . `buffer-chars-modified-tick') when suggestions were last asked for.")
 
@@ -275,7 +330,10 @@ One brought back (`+suggest/again') was checked when it first came."
   (if +suggest--recalling args
     (setq +suggest--recalled nil)       ; a fresh one: M-n/M-p cycle it
     (let* ((all (seq-filter #'stringp (car args)))
-           (items (seq-remove (lambda (s) (string-match-p +suggest-meta-re s)) all))
+           (items (mapcar #'+suggest-org-markup
+                          (seq-remove (lambda (s) (or (string-match-p +suggest-meta-re s)
+                                                      (+suggest-garbled-p s)))
+                                      all)))
            (stale (and +suggest--asked (eq (point) (car +suggest--asked))
                        (/= (buffer-chars-modified-tick) (cdr +suggest--asked)))))
       (+suggest--count :talking (- (length all) (length items)))

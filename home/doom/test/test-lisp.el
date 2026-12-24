@@ -2782,6 +2782,28 @@ findings stand, following the text; once saved it runs again."
     (save-excursion (goto-char (point-min)) (insert "X") (delete-char -1))
     (should-not (car (+suggest-sane-a (list (list " and more.")))))))
 
+(ert-deftest suggest/drops-garbled-ones-and-writes-org-markup ()
+  "One word over and over is no suggestion; Markdown in Org is put right."
+  (should (+suggest-garbled-p "the the the the the the"))
+  (should (+suggest-garbled-p " and so on and so on and so on"))
+  (should-not (+suggest-garbled-p "the usage analytics, the datapass ones and the prompt analytics"))
+  (should-not (+suggest-garbled-p "very very good"))
+  (with-temp-buffer
+    (org-mode)
+    (insert "* A heading ")
+    (let ((+suggest--asked nil) (+suggest--recalling nil))
+      (should-not (car (+suggest-sane-a (list (list "the the the the the")))))
+      (should (equal (car (+suggest-sane-a
+                           (list (list "`SPC o l a` for the **dispatch**, or `M-x familiar-ask`"))))
+                     '("=SPC o l a= for the *dispatch*, or =M-x familiar-ask="))))
+    ;; In a src block a backtick is the language's.
+    (insert "\n#+begin_src sh\necho ")
+    (save-excursion (insert "\n#+end_src\n"))
+    (should (equal (+suggest-org-markup "`date`") "`date`")))
+  (with-temp-buffer
+    (text-mode)
+    (should (equal (+suggest-org-markup "`code` here") "`code` here"))))
+
 (ert-deftest suggest/a-suggestion-that-went-away-comes-back-without-a-request ()
   ;; inbox: moved or typed by accident, the good suggestion was gone for good.
   (skip-unless (require 'minuet nil t))
