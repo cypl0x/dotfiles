@@ -46,6 +46,7 @@
 
 (declare-function familiar-request "ext:familiar" (prompt &rest args))
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
+(declare-function +analytics-ask-read "+analytics-ask" (prompt))
 (declare-function projectile-project-root "ext:projectile" (&optional dir))
 (declare-function diff-no-select "diff" (old new &optional switches no-async buf))
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
@@ -1288,7 +1289,8 @@ join the list, marked ✦.  Sent: the file and the digest of the figures
   "Ask an agent QUESTION about these figures; it may use its tools.
 It is told where the logs, their extracts and this buffer are, and to
 look for itself instead of answering from the digest alone."
-  (interactive (list (read-string "Ask about this CLAUDE.md: ")))
+  (interactive (list (progn (autoload-do-load (symbol-function '+analytics-ask))
+                            (+analytics-ask-read "Ask about this CLAUDE.md: "))))
   (unless +claude-md--result (user-error "The figures are not there yet"))
   (let ((result +claude-md--result)
         (target +claude-md--target))

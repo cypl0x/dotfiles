@@ -63,7 +63,7 @@ buffer."
 DIGEST, SOURCES, ELISP and BUFFER as in `+analytics-ask-prompt'.  Without
 QUESTION, it is read."
   (unless (fboundp 'familiar-ask) (user-error "familiar-ask isn't available"))
-  (let* ((question (or question (read-string (format "Ask about %s: " title))))
+  (let* ((question (or question (+analytics-ask-read (format "Ask about %s: " title))))
          (tools (delete-dups (append +analytics-ask-agent-tools
                                      (copy-sequence (bound-and-true-p familiar-ask-agent-builtin-tools)))))
          (familiar-ask-agent-builtin-tools tools))
@@ -74,6 +74,87 @@ QUESTION, it is read."
                 (conversation (get-buffer name)))
       (with-current-buffer conversation
         (setq-local familiar-ask-agent-builtin-tools tools)))))
+
+;;;; A question that outgrows the minibuffer
+
+;; Typed into the minibuffer as before; C-c ' there (the key of
+;; `org-edit-special') moves what is typed into a buffer of its own, with
+;; room and Org's editing.  C-c C-c sends it from there, C-c C-k cancels.
+
+(defvar +analytics-ask--moved nil
+  "The text typed so far when the question moves to a buffer, else nil.")
+(defvar +analytics-ask--written nil "The question as finished in its buffer.")
+
+(defun +analytics-ask/write-in-buffer ()
+  "Go on writing the question in a buffer of its own."
+  (interactive)
+  (setq +analytics-ask--moved (minibuffer-contents-no-properties))
+  (exit-minibuffer))
+
+(defvar +analytics-ask-question-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map minibuffer-local-map)
+    (define-key map (kbd "C-c '") #'+analytics-ask/write-in-buffer)
+    map)
+  "The minibuffer's keys while a question is read.")
+
+(defun +analytics-ask/send ()
+  "Send the question written in this buffer."
+  (interactive)
+  (setq +analytics-ask--written (string-trim (buffer-substring-no-properties
+                                              (point-min) (point-max))))
+  (exit-recursive-edit))
+
+(defun +analytics-ask/cancel ()
+  "Give the question up."
+  (interactive)
+  (abort-recursive-edit))
+
+(defvar +analytics-ask-compose-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c C-c") #'+analytics-ask/send)
+    (define-key map (kbd "C-c '") #'+analytics-ask/send)
+    (define-key map (kbd "C-c C-k") #'+analytics-ask/cancel)
+    map)
+  "The keys of the buffer a question is written in.")
+
+(define-minor-mode +analytics-ask-compose-mode
+  "A question being written in a buffer of its own."
+  :lighter " Question" :keymap +analytics-ask-compose-mode-map :group 'tools)
+
+(defun +analytics-ask--compose (prompt text)
+  "Let the question for PROMPT be written in a buffer that starts with TEXT.
+Return it when it is sent; cancelling ends the command that asked."
+  (let ((buffer (generate-new-buffer "*question*"))
+        (windows (current-window-configuration)))
+    (setq +analytics-ask--written nil)
+    (unwind-protect
+        (progn
+          (pop-to-buffer buffer '((display-buffer-below-selected) (window-height . 12)))
+          (if (fboundp 'org-mode) (org-mode) (text-mode))
+          (insert text)
+          (+analytics-ask-compose-mode 1)
+          (setq header-line-format
+                (format " %s  C-c C-c send · C-c C-k cancel" (string-trim prompt)))
+          (when (fboundp 'evil-insert-state) (evil-insert-state))
+          (recursive-edit)
+          (or +analytics-ask--written ""))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer))
+      (set-window-configuration windows))))
+
+(defun +analytics-ask-read (prompt)
+  "Read a question with PROMPT: in the minibuffer, or from there with
+\\<+analytics-ask-question-map>\\[+analytics-ask/write-in-buffer] in a buffer of its own."
+  (setq +analytics-ask--moved nil)
+  (let ((text (read-from-minibuffer
+               (concat prompt (propertize "(C-c ' for a buffer) " 'face 'shadow))
+               nil +analytics-ask-question-map)))
+    (if +analytics-ask--moved
+        (+analytics-ask--compose prompt (prog1 +analytics-ask--moved
+                                          (setq +analytics-ask--moved nil)))
+      text)))
 
 (provide '+analytics-ask)
 ;;; +analytics-ask.el ends here

@@ -43,6 +43,7 @@
 (declare-function familiar--ledger "ext:familiar" ())
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
 (defvar familiar-ledger-file)
+(declare-function +analytics-ask-read "+analytics-ask" (prompt))
 (unless (fboundp '+analytics-ask)
   (autoload '+analytics-ask
     (expand-file-name "+analytics-ask"
@@ -724,7 +725,8 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                         (+prompt-analytics--sum #'+prompt-analytics-turn-cost turns)
                         (/ (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-in turns) 1000)
                         (/ (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-out turns) 1000)))
-         (question (read-string "Ask about your prompts: ")))
+         (question (progn (autoload-do-load (symbol-function '+analytics-ask))
+                          (+analytics-ask-read "Ask about your prompts: "))))
     ;; The figures and twenty prompts are a start; the agent is told where
     ;; the rest is and reads it when the question needs it.
     (+analytics-ask

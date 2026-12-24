@@ -2782,6 +2782,30 @@ findings stand, following the text; once saved it runs again."
     (save-excursion (goto-char (point-min)) (insert "X") (delete-char -1))
     (should-not (car (+suggest-sane-a (list (list " and more.")))))))
 
+(ert-deftest analytics-ask/a-long-question-moves-to-a-buffer ()
+  "From the minibuffer the question goes on in a buffer; what is sent
+there is the answer, and the buffer and the windows are as before."
+  (load (expand-file-name "+analytics-ask" test-lisp-dir) nil t)
+  ;; Typed and sent in the minibuffer: as it was.
+  (cl-letf (((symbol-function 'read-from-minibuffer) (lambda (&rest _) "short one")))
+    (should (equal (+analytics-ask-read "Ask: ") "short one")))
+  ;; C-c ' there: the text so far is in the buffer, more is written, sent.
+  (let (seen)
+    (cl-letf (((symbol-function 'read-from-minibuffer)
+               (lambda (&rest _) (setq +analytics-ask--moved "The start") ""))
+              ((symbol-function 'recursive-edit)
+               (lambda ()
+                 (setq seen (list (buffer-string) +analytics-ask-compose-mode
+                                  (key-binding (kbd "C-c C-c"))))
+                 (goto-char (point-max))
+                 (insert " and\na second line.  ")
+                 (cl-letf (((symbol-function 'exit-recursive-edit) #'ignore))
+                   (+analytics-ask/send)))))
+      (should (equal (+analytics-ask-read "Ask: ") "The start and\na second line."))
+      (should (equal seen '("The start" t +analytics-ask/send)))
+      (should-not (seq-filter (lambda (b) (string-prefix-p "*question*" (buffer-name b)))
+                              (buffer-list))))))
+
 (ert-deftest analytics/one-set-of-keys-for-every-page ()
   "Each page is described once; a verb it lacks says so, and the top line
 names the pages and the keys that work here."
