@@ -2,8 +2,14 @@
 ;;
 ;; What Firefox knows, picked the way everything else is picked here:
 ;;
-;;   SPC o w    everything: open tabs first, then bookmarks, then history
-;;              (narrow with "t SPC", "b SPC", "h SPC")
+;;   SPC o w    everything: open tabs first, then bookmarks, history and
+;;              the search engines (narrow with "t SPC", "b SPC", "h SPC",
+;;              "s SPC").  Text that matches nothing: "gh consult" searches
+;;              the engine with alias gh (or @gh), an address is opened,
+;;              anything else goes to the default engine.  (RET takes the
+;;              candidate under the cursor while there is one; M-RET
+;;              sends what you typed as it is.)
+;;   SPC s W    pick an engine, type the query (the region is offered)
 ;;   SPC s w    the same (it is a search)
 ;;   SPC i w    pick one and insert it at point, as a link with the page's
 ;;              title in Org and Markdown
@@ -24,11 +30,15 @@
 ;;   change shows the tabs it had and brings the new ones for the next.
 ;;
 ;; Switching to a tab that is already open: Firefox takes no such request
-;; from outside, an extension with native messaging does.  BroTab is one
-;; (its `bt' is installed here, home/launchers.nix); while its add-on is
-;; connected, RET on an open tab switches to that tab.  Without it RET opens
-;; the page again; Firefox itself offers "Switch to Tab" in its address
-;; bar.
+;; from outside, an extension with native messaging does.  Two can, chosen
+;; by `+firefox-tab-backend' (auto: the first that answers):
+;;
+;; - tridactyl: +firefox-bridge.js, run by Tridactyl inside Firefox
+;;   (M-x +firefox/install-tridactyl-bridge, then :source in Firefox);
+;; - brotab: BroTab's `bt' (home/launchers.nix) with its add-on.
+;;
+;; M-x +firefox/bridge-status says which answer.  With neither, RET on a
+;; tab opens the page again.
 ;;
 ;;; Code:
 
@@ -36,6 +46,7 @@
 (require 'cl-lib)
 
 (declare-function consult--multi "ext:consult" (sources &rest options))
+(declare-function consult--read "ext:consult" (table &rest options))
 (declare-function browse-url-firefox "browse-url" (url &optional new-window))
 (declare-function sqlite-open "sqlite.c" (&optional file))
 (declare-function sqlite-select "sqlite.c" (db query &optional values return-type))
@@ -356,38 +367,357 @@ Nil too without BroTab, or while its add-on is not connected."
         (cl-loop while (re-search-forward "^\\([^\t\n]+\\)\t[^\t\n]*\t\\(.*\\)$" nil t)
                  when (equal (match-string 2) url) return (match-string 1))))))
 
+;; Chosen further down; named here for the status command.
+(defvar +firefox-tab-backend)
+
+(defun +firefox--brotab-switch (url)
+  "Have BroTab show the open tab with URL; non-nil if it has one."
+  (when-let* ((id (+firefox--brotab-tab url)))
+    (call-process +firefox-brotab-program nil 0 nil "activate" "--focused" id)
+    t))
+
+;;;; The Tridactyl bridge
+
+;; +firefox-bridge.js, run inside Firefox by Tridactyl, waits on a named
+;; pipe; a request is a line of JSON written into it, the answer a file
+;; beside it.  See that file for the protocol and for what can be asked.
+
+(defconst +firefox--bridge-script
+  (expand-file-name "+firefox-bridge.js" (file-name-directory +firefox--library))
+  "The bridge Tridactyl runs inside Firefox.")
+
+(defcustom +firefox-tridactyl-directory (expand-file-name "tridactyl/" (or (getenv "XDG_CONFIG_HOME") "~/.config"))
+  "Where Tridactyl's tridactylrc is."
+  :type 'directory)
+
+(defun +firefox--bridge-dir ()
+  "The directory of the bridge's pipe and answers (the bridge makes it)."
+  (or (getenv "EMACS_FIREFOX_BRIDGE_DIR")
+      (expand-file-name "emacs-firefox-bridge"
+                        (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory))))
+
+(defun +firefox-bridge-alive-p ()
+  "Non-nil while a Firefox with the bridge loaded is waiting for requests.
+The bridge touches a file before each wait of at most 50 seconds."
+  (let ((alive (expand-file-name "alive" (+firefox--bridge-dir))))
+    (and (file-exists-p alive)
+         (< (float-time (time-since (file-attribute-modification-time (file-attributes alive))))
+            60))))
+
+(defun +firefox-bridge-request (op &optional args seconds)
+  "Ask the bridge for OP with ARGS (an alist); its answer as an alist, or nil.
+Nil when no bridge waits, or none answers within SECONDS (default 2)."
+  (when (+firefox-bridge-alive-p)
+    (let* ((dir (+firefox--bridge-dir))
+           (id (format "%x-%x" (floor (* 1000 (float-time))) (random #xffffff)))
+           (reply (expand-file-name (concat "reply-" id) dir))
+           (line (json-serialize `((id . ,id) (op . ,op) ,@args)))
+           (deadline (+ (float-time) (or seconds 2)))
+           answer)
+      ;; `timeout': with nobody reading, opening a pipe to write waits for ever.
+      (when (eql 0 (call-process "timeout" nil nil nil "1" "sh" "-c"
+                                 "printf '%s\\n' \"$1\" > \"$2\"" "sh"
+                                 line (expand-file-name "cmd" dir)))
+        (while (and (not answer) (< (float-time) deadline))
+          (if (file-exists-p reply)
+              ;; Read while it is being written: not JSON yet, so once more.
+              (setq answer (ignore-errors
+                             (with-temp-buffer
+                               (insert-file-contents reply)
+                               (json-parse-buffer :object-type 'alist :array-type 'list
+                                                  :null-object nil :false-object nil))))
+            (sleep-for 0.02)))
+        (when (file-exists-p reply) (delete-file reply))
+        answer))))
+
+(defun +firefox--tridactyl-switch (url)
+  "Have the bridge show the open tab with URL; non-nil if it has one."
+  (alist-get 'found (+firefox-bridge-request "switch" `((url . ,url)))))
+
+;;;###autoload
+(defun +firefox/install-tridactyl-bridge ()
+  "Put the bridge where Tridactyl finds it and have its tridactylrc load it.
+Firefox loads it when it starts, or at once with :source in Tridactyl."
+  (interactive)
+  (let ((rc (expand-file-name "tridactylrc" +firefox-tridactyl-directory))
+        (line "jsb -r emacs-bridge.js"))
+    (make-directory +firefox-tridactyl-directory t)
+    (copy-file +firefox--bridge-script
+               (expand-file-name "emacs-bridge.js" +firefox-tridactyl-directory) t)
+    (unless (and (file-exists-p rc)
+                 (with-temp-buffer
+                   (insert-file-contents rc)
+                   (re-search-forward (concat "^" (regexp-quote line) "$") nil t)))
+      (with-temp-buffer
+        (when (file-exists-p rc) (insert-file-contents rc))
+        (goto-char (point-max))
+        (unless (bolp) (insert "\n"))
+        (insert "\" Emacs asks Firefox for things (dotfiles: home/doom/lisp/+firefox.el)\n" line "\n")
+        (write-region nil nil rc nil 'silent)))
+    (message "Bridge installed; in Firefox type :source (or restart it).  %s"
+             (if (+firefox-bridge-alive-p) "A bridge is answering already." ""))))
+
+;;;###autoload
+(defun +firefox/bridge-status ()
+  "Say which ways of switching to an open tab answer right now."
+  (interactive)
+  (let* ((ping (+firefox-bridge-request "ping"))
+         (bt (executable-find +firefox-brotab-program))
+         (clients (and bt (with-temp-buffer
+                            (ignore-errors (call-process "timeout" nil '(t nil) nil "2" bt "clients"))
+                            (string-trim (buffer-string))))))
+    (message "Tridactyl bridge: %s.  BroTab: %s.  Backend: %s."
+             (cond (ping (format "answers (Tridactyl %s)" (alist-get 'tridactyl ping)))
+                   ((+firefox-bridge-alive-p) "loaded, but gave no answer")
+                   (t "not loaded (M-x +firefox/install-tridactyl-bridge, then :source in Firefox)"))
+             (cond ((not bt) "bt is not installed")
+                   ((string-empty-p clients) "bt finds no browser (its add-on is not connected)")
+                   (t "answers"))
+             +firefox-tab-backend)))
+
+;;;; Showing a page
+
+(defcustom +firefox-tab-backend 'auto
+  "How RET on an open tab switches Firefox to that tab.
+`tridactyl': the bridge Tridactyl runs (\\[+firefox/install-tridactyl-bridge]).
+`brotab': BroTab's `bt', with its add-on.  `auto': the bridge when one is
+waiting, else BroTab.  nil: neither; the page is opened again."
+  :type '(choice (const :tag "Whichever answers" auto) (const tridactyl) (const brotab)
+                 (const :tag "None" nil)))
+
+(defcustom +firefox-focus-command
+  (and (executable-find "hyprctl") '("hyprctl" "dispatch" "focuswindow" "class:^(firefox)$"))
+  "Command (a list) run after a tab was switched to, to bring Firefox up.
+A Wayland compositor does not let Firefox raise itself.  nil for none."
+  :type '(choice (const nil) (repeat string)))
+
+(defvar +firefox-last-switch nil
+  "How the last tab was shown: `tridactyl', `brotab', or nil (opened again).")
+
+(defun +firefox--switch (url)
+  "Switch Firefox to the open tab with URL; the backend that did it, or nil."
+  (setq +firefox-last-switch
+        (pcase +firefox-tab-backend
+          ('tridactyl (and (+firefox--tridactyl-switch url) 'tridactyl))
+          ('brotab (and (+firefox--brotab-switch url) 'brotab))
+          ('auto (cond ((+firefox--tridactyl-switch url) 'tridactyl)
+                       ((+firefox--brotab-switch url) 'brotab)))))
+  (when (and +firefox-last-switch +firefox-focus-command)
+    (ignore-errors (apply #'call-process (car +firefox-focus-command) nil 0 nil
+                          (cdr +firefox-focus-command))))
+  +firefox-last-switch)
+
+(defun +firefox--browse (url)
+  "Open URL in Firefox."
+  (if (executable-find "firefox")
+      (progn (require 'browse-url) (browse-url-firefox url))
+    (browse-url url)))
+
 (defun +firefox-open (candidate)
   "Show CANDIDATE's page in Firefox.
-An open tab is switched to when BroTab can (see the commentary); anything
-else, and a tab otherwise, is opened."
+An open tab is switched to when a backend can (`+firefox-tab-backend');
+anything else, and a tab otherwise, is opened."
   (let ((url (+firefox--url candidate)))
-    (if-let* ((id (and (get-text-property 0 '+firefox-tab candidate)
-                       (+firefox--brotab-tab url))))
-        (call-process +firefox-brotab-program nil 0 nil "activate" "--focused" id)
-      (if (executable-find "firefox")
-          (progn (require 'browse-url) (browse-url-firefox url))
-        (browse-url url)))))
+    (unless (and (get-text-property 0 '+firefox-tab candidate)
+                 (+firefox--switch url))
+      (+firefox--browse url))))
+
+;;;; Search engines
+
+;; The engines of the profile, from its search.json.mozlz4: the ones you
+;; added carry their address; Firefox's own carry only a name, their
+;; addresses come from `+firefox-known-engines'.  Bookmarks with a keyword
+;; and a %s in their address are engines too (Firefox treats them so).
+
+(defcustom +firefox-known-engines
+  '(("Google" "@google" "https://www.google.com/search?q={searchTerms}")
+    ("Bing" "@bing" "https://www.bing.com/search?q={searchTerms}")
+    ("DuckDuckGo" "@ddg" "https://duckduckgo.com/?q={searchTerms}")
+    ("Ecosia" "@ecosia" "https://www.ecosia.org/search?q={searchTerms}")
+    ("Perplexity" "@perplexity" "https://www.perplexity.ai/search?q={searchTerms}")
+    ("Startpage" "@startpage" "https://www.startpage.com/sp/search?query={searchTerms}")
+    ("Wikipedia (en)" "@wikipedia" "https://en.wikipedia.org/wiki/Special:Search?search={searchTerms}")
+    ("Wikipedia (de)" "@wikipedia-de" "https://de.wikipedia.org/wiki/Spezial:Suche?search={searchTerms}")
+    ("Qwant" "@qwant" "https://www.qwant.com/?q={searchTerms}")
+    ("eBay" "@ebay" "https://www.ebay.de/sch/i.html?_nkw={searchTerms}")
+    ("LEO Eng-Deu" "@leo" "https://dict.leo.org/englisch-deutsch/{searchTerms}")
+    ("Amazon.de" "@amazon" "https://www.amazon.de/s?k={searchTerms}")
+    ("Amazon.com" "@amazon-com" "https://www.amazon.com/s?k={searchTerms}"))
+  "Addresses of the engines Firefox ships: (NAME ALIAS TEMPLATE).
+Its file names them without one.  {searchTerms} stands for the query."
+  :type '(repeat (list string string string)))
+
+(defun +firefox--engines-from (json)
+  "The engines in JSON, the text of a search.json: ((NAME ALIAS TEMPLATE) …).
+In Firefox's order, the default engine first.  ALIAS may be nil; TEMPLATE is
+nil for an engine of Firefox's own that `+firefox-known-engines' lacks."
+  (let* ((data (json-parse-string json :object-type 'alist :array-type 'list
+                                  :null-object nil :false-object nil))
+         (default (alist-get 'defaultEngineId (alist-get 'metaData data)))
+         (engines
+          (mapcar
+           (lambda (e)
+             (let* ((name (alist-get '_name e))
+                    (meta (alist-get '_metaData e))
+                    (known (assoc name +firefox-known-engines))
+                    ;; The first address without a type is the results page.
+                    (url (seq-find (lambda (u) (member (alist-get 'type u) '(nil "text/html")))
+                                   (alist-get '_urls e)))
+                    (template (and url (alist-get 'template url)))
+                    (params (and url (mapconcat (lambda (p) (concat (alist-get 'name p) "="
+                                                                    (alist-get 'value p)))
+                                                (alist-get 'params url) "&"))))
+               (list name
+                     (or (alist-get 'alias meta) (car (alist-get '_definedAliases e)) (nth 1 known))
+                     (cond ((and template (not (string-empty-p params)))
+                            (concat template (if (string-search "?" template) "&" "?") params))
+                           (template)
+                           (t (nth 2 known)))
+                     (or (alist-get 'order meta) 1000)
+                     (and default (equal (alist-get 'id e) default))
+                     (alist-get 'hidden meta))))
+           (alist-get 'engines data))))
+    (mapcar (lambda (e) (seq-take e 3))
+            (sort (seq-remove (lambda (e) (or (nth 5 e) (null (car e)))) engines)
+                  (lambda (a b) (cond ((nth 4 a) t) ((nth 4 b) nil) (t (< (nth 3 a) (nth 3 b)))))))))
+
+(defun +firefox--engines-file ()
+  (when-let* ((profile (+firefox--profile)))
+    (let ((file (expand-file-name "search.json.mozlz4" profile)))
+      (and (file-exists-p file) file))))
+
+(defun +firefox-keywords ()
+  "Bookmarks with a keyword and a %s in their address, as engines."
+  (delq nil
+        (mapcar (lambda (row)
+                  (pcase-let ((`(,keyword ,url ,title) row))
+                    (and (string-search "%s" url)
+                         (list (or title keyword) keyword
+                               (string-replace "%s" "{searchTerms}" url)))))
+                (+firefox--select
+                 "SELECT k.keyword, p.url, (SELECT b.title FROM moz_bookmarks b WHERE b.fk = p.id LIMIT 1)
+                    FROM moz_keywords k JOIN moz_places p ON p.id = k.place_id"))))
+
+(defun +firefox-engines ()
+  "The profile's search engines and keywords: ((NAME ALIAS TEMPLATE) …)."
+  (append
+   (when-let* ((file (+firefox--engines-file)))
+     (+firefox--cached 'engines file
+                       (lambda () (ignore-errors (+firefox--engines-from (+firefox-mozlz4-decode file))))))
+   (+firefox--cached 'keywords (+firefox--places) #'+firefox-keywords)))
+
+(defun +firefox--engine-url (engine query)
+  "The address of ENGINE's results for QUERY, or nil without a template."
+  (when-let* ((template (nth 2 engine)))
+    (string-replace "{searchTerms}" (url-hexify-string query) template)))
+
+(defun +firefox--bare-alias (alias)
+  (and alias (string-remove-prefix "@" (downcase alias))))
+
+(defun +firefox--engine-for (input engines)
+  "The engine of ENGINES that INPUT's first word names, with the rest.
+\"gh consult\" and \"@gh consult\" both name the engine with alias @gh.
+The result is (ENGINE . QUERY), or nil."
+  (when (string-match "\\`\\s-*\\(\\S-+\\)\\s-+\\(.*\\S-\\)\\s-*\\'" input)
+    (let ((word (+firefox--bare-alias (match-string 1 input)))
+          (query (match-string 2 input)))
+      (when-let* ((engine (seq-find (lambda (e) (equal (+firefox--bare-alias (nth 1 e)) word)) engines)))
+        (cons engine query)))))
+
+(defvar +firefox-search-history nil "What was searched for through an engine.")
+
+(defun +firefox-search (engine query)
+  "Show ENGINE's results for QUERY in Firefox.
+An engine without a known address is asked through the Tridactyl bridge."
+  (if-let* ((url (+firefox--engine-url engine query)))
+      (+firefox--browse url)
+    (unless (alist-get 'ok (+firefox-bridge-request "search" `((engine . ,(car engine)) (query . ,query))))
+      (user-error "No address known for %s: add it to `+firefox-known-engines'" (car engine)))))
+
+(defun +firefox--engine-candidates ()
+  (mapcar (lambda (engine)
+            (propertize (car engine)
+                        '+firefox-engine engine
+                        '+firefox-note (string-join (delq nil (list (nth 1 engine) "search")) " · ")))
+          (+firefox-engines)))
+
+(defun +firefox--default-query ()
+  "The region, if there is one on a single line."
+  (when (use-region-p)
+    (let ((text (string-trim (buffer-substring-no-properties (region-beginning) (region-end)))))
+      (and (not (string-search "\n" text)) (not (string-empty-p text)) text))))
+
+(defun +firefox-go (input)
+  "Show what INPUT, typed and matching nothing, asks for.
+An engine's alias and a query (\"gh consult\") is that search, an address is
+opened, anything else is searched with the default engine."
+  (let ((engines (+firefox-engines)))
+    (pcase (+firefox--engine-for input engines)
+      (`(,engine . ,query) (+firefox-search engine query))
+      (_ (cond ((string-match-p "\\`\\(?:[a-z][a-z0-9+.-]*://\\|about:\\)\\S-+\\'" input) (+firefox--browse input))
+               ((string-match-p "\\`[^ /]+\\.[a-z]\\{2,\\}\\(?:/\\S-*\\)?\\'" input)
+                (+firefox--browse (concat "https://" input)))
+               ((car engines) (+firefox-search (car engines) input))
+               (t (user-error "No search engine found in the profile")))))))
 
 (defun +firefox--source (name narrow items)
   (list :name name :narrow narrow :category 'url :items items
         :annotate #'+firefox--annotate))
 
-(defun +firefox--read (prompt)
-  "Pick a page with PROMPT; return the candidate (it carries its URL)."
+(defun +firefox--read (prompt &optional engines)
+  "Pick a page with PROMPT; return the candidate (it carries its URL).
+With ENGINES the search engines are offered too, and what is typed need
+not match: then the result is that text, a plain string."
   (unless (+firefox--profile)
     (user-error "No Firefox profile in %s" +firefox-directory))
   (require 'consult)
   (car (consult--multi
-        (list (+firefox--source "Open tabs" ?t #'+firefox--tab-candidates)
-              (+firefox--source "Bookmarks" ?b #'+firefox--bookmark-candidates)
-              (+firefox--source "History" ?h #'+firefox--history-candidates))
-        :prompt prompt :sort nil :require-match t)))
+        (append
+         (list (+firefox--source "Open tabs" ?t #'+firefox--tab-candidates)
+               (+firefox--source "Bookmarks" ?b #'+firefox--bookmark-candidates)
+               (+firefox--source "History" ?h #'+firefox--history-candidates))
+         (and engines
+              (list (list :name "Search engines" :narrow ?s :category '+firefox-engine
+                          :items #'+firefox--engine-candidates :annotate #'+firefox--annotate))))
+        :prompt prompt :sort nil :require-match (not engines))))
+
+(defun +firefox--read-query (engine)
+  "Ask what to search for with ENGINE."
+  (let ((query (string-trim (read-string (format "%s: " (car engine)) (+firefox--default-query)
+                                         '+firefox-search-history))))
+    (when (string-empty-p query) (user-error "Nothing to search for"))
+    query))
 
 ;;;###autoload
 (defun +firefox/jump ()
-  "Pick an open tab, a bookmark or a visited page; open it in Firefox."
+  "Pick an open tab, a bookmark, a visited page or a search engine.
+A tab is switched to (see `+firefox-tab-backend'), a page opened, an engine
+asks for the query.  Text that matches nothing is taken as `+firefox-go'
+takes it: \"gh consult\" searches the engine with alias gh, an address is
+opened, the rest goes to the default engine."
   (interactive)
-  (+firefox-open (+firefox--read "Firefox: ")))
+  (let ((choice (+firefox--read "Firefox: " t)))
+    (cond ((get-text-property 0 '+firefox-engine choice)
+           (let ((engine (get-text-property 0 '+firefox-engine choice)))
+             (+firefox-search engine (+firefox--read-query engine))))
+          ((get-text-property 0 '+firefox-url choice) (+firefox-open choice))
+          ((string-empty-p (string-trim choice)) (user-error "Nothing chosen"))
+          (t (+firefox-go (string-trim choice))))))
+
+;;;###autoload
+(defun +firefox/search (&optional engine query)
+  "Search with one of Firefox's engines: pick the ENGINE, type the QUERY.
+The region, when there is one, is the query offered."
+  (interactive)
+  (require 'consult)
+  (let* ((engines (or (+firefox-engines) (user-error "No search engine found in the profile")))
+         (engine (or engine
+                     (let ((name (consult--read (+firefox--engine-candidates)
+                                                :prompt "Search with: " :require-match t :sort nil
+                                                :category '+firefox-engine
+                                                :annotate #'+firefox--annotate)))
+                       (assoc (substring-no-properties name) engines)))))
+    (+firefox-search engine (or query (+firefox--read-query engine)))))
 
 ;;;###autoload
 (defun +firefox/insert-link ()
@@ -418,7 +748,8 @@ for everything else."
 (map! :leader
       :desc "Firefox: tabs, bookmarks, history" "o w" #'+firefox/jump
       :desc "Firefox: tabs, bookmarks, history" "s w" #'+firefox/jump
-      :desc "Link to a page of Firefox's"       "i w" #'+firefox/insert-link)
+      :desc "Link to a page of Firefox's"       "i w" #'+firefox/insert-link
+      :desc "Firefox: search with an engine"    "s W" #'+firefox/search)
 
 (provide '+firefox)
 ;;; +firefox.el ends here

@@ -5437,6 +5437,8 @@ recent, undated and half-done ones stay."
   (let* ((dir (file-name-as-directory (make-temp-file "bt" t)))
          (log (expand-file-name "log" dir))
          (+firefox-brotab-program (expand-file-name "bt" dir))
+         (+firefox-tab-backend 'brotab)
+         (+firefox-focus-command nil)
          (tab (propertize (+firefox--candidate "Open" "https://example.org/open" nil) '+firefox-tab t))
          opened)
     (unwind-protect
@@ -5464,6 +5466,103 @@ recent, undated and half-done ones stay."
           (let ((+firefox-brotab-program (expand-file-name "missing" dir)))
             (+firefox-open tab)
             (should (= (length opened) 3))))
+      (delete-directory dir t))))
+
+(ert-deftest firefox/engines-of-the-profile-with-aliases-and-addresses ()
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  (let* ((+firefox-known-engines '(("Google" "@google" "https://www.google.com/search?q={searchTerms}")))
+         (engines
+          (+firefox--engines-from
+           (concat
+            "{\"version\":13,\"metaData\":{\"defaultEngineId\":\"kagi-id\"},\"engines\":["
+            "{\"id\":\"google\",\"_name\":\"Google\",\"_isConfigEngine\":true,\"_metaData\":{\"order\":1}},"
+            "{\"id\":\"x\",\"_name\":\"Unknown\",\"_isConfigEngine\":true,\"_metaData\":{}},"
+            "{\"id\":\"h\",\"_name\":\"Hidden\",\"_metaData\":{\"hidden\":true,\"order\":2}},"
+            "{\"id\":\"gh\",\"_name\":\"GitHub\",\"_metaData\":{\"alias\":\"@gh\",\"order\":9},"
+            "\"_urls\":[{\"params\":[],\"rels\":[],\"template\":\"https://github.com/search?q={searchTerms}\"}]},"
+            "{\"id\":\"cr\",\"_name\":\"crates.io\",\"_metaData\":{\"alias\":\"crates\",\"order\":11},"
+            "\"_urls\":[{\"params\":[{\"name\":\"q\",\"value\":\"{searchTerms}\"}],\"template\":\"https://crates.io/search\"}]},"
+            "{\"id\":\"kagi-id\",\"_name\":\"Kagi\",\"_metaData\":{\"order\":8},\"_urls\":["
+            "{\"template\":\"https://kagisuggest.com/api?q={searchTerms}\",\"type\":\"application/x-suggestions+json\"},"
+            "{\"template\":\"https://kagi.com/search?q={searchTerms}\"}]}]}"))))
+    ;; The default first, then Firefox's order; a hidden one is left out.
+    (should (equal (mapcar #'car engines) '("Kagi" "Google" "GitHub" "crates.io" "Unknown")))
+    ;; The results page, not the suggestions.
+    (should (equal (nth 2 (assoc "Kagi" engines)) "https://kagi.com/search?q={searchTerms}"))
+    ;; One of Firefox's own: alias and address from the table; none for an unknown one.
+    (should (equal (cdr (assoc "Google" engines)) '("@google" "https://www.google.com/search?q={searchTerms}")))
+    (should (equal (cdr (assoc "Unknown" engines)) '(nil nil)))
+    ;; Parameters kept apart become the query string; the query is escaped.
+    (should (equal (+firefox--engine-url (assoc "crates.io" engines) "serde json")
+                   "https://crates.io/search?q=serde%20json"))
+    (should (equal (+firefox--engine-url (assoc "GitHub" engines) "a&b c++")
+                   "https://github.com/search?q=a%26b%20c%2B%2B"))
+    (should-not (+firefox--engine-url (assoc "Unknown" engines) "x"))
+    ;; An alias, with or without its @, and the rest is the query.
+    (should (equal (+firefox--engine-for "gh consult  orderless" engines)
+                   (cons (assoc "GitHub" engines) "consult  orderless")))
+    (should (equal (car (+firefox--engine-for "@GH x" engines)) (assoc "GitHub" engines)))
+    (should (equal (car (+firefox--engine-for "crates serde" engines)) (assoc "crates.io" engines)))
+    (should-not (+firefox--engine-for "gh" engines))
+    (should-not (+firefox--engine-for "github consult" engines))
+    ;; What is typed and matches nothing.
+    (let (opened)
+      (cl-letf (((symbol-function '+firefox-engines) (lambda () engines))
+                ((symbol-function '+firefox--browse) (lambda (url) (push url opened))))
+        (+firefox-go "gh emacs")
+        (+firefox-go "https://example.org/a b")
+        (+firefox-go "about:config")
+        (+firefox-go "example.org/path")
+        (+firefox-go "what is a monad")
+        (should (equal (reverse opened)
+                       '("https://github.com/search?q=emacs"
+                         "https://kagi.com/search?q=https%3A%2F%2Fexample.org%2Fa%20b"
+                         "about:config"
+                         "https://example.org/path"
+                         "https://kagi.com/search?q=what%20is%20a%20monad")))))))
+
+(ert-deftest firefox/bridge-asks-through-the-pipe-and-reads-the-answer ()
+  (skip-unless (and (executable-find "mkfifo") (executable-find "timeout")))
+  (load (expand-file-name "+firefox" test-lisp-dir) nil t)
+  (let* ((dir (directory-file-name (make-temp-file "bridge" t)))
+         (process-environment (cons (concat "EMACS_FIREFOX_BRIDGE_DIR=" dir) process-environment))
+         (+firefox-tab-backend 'tridactyl)
+         (+firefox-focus-command nil)
+         (tab (propertize (+firefox--candidate "Open" "https://example.org/open" nil) '+firefox-tab t))
+         opened reader)
+    (unwind-protect
+        (cl-letf (((symbol-function '+firefox--browse) (lambda (url) (push url opened))))
+          ;; No bridge: nothing is asked, the page is opened.
+          (should-not (+firefox-bridge-alive-p))
+          (+firefox-open tab)
+          (should (equal opened '("https://example.org/open")))
+          ;; A bridge that waits, as the one in Firefox does: one request, answered by its id.
+          (call-process "mkfifo" nil nil nil (expand-file-name "cmd" dir))
+          (with-temp-file (expand-file-name "alive" dir))
+          (setq reader
+                (start-process
+                 "bridge" nil "sh" "-c"
+                 (concat "read -r line < \"$1/cmd\"; printf '%s' \"$line\" > \"$1/seen\"; "
+                         "id=$(printf '%s' \"$line\" | sed 's/.*\"id\":\"\\([^\"]*\\)\".*/\\1/'); "
+                         "printf '{\"ok\":true,\"found\":true}' > \"$1/reply-$id\"")
+                 "sh" dir))
+          (+firefox-open tab)
+          (should (eq +firefox-last-switch 'tridactyl))
+          (should (= (length opened) 1))
+          (let ((seen (json-parse-string (with-temp-buffer (insert-file-contents (expand-file-name "seen" dir))
+                                                          (buffer-string))
+                                         :object-type 'alist)))
+            (should (equal (alist-get 'op seen) "switch"))
+            (should (equal (alist-get 'url seen) "https://example.org/open")))
+          (should-not (directory-files dir nil "\\`reply-"))
+          ;; A bridge that went quiet (nobody reads): given up on after a second, the page opened.
+          (+firefox-open tab)
+          (should (= (length opened) 2))
+          (should-not +firefox-last-switch)
+          ;; Its sign of life older than a minute: not asked at all.
+          (set-file-times (expand-file-name "alive" dir) (time-subtract nil 120))
+          (should-not (+firefox-bridge-alive-p)))
+      (when (process-live-p reader) (delete-process reader))
       (delete-directory dir t))))
 
 (ert-deftest firefox/candidates-carry-the-url ()
