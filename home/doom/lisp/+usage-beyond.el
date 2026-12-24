@@ -32,7 +32,11 @@
 
 (defvar +usage-mode)
 (defvar +usage-evidence-functions)
-(declare-function familiar-ask "familiar-ask" (prompt &optional fresh origin model))
+(declare-function +analytics-ask "+analytics-ask" (&rest args))
+(unless (fboundp '+analytics-ask)
+  (autoload '+analytics-ask
+    (expand-file-name "+analytics-ask"
+                      (file-name-directory (or load-file-name buffer-file-name default-directory)))))
 
 (defvar +usage-beyond-days 30 "Days read back.")
 
@@ -503,18 +507,22 @@ Secrets in quoted commands and prompts are replaced (`+usage-beyond-redact')."
   "Suggestions per category (shell, desktop, browser, AI, Emacs), then
 workflows across tools: do X in tool Y, with Z's integration, to skip W."
   (interactive)
-  (unless (fboundp 'familiar-ask) (user-error "familiar-ask isn't available"))
-  (familiar-ask
-   (concat "Here is how I work, from local records: my Emacs use and, outside Emacs, my shell (Atuin), "
-           "desktop (Hyprland), browser (sites only), AI prompts and tmux.  For each category, the two or "
-           "three changes with the most effect, concrete (the alias, key, bind, script, setting, with what "
-           "it saves by the counts).  Then up to three workflows across tools: \"do X in tool Y with Z's "
-           "integration, to skip W\" (I use Doom Emacs, zsh with Atuin, kitty, Hyprland, Firefox, Claude "
-           "Code, NixOS with flakes).  Only what the data supports.\n\n"
-           (let ((+usage-evidence-functions (remq #'+usage-beyond--evidence +usage-evidence-functions)))
-             (if (fboundp '+usage-evidence) (+usage-evidence) ""))
-           "\n\n" (+usage-beyond-summary))
-   t))
+  (+analytics-ask
+   :title (concat "how I work, from local records: my Emacs use and, outside Emacs, my shell (Atuin), "
+                  "desktop (Hyprland), browser (sites only), AI prompts and tmux")
+   :question (concat "For each category, the two or three changes with the most effect, concrete (the "
+                     "alias, key, bind, script, setting, with what it saves by the counts).  Then up to "
+                     "three workflows across tools: \"do X in tool Y with Z's integration, to skip W\" "
+                     "(I use Doom Emacs, zsh with Atuin, kitty, Hyprland, Firefox, Claude Code, NixOS "
+                     "with flakes).  Only what the data supports.")
+   :digest (concat (let ((+usage-evidence-functions
+                          (remq #'+usage-beyond--evidence +usage-evidence-functions)))
+                     (if (fboundp '+usage-evidence) (+usage-evidence) ""))
+                   "\n\n" (+usage-beyond-summary))
+   :buffer (get-buffer "*usage beyond Emacs*")
+   :elisp '(("(+usage-beyond-summary)" . "the summary outside Emacs, read anew")
+            ("(+usage--merged)" . "every Emacs command with its counts by how it was invoked")
+            ("(key-binding (kbd \"SPC x y\"))" . "what a key runs here (nil: free)"))))
 
 (defvar +usage-beyond--summary-cache nil "(TIME . SUMMARY), for the suggestions.")
 (defvar +usage-beyond--refresh nil "The child Emacs reading the summary anew, while it runs.")

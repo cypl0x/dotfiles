@@ -48,6 +48,11 @@ keys (PREVIOUS . COMMAND) and (MAJOR-MODE . COMMAND).")
 (defvar +usage--timer nil)
 (defvar +usage-coach) (defvar +usage-coach-after) (defvar +usage--run)   ; the coach, below
 (declare-function familiar-ask "familiar-ask" (prompt &optional new))
+(declare-function +analytics-ask "+analytics-ask" (&rest args))
+(unless (fboundp '+analytics-ask)
+  (autoload '+analytics-ask
+    (expand-file-name "+analytics-ask"
+                      (file-name-directory (or load-file-name buffer-file-name default-directory)))))
 
 (defvar +usage-runners '((execute-extended-command . "M-x"))
   "Commands that run another one (it sets `this-command'), and how that
@@ -303,15 +308,20 @@ PRESSED is the key that ran it, when known."
 (defun +usage/suggest ()
   "Ask familiar for workflow suggestions from what you actually use."
   (interactive)
-  (unless (fboundp 'familiar-ask) (user-error "familiar-ask isn't available"))
-  (familiar-ask
-   (concat "Here is how I use Emacs (counts of commands, how each was invoked, what it's bound to). "
-           "Suggest concrete improvements: commands I run by M-x often that deserve a key "
-           "(name a free one in Doom/evil), long key sequences I repeat that have shorter ones, "
-           "chains of commands that want one command, built-in or package features that would "
-           "replace what I do by hand.  Lead with the five with the most effect.\n\n"
-           (+usage-evidence))
-   t))
+  ;; The agent may look for itself: whether a key it names is free here,
+  ;; what a command is bound to, the counts behind a line.
+  (+analytics-ask
+   :title "how I use Emacs (counts of commands, how each was invoked, what it's bound to)"
+   :question (concat "Suggest concrete improvements: commands I run by M-x often that deserve a key "
+                     "(a free one in Doom/evil: check that it is free here), long key sequences I "
+                     "repeat that have shorter ones, chains of commands that want one command, "
+                     "built-in or package features that would replace what I do by hand.  Lead "
+                     "with the five with the most effect.")
+   :digest (+usage-evidence)
+   :sources (list (cons "the counts, one Lisp form: (COMMAND (HOW . COUNT) …)" +usage-file))
+   :elisp '(("(+usage--merged)" . "every command with its counts by how it was invoked")
+            ("(key-description (where-is-internal 'COMMAND nil t))" . "the key a command has here")
+            ("(key-binding (kbd \"SPC x y\"))" . "what a key runs here (nil: free)"))))
 
 
 ;;;; One tip, not a list

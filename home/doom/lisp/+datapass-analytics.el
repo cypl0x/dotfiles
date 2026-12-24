@@ -44,6 +44,11 @@
 (declare-function +datapass--palette "ext:+desktop" ())
 (declare-function +datapass--insert-svg "ext:+desktop" (svg alt))
 (declare-function +datapass--spark "ext:+desktop" (values))
+(declare-function +analytics-ask "+analytics-ask" (&rest args))
+(unless (fboundp '+analytics-ask)
+  (autoload '+analytics-ask
+    (expand-file-name "+analytics-ask"
+                      (file-name-directory (or load-file-name buffer-file-name default-directory)))))
 (declare-function +datapass--bar "ext:+desktop" (fraction width &optional face))
 (declare-function +datapass--usage-strip "ext:+desktop" (data))
 (declare-function +datapass--net-strip "ext:+desktop" (net baseline))
@@ -349,12 +354,12 @@
 ;;;; AI analysis ──────────────────────────────────────────────────────────────
 
 (defun +datapass-analytics--ai-analyze ()
-  "Ask familiar/gptel to analyze the datapass dashboard data."
+  "Ask an agent to assess the mobile data figures; it may read the data behind them."
   (interactive)
   (let* ((data +datapass--cache)
          (history (+datapass--history))
          (days-data (+datapass-analytics--vnstat-days))
-         (prompt (format "Analyze this mobile data usage:\n\nPlan: %s, %s used of %s (%.1f%%), %s remaining, valid until %s.\n\n%s\n\n%s\n\nProvide: 1) trend assessment 2) anomalies 3) optimization recommendations 4) forecast accuracy. Be concise."
+         (prompt (format "Plan: %s, %s used of %s (%.1f%%), %s remaining, valid until %s.\n\n%s\n\n%s"
                          (alist-get 'plan_name data)
                          (+datapass--human-bytes (round (* (alist-get 'used_gb data) 1024 1024 1024)))
                          (+datapass--human-bytes (round (* (alist-get 'total_gb data) 1024 1024 1024)))
@@ -370,9 +375,19 @@
                                                 (seq-take days-data 14) "\n"))
                            "No vnstat daily data yet.")
                          (format "%d datapass readings in history." (length history)))))
-    (if (fboundp 'familiar-ask)
-        (funcall 'familiar-ask prompt nil nil nil)
-      (message "familiar-ask not available; install familiar for AI analysis"))))
+    (+analytics-ask
+     :title "my mobile data plan and what the machine sent and received"
+     :question (concat "Assess the trend, name anomalies, say what would save data, and whether "
+                       "the forecast in the buffer holds.  Be concise.")
+     :buffer (get-buffer "*datapass analytics*")
+     :digest prompt
+     :sources
+     (delq nil (list (and (bound-and-true-p +datapass-history-file)
+                          (cons "every reading of the plan, one Lisp form a line" +datapass-history-file))))
+     :elisp
+     '(("(+datapass-analytics--vnstat-days)" . "traffic by day from vnstat: (DAY RX TX) in bytes")
+       ("(+datapass--history)" . "the plan's readings over time")
+       ("(+datapass-analytics--connections)" . "the TCP connections open now, with their processes")))))
 
 ;;;; Export ────────────────────────────────────────────────────────────────────
 

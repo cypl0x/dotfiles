@@ -41,7 +41,12 @@
         nil t))
 
 (declare-function familiar--ledger "ext:familiar" ())
-(declare-function familiar-ask "ext:familiar-ask" (&optional prompt fresh origin model))
+(declare-function +analytics-ask "+analytics-ask" (&rest args))
+(defvar familiar-ledger-file)
+(unless (fboundp '+analytics-ask)
+  (autoload '+analytics-ask
+    (expand-file-name "+analytics-ask"
+                      (file-name-directory (or load-file-name buffer-file-name default-directory)))))
 (defvar familiar-ask-directory)
 (defvar familiar-ask-history)
 (defvar familiar-models)
@@ -720,11 +725,29 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                         (/ (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-in turns) 1000)
                         (/ (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-out turns) 1000)))
          (question (read-string "Ask about your prompts: ")))
-    (when (fboundp 'familiar-ask)
-      (funcall 'familiar-ask
-               (format "You are analyzing the user's prompting patterns. Here are their stats:\n\n%s\n\nSample prompts:\n%s\n\nTheir question: %s\n\nAnswer based on the data. Be specific, cite patterns, and give actionable advice."
-                       stats prompt-samples question)
-               nil nil nil))))
+    ;; The figures and twenty prompts are a start; the agent is told where
+    ;; the rest is and reads it when the question needs it.
+    (+analytics-ask
+     :title "my prompts to models (familiar-ask, gptel, agent-shell): what they cost and how they read"
+     :question question
+     :buffer (get-buffer "*prompt analytics*")
+     :digest (concat stats "\n\nThe newest prompts:\n" prompt-samples)
+     :sources
+     (delq nil
+           (list (and (bound-and-true-p familiar-ledger-file)
+                      (cons "every request (time, model, task, tokens, cost, seconds), one Lisp form a line"
+                            familiar-ledger-file))
+                 (and (bound-and-true-p familiar-ask-directory)
+                      (cons "the conversations, one Org file each (prompt, context, answer)"
+                            (concat (file-name-as-directory familiar-ask-directory) "*.org")))
+                 (and (bound-and-true-p familiar-history-directory)
+                      (cons "the history by month, Org, with what each turn cost"
+                            (concat (file-name-as-directory familiar-history-directory) "*.org")))))
+     :elisp
+     '(("(length (+prompt-analytics--turns))" . "how many turns there are")
+       ("(seq-take (+prompt-analytics--turns) 50)"
+        . "the newest turns as records (see the cl-defstruct +prompt-analytics-turn: time, task, model, prompt, tokens-in, tokens-out, cost)")
+       ("(+prompt-analytics--insights (+prompt-analytics--turns))" . "the findings the buffer lists")))))
 
 ;;;; Export ────────────────────────────────────────────────────────────────────
 
