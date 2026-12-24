@@ -859,7 +859,9 @@ starts the process again and takes the session up.  An agent process
 holds some hundred megabytes for as long as it runs."
   (interactive)
   (with-current-buffer (familiar-ask--conversation-buffer)
-    (cond ((null familiar-ask--agent-session) (message "No agent process runs for it"))
+    (cond ((not (and familiar-ask--agent-session
+                     (familiar-agent-live-p familiar-ask--agent-session)))
+           (message "No agent process runs for it"))
           (familiar-ask--agent-turn
            (user-error "It is answering: stop the answer first (%s)"
                        (substitute-command-keys "\\[familiar-ask-abort]")))

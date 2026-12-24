@@ -397,5 +397,76 @@ piled up in a day: every one-shot request stops its session like that.)"
             (should (eq (familiar-agent-session-state session) 'dead)))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
+(ert-deftest familiar-agent-test-processes-nobody-waits-for-are-ended ()
+  "Once a minute the sessions are looked at.  One whose buffer is gone is
+ended; one that waited unasked for longer than the idle timeout too; one
+asked a moment ago, and one started ahead for a prompt, are left alone.
+\(Four such processes held 370 MB for up to 15 hours.)"
+  (familiar-agent-test--with-fake "claude-pong.jsonl" nil
+    (let* ((familiar-agent--sessions nil)
+           (familiar-agent--active (make-hash-table :test #'eq :weakness 'key))
+           (familiar-agent--reaper nil)
+           (familiar-agent-idle-timeout 1800)
+           (gone (generate-new-buffer "a conversation"))
+           (orphan (familiar-agent-start :owner gone))
+           (old (familiar-agent-start :owner (current-buffer)))
+           (fresh (familiar-agent-start :owner (current-buffer)))
+           (ahead (familiar-agent-start :owner 'prewarm)))
+      (unwind-protect
+          (progn
+            (should (timerp familiar-agent--reaper))
+            ;; All just started: nothing to end.
+            (should (= (familiar-agent--reap) 0))
+            (kill-buffer gone)
+            (puthash old (- (float-time) 1801) familiar-agent--active)
+            (puthash ahead (- (float-time) 5000) familiar-agent--active)
+            (should (= (familiar-agent--reap) 2))
+            (should-not (familiar-agent-live-p orphan))
+            (should-not (familiar-agent-live-p old))
+            (should (familiar-agent-live-p fresh))
+            (should (familiar-agent-live-p ahead))
+            (familiar-agent-test--wait
+             (lambda () (not (process-live-p (familiar-agent-session-process old)))))
+            ;; A turn is a sign of life: asked now, not ended.
+            (puthash fresh (- (float-time) 1801) familiar-agent--active)
+            (let (events)
+              (familiar-agent-prompt fresh "ping" (lambda (e) (push e events)))
+              (familiar-agent-test--wait (lambda () (familiar-agent-test--of 'done events))))
+            (should (= (familiar-agent--reap) 0))
+            (should (familiar-agent-live-p fresh))
+            ;; Never: nothing is ended for waiting.
+            (let ((familiar-agent-idle-timeout nil))
+              (puthash fresh (- (float-time) 99999) familiar-agent--active)
+              (should (= (familiar-agent--reap) 0)))
+            ;; No sessions left: the timer goes.
+            (familiar-agent-stop-all)
+            (familiar-agent--reap)
+            (should-not familiar-agent--reaper))
+        (when (buffer-live-p gone) (kill-buffer gone))
+        (when (timerp familiar-agent--reaper) (cancel-timer familiar-agent--reaper))))))
+
+(ert-deftest familiar-agent-test-a-request-that-hears-nothing-fails ()
+  "A one-off request whose process hangs is told so and ended; one that
+is still being answered is not.  (One had hung at its start for 15 hours.)"
+  (familiar-agent-test--with-fake "claude-pong.jsonl" "hang"
+    (let* ((familiar-agent--sessions nil)
+           (familiar-agent--active (make-hash-table :test #'eq :weakness 'key))
+           (familiar-agent--reaper nil)
+           (familiar-agent-request-timeout 900)
+           calls
+           (session (familiar-agent-request "ping" :callback (lambda (r i) (push (cons r i) calls)))))
+      (unwind-protect
+          (progn
+            (should (familiar-agent-busy-p session))
+            (should (= (familiar-agent--reap) 0))
+            (should-not calls)
+            (puthash session (- (float-time) 901) familiar-agent--active)
+            (should (= (familiar-agent--reap) 1))
+            (should (equal (mapcar #'car calls) '(nil)))
+            (should (string-match-p "no sign of life for 90[0-9] s"
+                                    (plist-get (cdar calls) :status)))
+            (should-not (familiar-agent-live-p session)))
+        (when (timerp familiar-agent--reaper) (cancel-timer familiar-agent--reaper))))))
+
 (provide 'familiar-agent-test)
 ;;; familiar-agent-test.el ends here

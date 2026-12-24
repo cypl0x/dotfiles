@@ -41,6 +41,7 @@
 (defvar familiar-ask-mode)
 (declare-function familiar-agent-sessions "familiar-agent" ())
 (declare-function familiar-agent-stop-all "familiar-agent" ())
+(declare-function familiar-agent-live-p "familiar-agent" (session))
 (declare-function familiar-agent-available-p "familiar-agent" (&optional transport))
 (declare-function familiar-ask--limit-text "familiar-ask" (&optional limit))
 (declare-function familiar-ask--conversation-buffer "familiar-ask" ())
@@ -400,7 +401,9 @@ and selected first."
     ("g" "Go on in a copy (fork)" familiar-ask-fork)
     ("D" "How it is answered" familiar-ask-inspect)
     ("E" "End its agent process (a follow-up starts it again)" familiar-ask-end-agent
-     :inapt-if-not (lambda () (familiar-menu--scope-value 'familiar-ask--agent-session)))]
+     :inapt-if-not (lambda ()
+                     (when-let* ((session (familiar-menu--scope-value 'familiar-ask--agent-session)))
+                       (familiar-agent-live-p session))))]
    ["Other conversations"
     ("N" "New conversation" familiar-ask-new)
     ("A" "Earlier conversations" familiar-ask-sessions)

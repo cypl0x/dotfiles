@@ -60,6 +60,20 @@
   "Seconds a cancelled turn may take to end before its process is killed."
   :type 'number)
 
+(defcustom familiar-agent-idle-timeout 1800
+  "Seconds an agent's process may wait unasked before it is ended; nil: never.
+A waiting process holds some hundred megabytes.  Ending it loses nothing
+where the one who started it can take the session up again: a
+`familiar-ask' conversation does, with its next question, at the price of
+a start of a few seconds."
+  :type '(choice (const :tag "Never" nil) number))
+
+(defcustom familiar-agent-request-timeout 900
+  "Seconds `familiar-agent-request' may hear nothing before it fails; nil: wait.
+Counted from the last sign of life (a piece of text, a tool call), not
+from the start: a long answer is not cut off, a process that hangs is."
+  :type '(choice (const :tag "Wait forever" nil) number))
+
 ;;;; Sessions
 
 (cl-defstruct (familiar-agent-session (:constructor familiar-agent--make-session)
@@ -89,6 +103,23 @@
 (defvar familiar-agent-rate-limit nil
   "The subscription's limits as an agent last reported them.
 A `rate-limit' event, with :heard, the time it came.  nil until one did.")
+
+(defvar familiar-agent--active (make-hash-table :test #'eq :weakness 'key)
+  "Session → `float-time' of its last sign of life (start, turn, event).")
+
+(defvar familiar-agent--reaper nil
+  "The timer of `familiar-agent--reap', while there are sessions.")
+
+(defun familiar-agent--touch (session)
+  "Note that SESSION showed a sign of life now."
+  (puthash session (float-time) familiar-agent--active))
+
+(defun familiar-agent--quiet-for (session)
+  "Seconds since SESSION's last sign of life; 0 for one never noted."
+  (if-let* ((last (gethash session familiar-agent--active)))
+      (- (float-time) last)
+    (familiar-agent--touch session)
+    0))
 
 (defun familiar-agent-sessions ()
   "The live sessions, newest first."
@@ -202,6 +233,7 @@ Output arrives cut anywhere; a line is acted on when its newline is here."
   "Deliver EVENT of SESSION's turn; `done' and `error' end the turn."
   (let ((type (plist-get event :type))
         (handler (familiar-agent-session-handler session)))
+    (familiar-agent--touch session)
     (pcase type
       ('init (setf (familiar-agent-session-ready session) t)
              (when-let* ((id (plist-get event :session-id)))
@@ -251,6 +283,7 @@ Output arrives cut anywhere; a line is acted on when its newline is here."
 
 (defun familiar-agent--begin (session text handler &optional images)
   "Send TEXT as SESSION's turn, with IMAGES (files); its events go to HANDLER."
+  (familiar-agent--touch session)
   (setf (familiar-agent-session-handler session) handler
         (familiar-agent-session-state session) 'busy
         (familiar-agent-session-started session) (float-time)
@@ -317,7 +350,56 @@ prompt is ready the agent usually is."
                   transport))
     (familiar-agent-transport-start transport session)
     (push session familiar-agent--sessions)
+    (familiar-agent--touch session)
+    (familiar-agent--reaper-arm)
     session))
+
+;;;; Processes nobody waits for
+
+(defun familiar-agent--reaper-arm ()
+  "Look at the sessions once a minute, for as long as there are some."
+  (unless (timerp familiar-agent--reaper)
+    (setq familiar-agent--reaper (run-at-time 60 60 #'familiar-agent--reap))))
+
+(defun familiar-agent--orphan-p (session)
+  "Non-nil if SESSION was started by a buffer that is gone."
+  (let ((owner (familiar-agent-session-owner session)))
+    (and (bufferp owner) (not (buffer-live-p owner)))))
+
+(defun familiar-agent--reap ()
+  "End the processes nobody waits for; return how many.
+One whose buffer is gone; one that waited unasked for
+`familiar-agent-idle-timeout'; a request (`familiar-agent-request') that
+heard nothing for `familiar-agent-request-timeout', which fails.  One
+started ahead for a prompt being typed (owner `prewarm') is left to who
+started it."
+  (let ((ended 0))
+    (dolist (session (familiar-agent-sessions))
+      (let ((quiet (familiar-agent--quiet-for session))
+            (owner (familiar-agent-session-owner session))
+            (busy (familiar-agent-busy-p session)))
+        (cond ((familiar-agent--orphan-p session)
+               (familiar-agent-stop session)
+               (cl-incf ended))
+              ((and busy (eq owner 'request)
+                    familiar-agent-request-timeout
+                    (> quiet familiar-agent-request-timeout))
+               ;; Its handler ends the session and tells who asked.
+               (familiar-agent--emit
+                session (list :type 'error
+                              :message (format "The agent gave no sign of life for %d s"
+                                               (round quiet))))
+               (familiar-agent-stop session)
+               (cl-incf ended))
+              ((and (not busy) (not (eq owner 'prewarm))
+                    familiar-agent-idle-timeout
+                    (> quiet familiar-agent-idle-timeout))
+               (familiar-agent-stop session)
+               (cl-incf ended)))))
+    (unless (familiar-agent-sessions)
+      (when (timerp familiar-agent--reaper) (cancel-timer familiar-agent--reaper))
+      (setq familiar-agent--reaper nil))
+    ended))
 
 (defun familiar-agent-prompt (session text handler &optional images)
   "Ask SESSION TEXT; HANDLER gets the turn's events, one call each.
