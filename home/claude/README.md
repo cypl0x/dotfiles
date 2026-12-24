@@ -24,6 +24,9 @@ managed. It names the scripts once (merge, do not replace):
 
 How they work together: the status line is the only place Claude Code tells
 how much context is left, so `statusline.sh` saves that number per session.
+A session without a status line (run through the SDK, as from Emacs) is
+measured from its transcript instead: what the last answer used, against
+`CLAUDE_AUTOCOMPACT_WINDOW` (400000 unless set).
 `context-watch.sh` runs after every tool call; at 15 % or less
 (`CLAUDE_CONTEXT_WARN_PERCENT`) it tells the model once to wrap up and to
 write its notes for the summary to a file, and sends a notification that

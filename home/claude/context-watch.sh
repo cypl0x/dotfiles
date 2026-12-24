@@ -15,6 +15,20 @@ sid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
 [ -n "$sid" ] || exit 0
 run=${XDG_RUNTIME_DIR:-/tmp}
 left=$(cut -d. -f1 "$run/claude-ctx-$sid" 2>/dev/null)
+if [ -z "$left" ]; then
+  # No status line (a session run through the SDK, as from Emacs): take
+  # what the last answer used from the transcript, against the window at
+  # which Claude Code compacts (400k unless changed with /autocompact).
+  transcript=$(jq -r '.transcript_path // empty' <<<"$input" 2>/dev/null)
+  window=${CLAUDE_AUTOCOMPACT_WINDOW:-400000}
+  if [ -r "$transcript" ]; then
+    used=$(tail -n 200 "$transcript" 2>/dev/null |
+      jq -rs '[.[] | select(.type == "assistant" and (.isSidechain | not)) | .message.usage // empty
+               | (.input_tokens // 0) + (.cache_read_input_tokens // 0) + (.cache_creation_input_tokens // 0)]
+              | last // empty' 2>/dev/null)
+    case $used in '' | *[!0-9]*) ;; *) left=$((100 - used * 100 / window)) && [ "$left" -lt 0 ] && left=0 ;; esac
+  fi
+fi
 case $left in '' | *[!0-9]*) exit 0 ;; esac
 limit=${CLAUDE_CONTEXT_WARN_PERCENT:-15}
 if [ "$left" -gt "$limit" ]; then
