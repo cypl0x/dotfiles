@@ -165,6 +165,7 @@
                 ./home/yazi.nix
                 ./home/launchers.nix
                 ./home/tridactyl.nix
+                ./home/firefox.nix
                 ./home/hyprland.nix
                 ./home/gtk.nix
                 ./home/helix.nix
