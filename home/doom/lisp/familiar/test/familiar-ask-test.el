@@ -575,6 +575,35 @@ answered \"one \" \"two\" in chunks; BODY sees the buffer, the request in
   (with-temp-buffer
     (should-error (familiar-ask "x @replace") :type 'user-error)))
 
+(ert-deftest familiar-ask/replace-never-loses-the-text-it-took-out ()
+  (skip-unless test-familiar-available)
+  ;; The region is deleted without an undo record before the request starts.
+  ;; Aborted, failed or never started, it used to be gone for good.
+  (dolist (answers '((abort) (nil) signal ("part" abort)))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (setq-local transient-mark-mode t)
+      (insert "a old b")
+      (goto-char 3) (push-mark (point) t t) (goto-char 6)
+      (undo-boundary)
+      (cl-letf (((symbol-function 'familiar-request)
+                 (lambda (_request &rest args)
+                   (if (eq answers 'signal)
+                       (error "No key")
+                     (dolist (r answers)
+                       (funcall (plist-get args :callback) r nil)))))
+                ((symbol-function 'pulse-momentary-highlight-region) #'ignore))
+        (if (eq answers 'signal)
+            (should-error (familiar-ask "translate @replace"))
+          (familiar-ask "translate @replace")))
+      (if (equal answers '("part" abort))
+          ;; what came stays, and one undo brings the old text back
+          (progn (should (equal (buffer-string) "a part b"))
+                 (undo-boundary)
+                 (primitive-undo 1 (cdr buffer-undo-list))
+                 (should (equal (buffer-string) "a old b")))
+        (should (equal (buffer-string) "a old b"))))))
+
 (ert-deftest familiar-ask/inline-in-normal-state-opens-a-line ()
   (skip-unless test-familiar-available)
   (dlet ((evil-state 'normal))

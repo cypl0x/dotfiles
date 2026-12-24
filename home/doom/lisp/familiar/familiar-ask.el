@@ -2389,30 +2389,58 @@ replaced text with it)."
                 end (copy-marker beg t))
           (when newline (save-excursion (goto-char end) (insert "\n"))))))
     (message "✦ Writing into %s…" (buffer-name buf))
-    (familiar-request
-     request :task 'ask :system familiar-ask--inline-system :stream t
-     :model (or (cdr model) (alist-get familiar-ask-tier familiar-models))
-     :backend (car model) :via (if agent 'agent 'api)
-     :effort (and agent (or familiar-ask--turn-effort
-                            (and familiar-ask-agent-effort
-                                 (format "%s" familiar-ask-agent-effort))))
-     :callback
-     (lambda (response _info)
-       (when (buffer-live-p buf)
-         (with-current-buffer buf
-           (cond ((stringp response)
-                  (let ((buffer-undo-list t)
-                        (familiar-footprint--actor (if replace "@replace" "@inline")))
-                    (save-excursion (goto-char end) (insert response))))
-                 ((memq response '(t nil))
-                  (unless (eq buffer-undo-list t)
-                    (undo-boundary)
-                    (when deleted (push (cons deleted (marker-position start)) buffer-undo-list))
-                    (push (cons (marker-position start) (marker-position end)) buffer-undo-list)
-                    (undo-boundary))
-                  (when response
-                    (pulse-momentary-highlight-region start end)
-                    (message "✦ Written into %s (undo takes it back)" (buffer-name buf)))))))))))
+    (let* ((actor (if replace "@replace" "@inline"))
+           finished
+           ;; Once, however the request ends (done, failed, aborted, or never
+           ;; started): the one undo record, or the replaced text put back.
+           (finish
+            (lambda (ok)
+              (unless finished
+                (setq finished t)
+                (when (buffer-live-p buf)
+                  (with-current-buffer buf
+                    (cond ((and (not ok) deleted (= start end))
+                           ;; Nothing came for what was taken out: it was
+                           ;; deleted without an undo record, so it would be
+                           ;; gone for good.  Back as it was.
+                           (let ((buffer-undo-list t)
+                                 (familiar-footprint--actor actor))
+                             (save-excursion (goto-char start) (insert deleted)))
+                           (message "✦ Nothing was written; your text is back"))
+                          ((not (eq buffer-undo-list t))
+                           (undo-boundary)
+                           (when deleted
+                             (push (cons deleted (marker-position start)) buffer-undo-list))
+                           (push (cons (marker-position start) (marker-position end))
+                                 buffer-undo-list)
+                           (undo-boundary)))
+                    (when ok
+                      (pulse-momentary-highlight-region (marker-position start)
+                                                        (marker-position end))
+                      (message "✦ Written into %s (undo takes it back)" (buffer-name buf)))))
+                (set-marker start nil)
+                (set-marker end nil)))))
+      (condition-case err
+          (familiar-request
+           request :task 'ask :system familiar-ask--inline-system :stream t
+           :model (or (cdr model) (alist-get familiar-ask-tier familiar-models))
+           :backend (car model) :via (if agent 'agent 'api)
+           :effort (and agent (or familiar-ask--turn-effort
+                                  (and familiar-ask-agent-effort
+                                       (format "%s" familiar-ask-agent-effort))))
+           :callback
+           (lambda (response _info)
+             (cond ((and (stringp response) (not finished) (buffer-live-p buf))
+                    (with-current-buffer buf
+                      (let ((buffer-undo-list t)
+                            (familiar-footprint--actor actor))
+                        (save-excursion (goto-char end) (insert response)))))
+                   ;; t: done.  nil: failed.  abort: `gptel-abort'.
+                   ((memq response '(t nil abort))
+                    (funcall finish (eq response t))))))
+        ((error quit)
+         (funcall finish nil)
+         (signal (car err) (cdr err)))))))
 
 ;;;; @transient: decide how to ask after writing the prompt
 
