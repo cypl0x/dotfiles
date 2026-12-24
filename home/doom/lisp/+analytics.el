@@ -73,7 +73,8 @@
     (prompts
      :key "3" :name "Prompts" :what "what you ask and what it costs"
      :command +prompt/analytics :mode +prompt-analytics-mode
-     :range +prompt-analytics--range :refresh +prompt-analytics-refresh
+     :range +prompt-analytics--range :scope +prompt-analytics-scope
+     :refresh +prompt-analytics-refresh
      :tables +analytics-export-prompts-tables :ask +prompt-analytics--ai-ask)
     (familiar
      :key "4" :name "familiar" :what "familiar's requests"

@@ -6680,3 +6680,63 @@ commands with the ways they were run."
         (should exported)
         (+analytics/ask)
         (should (equal (plist-get asked :title) "Plain analytics"))))))
+
+;;; +prompt-analytics: limited to projects
+
+(ert-deftest prompt-analytics/limited-to-projects ()
+  "The page can be limited to projects: the requests from Emacs, the agent
+sessions and the transcripts are all filtered by the same names."
+  (load (expand-file-name "+prompt-analytics-agents" test-lisp-dir) nil t)
+  (load (expand-file-name "+prompt-analytics" test-lisp-dir) nil t)
+  (let* ((now (current-time))
+         (turns (list (+prompt-analytics--make-turn :time now :project "dotfiles" :task 'ask :cost 0.1
+                                                    :tokens-in 10 :tokens-out 5 :tokens-cached 0
+                                                    :prompt "one" :prompt-words 1)
+                      (+prompt-analytics--make-turn :time now :project "vault" :task 'ask :cost 0.2
+                                                    :tokens-in 10 :tokens-out 5 :tokens-cached 0
+                                                    :prompt "two" :prompt-words 1)
+                      (+prompt-analytics--make-turn :time (time-subtract now (* 40 86400)) :project nil
+                                                    :task 'ask :cost 0.4 :tokens-in 10 :tokens-out 5
+                                                    :tokens-cached 0 :prompt "three" :prompt-words 1)))
+         (rows (list (list "a1" (float-time now) "m" "cli" 1 1 0 0 0 "s1" "dotfiles")
+                     (list "a2" (float-time now) "m" "cli" 1 1 0 0 0 "s2" "dotfiles")
+                     (list "a3" (float-time now) "m" "cli" 1 1 0 0 0 "s3" "-tmp-x"))))
+    (cl-letf (((symbol-function '+prompt-analytics--turns) (lambda (&rest _) turns))
+              ((symbol-function '+prompt-analytics-agents-rows) (lambda (&rest _) rows))
+              ((symbol-function '+prompt-analytics--render) #'ignore))
+      (with-temp-buffer
+        (should (= (length (+prompt-analytics-turns-shown)) 3))
+        (should (equal (+prompt-analytics-project-counts)
+                       '(("dotfiles" . 3) ("(no project)" . 1) ("-tmp-x" . 1) ("vault" . 1))))
+        (+prompt-analytics-scope '("dotfiles" "" "dotfiles"))
+        (should (equal +prompt-analytics--projects '("dotfiles")))
+        (should (equal (mapcar #'+prompt-analytics-turn-prompt (+prompt-analytics-turns-shown)) '("one")))
+        ;; What was asked outside any project has a name too; the range still counts.
+        (+prompt-analytics-scope '("(no project)" "vault"))
+        (should (equal (mapcar #'+prompt-analytics-turn-prompt (+prompt-analytics-turns-shown))
+                       '("two" "three")))
+        (setq +prompt-analytics--days 7)
+        (should (equal (mapcar #'+prompt-analytics-turn-prompt (+prompt-analytics-turns-shown)) '("two")))
+        (+prompt-analytics-scope nil)
+        (should-not +prompt-analytics--projects)
+        (should (= (length (+prompt-analytics-turns-shown)) 2)))))
+  ;; A transcript belongs to the folder that holds its .agent-shell.
+  (should (equal (+prompt-analytics-agents-transcript-project
+                  "/home/someone/dev/thing/.agent-shell/transcripts/2026-12-01.md")
+                 "thing"))
+  (should (equal (+prompt-analytics-agents-transcript-project
+                  (expand-file-name "~/.agent-shell/transcripts/x.md"))
+                 "~"))
+  ;; The agent section draws only the projects asked for.
+  (let ((+prompt-analytics-agents--scan nil))
+    (cl-letf (((symbol-function '+prompt-analytics-agents-rows)
+               (lambda (&rest _) (list (list "a1" (float-time) "claude-opus-5-5" "cli" 100 50 0 0 0 "s1" "dotfiles")
+                                       (list "a3" (float-time) "claude-opus-5-5" "cli" 100 50 0 0 0 "s3" "-tmp-x"))))
+              ((symbol-function '+prompt-analytics-agents-transcripts) #'ignore))
+      (with-temp-buffer
+        (+prompt-analytics-agents-insert (lambda (title) (insert title "\n")) nil '("dotfiles"))
+        (should (string-search "dotfiles" (buffer-string)))
+        (should-not (string-search "-tmp-x" (buffer-string))))
+      (with-temp-buffer
+        (+prompt-analytics-agents-insert (lambda (title) (insert title "\n")) nil '("nothing"))
+        (should (string-search "No agent sessions in this range and these projects" (buffer-string)))))))

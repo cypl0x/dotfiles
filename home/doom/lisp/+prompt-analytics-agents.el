@@ -289,17 +289,34 @@ Returns (WEEKS-LIST . MONTH-LABELS): weeks oldest first, each 7 cells
 
 ;;;; The section
 
-(defun +prompt-analytics-agents-insert (heading-fn &optional since)
-  "Insert the agent section, its title by HEADING-FN, for answers after SINCE."
+(defun +prompt-analytics-agents-transcript-project (file)
+  "The project the agent-shell transcript FILE belongs to, by name.
+The folder that holds its .agent-shell; the home folder is \"~\", as
+in the session logs."
+  (let ((dir (directory-file-name
+              (file-name-directory
+               (directory-file-name
+                (file-name-directory (directory-file-name (file-name-directory file))))))))
+    (if (file-equal-p dir "~") "~" (file-name-nondirectory dir))))
+
+(defun +prompt-analytics-agents-insert (heading-fn &optional since projects)
+  "Insert the agent section, its title by HEADING-FN, for answers after SINCE.
+With PROJECTS (names), only what was asked and answered in those."
   (funcall heading-fn "Agent sessions (Claude Code: agent-shell and terminal)")
-  (let* ((rows (+prompt-analytics-agents-rows since))
-         (prompts (+prompt-analytics-agents-prompt-times (+prompt-analytics-agents-transcripts) since))
+  (let* ((rows (seq-filter (lambda (r) (or (null projects) (member (nth 10 r) projects)))
+                           (+prompt-analytics-agents-rows since)))
+         (prompts (+prompt-analytics-agents-prompt-times
+                   (seq-filter (lambda (file)
+                                 (or (null projects)
+                                     (member (+prompt-analytics-agents-transcript-project file) projects)))
+                               (+prompt-analytics-agents-transcripts))
+                   since))
          (scanning (process-live-p +prompt-analytics-agents--scan)))
     (when scanning
       (insert (propertize "  Reading the session logs in the background; this section fills in when done.\n"
                           'face 'warning)))
     (if (null rows)
-        (unless scanning (insert "  No agent sessions in this range.\n"))
+        (unless scanning (insert "  No agent sessions in this range and these projects.\n"))
       (let* ((sum (lambda (n rs) (apply #'+ 0 (mapcar (lambda (r) (nth n r)) rs))))
              (cost (apply #'+ 0 (mapcar #'+prompt-analytics-agents-cost rows)))
              (sessions (delete-dups (mapcar (lambda (r) (nth 9 r)) rows)))

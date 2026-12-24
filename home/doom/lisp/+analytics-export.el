@@ -37,7 +37,7 @@
 (declare-function +usage--merged "+usage" ())
 (declare-function +datapass--history "+desktop" ())
 (declare-function +datapass-analytics--vnstat-days "+datapass-analytics" ())
-(declare-function +prompt-analytics--turns "+prompt-analytics" (&optional since))
+(declare-function +prompt-analytics-turns-shown "+prompt-analytics" ())
 (declare-function +prompt-analytics--effectiveness "+prompt-analytics" (turn))
 (declare-function +prompt-analytics-turn-time "+prompt-analytics" (turn))
 (declare-function +prompt-analytics-turn-model "+prompt-analytics" (turn))
@@ -107,7 +107,7 @@ The formats for data (csv, tsv, json) always have every row."
                       (+datapass-analytics--vnstat-days)))))
 
 (defun +analytics-export-prompts-tables ()
-  "The prompts page's data: every turn."
+  "The prompts page's data: every turn in its range and of its projects."
   (list (list "turns"
               '("time" "model" "task" "prompt_words" "tokens_in" "tokens_out" "cached" "cost"
                 "seconds" "project" "keywords" "effectiveness")
@@ -124,7 +124,7 @@ The formats for data (csv, tsv, json) always have every row."
                               (+prompt-analytics-turn-project turn)
                               (mapconcat #'symbol-name (+prompt-analytics-turn-keywords turn) ";")
                               (+prompt-analytics--effectiveness turn)))
-                      (+prompt-analytics--turns)))))
+                      (+prompt-analytics-turns-shown)))))
 
 (defun +analytics-export-familiar-tables ()
   "The data of familiar's page: every request in its ledger."

@@ -33,7 +33,8 @@
 (require 'cl-lib)
 (require 'svg)
 (require 'subr-x)
-(declare-function +prompt-analytics-agents-insert "+prompt-analytics-agents" (heading-fn &optional since))
+(declare-function +prompt-analytics-agents-insert "+prompt-analytics-agents" (heading-fn &optional since projects))
+(declare-function +prompt-analytics-agents-rows "+prompt-analytics-agents" (&optional since))
 (declare-function +prompt-analytics-agents-refresh "+prompt-analytics-agents" (&optional done))
 (unless (featurep '+prompt-analytics-agents)
   (load (expand-file-name "+prompt-analytics-agents"
@@ -779,15 +780,85 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 
 (defvar-local +prompt-analytics--days nil)
 
+(defvar +prompt-analytics-default-projects nil
+  "Projects the page is limited to when it opens: names, or nil for all.
+`s' on the page changes it for that page.")
+
+(defvar-local +prompt-analytics--projects nil
+  "Projects this page is limited to (names as the page lists them), or nil: all.")
+
+(defconst +prompt-analytics--no-project "(no project)"
+  "What a request made outside any project is filed under.")
+
+(defun +prompt-analytics--since ()
+  "The time this page's range starts at, or nil for all time."
+  (and +prompt-analytics--days
+       (if (zerop +prompt-analytics--days)
+           (date-to-time (format-time-string "%F 00:00"))
+         (time-subtract nil (* 86400 +prompt-analytics--days)))))
+
+(defun +prompt-analytics--in-scope-p (project)
+  "Non-nil if PROJECT (a name or nil) is one this page is limited to."
+  (or (null +prompt-analytics--projects)
+      (member (or project +prompt-analytics--no-project) +prompt-analytics--projects)))
+
+(defun +prompt-analytics-turns-shown ()
+  "The turns this page shows: in its range and of its projects."
+  (let ((since (+prompt-analytics--since)))
+    (seq-filter (lambda (turn)
+                  (and (or (null since) (time-less-p since (+prompt-analytics-turn-time turn)))
+                       (+prompt-analytics--in-scope-p (+prompt-analytics-turn-project turn))))
+                (+prompt-analytics--turns))))
+
+(defun +prompt-analytics-project-counts ()
+  "Every project known to the page with its number of requests, most first.
+An alist (NAME . COUNT): the requests made from Emacs and the answers of
+the agent sessions, counted together under the name both give."
+  (let ((counts (make-hash-table :test #'equal)) out)
+    (dolist (turn (+prompt-analytics--turns))
+      (cl-incf (gethash (or (+prompt-analytics-turn-project turn) +prompt-analytics--no-project)
+                        counts 0)))
+    (when (fboundp '+prompt-analytics-agents-rows)
+      (dolist (row (+prompt-analytics-agents-rows))
+        (cl-incf (gethash (nth 10 row) counts 0))))
+    (maphash (lambda (name count) (push (cons name count) out)) counts)
+    (sort out (lambda (a b) (if (= (cdr a) (cdr b))
+                                (string< (car a) (car b))
+                              (> (cdr a) (cdr b)))))))
+
+(defun +prompt-analytics-scope (projects)
+  "Limit the page to PROJECTS (names), or with none to all projects.
+Asks with completion; several are given with commas between them."
+  (interactive
+   (let* ((counts (+prompt-analytics-project-counts))
+          (width (apply #'max 10 (mapcar (lambda (c) (min 40 (length (car c)))) counts)))
+          (annotate (lambda (name)
+                      (when-let* ((count (cdr (assoc name counts))))
+                        (concat (make-string (max 2 (- (+ width 2) (length name))) ?\s)
+                                (format "%d requests" count)))))
+          (table (lambda (string pred action)
+                   (if (eq action 'metadata)
+                       `(metadata (annotation-function . ,annotate)
+                                  (display-sort-function . identity)
+                                  (cycle-sort-function . identity))
+                     (complete-with-action action (mapcar #'car counts) string pred)))))
+     (list (completing-read-multiple
+            (format "Projects (commas between; empty: all)%s: "
+                    (if +prompt-analytics--projects
+                        (format " [now %s]" (string-join +prompt-analytics--projects ", "))
+                      ""))
+            table nil t))))
+  (setq +prompt-analytics--projects (delete-dups (delete "" (copy-sequence projects))))
+  (+prompt-analytics--render)
+  (message (if +prompt-analytics--projects
+               (format "Limited to %s" (string-join +prompt-analytics--projects ", "))
+             "All projects")))
+
 (defun +prompt-analytics--render ()
   "Render prompt analytics."
   (let* ((inhibit-read-only t)
-         (since (and +prompt-analytics--days
-                     (if (zerop +prompt-analytics--days)
-                         (date-to-time (format-time-string "%F 00:00"))
-                       (time-subtract nil (* 86400 +prompt-analytics--days)))))
-         (all (+prompt-analytics--turns))
-         (turns (if since (seq-filter (lambda (t) (time-less-p since (+prompt-analytics-turn-time t))) all) all))
+         (since (+prompt-analytics--since))
+         (turns (+prompt-analytics-turns-shown))
          (ask-turns (seq-filter (lambda (t) (eq (+prompt-analytics-turn-task t) 'ask)) turns))
          (total-cost (+prompt-analytics--sum #'+prompt-analytics-turn-cost turns))
          (total-in (+prompt-analytics--sum #'+prompt-analytics-turn-tokens-in turns))
@@ -796,12 +867,15 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
 
     ;; 1. Title
     (insert (propertize "prompt: analytics" 'face '(:weight bold :height 1.4 :foreground "#cba6f7"))
-            (propertize (format "   %s\n"
-                                (pcase +prompt-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
+            (propertize (format "   %s · %s\n"
+                                (pcase +prompt-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n)))
+                                (if +prompt-analytics--projects
+                                    (string-join +prompt-analytics--projects ", ")
+                                  "all projects"))
                         'face 'shadow))
 
     (if (null turns)
-        (insert "\nNo prompts in this range.\n")
+        (insert "\nNo requests from Emacs in this range and these projects.\n")
 
       ;; 2. Figures
       (+prompt-analytics--heading "Figures")
@@ -980,7 +1054,7 @@ Each plist: :system-size :prompt :context-size :tool-calls :response-size :keywo
                         (/ (+prompt-analytics-turn-tokens-in turn) 1000)
                         (truncate-string-to-width (+prompt-analytics-turn-prompt turn) 50 nil nil "…")))))
 
-    (+prompt-analytics-agents-insert #'+prompt-analytics--heading since)
+    (+prompt-analytics-agents-insert #'+prompt-analytics--heading since +prompt-analytics--projects)
     (goto-char (point-min))))
 
 (defvar +prompt-analytics-mode-map
@@ -1017,8 +1091,11 @@ Its keys are bound in evil normal state to avoid conflicts."
   (interactive)
   (setq +prompt-analytics--cache nil)
   (with-current-buffer (get-buffer-create "*prompt analytics*")
+    ;; A page that is open keeps its range and its projects.
+    (unless (derived-mode-p '+prompt-analytics-mode)
+      (+prompt-analytics-mode)
+      (setq +prompt-analytics--projects (copy-sequence +prompt-analytics-default-projects)))
     (+prompt-analytics--render)
-    (+prompt-analytics-mode)
     (pop-to-buffer (current-buffer))
     (+prompt-analytics--agents-refresh)))
 
