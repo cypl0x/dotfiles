@@ -17,7 +17,7 @@
 ;;   SPC n r o  record audio into the vault; again stops and links it here
 ;;   SPC n r W  publish the vault as a website (local HTML, an index, files)
 ;;   SPC n r Y  sync: commit the vault; pull and push if it has a remote
-;;   SPC n r C  self-contained: copy the screenshots notes link into the
+;;   SPC n r A  self-contained: copy the screenshots notes link into the
 ;;              vault and fix the links (also on save)
 ;;
 ;;; Code:
@@ -434,7 +434,8 @@ the recording at point (where you started)."
 ;;
 ;;   [[file:~/Pictures/Screenshots/x.png]]  →  [[file:.attach/screenshots/x.png]]
 ;;
-;;   SPC n r C   the whole vault now (C-u: only say what it would do)
+;;   SPC n r A   the whole vault now (C-u: only say what it would do).  A for
+;;               attachments; SPC n r C is the canvas (+org-canvas.el).
 ;;   on save     a vault note's own links (`+org-vault-collect-on-save')
 ;;
 ;; The original stays where it was.  A link whose file is gone is left
@@ -567,7 +568,7 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
              (if (> unsaved 0) (format "; %d note(s) had unsaved changes and stay unsaved" unsaved) ""))
     total))
 
-(map! :leader :desc "Collect linked files into the vault" "n r C" #'+org-vault/collect)
+(map! :leader :desc "Attachments: collect linked files into the vault" "n r A" #'+org-vault/collect)
 
 ;;;; SPC n A — what you gave the agents
 

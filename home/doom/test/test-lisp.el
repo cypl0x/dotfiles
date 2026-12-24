@@ -5424,3 +5424,55 @@ recent, undated and half-done ones stay."
           (run-hooks 'after-save-hook)
           (should (= (length rendered) 3))
           (should-not (memq '+gh-preview-refresh-h after-save-hook)))))))
+
+(ert-deftest merge/a-read-only-buffer-follows-its-file-too ()
+  (load (expand-file-name "+merge" test-lisp-dir) nil t)
+  (let ((file (make-temp-file "merge-ro" nil ".txt" "one\n")))
+    (unwind-protect
+        (with-current-buffer (find-file-noselect file)
+          (unwind-protect
+              (progn
+                (setq buffer-read-only t)
+                (write-region "one\ntwo\n" nil file nil 'silent)
+                (+merge--follow-disk)
+                (should (equal (buffer-string) "one\ntwo\n"))
+                (should buffer-read-only)
+                (should-not (buffer-modified-p)))
+            (set-buffer-modified-p nil)
+            (kill-buffer)))
+      (delete-file file))))
+
+(ert-deftest keys/no-leader-key-is-bound-twice ()
+  "Every plain (map! :leader … \"keys\" #\\='command) of lisp/: one key, one command.
+The file loaded last wins without a word; SPC n r C was two things."
+  (let ((seen (make-hash-table :test 'equal)) clashes)
+    (dolist (file (directory-files test-lisp-dir t "\\`\\+.*\\.el\\'"))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (condition-case nil
+            (while t
+              (let ((form (read (current-buffer))))
+                (when (and (eq (car-safe form) 'map!) (eq (cadr form) :leader)
+                           ;; plain ones: nested prefixes and maps are not read here
+                           (not (seq-some (lambda (x)
+                                            (and (consp x) (not (memq (car x) '(function quote)))))
+                                          (cddr form)))
+                           (not (cl-intersection (cddr form) '(:prefix :map :after :localleader :when :unless))))
+                  (let ((rest (cddr form)))
+                    (while rest
+                      (cond ((eq (car rest) :desc) (setq rest (cddr rest)))
+                            ((and (stringp (car rest)) (cdr rest))
+                             (let* ((key (car rest))
+                                    (command (format "%S" (cadr rest)))
+                                    (old (gethash key seen)))
+                               (if (and old (not (equal (car old) command)))
+                                   (push (format "SPC %s: %s (%s) and %s (%s)" key (car old) (cdr old)
+                                                 command (file-name-nondirectory file))
+                                         clashes)
+                                 (puthash key (cons command (file-name-nondirectory file)) seen)))
+                             (setq rest (cddr rest)))
+                            (t (setq rest (cdr rest)))))))))
+          (end-of-file nil))))
+    (should (> (hash-table-count seen) 40))   ; it does read them
+    (should-not clashes)))

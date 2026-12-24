@@ -176,6 +176,17 @@ DURING, a function, is called once the first event of the turn is here."
   (should-not (familiar-agent-tools-acp-permit '((title . "Bash"))))
   (should-not (familiar-agent-tools-acp-permit '((title . "delete_everything"))))
   (should-not (familiar-agent-tools-acp-permit '((title . "macs: describe"))))
+  ;; our prefix inside a title is not ours: a shell command is its own title
+  (should-not (familiar-agent-tools-acp-permit '((title . "echo mcp__emacs__eval_elisp; rm -rf x"))))
+  ;; where the agent names the tool, the name decides, whatever the title says
+  (should-not (familiar-agent-tools-acp-permit
+               '((title . "emacs: describe")
+                 (_meta . ((claudeCode . ((toolName . "Bash"))))))))
+  (should (familiar-agent-tools-acp-permit
+           '((title . "Evaluate (+ 1 2)")
+             (_meta . ((claudeCode . ((toolName . "mcp__emacs__eval_elisp"))))))))
+  (should-not (familiar-agent-tools-acp-permit
+               '((title . "x") (_meta . ((claudeCode . ((toolName . "mcp__other__eval"))))))))
   (should-not (familiar-agent-tools-acp-permit nil))
   (should (equal (familiar-agent-tools-display-name "emacs: describe") "describe"))
   (should (equal (familiar-agent-tools-display-name "mcp__emacs__describe") "describe")))

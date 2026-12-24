@@ -150,10 +150,22 @@ only, never into a buffer or a log."
 (defun familiar-agent-tools-acp-permit (tool-call)
   "Non-nil if TOOL-CALL, of an ACP agent's permission request, is Emacs' own.
 One of the tools offered here: those are granted (whether a call waits for
-you is asked in Emacs, as for any agent).  The agent's other tools are not."
-  (let ((title (format "%s" (or (alist-get 'title tool-call) "")))
-        (server (regexp-quote familiar-agent-tools-server-name)))
-    (and (string-match-p (format "\\`%s: \\|\\bmcp__%s__" server server) title) t)))
+you is asked in Emacs, as for any agent).  The agent's other tools are not.
+The tool's own name decides where the agent gives it
+\(_meta.claudeCode.toolName, claude-agent-acp): a title is text the model
+has a hand in (a shell command is shown as its title), and matched anywhere
+in it, \"mcp__emacs__\" inside a command got that command approved.
+Without the name, only a title that starts as one of ours counts."
+  (let ((name (alist-get 'toolName
+                         (alist-get 'claudeCode (alist-get '_meta tool-call))))
+        (title (format "%s" (or (alist-get 'title tool-call) "")))
+        (server familiar-agent-tools-server-name))
+    (if (stringp name)
+        (string-prefix-p (format "mcp__%s__" server) name)
+      (and (string-match-p (format "\\`\\(?:%s: \\|mcp__%s__\\)"
+                                   (regexp-quote server) (regexp-quote server))
+                           title)
+           t))))
 
 (cl-defgeneric familiar-agent-tools-options (transport offer)
   "The session options that give TRANSPORT's agent OFFER's tools: a plist.

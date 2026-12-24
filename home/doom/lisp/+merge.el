@@ -173,7 +173,11 @@ Minimal edits instead of `revert-buffer', so point and folds stay."
   (let ((theirs (+merge--disk-text buffer-file-name)))
     (if (> (length theirs) +merge-max-size)
         (revert-buffer t t t)
-      (+merge--replace theirs)
+      ;; Read-only is about your typing, not about what the file has become:
+      ;; a log you only look at, or a file in `view-mode', follows too.  It
+      ;; used to fail with "Buffer is read-only", every two seconds, for ever.
+      (let ((inhibit-read-only t))
+        (+merge--replace theirs))
       (set-buffer-modified-p nil)
       (+merge--adopt-disk theirs))
     (message "%s changed on disk; shown as it is now" (buffer-name))))
