@@ -2838,15 +2838,15 @@ names the pages and the keys that work here."
                               (cadr (should-error (+analytics/scope) :type 'user-error))))
       (let ((line (substring-no-properties (+analytics--header))))
         (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  9 Test" line))
-        (should (string-match-p "│  \\? all keys · r range · a ask · Z zap · q close" line))
-        (should-not (string-match-p "scope\\|export" line)))
+        (should (string-match-p "│  \\? all keys · r range · e export · a ask · Z zap · q close" line))
+        (should-not (string-match-p "scope" line)))
       ;; The page's own key is in its own map.
       (should (eq (lookup-key (current-local-map) "Z") 'ignore))
       ;; The menu: the verbs it has, its own, the pages.
       (let ((groups (+analytics--menu-groups)))
         (should (equal (mapcar (lambda (g) (aref g 0)) groups)
                        '("Test analytics" "Only here" "Pages")))
-        (should (equal (mapcar #'car (cdr (append (car groups) nil))) '("r" "a")))))
+        (should (equal (mapcar #'car (cdr (append (car groups) nil))) '("r" "e" "a")))))
     (with-temp-buffer
       (should-error (+analytics/range) :type 'user-error))))
 
@@ -6562,3 +6562,121 @@ can be changed there."
               (should (equal (current-kill 0) "The weather is good.")))
           (kill-buffer source)
           (when (get-buffer "*translation*") (kill-buffer "*translation*")))))))
+
+;;; +analytics-export: a page as a file
+
+(ert-deftest analytics-export/every-page-in-every-format ()
+  "A page exports as shown (org, markdown, text) and as data (csv, tsv,
+json); a report cuts a long table and says so, the data formats do not.
+A page without data still exports as shown."
+  (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+  (load (expand-file-name "+analytics-export" test-lisp-dir) nil t)
+  (define-derived-mode test-analytics-export-mode special-mode "Test export")
+  (define-derived-mode test-analytics-bare-mode special-mode "Test bare")
+  (let* ((dir (make-temp-file "analytics-export" t))
+         (rows (cl-loop for i from 1 to 5
+                        collect (list (format "cmd-%d" i) (if (= i 2) "a, \"quoted\" | key" "SPC x") i
+                                      (if (= i 3) nil (/ i 4.0)))))
+         (+analytics-export-report-rows 3)
+         (+analytics-pages
+          (append +analytics-pages
+                  `((test :key "9" :name "Test" :what "a page for the test"
+                          :command ignore :mode test-analytics-export-mode
+                          :tables ,(lambda () (list (list "commands" '("command" "how" "count" "share") rows)
+                                                    (list "empty" '("a" "b") nil))))
+                    (bare :key "8" :name "Bare" :what "a page without data"
+                          :command ignore :mode test-analytics-bare-mode)))))
+    (cl-flet ((read (file) (with-temp-buffer (insert-file-contents file) (buffer-string))))
+      (unwind-protect
+          (progn
+            (with-temp-buffer
+              (test-analytics-export-mode)
+              (let ((inhibit-read-only t))
+                (insert "Test analytics   \n* a line with a star\n  figures: 42\n"))
+              ;; csv: one file for each table, every row, quoted where needed.
+              (let ((files (+analytics-export-to "csv" (expand-file-name "t.csv" dir))))
+                (should (equal (mapcar #'file-name-nondirectory files) '("t-commands.csv" "t-empty.csv")))
+                (should (equal (read (car files))
+                               (concat "command,how,count,share\n"
+                                       "cmd-1,SPC x,1,0.25\n"
+                                       "cmd-2,\"a, \"\"quoted\"\" | key\",2,0.5\n"
+                                       "cmd-3,SPC x,3,\n"
+                                       "cmd-4,SPC x,4,1\n"
+                                       "cmd-5,SPC x,5,1.25\n")))
+                (should (equal (read (cadr files)) "a,b\n")))
+              (+analytics-export-to "tsv" (expand-file-name "t.tsv" dir))
+              (should (string-search "cmd-2\ta, \"\"quoted\"\" | key\t2\t0.5\n"
+                                     (string-replace "\"a, " "a, " (string-replace "key\"" "key" (read (expand-file-name "t-commands.tsv" dir))))))
+              ;; json: all tables in one file, numbers as numbers, nothing as null.
+              (+analytics-export-to "json" (expand-file-name "t.json" dir))
+              (let* ((json (json-parse-string (read (expand-file-name "t.json" dir)) :object-type 'alist))
+                     (commands (alist-get 'commands (alist-get 'tables json))))
+                (should (equal (alist-get 'title json) "Test analytics"))
+                (should (= (length commands) 5))
+                (should (equal (alist-get 'count (aref commands 4)) 5))
+                (should (eq (alist-get 'share (aref commands 2)) :null))
+                (should (equal (alist-get 'empty (alist-get 'tables json)) [])))
+              ;; org: the page as shown (a star cannot end the block), tables cut.
+              (+analytics-export-to "org" (expand-file-name "t.org" dir))
+              (let ((org (read (expand-file-name "t.org" dir))))
+                (should (string-prefix-p "#+title: Test analytics\n" org))
+                (should (string-search "#+begin_example\nTest analytics\n,* a line with a star\n  figures: 42\n#+end_example" org))
+                (should (string-search "* Data: commands (5 rows)\n| command | how | count | share |\n|-\n| cmd-1 | SPC x | 1 | 0.25 |\n| cmd-2 | a, \"quoted\" / key | 2 | 0.5 |" org))
+                (should (string-search "3 of 5 rows" org))
+                (should-not (string-search "cmd-4" org)))
+              (+analytics-export-to "markdown" (expand-file-name "t.md" dir))
+              (let ((md (read (expand-file-name "t.md" dir))))
+                (should (string-prefix-p "# Test analytics\n" md))
+                (should (string-search "```\nTest analytics\n* a line with a star" md))
+                (should (string-search "| command | how | count | share |\n| --- | --- | --- | --- |\n| cmd-1 |" md)))
+              (+analytics-export-to "text" (expand-file-name "t.txt" dir))
+              (should (equal (read (expand-file-name "t.txt" dir))
+                             "Test analytics\n* a line with a star\n  figures: 42\n"))
+              (should-error (+analytics-export-to "docx" (expand-file-name "t.docx" dir)) :type 'user-error))
+            ;; A page that names no data: as shown yes, data no.
+            (with-temp-buffer
+              (test-analytics-bare-mode)
+              (let ((inhibit-read-only t)) (insert "Bare page\n"))
+              (+analytics-export-to "org" (expand-file-name "b.org" dir))
+              (should (string-search "Bare page" (read (expand-file-name "b.org" dir))))
+              (should (string-match-p "no data to export"
+                                      (cadr (should-error (+analytics-export-to "csv" (expand-file-name "b.csv" dir))
+                                                          :type 'user-error))))))
+        (delete-directory dir t)))))
+
+(ert-deftest analytics-export/the-pages-say-what-their-data-is ()
+  "Every page of the layer names its data, and the usage page's is the
+commands with the ways they were run."
+  (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+  (load (expand-file-name "+analytics-export" test-lisp-dir) nil t)
+  (dolist (page +analytics-pages)
+    (should (fboundp (plist-get (cdr page) :tables))))
+  (cl-letf (((symbol-function '+usage--merged)
+             (lambda () '((find-file ("SPC ." . 7) ("M-x" . 2)) (save-buffer ("SPC f s" . 30))))))
+    (should (equal (+analytics-export-usage-tables)
+                   '(("commands" ("command" "how" "count")
+                      (("save-buffer" "SPC f s" 30) ("find-file" "SPC ." 7) ("find-file" "M-x" 2))))))))
+
+(ert-deftest analytics/export-and-ask-work-on-any-page-once-loaded ()
+  "Long after the file was loaded (nothing says then where it came from),
+`e' and `a' on a page without commands of its own still find their files."
+  (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+  (load (expand-file-name "+analytics-export" test-lisp-dir) nil t)
+  (load (expand-file-name "+analytics-ask" test-lisp-dir) nil t)
+  (should (file-exists-p (expand-file-name "+analytics-export.el" +analytics--directory)))
+  (define-derived-mode test-analytics-plain-mode special-mode "Test plain")
+  (let ((+analytics-pages
+         (append +analytics-pages
+                 '((plain :key "7" :name "Plain" :what "a page with nothing of its own"
+                          :command ignore :mode test-analytics-plain-mode))))
+        (load-file-name nil) exported asked)
+    (cl-letf (((symbol-function '+analytics-export)
+               (lambda (&rest _) (interactive) (setq exported t)))
+              ((symbol-function '+analytics-ask)
+               (lambda (&rest args) (setq asked args))))
+      (with-temp-buffer
+        (test-analytics-plain-mode)
+        (+analytics/export)
+        (should exported)
+        (+analytics/ask)
+        (should (equal (plist-get asked :title) "Plain analytics"))))))

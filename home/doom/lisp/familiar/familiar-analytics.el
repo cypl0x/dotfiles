@@ -852,20 +852,41 @@ Only requests that recorded their time count."
   (interactive)
   (familiar-analytics--render))
 
+(defun familiar-analytics-table ()
+  "Return every request in the ledger as a table: (COLUMNS . ROWS).
+COLUMNS are names, each of ROWS a list of strings and numbers in their
+order (nil where a request has no value).  For programs that write the
+figures somewhere else; `familiar-analytics-csv' writes the same."
+  (cons '("time" "model" "task" "input" "output" "cached" "usd" "seconds"
+          "project" "status" "backend" "api_equivalent_usd")
+        (mapcar (lambda (r)
+                  (list (format-time-string "%FT%T%z" (familiar-analytics--req-time r))
+                        (format "%s" (familiar-analytics--req-model r))
+                        (format "%s" (familiar-analytics--req-task r))
+                        (familiar-analytics--req-in r) (familiar-analytics--req-out r)
+                        (familiar-analytics--req-cached r) (familiar-analytics--req-cost r)
+                        (familiar-analytics--req-seconds r) (familiar-analytics--req-project r)
+                        (if (eq (familiar-analytics--req-status r) 'error) "error" "ok")
+                        (format "%s" (familiar-analytics--req-backend r))
+                        (familiar-analytics--worth r)))
+                (familiar-analytics--requests))))
+
 (defun familiar-analytics-csv (file)
   "Write every request in the ledger to FILE as CSV."
   (interactive (list (read-file-name "CSV file: " nil nil nil "familiar-requests.csv")))
-  (with-temp-file file
-    (insert "time,model,task,input,output,cached,usd,seconds,project,status,backend,api_equivalent_usd\n")
-    (dolist (r (familiar-analytics--requests))
-      (insert (format "%s,%s,%s,%d,%d,%d,%.7f,%s,%s,%s,%s,%.7f\n"
-                      (format-time-string "%FT%T%z" (familiar-analytics--req-time r))
-                      (familiar-analytics--req-model r) (familiar-analytics--req-task r)
-                      (familiar-analytics--req-in r) (familiar-analytics--req-out r)
-                      (familiar-analytics--req-cached r) (familiar-analytics--req-cost r)
-                      (or (familiar-analytics--req-seconds r) "") (or (familiar-analytics--req-project r) "")
-                      (if (eq (familiar-analytics--req-status r) 'error) "error" "ok")
-                      (familiar-analytics--req-backend r) (familiar-analytics--worth r)))))
+  (pcase-let ((`(,columns . ,rows) (familiar-analytics-table)))
+    (with-temp-file file
+      (insert (string-join columns ",") "\n")
+      (dolist (row rows)
+        (insert (string-join
+                 (cl-mapcar (lambda (column value)
+                              (cond ((null value) "")
+                                    ;; Money to the ten-millionth of a dollar.
+                                    ((string-suffix-p "usd" column) (format "%.7f" value))
+                                    (t (format "%s" value))))
+                            columns row)
+                 ",")
+                "\n"))))
   (message "Wrote %s" (abbreviate-file-name file)))
 
 (defvar-keymap familiar-analytics-mode-map

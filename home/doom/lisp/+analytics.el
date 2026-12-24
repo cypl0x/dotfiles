@@ -43,6 +43,7 @@
 (declare-function transient-parse-suffixes "ext:transient" (prefix suffixes))
 (declare-function transient-setup "ext:transient" (&optional name layout edit &rest params))
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
+(declare-function +analytics-export "+analytics-export" (format file))
 
 ;; Known when this file is compiled too: the commands are made from them.
 (eval-and-compile
@@ -62,27 +63,28 @@
      :key "1" :name "Usage" :what "how you use Emacs"
      :command +usage/analytics :mode +usage-analytics-mode
      :range +usage-analytics-range :refresh +usage-analytics-refresh :ask +usage/suggest
+     :tables +analytics-export-usage-tables
      :more (("S" "Suggestions across all tools" +usage/suggest-everywhere "suggest")))
     (datapass
      :key "2" :name "Data" :what "mobile data"
      :command +datapass/analytics :mode +datapass-analytics-mode
      :range +datapass-analytics--range :refresh +datapass-analytics-refresh
-     :export +datapass-analytics--export-csv :ask +datapass-analytics--ai-analyze)
+     :tables +analytics-export-datapass-tables :ask +datapass-analytics--ai-analyze)
     (prompts
      :key "3" :name "Prompts" :what "what you ask and what it costs"
      :command +prompt/analytics :mode +prompt-analytics-mode
      :range +prompt-analytics--range :refresh +prompt-analytics-refresh
-     :export +prompt-analytics--export-csv :ask +prompt-analytics--ai-ask)
+     :tables +analytics-export-prompts-tables :ask +prompt-analytics--ai-ask)
     (familiar
      :key "4" :name "familiar" :what "familiar's requests"
      :command familiar-analytics :mode familiar-analytics-mode
      :act familiar-analytics-visit :range familiar-analytics-range
-     :refresh familiar-analytics-refresh :export familiar-analytics-csv)
+     :refresh familiar-analytics-refresh :tables +analytics-export-familiar-tables)
     (claude-md
      :key "5" :name "CLAUDE.md" :what "an instruction file beside your sessions"
      :command +claude-md/analytics :mode +claude-md-mode
      :act +claude-md/act :scope +claude-md/scope :file +claude-md/other-file
-     :export +claude-md/export :ask +claude-md/ask :refresh +claude-md/refresh
+     :tables +analytics-export-claude-md-tables :ask +claude-md/ask :refresh +claude-md/refresh
      :more (("A" "Apply the suggestion" +claude-md/apply "apply")
             ("x" "Dismiss it" +claude-md/dismiss "dismiss")
             ("U" "Bring back the dismissed" +claude-md/undismiss)
@@ -92,9 +94,16 @@
             ("TAB" "Next section" +claude-md/next-section))))
   "The analytics pages: (ID . PLIST).
 :key, :name, :what, :command (opens the page), :mode (its major mode), a
-command for each verb of `+analytics-verbs' the page has, and :more, its
+command for each verb of `+analytics-verbs' the page has, :tables (a
+function that returns the page's data for `+analytics-export'), and :more, its
 own keys as (KEY DESCRIPTION COMMAND [WORD]); with WORD the key is named in
 the line at the top, the others only in the menu."))
+
+(defconst +analytics--directory
+  (file-name-directory (or load-file-name byte-compile-current-file buffer-file-name
+                           default-directory))
+  "Where this file is: its companions are loaded from beside it.
+Worked out while the file loads; later nothing says where it came from.")
 
 (defvar +analytics-last 'usage "The page looked at last (an id of `+analytics-pages').")
 
@@ -113,12 +122,13 @@ the line at the top, the others only in the menu."))
      (command (call-interactively command))
      ;; Any page can be asked about: the agent is given what it shows.
      ((eq verb :ask)
-      (require '+analytics-ask
-               (expand-file-name "+analytics-ask" (file-name-directory
-                                                   (or load-file-name buffer-file-name
-                                                       (locate-library "+analytics")))))
+      (require '+analytics-ask (expand-file-name "+analytics-ask" +analytics--directory))
       (+analytics-ask :title (format "%s analytics" (plist-get (cdr page) :name))
                       :buffer (current-buffer)))
+     ;; Any page can be exported: as it is shown, and its data if it says what that is.
+     ((eq verb :export)
+      (require '+analytics-export (expand-file-name "+analytics-export" +analytics--directory))
+      (call-interactively #'+analytics-export))
      (t (user-error "%s has no %s (? shows what it has)" (plist-get (cdr page) :name) word)))))
 
 (defmacro +analytics--define-verbs ()
@@ -195,7 +205,7 @@ the line at the top, the others only in the menu."))
   "The keys that work on PAGE: a list of (KEY . WORD), the verbs first."
   (append
    (cl-loop for (verb key word) in +analytics-verbs
-            when (or (plist-get (cdr page) verb) (eq verb :ask))
+            when (or (plist-get (cdr page) verb) (memq verb '(:ask :export)))
             collect (cons key word))
    (cl-loop for (key _description _command word) in (plist-get (cdr page) :more)
             when word collect (cons key word))))
@@ -227,7 +237,7 @@ the line at the top, the others only in the menu."))
   "The groups of the menu for the current page, as transient reads them."
   (let* ((page (+analytics--page))
          (verbs (cl-loop for (verb key _word description) in +analytics-verbs
-                         when (or (plist-get (cdr page) verb) (eq verb :ask))
+                         when (or (plist-get (cdr page) verb) (memq verb '(:ask :export)))
                          collect (list (if (eq verb :refresh) "g" key) description
                                        (intern (format "+analytics/%s"
                                                        (if (eq verb :act) "open"
