@@ -2922,6 +2922,17 @@ there is the answer, and the buffer and the windows are as before."
       (should-not (seq-filter (lambda (b) (string-prefix-p "*question*" (buffer-name b)))
                               (buffer-list))))))
 
+(ert-deftest asked/the-prompt-says-its-keys-when-they-are-wanted ()
+  ;; In an empty prompt, and again when the question outgrows its line.
+  (load (expand-file-name "+asked" test-lisp-dir) nil t)
+  (should (string-search "earlier prompts" (+asked--prompt-hint-text "" 40)))
+  (should (string-search "earlier prompts" (+asked--prompt-hint-text "@agent @web " 40)))
+  (should-not (+asked--prompt-hint-text "a short question" 40))
+  (should-not (+asked--prompt-hint-text "@agent a short question" 40))
+  (dolist (long (list (make-string 40 ?x) "two\nlines"))
+    (should (string-search "[familiar-ask-edit-prompt] go on in a buffer"
+                           (+asked--prompt-hint-text long 40)))))
+
 (ert-deftest analytics/a-page-records-no-undo ()
   ;; A page is drawn again and again; none of it is kept for undo.
   (load (expand-file-name "+analytics" test-lisp-dir) nil t)

@@ -113,8 +113,22 @@ hunk by hunk.  With \\[universal-argument], say what to do instead."
 
 (defvar-local +asked--prompt-hint nil)
 
+;; The keys are said twice: in the empty prompt, and again once the question
+;; no longer fits in one line.  That is when a buffer is wanted, and by then
+;; the first hint is long gone (the question was asked a fourth time so).
+
+(defun +asked--prompt-hint-text (text width)
+  "The keys to show after TEXT, the prompt so far, in a window of WIDTH.
+Nil while a short question is typed."
+  (cond
+   ;; Empty, or only the @modifiers kept from the last prompt.
+   ((string-match-p "\\`\\(?:[ \t]*@[^ \t\n]+\\)*[ \t]*\\'" text)
+    "\\<familiar-ask-minibuffer-map>\\[familiar-ask-edit-prompt] write it in a buffer · \\[familiar-ask-pick-history] earlier prompts · @ keywords")
+   ((or (string-search "\n" text) (>= (string-width text) width))
+    "\\<familiar-ask-minibuffer-map>\\[familiar-ask-edit-prompt] go on in a buffer")))
+
 (defun +asked--prompt-hint-h ()
-  "In an empty M-ß prompt: the keys you asked about, dimmed after it."
+  "In an M-ß prompt, empty or long: the keys you asked about, dimmed after it."
   (setq +asked--prompt-hint (make-overlay (point-max) (point-max) nil t t))
   (add-hook 'post-command-hook #'+asked--prompt-hint-update nil t)
   (+asked--prompt-hint-update))
@@ -123,12 +137,12 @@ hunk by hunk.  With \\[universal-argument], say what to do instead."
   (when (overlayp +asked--prompt-hint)
     (move-overlay +asked--prompt-hint (point-max) (point-max))
     (overlay-put +asked--prompt-hint 'after-string
-                 ;; Empty, or only the @modifiers kept from the last prompt.
-                 (and (string-match-p "\\`\\(?:[ \t]*@[^ \t\n]+\\)*[ \t]*\\'"
-                                      (minibuffer-contents-no-properties))
-                      (propertize (substitute-command-keys
-                                   "  \\<familiar-ask-minibuffer-map>\\[familiar-ask-edit-prompt] write it in a buffer · \\[familiar-ask-pick-history] earlier prompts · @ keywords")
-                                  'face 'shadow)))))
+                 (when-let* ((hint (+asked--prompt-hint-text
+                                    (minibuffer-contents-no-properties)
+                                    ;; What is left of the first line.
+                                    (max 20 (- (window-body-width) (minibuffer-prompt-width))))))
+                   (propertize (concat "  " (substitute-command-keys hint))
+                               'face 'shadow)))))
 
 (with-eval-after-load 'familiar-ask
   (add-hook 'familiar-ask-prompt-setup-hook #'+asked--prompt-hint-h))
