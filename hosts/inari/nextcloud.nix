@@ -12,7 +12,7 @@
     https = true;
 
     # One major version per deploy: Nextcloud refuses to skip a major.
-    package = pkgs.nextcloud34;
+    package = pkgs.nextcloud35;
 
     # Use local PostgreSQL (recommended over SQLite for production)
     database.createLocally = true;
