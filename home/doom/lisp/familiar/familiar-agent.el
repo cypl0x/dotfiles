@@ -274,9 +274,13 @@ Output arrives cut anywhere; a line is acted on when its newline is here."
            session (if (familiar-agent-session-cancelled session)
                        (list :type 'done :stop-reason "cancelled")
                      (list :type 'error :message reason)))
-        (familiar-agent--next session)))
-    (when-let* ((buf (familiar-agent-session-stderr session))
-                ((buffer-live-p buf)))
+        (familiar-agent--next session))))
+  ;; The buffer its stderr went to goes in every case: a session that
+  ;; `familiar-agent-stop' ended is dead already when its process ends,
+  ;; and each request that is one question and one answer ends like that.
+  (when-let* ((buf (familiar-agent-session-stderr session))
+              ((buffer-live-p buf)))
+    (let ((kill-buffer-query-functions nil))
       (kill-buffer buf))))
 
 (defun familiar-agent--stderr-tail (session)

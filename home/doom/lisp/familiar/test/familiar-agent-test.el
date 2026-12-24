@@ -381,5 +381,21 @@
               (should (member "sys" written)))))
       (delete-file args))))
 
+(ert-deftest familiar-agent-test-a-stopped-session-leaves-no-stderr-buffer ()
+  "A session that was stopped while idle is dead before its process ends;
+the buffer its stderr went to is removed all the same.  (765 of them had
+piled up in a day: every one-shot request stops its session like that.)"
+  (dolist (state '(dead idle))
+    (let* ((buffer (generate-new-buffer " *familiar-agent stderr*" t))
+           (session (familiar-agent--make-session :transport 'claude :state state
+                                                  :stderr buffer))
+           (familiar-agent--sessions (list session)))
+      (unwind-protect
+          (progn
+            (familiar-agent--died session "finished")
+            (should-not (buffer-live-p buffer))
+            (should (eq (familiar-agent-session-state session) 'dead)))
+        (when (buffer-live-p buffer) (kill-buffer buffer))))))
+
 (provide 'familiar-agent-test)
 ;;; familiar-agent-test.el ends here
