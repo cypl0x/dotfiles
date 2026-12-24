@@ -163,15 +163,212 @@ Only the newest 100 of SAVED are compared, and only those of FILE's size."
   (interactive)
   (image-dired +screenshot-dir))
 
+;;;; Inline: the image itself in the text ───────────────────────────────────
+;;
+;; A link to a file is of no use in a prompt written in a scratch buffer and
+;; pasted elsewhere: the reader gets a path.  Inline, the picture travels
+;; with the text as a data URI, base64:
+;;
+;;   [[data:image/png;base64,iVBORw0KGgo…]]
+;;
+;; Org shows it as the picture, in buffers without a file too (a `data'
+;; link type with a preview; RET or C-c C-o opens it, HTML export keeps it
+;; inline).  Markdown gets ![name](data:…), anything else the bare URI.
+;;
+;;   SPC i I      the newest screenshot inline (C-u N: the Nth newest)
+;;   SPC m l I    Org: turn the file link at point into an inline image
+;;
+;; Base64 is a third longer than the file and costly as text: an agent
+;; that gets it pasted reads roughly one token per two characters, and
+;; has to decode it to a file before it sees a picture.  So a shot over
+;; `+screenshot-inline-max-bytes' is scaled down and stored as JPEG
+;; (ImageMagick), and the echo area says what was inserted.  In Org the
+;; base64 is wrapped (`+screenshot-inline-wrap'): one line of 100 000
+;; characters makes Emacs slow and trips so-long when the file is opened.
+
+(declare-function org-link-set-parameters "ol" (type &rest parameters))
+(declare-function org-link-preview-clear "ol" (&optional beg end))
+(declare-function org-element-context "org-element" (&optional element))
+(declare-function org-element-property "org-element-ast" (property node &optional dflt force-undefer))
+(declare-function org-element-type "org-element-ast" (node &optional anonymous))
+(declare-function org-display-inline-image--width "org" (link))
+(defvar image-map)
+
+(defvar +screenshot-inline-max-bytes 150000
+  "Images over this many bytes are scaled down before they go inline.")
+
+(defvar +screenshot-inline-max-pixels 1600
+  "Longer side, in pixels, of an image that had to be scaled down.")
+
+(defvar +screenshot-inline-wrap 76
+  "Columns at which the base64 of an inline image wraps in Org; nil: one line.")
+
+(defun +screenshot--file-bytes (file)
+  "FILE's contents as a unibyte string."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (buffer-string)))
+
+(defun +screenshot--mime (file)
+  "The image media type of FILE, by its name."
+  (pcase (downcase (or (file-name-extension file) ""))
+    ((or "jpg" "jpeg") "image/jpeg")
+    ("webp" "image/webp")
+    ("gif" "image/gif")
+    ("svg" "image/svg+xml")
+    (_ "image/png")))
+
+(defun +screenshot--inline-payload (file)
+  "(MIME . BYTES) to put inline for FILE: itself, or a smaller JPEG when it
+is over `+screenshot-inline-max-bytes' and ImageMagick is there."
+  (let ((size (file-attribute-size (file-attributes file)))
+        best)
+    (when (and (> size +screenshot-inline-max-bytes) (executable-find "magick"))
+      ;; Smaller step by step until it fits; a full screen of text may not
+      ;; get there at a size one can still read, then the last try stands.
+      (catch 'fits
+        (dolist (factor '(1.0 0.75 0.5))
+          (let ((pixels (round (* factor +screenshot-inline-max-pixels))))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (let ((coding-system-for-read 'binary))
+                (when (and (eql 0 (call-process "magick" nil (list t nil) nil file
+                                                "-resize" (format "%dx%d>" pixels pixels)
+                                                "-quality" "80" "jpeg:-"))
+                           (< 0 (buffer-size) size))
+                  (setq best (cons "image/jpeg" (buffer-string)))
+                  (when (<= (buffer-size) +screenshot-inline-max-bytes)
+                    (throw 'fits nil)))))))))
+    (or best (cons (+screenshot--mime file) (+screenshot--file-bytes file)))))
+
+(defun +screenshot-data-uri (mime bytes &optional wrap)
+  "The data URI of BYTES, an image of media type MIME.
+With WRAP, a number, the base64 breaks into lines of that many columns."
+  (let ((base64 (base64-encode-string bytes t)))
+    (concat "data:" mime ";base64,"
+            (if (and wrap (> wrap 0))
+                (string-join (seq-partition base64 wrap) "\n")
+              base64))))
+
+(defun +screenshot-data-decode (path)
+  "(MIME . BYTES) of PATH, a data URI without its \"data:\"; nil if it is none."
+  (when (string-match "\\`[ \t\n]*\\([a-z]+/[-+.a-z0-9]+\\);base64,[ \t\n]*" path)
+    (let ((mime (match-string 1 path))
+          (base64 (replace-regexp-in-string "[ \t\n\r]+" "" (substring path (match-end 0)))))
+      (when-let* ((bytes (ignore-errors (base64-decode-string base64))))
+        (cons mime bytes)))))
+
+(defun +screenshot-data-follow (path &optional _arg)
+  "Open the image of the data URI PATH in a buffer of its own."
+  (let ((decoded (or (+screenshot-data-decode path) (user-error "Not an inline image"))))
+    (with-current-buffer (get-buffer-create "*inline image*")
+      (let ((inhibit-read-only t))
+        (fundamental-mode)
+        (erase-buffer)
+        (set-buffer-multibyte nil)
+        (insert (cdr decoded))
+        (image-mode))
+      (pop-to-buffer (current-buffer)))))
+
+(defun +screenshot-data-export (path desc backend &optional _info)
+  "Export the data URI PATH (DESC its description) for BACKEND: inline in HTML."
+  (when (and (eq backend 'html) (+screenshot-data-decode path))
+    (format "<img src=\"data:%s\" alt=\"%s\"/>"
+            (replace-regexp-in-string "[ \t\n\r]+" "" path) (or desc ""))))
+
+(defun +screenshot-data-preview (ov path link)
+  "Show the image of the data URI PATH in overlay OV; LINK is the Org link.
+The `:preview' of `data' links (see `org-link-parameters')."
+  (when (display-graphic-p)
+    (require 'image)
+    (when-let* ((decoded (+screenshot-data-decode path))
+                (image (ignore-errors
+                         (create-image (cdr decoded) nil t
+                                       :width (ignore-errors (org-display-inline-image--width link))
+                                       :max-width (max 100 (- (window-body-width nil t) 20))))))
+      (overlay-put ov 'display image)
+      (overlay-put ov 'face 'default)
+      (overlay-put ov 'keymap image-map)
+      t)))
+
+;; Doom's :lang org has a preview for this link type as well
+;; (`+org-link-preview-image-data-fn').  It writes the image to a cache
+;; file first and failed here: the cache directory did not exist
+;; (file-missing, 2026-12-24).  Ours shows the bytes as they are; it must
+;; come after Doom's, which org's config sets when org loads.
+(after! org
+  (org-link-set-parameters "data"
+                           :preview #'+screenshot-data-preview
+                           :follow #'+screenshot-data-follow
+                           :export #'+screenshot-data-export))
+
+(defun +screenshot--inline-size (bytes text)
+  "What an inline image costs, for the echo area: BYTES as TEXT."
+  (format "%d KB as %d KB of text, roughly %dk tokens for an agent that reads it"
+          (ceiling (length bytes) 1000) (ceiling (length text) 1000)
+          (ceiling (length text) 2000)))
+
+(defun +screenshot-insert-inline (file)
+  "Insert FILE's image itself, the way this buffer shows images.
+Return what the echo area should say about its size."
+  (pcase-let* ((`(,mime . ,bytes) (+screenshot--inline-payload file)))
+    (cond ((derived-mode-p 'org-mode)
+           (let ((beg (point))
+                 (text (format "[[%s]]" (+screenshot-data-uri mime bytes +screenshot-inline-wrap))))
+             (insert text)
+             (when (fboundp 'org-link-preview-region)
+               (ignore-errors (org-link-preview-region nil t beg (point))))
+             (+screenshot--inline-size bytes text)))
+          ((derived-mode-p 'markdown-mode)
+           (let ((text (format "![%s](%s)" (file-name-base file) (+screenshot-data-uri mime bytes))))
+             (insert text)
+             (+screenshot--inline-size bytes text)))
+          (t (let ((text (+screenshot-data-uri mime bytes)))
+               (insert text)
+               (+screenshot--inline-size bytes text))))))
+
+;;;###autoload
+(defun +screenshot/insert-inline (&optional n)
+  "Put the newest screenshot itself at point, as base64.
+With a prefix arg the Nth newest.  See the commentary above for what
+that costs."
+  (interactive "p")
+  (let ((file (nth (1- (max 1 (or n 1))) (+screenshot-files))))
+    (unless file
+      (user-error "No screenshot number %d in %s" (or n 1) +screenshot-dir))
+    (message "Inline %s (%s): %s" (file-name-nondirectory file) (+screenshot--age file)
+             (+screenshot-insert-inline file))))
+
+;;;###autoload
+(defun +screenshot/inline-link-at-point ()
+  "Replace the Org file link to an image at point by the image itself, inline."
+  (interactive)
+  (let* ((link (org-element-context))
+         (file (and (eq (org-element-type link) 'link)
+                    (equal (org-element-property :type link) "file")
+                    (expand-file-name (org-element-property :path link)))))
+    (unless (and file (string-match-p +screenshot-file-regexp file) (file-exists-p file))
+      (user-error "No link to an image file here"))
+    (let ((beg (org-element-property :begin link))
+          (end (save-excursion (goto-char (org-element-property :end link))
+                               (skip-chars-backward " \t") (point))))
+      (when (fboundp 'org-link-preview-clear) (ignore-errors (org-link-preview-clear beg end)))
+      (delete-region beg end)
+      (goto-char beg)
+      (message "Inline %s: %s" (file-name-nondirectory file) (+screenshot-insert-inline file)))))
+
 (map! "M-Y" #'+screenshot/insert
       :leader
+      :desc "Latest screenshot, inline (base64)" "i I" #'+screenshot/insert-inline
       :desc "Latest screenshot"      "i S"   #'+screenshot/insert-latest
       :desc "Pick screenshot"        "i P"   #'+screenshot/insert
       :desc "Screenshots"            "o S"   #'+screenshot/browse
       :desc "Screenshot thumbnails"  "o C-s" #'+screenshot/thumbnails)
 
 (map! :after org :map org-mode-map :localleader
-      :desc "Latest screenshot" "l p" #'+screenshot/insert-latest)
+      :desc "Latest screenshot" "l p" #'+screenshot/insert-latest
+      :desc "Image link → inline (base64)" "l I" #'+screenshot/inline-link-at-point)
 (map! :after markdown-mode :map markdown-mode-map :localleader
       :desc "Latest screenshot" "l p" #'+screenshot/insert-latest)
 

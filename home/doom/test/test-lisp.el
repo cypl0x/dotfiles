@@ -1333,6 +1333,50 @@ and meanings learned before that are dropped."
       (+screenshot-insert-file file)
       (should (equal (buffer-string) "[[file:~/Pictures/Screenshots/x.png]]")))))
 
+(ert-deftest screenshot/inline-is-a-data-uri-org-reads-back ()
+  ;; inbox 2026-12-24: the picture itself in the text, also without a file.
+  (let* ((+screenshot-dir (file-name-as-directory (make-temp-file "shots" t)))
+         (file (expand-file-name "shot.png" +screenshot-dir))
+         (bytes (apply #'unibyte-string (number-sequence 0 255)))
+         (+screenshot-inline-max-bytes 100000))
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'binary)) (write-region bytes nil file nil 'silent))
+          ;; One line unless asked to wrap; wrapped, base64 starts on the comma's line.
+          (should (equal (+screenshot-data-uri "image/png" "abc") "data:image/png;base64,YWJj"))
+          (should (string-match-p "\\`data:image/png;base64,[A-Za-z0-9+/]\\{10\\}\n"
+                                  (+screenshot-data-uri "image/png" bytes 10)))
+          (should (equal (+screenshot-data-decode (substring (+screenshot-data-uri "image/png" bytes 10) 5))
+                         (cons "image/png" bytes)))
+          (should-not (+screenshot-data-decode "text/plain,hello"))
+          ;; Org: a link of type data whose path decodes to the file's bytes.
+          (with-temp-buffer
+            (org-mode)
+            (insert "Look: ")
+            (should (string-match-p "1 KB as 1 KB of text" (+screenshot/insert-inline)))
+            (should (string-match-p "\\`Look: \\[\\[data:image/png;base64," (buffer-string)))
+            (should (<= (apply #'max (mapcar #'length (cdr (split-string (buffer-string) "\n")))) 78))
+            (goto-char 10)
+            (let ((link (org-element-context)))
+              (should (eq (org-element-type link) 'link))
+              (should (equal (org-element-property :type link) "data"))
+              (should (equal (cdr (+screenshot-data-decode (org-element-property :path link))) bytes))))
+          ;; A file link becomes the image inline.
+          (with-temp-buffer
+            (org-mode)
+            (insert (format "See [[file:%s]] here" file))
+            (goto-char 8)
+            (+screenshot/inline-link-at-point)
+            (should (string-match-p "\\`See \\[\\[data:image/png;base64,[^]]+\\]\\] here\\'" (buffer-string))))
+          ;; Elsewhere: Markdown an image, plain text the bare URI, on one line.
+          (with-temp-buffer
+            (+screenshot-insert-inline file)
+            (should (string-match-p "\\`data:image/png;base64,[A-Za-z0-9+/=]+\\'" (buffer-string))))
+          (should (equal (+screenshot-data-export "image/png;base64,YW\nJj" "x" 'html)
+                         "<img src=\"data:image/png;base64,YWJj\" alt=\"x\"/>"))
+          (should-not (+screenshot-data-export "image/png;base64,YWJj" nil 'latex)))
+      (delete-directory +screenshot-dir t))))
+
 (ert-deftest screenshot/insert-latest-no-prompt ()
   (let* ((+screenshot-dir (file-name-as-directory (make-temp-file "shots" t)))
          (old (expand-file-name "old.png" +screenshot-dir))
