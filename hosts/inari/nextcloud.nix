@@ -11,7 +11,8 @@
     hostName = "nextcloud.wolfhard.net";
     https = true;
 
-    package = pkgs.nextcloud33;
+    # One major version per deploy: Nextcloud refuses to skip a major.
+    package = pkgs.nextcloud34;
 
     # Use local PostgreSQL (recommended over SQLite for production)
     database.createLocally = true;

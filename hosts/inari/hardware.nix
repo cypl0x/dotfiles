@@ -1,9 +1,14 @@
-_: {
+{lib, ...}: {
   boot = {
     loader.grub = {
       enable = true;
       efiSupport = false;
       efiInstallAsRemovable = false;
+      # TEMPORARY: /dev/nvme1n1 died on 2026-11-15 and grub-install fails on
+      # it, which aborts every switch. disko derives the device list from the
+      # BIOS boot partitions of both disks; force it to the surviving one.
+      # Remove this once the disk is replaced and both arrays are resynced.
+      devices = lib.mkForce ["/dev/nvme0n1"];
     };
 
     initrd = {
