@@ -223,7 +223,9 @@ Return the relative's name when anything was adopted, else nil."
   "USD cost of TOKENS (gptel's :tokens plist) on MODEL.
 Prices come from gptel's model table, else `familiar-model-prices'.  Cache
 reads are billed at a tenth of the input price (an upper bound: some models
-charge less).  An unknown price counts as 0, with a one-time warning."
+charge less), cache writes (:cache from gptel, :written from the agent;
+both are part of :input) at a quarter more.  An unknown price counts as 0,
+with a one-time warning."
   (let ((prices (familiar--prices model)))
     (unless (or prices (memq model familiar--unpriced-warned))
       (push model familiar--unpriced-warned)
@@ -233,6 +235,7 @@ Add it to `familiar-model-prices'." model)))
     (let ((in (or (car prices) 0)) (out (or (cdr prices) 0)))
       (/ (+ (* in (or (plist-get tokens :input) 0))
             (* in 0.1 (or (plist-get tokens :cached) 0))
+            (* in 0.25 (or (plist-get tokens :cache) (plist-get tokens :written) 0))
             (* out (or (plist-get tokens :output) 0)))
          1e6))))
 

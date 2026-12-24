@@ -91,13 +91,24 @@ to learn whether anyone is left to answer.")
 
 ;;;; Token
 
+(defun familiar-mcp-http--random-hex ()
+  "64 hex digits from the kernel's random source.
+Not from `random': seeded from the clock and the process id, it can be
+guessed by who knows when Emacs started."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((coding-system-for-read 'binary))
+      (call-process "head" "/dev/urandom" t nil "-c" "32"))
+    (unless (= (buffer-size) 32) (error "No random bytes from /dev/urandom"))
+    (mapconcat (lambda (byte) (format "%02x" byte)) (buffer-string) "")))
+
 (defun familiar-mcp-http-token ()
   "The bearer token, created on first use."
   (if (file-readable-p familiar-mcp-http-token-file)
       (string-trim (with-temp-buffer
                      (insert-file-contents familiar-mcp-http-token-file)
                      (buffer-string)))
-    (let ((token (secure-hash 'sha256 (format "%s%s%s" (random t) (float-time) (emacs-pid)))))
+    (let ((token (familiar-mcp-http--random-hex)))
       (make-directory (file-name-directory familiar-mcp-http-token-file) t)
       (with-file-modes #o600
         (with-temp-file familiar-mcp-http-token-file (insert token "\n")))
@@ -236,7 +247,7 @@ subscription ends, and a connection made for that request alone closes."
           (let* ((initialize (equal (alist-get 'method message) "initialize"))
                  (link (cond (link)
                              (initialize (familiar-mcp-http--link
-                                          (secure-hash 'sha256 (format "%s%s" (random t) (float-time)))))
+                                          (familiar-mcp-http--random-hex)))
                              (t (familiar-mcp-http--link nil))))
                  (id (alist-get 'id message))
                  (extra (when initialize `(("Mcp-Session-Id" . ,(familiar-mcp-http--link-session link)))))

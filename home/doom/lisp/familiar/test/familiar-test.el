@@ -55,6 +55,10 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
              1e-9))
   (should (< (abs (- (familiar-cost 'claude-haiku-5-5 '(:input 0 :output 0 :cached 1000000))
                      0.01))
+             1e-9))
+  ;; Written into the cache: part of the input, and a quarter dearer.
+  (should (< (abs (- (familiar-cost 'claude-haiku-5-5 '(:input 1000000 :output 0 :cached 0 :cache 1000000))
+                     0.125))
              1e-9)))
 
 (ert-deftest familiar/tiers-and-escalation ()
@@ -541,6 +545,41 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
           (should (= (length (familiar-analytics--days reqs)) 1)))
       (delete-file familiar-ledger-file))))
 
+(ert-deftest familiar-analytics/a-day-of-23-or-25-hours-is-one-day ()
+  (skip-unless test-familiar-available)
+  (require 'familiar-analytics)
+  (let ((tz (getenv "TZ")))
+    (unwind-protect
+        (progn
+          (setenv "TZ" "Europe/Berlin")
+          (pcase-dolist (`(,start . ,first) '(("2026-10-25 00:30" "2026-10-25" "2026-10-26" "2026-10-27")
+                                             ("2026-03-28 23:30" "2026-03-28" "2026-03-29" "2026-03-30")))
+            (let ((days (mapcar #'car (familiar-analytics--days
+                                       (list (familiar-analytics--req-make :time (date-to-time start) :cost 0.0))))))
+              (should (equal (seq-take days 3) first))
+              (should (equal days (seq-uniq days))))))
+      (setenv "TZ" tz))))
+
+(ert-deftest familiar-analytics/failed-requests-are-counted-apart ()
+  (skip-unless test-familiar-available)
+  (require 'familiar-analytics)
+  (let* ((now (format-time-string "%FT%T%z"))
+         (familiar-ledger-file
+          (test-familiar--ledger-lines
+           (append (cl-loop repeat 2 collect `(,now claude-sonnet-5-5 fix 2000 400 0 0.02 4.0 nil nil))
+                   (cl-loop repeat 3 collect `(,now claude-sonnet-5-5 fix 0 0 0 0.0 30.0 nil error)))))
+         (familiar-budget 10.0))
+    (unwind-protect
+        (with-temp-buffer
+          (familiar-analytics-mode)
+          (familiar-analytics--render)
+          (let ((text (buffer-string)))
+            (should (string-match-p "spent on 2 requests" text))
+            (should (string-match-p "3 more failed" text))
+            ;; Still under reliability: 3 of 5.
+            (should (string-match-p "3 (60%)" text))))
+      (delete-file familiar-ledger-file))))
+
 (ert-deftest familiar-analytics/who-answered ()
   "Answers on the subscription: counted, worth their API price, spent nothing."
   (skip-unless test-familiar-available)
@@ -701,6 +740,16 @@ saving and the change against the period before."
       (familiar-mcp-sampling-mode -1)
       (ignore-errors (mcp-stop-server "fake-sampler"))
       (when (file-exists-p out) (delete-file out)))))
+
+(ert-deftest familiar-mcp-sampling/quit-at-the-question-still-answers ()
+  (skip-unless test-familiar-available)
+  (require 'familiar-mcp-sampling)
+  (let ((familiar-mcp-sampling--deferred (list (cons 'conn 7))) sent)
+    (cl-letf (((symbol-function 'familiar-mcp-sampling--allowed-p) (lambda (&rest _) (signal 'quit nil)))
+              ((symbol-function 'jsonrpc--reply) (lambda (_c id _m &rest args) (push (cons id args) sent))))
+      (familiar-mcp-sampling--answer "srv" 'conn 7 '(:messages []))
+      (should (equal (plist-get (plist-get (cdar sent) :error) :message) "User rejected sampling request"))
+      (should-not familiar-mcp-sampling--deferred))))
 
 (ert-deftest familiar-mcp-sampling/server-asks-familiar-answers ()
   "A server asks for a completion: the client offered sampling, familiar

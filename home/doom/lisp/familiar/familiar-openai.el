@@ -41,6 +41,10 @@
 (defvar familiar-openai-default-tier 'fast
   "Tier for a request naming no known model.")
 
+(defvar familiar-openai-continue "Continue."
+  "The user's turn put where a conversation has none (see
+`familiar-openai-conversation').")
+
 (defun familiar-openai--json (object)
   "OBJECT (an alist) as a JSON string."
   (json-serialize object :null-object :null :false-object :false))
@@ -76,18 +80,29 @@
 (defun familiar-openai-conversation (messages)
   "Split OpenAI MESSAGES into a system prompt and a list prompt.
 The result is (SYSTEM . TURNS).  TURNS alternate from the user, as
-`gptel-request' takes a list prompt; consecutive turns of one role merge."
+`gptel-request' takes a list prompt; consecutive turns of one role merge.
+A message without text is left out (the API refuses an empty turn, and an
+assistant's message that only calls tools has none); a tool's result reads
+as the user's, marked as one.  The conversation opens and ends with the
+user: where the assistant would, `familiar-openai-continue' stands in (the
+models take no prefilled answer)."
   (let (system turns last)
     (dolist (m messages)
-      (let ((role (alist-get 'role m))
-            (text (familiar-openai--content (alist-get 'content m))))
-        (pcase role
-          ((or "system" "developer") (push text system))
-          (_ (let ((side (if (equal role "assistant") 'llm 'user)))
-               (cond ((and (null turns) (eq side 'llm)) (push "" turns) (push text turns))
-                     ((eq side last) (setcar turns (concat (car turns) "\n\n" text)))
-                     (t (push text turns)))
-               (setq last side))))))
+      (let* ((role (alist-get 'role m))
+             (text (string-trim (familiar-openai--content (alist-get 'content m)))))
+        (unless (string-empty-p text)
+          (pcase role
+            ((or "system" "developer") (push text system))
+            (_ (let ((side (if (equal role "assistant") 'llm 'user))
+                     (text (if (member role '("tool" "function"))
+                               (format "(tool result: %s)" text)
+                             text)))
+                 (cond ((and (null turns) (eq side 'llm))
+                        (push familiar-openai-continue turns) (push text turns))
+                       ((eq side last) (setcar turns (concat (car turns) "\n\n" text)))
+                       (t (push text turns)))
+                 (setq last side)))))))
+    (when (eq last 'llm) (push familiar-openai-continue turns))
     (cons (and system (string-join (nreverse system) "\n\n"))
           (nreverse turns))))
 
@@ -145,35 +160,71 @@ METHOD, PATH and BODY are the request's."
                (model (format "%s" (let ((familiar-task-tiers tiers)) (familiar--model 'openai))))
                (id (format "chatcmpl-%x" (random most-positive-fixnum)))
                (created (truncate (float-time))))
-    (if (alist-get 'stream req)
-        (list :sse
-              (lambda (send close)
+    (cond
+     ((null turns) (familiar-openai--error 400 "No message has any text"))
+     ((alist-get 'stream req)
+      (list :sse
+            (lambda (send close)
+              (let* ((open t)
+                     ;; A stream has its status already; a failure is an
+                     ;; error object in it, as OpenAI's own servers send,
+                     ;; not a finish_reason of "stop".
+                     (fail (lambda (why)
+                             (when open
+                               (setq open nil)
+                               (funcall send (familiar-openai--json
+                                              `((error . ((message . ,(format "The model gave no answer: %s" why))
+                                                          (type . "api_error"))))))
+                               (funcall close)))))
                 (funcall send (familiar-openai--chunk id model created '((role . "assistant"))))
-                (let ((familiar-task-tiers tiers)) (familiar-request turns :task 'openai :system (unless (string-empty-p system) system)
-                                  :stream t
-                                  :callback
-                                  (lambda (response _info)
-                                    (cond ((stringp response)
-                                           (funcall send (familiar-openai--chunk id model created
-                                                                                 `((content . ,response)))))
-                                          (t
-                                           (funcall send (familiar-openai--chunk id model created
-                                                                                 (make-hash-table) "stop"))
-                                           (funcall send "[DONE]")
-                                           (funcall close))))))))
+                (condition-case err
+                    (let ((familiar-task-tiers tiers))
+                      (familiar-request
+                       turns :task 'openai :system (unless (string-empty-p system) system)
+                       :stream t
+                       :callback
+                       (lambda (response info)
+                         (pcase response
+                           ((pred stringp)
+                            (when open
+                              (funcall send (familiar-openai--chunk id model created `((content . ,response))))))
+                           ('t
+                            (when open
+                              (setq open nil)
+                              (funcall send (familiar-openai--chunk id model created (make-hash-table) "stop"))
+                              (funcall send "[DONE]")
+                              (funcall close)))
+                           ((or 'nil 'abort)
+                            (funcall fail (or (plist-get info :status) (if response "stopped" "unknown"))))
+                           ;; Reasoning and the like: not part of the answer.
+                           (_ nil)))))
+                  (error (funcall fail (error-message-string err))))))))
+     (t
       (list :async
             (lambda (respond)
-              (let ((familiar-task-tiers tiers)) (familiar-request turns :task 'openai :system (unless (string-empty-p system) system)
-                                :callback
-                                (lambda (response info)
-                                  (if (stringp response)
-                                      (funcall respond 200 '(("Content-Type" . "application/json"))
-                                               (familiar-openai--completion id model created response
-                                                                            (plist-get info :tokens)))
-                                    (apply respond (familiar-openai--error
-                                                    502 (format "The model gave no answer: %s"
-                                                                (or (plist-get info :status) "unknown"))
-                                                    "api_error")))))))))))
+              (let* ((open t)
+                     (fail (lambda (why)
+                             (when open
+                               (setq open nil)
+                               (apply respond (familiar-openai--error
+                                               502 (format "The model gave no answer: %s" why) "api_error"))))))
+                (condition-case err
+                    (let ((familiar-task-tiers tiers))
+                      (familiar-request
+                       turns :task 'openai :system (unless (string-empty-p system) system)
+                       :callback
+                       (lambda (response info)
+                         (pcase response
+                           ((pred stringp)
+                            (when open
+                              (setq open nil)
+                              (funcall respond 200 '(("Content-Type" . "application/json"))
+                                       (familiar-openai--completion id model created response
+                                                                    (plist-get info :tokens)))))
+                           ((or 'nil 'abort)
+                            (funcall fail (or (plist-get info :status) (if response "stopped" "unknown"))))
+                           (_ nil)))))
+                  (error (funcall fail (error-message-string err)))))))))))
 
 (setf (alist-get "/v1/" familiar-mcp-http-routes nil nil #'equal) #'familiar-openai-handle)
 

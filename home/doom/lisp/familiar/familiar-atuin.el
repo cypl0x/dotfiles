@@ -109,39 +109,48 @@ SEND takes each event's data and name; CLOSE ends the stream."
          ;; do next, and `gptel-abort' stops every request of a buffer.
          (buf (generate-new-buffer " *familiar-atuin*"))
          (event (lambda (name object) (funcall send (json-serialize object) name)))
-         (finish (lambda ()
-                   (funcall event "done" '((session_id . "")))
-                   (funcall close)
-                   (run-at-time 0 nil (lambda ()
-                                        (when (buffer-live-p buf)
-                                          (ignore-errors (gptel-abort buf))
-                                          (kill-buffer buf)))))))
-    (with-current-buffer buf
-      (familiar-request
-       turns :task 'atuin :system system :stream t
-       :tools (list (familiar-atuin--suggest-tool))
-       :callback
-       (lambda (response info)
-         (pcase response
-           ((pred stringp) (funcall event "text" `((content . ,response))))
-           ;; A segment ended.  With tool calls pending, those are the
-           ;; suggestion and the turn ends here: gptel would run the tool
-           ;; and ask the model again, for text nobody sees.
-           ('t
-            (dolist (call (plist-get info :tool-use))
-              (let ((args (plist-get call :args)))
-                (funcall event "tool_call"
-                         `((id . ,(or (plist-get call :id) ""))
-                           (name . ,(plist-get call :name))
-                           (input . ((command . ,(or (plist-get args :command) ""))
-                                     (danger . ,(or (plist-get args :danger) "low"))))))))
-            (funcall finish))
-           ((or 'nil 'abort)
-            (unless (eq response 'abort)
-              (funcall event "error" `((message . ,(format "familiar: %s"
-                                                           (or (plist-get info :status) "no answer")))))
-              (funcall close)))
-           (_ nil)))))))
+         (open t)
+         ;; However the turn ends, once: the last event, the stream closed,
+         ;; the request buffer gone (its abort calls back with `abort',
+         ;; which finds the turn ended).
+         (end (lambda (name object)
+                (when open
+                  (setq open nil)
+                  (funcall event name object)
+                  (funcall close)
+                  (run-at-time 0 nil (lambda ()
+                                       (when (buffer-live-p buf)
+                                         (ignore-errors (gptel-abort buf))
+                                         (kill-buffer buf)))))))
+         (fail (lambda (why) (funcall end "error" `((message . ,(format "familiar: %s" why)))))))
+    (if (null turns)
+        (funcall fail "no message has any text")
+      (condition-case err
+          (with-current-buffer buf
+            (familiar-request
+             turns :task 'atuin :system system :stream t
+             :tools (list (familiar-atuin--suggest-tool))
+             :callback
+             (lambda (response info)
+               (pcase response
+                 ((pred stringp) (when open (funcall event "text" `((content . ,response)))))
+                 ;; A segment ended.  With tool calls pending, those are the
+                 ;; suggestion and the turn ends here: gptel would run the tool
+                 ;; and ask the model again, for text nobody sees.
+                 ('t
+                  (when open
+                    (dolist (call (plist-get info :tool-use))
+                      (let ((args (plist-get call :args)))
+                        (funcall event "tool_call"
+                                 `((id . ,(or (plist-get call :id) ""))
+                                   (name . ,(plist-get call :name))
+                                   (input . ((command . ,(or (plist-get args :command) ""))
+                                             (danger . ,(or (plist-get args :danger) "low")))))))))
+                  (funcall end "done" '((session_id . ""))))
+                 ('nil (funcall fail (or (plist-get info :status) "no answer")))
+                 ('abort (funcall fail "stopped"))
+                 (_ nil)))))
+        (error (funcall fail (error-message-string err)))))))
 
 (setf (alist-get "/api/cli/" familiar-mcp-http-routes nil nil #'equal) #'familiar-atuin-handle)
 

@@ -85,15 +85,18 @@ The first sentence of its identity part, else of its first line of prose
 
 (defun familiar-prompts ()
   "The library: alist of (NAME :text TEXT :purpose STRING :source SOURCE).
-Read again when a directory changed."
-  (let ((stamp (mapcar (lambda (d) (and (file-directory-p d)
-                                        (file-attribute-modification-time (file-attributes d))))
-                       (list familiar-prompts-directory familiar-prompts-fabric-directory))))
+Read again when a prompt was added, removed or edited."
+  (let* ((files (familiar-prompts--files))
+         ;; Each file's time, not its directory's: that one stays as it is
+         ;; when a prompt is edited in place.
+         (stamp (mapcar (lambda (f) (cons (nth 1 f) (file-attribute-modification-time
+                                                     (file-attributes (nth 1 f)))))
+                        files)))
     (unless (equal stamp (car familiar-prompts--cache))
       (setq familiar-prompts--cache
             (cons stamp
                   (let (seen out)
-                    (pcase-dolist (`(,name ,file ,source) (familiar-prompts--files))
+                    (pcase-dolist (`(,name ,file ,source) files)
                       (unless (member name seen)
                         (push name seen)
                         (let ((text (with-temp-buffer
@@ -242,9 +245,10 @@ One file each, into `familiar-prompts-fabric-directory'."
   (interactive)
   (let* ((ref familiar-prompts-fabric-ref)
          (tree (with-current-buffer
-                   (url-retrieve-synchronously
-                    (format "https://api.github.com/repos/danielmiessler/fabric/git/trees/%s?recursive=1" ref)
-                    t)
+                   (or (url-retrieve-synchronously
+                        (format "https://api.github.com/repos/danielmiessler/fabric/git/trees/%s?recursive=1" ref)
+                        t nil 30)
+                       (user-error "GitHub gave no answer within 30 s"))
                  (goto-char (point-min))
                  (re-search-forward "\n\n")
                  (prog1 (json-parse-buffer :object-type 'plist :array-type 'list)

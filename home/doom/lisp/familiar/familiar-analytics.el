@@ -137,6 +137,10 @@ In the order api, agent, agent-api; only those that answered."
   "TIME's day as YYYY-MM-DD."
   (format-time-string "%Y-%m-%d" time))
 
+(defun familiar-analytics--failed-p (r)
+  "Non-nil if request R got no answer."
+  (eq (familiar-analytics--req-status r) 'error))
+
 (defun familiar-analytics--group (key reqs)
   "REQS grouped by KEY (a function): alist (VALUE . REQS), biggest spend first."
   (let ((table (make-hash-table :test #'equal)) groups)
@@ -149,7 +153,10 @@ In the order api, agent, agent-api; only those that answered."
   "Every day from the first request in REQS to today: alist (DAY . REQS), in order."
   (when reqs
     (let* ((by-day (familiar-analytics--group (lambda (r) (familiar-analytics--day (familiar-analytics--req-time r))) reqs))
-           (day (familiar-analytics--req-time (car reqs)))
+           ;; From noon: a day of 23 or 25 hours (summer time) still steps to
+           ;; the next date, never twice onto one day and never over one.
+           (day (date-to-time (concat (familiar-analytics--day (familiar-analytics--req-time (car reqs)))
+                                      " 12:00")))
            (today (familiar-analytics--day nil))
            days)
       (while (progn (let ((d (familiar-analytics--day day)))
@@ -698,12 +705,17 @@ Only requests that recorded their time count."
                      (if (zerop familiar-analytics--days)
                          (date-to-time (format-time-string "%F 00:00"))
                        (time-subtract nil (* 86400 familiar-analytics--days)))))
-         (reqs (if since (familiar-analytics--requests since) all))
+         (every (if since (familiar-analytics--requests since) all))
+         ;; Failed requests (no tokens, $0) are counted apart: among the
+         ;; answered they would pull every mean and median down.
+         (reqs (seq-remove #'familiar-analytics--failed-p every))
+         (failed (- (length every) (length reqs)))
          ;; The period of the same length just before, to compare with.
          (before (and since
                       (let ((from (time-subtract since (if (zerop familiar-analytics--days) 86400
                                                          (* 86400 familiar-analytics--days)))))
-                        (seq-filter (lambda (r) (time-less-p (familiar-analytics--req-time r) since))
+                        (seq-filter (lambda (r) (and (time-less-p (familiar-analytics--req-time r) since)
+                                                     (not (familiar-analytics--failed-p r))))
                                     (familiar-analytics--requests from)))))
          (figs (familiar-analytics--figures reqs all))
          (total (plist-get figs :spent))
@@ -714,7 +726,9 @@ Only requests that recorded their time count."
                                 (pcase familiar-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
                         'face 'shadow))
     (if (null reqs)
-        (insert "\nNo requests in this range.\n")
+        (insert (if (> failed 0)
+                    (format "\nNo answered requests in this range (%d failed).\n" failed)
+                  "\nNo requests in this range.\n"))
       ;; Figures
       (familiar-analytics--heading "Figures")
       (let ((in (plist-get figs :in)) (cached (plist-get figs :cached))
@@ -727,6 +741,9 @@ Only requests that recorded their time count."
                         (familiar-analytics--usd (/ total (max 1 (plist-get figs :requests))))
                         (familiar-analytics--tokens in) (familiar-analytics--tokens (plist-get figs :out))
                         (familiar-analytics--pct cached (+ in cached))))
+        (when (> failed 0)
+          (insert (format "  %d more failed (no answer, nothing billed); they count only under speed and reliability\n"
+                          failed)))
         (when (> saved 0)
           (insert (format "  The cache saved %s (%s of input billed at a tenth)%s\n"
                           (propertize (familiar-analytics--usd saved) 'face 'success)
@@ -779,13 +796,13 @@ Only requests that recorded their time count."
       (familiar-analytics--heading "Statistics per model")
       (familiar-analytics--stats-table (familiar-analytics--group #'familiar-analytics--req-model reqs) "model" total)
       (familiar-analytics--heading "Speed and reliability per model")
-      (familiar-analytics--speed-table (familiar-analytics--group #'familiar-analytics--req-model reqs) "model")
+      (familiar-analytics--speed-table (familiar-analytics--group #'familiar-analytics--req-model every) "model")
       (familiar-analytics--heading "Speed and reliability per task")
-      (familiar-analytics--speed-table (familiar-analytics--group #'familiar-analytics--req-task reqs) "task")
+      (familiar-analytics--speed-table (familiar-analytics--group #'familiar-analytics--req-task every) "task")
       ;; Insights
       (familiar-analytics--heading "Insights and recommendations")
       (dolist (i (append (familiar-analytics-insights reqs all figs)
-                         (familiar-analytics-more-insights reqs before)))
+                         (familiar-analytics-more-insights every before)))
         (pcase-let ((`(,level ,title ,text) i))
           (insert "  " (pcase level ('warning (propertize "⚠" 'face 'warning))
                          ('recommend (propertize "➜" 'face 'success))

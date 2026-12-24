@@ -723,6 +723,17 @@ answered \"one \" \"two\" in chunks; BODY sees the buffer, the request in
      (insert "please @p:sum")
      (should (equal (all-completions "sum" (nth 2 (familiar-prompts-capf))) '("summarize"))))))
 
+(ert-deftest familiar-prompts/a-prompt-edited-in-place-is-read-again ()
+  (skip-unless test-familiar-available)
+  (test-familiar-prompts--with
+   (familiar-prompts)
+   (let ((file (nth 1 (assoc "letter" (familiar-prompts--files)))))
+     ;; Written into the file: its directory's time stays as it was.
+     (write-region "Write a postcard." nil file nil 'silent)
+     (set-file-times file (time-add nil 10))
+     (should (equal (plist-get (cdr (assoc "letter" (familiar-prompts))) :text)
+                    "Write a postcard.")))))
+
 (ert-deftest familiar-prompts/one-applies-several-compose-like-pipes ()
   (skip-unless test-familiar-available)
   (test-familiar-prompts--with
@@ -903,6 +914,25 @@ shown, until `completion-in-region-mode' is set to nil."
         (familiar-ask--setup (current-buffer))
         (should restored)))))
 
+(ert-deftest familiar-footprint/a-row-stays-its-change-when-new-ones-come ()
+  (skip-unless test-familiar-available)
+  (let ((familiar-footprint--log nil))
+    (unwind-protect
+        (with-temp-buffer
+          (insert "one two")
+          (let ((familiar-footprint--actor "first")) (goto-char (point-max)) (insert " A"))
+          (with-current-buffer (get-buffer-create "*familiar footprint*")
+            (familiar-footprint-mode)
+            (tabulated-list-print))
+          ;; The list is on screen; the model changes something else.
+          (let ((familiar-footprint--actor "second")) (goto-char (point-min)) (insert "B "))
+          (with-current-buffer "*familiar footprint*"
+            (goto-char (point-min))
+            (should (equal (plist-get (familiar-footprint--entry) :actor) "first"))
+            (familiar-footprint-revert))
+          (should (equal (buffer-string) "B one two")))
+      (when (get-buffer "*familiar footprint*") (kill-buffer "*familiar footprint*")))))
+
 (ert-deftest familiar-footprint/model-changes-recorded-yours-not ()
   (skip-unless test-familiar-available)
   (let ((familiar-footprint--log nil))
@@ -1060,9 +1090,54 @@ shown, until `completion-in-region-mode' is set to nil."
                     ((role . "assistant") (content . "c"))
                     ((role . "user") (content . "d"))))
                  '("Be brief." "a\n\nb" "c" "d")))
-  ;; Starting with the model: an empty user turn first.
+  ;; Starting with the model: the user's turn before it is made up, never
+  ;; empty (the API refuses an empty turn); and the user speaks last.
   (should (equal (cdr (familiar-openai-conversation '(((role . "assistant") (content . "hi")))))
-                 '("" "hi"))))
+                 '("Continue." "hi" "Continue.")))
+  ;; An assistant message that only calls a tool has no text; the tool's
+  ;; result is the user's side.
+  (should (equal (cdr (familiar-openai-conversation
+                       '(((role . "user") (content . "ls?"))
+                         ((role . "assistant") (content . nil))
+                         ((role . "tool") (content . "a.txt"))
+                         ((role . "assistant") (content . "One file:")))))
+                 '("ls?\n\n(tool result: a.txt)" "One file:" "Continue."))))
+
+(ert-deftest familiar-openai/a-failed-stream-says-so-and-ends-once ()
+  "No answer is an error in the stream, not a finish_reason of stop; reasoning
+is no content; a request that cannot start (the budget) is answered too."
+  (skip-unless test-familiar-available)
+  (test-mcp-http--with
+   (let ((body "{\"model\":\"fast\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"))
+     (dolist (fake (list (lambda (cb) (funcall cb '(reasoning . "hm") nil)
+                           (funcall cb "par" nil)
+                           (funcall cb nil '(:status "overloaded"))
+                           (funcall cb t nil))
+                         (lambda (_cb) (user-error "Budget used up"))))
+       (let (sent (closed 0))
+         (cl-letf (((symbol-function 'familiar-request)
+                    (lambda (_prompt &rest args) (funcall fake (plist-get args :callback)))))
+           (pcase (familiar-mcp-http-respond "POST" "/v1/chat/completions" (test-mcp-http--auth) body)
+             (`(:sse ,fn) (funcall fn (lambda (data &rest _) (push data sent)) (lambda () (cl-incf closed))))
+             (other (ert-fail (list "not a stream" other)))))
+         (should (= closed 1))
+         (should (string-match-p "\"error\"" (car sent)))
+         (should-not (seq-some (lambda (s) (string-match-p "stop\\|DONE\\|hm" s)) sent))))
+     ;; Not streamed: one answer, a 502.
+     (let (statuses)
+       (cl-letf (((symbol-function 'familiar-request)
+                  (lambda (_prompt &rest args)
+                    (funcall (plist-get args :callback) nil '(:status "overloaded"))
+                    (funcall (plist-get args :callback) nil '(:status "overloaded")))))
+         (pcase (familiar-mcp-http-respond
+                 "POST" "/v1/chat/completions" (test-mcp-http--auth)
+                 "{\"model\":\"fast\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+           (`(:async ,fn) (funcall fn (lambda (status &rest _) (push status statuses))))))
+       (should (equal statuses '(502))))
+     ;; Nothing to ask: refused, no request made.
+     (should (= 400 (car (familiar-mcp-http-respond
+                          "POST" "/v1/chat/completions" (test-mcp-http--auth)
+                          "{\"messages\":[{\"role\":\"user\",\"content\":\" \"}]}")))))))
 
 (ert-deftest familiar-openai/model-names ()
   (skip-unless test-familiar-available)
@@ -1193,6 +1268,15 @@ shown, until `completion-in-region-mode' is set to nil."
       (should (equal (alist-get 'name call) "suggest_command"))
       (should (equal (alist-get 'command (alist-get 'input call)) "du -sh * | sort -h"))
       (should (equal (alist-get 'danger (alist-get 'input call)) "low")))))
+
+(ert-deftest familiar-atuin/a-failure-is-one-error-and-leaves-no-buffer ()
+  (skip-unless test-familiar-available)
+  (let ((events (test-familiar-atuin--chat
+                 (lambda (cb) (funcall cb nil '(:status "overloaded")) (funcall cb 'abort nil)))))
+    (should (equal (mapcar #'car events) '("error")))
+    (should (string-match-p "overloaded" (alist-get 'message (cdar events))))
+    (accept-process-output nil 0.05)
+    (should-not (seq-some (lambda (b) (string-prefix-p " *familiar-atuin*" (buffer-name b))) (buffer-list)))))
 
 (ert-deftest familiar-atuin/a-plain-answer-ends-with-done ()
   (skip-unless test-familiar-available)
@@ -1611,6 +1695,28 @@ prompt turns and the callback)."
         (should (equal (alist-get 'id (alist-get 'result (test-a2a--call "GetTask" `((id . ,(alist-get 'id task))))))
                        (alist-get 'id task)))
         (should (= -32001 (alist-get 'code (alist-get 'error (test-a2a--call "GetTask" '((id . "nope")))))))))))
+
+(ert-deftest familiar-a2a/old-tasks-and-conversations-are-forgotten ()
+  (skip-unless test-familiar-available)
+  (let ((familiar-a2a--tasks (make-hash-table :test #'equal))
+        (familiar-a2a--contexts (make-hash-table :test #'equal))
+        (familiar-a2a--recent nil)
+        (familiar-a2a-keep 2))
+    (dotimes (i 4)
+      (puthash (format "t%d" i)
+               (list :task `((id . ,(format "t%d" i))
+                             (status . ((state . ,(if (= i 0) "TASK_STATE_WORKING" "TASK_STATE_COMPLETED"))
+                                        (timestamp . ,(format "2026-12-24T10:00:0%d.000Z" i))))))
+               familiar-a2a--tasks)
+      (familiar-a2a--remember (format "c%d" i) '("q" "a")))
+    (familiar-a2a--prune)
+    ;; The one still working stays, and the two finished last.
+    (should (equal (sort (hash-table-keys familiar-a2a--tasks) #'string<) '("t0" "t2" "t3")))
+    (should (equal (sort (hash-table-keys familiar-a2a--contexts) #'string<) '("c2" "c3")))
+    ;; A conversation used again is the newest.
+    (familiar-a2a--remember "c2" '("q" "a" "q2" "a2"))
+    (familiar-a2a--remember "c4" '("q" "a"))
+    (should (equal (sort (hash-table-keys familiar-a2a--contexts) #'string<) '("c2" "c4")))))
 
 (ert-deftest familiar-a2a/return-immediately-then-get-task ()
   (skip-unless test-familiar-available)

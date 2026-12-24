@@ -97,8 +97,10 @@ A streamed answer's next chunk joins the entry before it."
 
 (defun familiar-footprint--rows ()
   "The ledger's rows for `tabulated-list-entries'."
-  (cl-loop for e in familiar-footprint--log for id from 0
-           collect (list id
+  (cl-loop for e in familiar-footprint--log
+           ;; The change itself is the row's id: a row number would name
+           ;; another change as soon as the model makes a new one.
+           collect (list e
                          (vector (format-time-string "%F %R" (plist-get e :time))
                                  (plist-get e :actor)
                                  (let ((b (marker-buffer (plist-get e :beg))))
@@ -110,7 +112,7 @@ A streamed answer's next chunk joins the entry before it."
 
 (defun familiar-footprint--entry ()
   "The logged change on the ledger line at point."
-  (or (nth (tabulated-list-get-id) familiar-footprint--log)
+  (or (car (memq (tabulated-list-get-id) familiar-footprint--log))
       (user-error "No change here")))
 
 (defun familiar-footprint-visit ()

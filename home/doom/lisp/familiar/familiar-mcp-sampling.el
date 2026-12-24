@@ -155,10 +155,12 @@ Alternating user and assistant strings, starting with the user's
                            :stopReason (pcase (plist-get info :stop-reason)
                                          ((or "max_tokens" "length") "maxTokens")
                                          (_ "endTurn")))))
-                   ((null response)
+                   ((memq response '(nil abort))
                     (familiar-mcp-sampling--send
                      conn id :error (list :code -32603
                                           :message (format "familiar: %s" (or (plist-get info :status) "no answer"))))))))))
+    ;; C-g at the question: the server still gets its answer.
+    (quit (familiar-mcp-sampling--send conn id :error '(:code -1 :message "User rejected sampling request")))
     (error (familiar-mcp-sampling--send conn id :error
                                         (list :code -32603 :message (error-message-string err))))))
 

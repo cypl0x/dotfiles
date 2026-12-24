@@ -65,6 +65,32 @@ keyword in M-ß.  Example: ((\"self\" :url \"http://127.0.0.1:39391\"
   "Task id → plist (:task ALIST :buffer BUF).")
 (defvar familiar-a2a--contexts (make-hash-table :test #'equal)
   "Context id → turns (alternating from the user).")
+(defvar familiar-a2a--recent nil "Context ids, the one used last first.")
+
+(defvar familiar-a2a-keep 50
+  "How many finished tasks, and how many conversations, are remembered.
+The older ones are forgotten: another agent can ask for ever.")
+
+(defun familiar-a2a--remember (context turns)
+  "Keep TURNS as CONTEXT's conversation; forget those used longest ago."
+  (puthash context turns familiar-a2a--contexts)
+  (setq familiar-a2a--recent (cons context (delete context familiar-a2a--recent)))
+  (dolist (old (nthcdr familiar-a2a-keep familiar-a2a--recent))
+    (remhash old familiar-a2a--contexts))
+  (setq familiar-a2a--recent (seq-take familiar-a2a--recent familiar-a2a-keep)))
+
+(defun familiar-a2a--prune ()
+  "Forget the finished tasks beyond the newest `familiar-a2a-keep'."
+  (let (done)
+    (maphash (lambda (id entry)
+               (let ((status (alist-get 'status (plist-get entry :task))))
+                 (when (member (alist-get 'state status)
+                               '("TASK_STATE_COMPLETED" "TASK_STATE_FAILED" "TASK_STATE_CANCELED"
+                                 "TASK_STATE_REJECTED"))
+                   (push (cons (alist-get 'timestamp status) id) done))))
+             familiar-a2a--tasks)
+    (dolist (old (nthcdr familiar-a2a-keep (sort done (lambda (a b) (string> (car a) (car b))))))
+      (remhash (cdr old) familiar-a2a--tasks))))
 
 (defun familiar-a2a--json (object)
   (json-serialize object :null-object :null :false-object :false))
@@ -135,6 +161,7 @@ Returns the task (state WORKING)."
          (buf (generate-new-buffer " *familiar-a2a*"))
          (answer "")
          (familiar-task-tiers (cons (cons 'a2a familiar-a2a-tier) familiar-task-tiers)))
+    (familiar-a2a--prune)
     (puthash id (list :buffer buf
                       :task `((id . ,id) (contextId . ,context)
                               (status . ((state . "TASK_STATE_WORKING") (timestamp . ,(familiar-a2a--now))))
@@ -157,7 +184,7 @@ over A2A.  Answer the request itself, concisely and completely; no questions bac
              (pcase response
                ((pred stringp) (setq answer (concat answer response))
                 (when on-chunk (funcall on-chunk response)))
-               ('t (puthash context (append turns (list answer)) familiar-a2a--contexts)
+               ('t (familiar-a2a--remember context (append turns (list answer)))
                    (funcall on-end (familiar-a2a--set-state id "TASK_STATE_COMPLETED" answer)))
                ('abort (funcall on-end (familiar-a2a--set-state id "TASK_STATE_CANCELED")))
                ('nil (funcall on-end (familiar-a2a--set-state
