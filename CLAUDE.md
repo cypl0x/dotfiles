@@ -32,8 +32,13 @@ General rules for both machines are in `~/.claude/CLAUDE.md` (source:
   --dry-run`.
 - inari is switched from the thinkpad (`nrsi`), never rebooted by an agent.
 - `make emacs-check` or `home/doom/test/run.sh`: Emacs lint and tests.
-- CI (`.github/workflows/ci.yml`) runs the flake checks and the Emacs tests;
-  look at it after a push (`gh run list`).
+- `make ci`: what CI checks (flake checks with formatting, the Emacs suite,
+  familiar's MELPA checks), about a minute and a half, no download. The
+  pre-push hook (`.githooks/pre-push`, enabled with `git config
+  core.hooksPath .githooks`) runs it; do not push with `--no-verify`. New
+  Nix files are formatted with `alejandra` first.
+- CI (`.github/workflows/ci.yml`) runs the same and builds the hosts; look
+  at it after a push (`gh run list`).
 
 ## Conventions
 
