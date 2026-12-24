@@ -783,6 +783,11 @@ datapass then fails, so the old number would otherwise claim data left."
 (autoload '+datapass/analytics (expand-file-name "lisp/+datapass-analytics" doom-user-dir) nil t)
 (autoload '+prompt/analytics (expand-file-name "lisp/+prompt-analytics" doom-user-dir) nil t)
 (map! :leader :desc "Prompt analytics" "o l p" #'+prompt/analytics)
+;; The instruction file against what the sessions show.  Capital C: "o l c"
+;; is the coding agent's menu.
+(autoload '+claude-md/analytics (expand-file-name "lisp/+claude-md" doom-user-dir) nil t)
+(autoload '+analytics-ask (expand-file-name "lisp/+analytics-ask" doom-user-dir))
+(map! :leader :desc "CLAUDE.md analytics" "o l C" #'+claude-md/analytics)
 ;; "analytics" is the illustrated kind (charts, figures), "report" the plain one.
 (define-obsolete-function-alias '+datapass/report #'+datapass/analytics "2026-12-05")
 (define-obsolete-function-alias '+prompt-analytics/report #'+prompt/analytics "2026-12-05")

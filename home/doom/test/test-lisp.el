@@ -5938,3 +5938,235 @@ The file loaded last wins without a word; SPC n r C was two things."
                          (list local "/ssh:nowhere.invalid:/etc/hosts")))
           (should-not (member "/ssh:nowhere.invalid:/etc/hosts" asked)))
       (delete-file local))))
+
+
+;;; +claude-md: the instruction file against the session logs
+
+(defconst test-claude-md--text
+  "# Rules\n\n- Never `git stash`. To compare use `git show` or a\n  worktree.\n- Read the clock (`date`) before writing a time.\n\n## Facts\n\nThe notes live in `~/vault`.\n\n```\n- not a rule\n```\n")
+
+(defun test-claude-md--load ()
+  (load (expand-file-name "+claude-md-data" test-lisp-dir) nil t)
+  (load (expand-file-name "+claude-md" test-lisp-dir) nil t))
+
+(ert-deftest claude-md/file-is-taken-apart-into-rules ()
+  (test-claude-md--load)
+  (let ((rules (+claude-md-parse test-claude-md--text)))
+    ;; A list item with its continuation line, a paragraph; no heading, no code.
+    (should (equal (mapcar (lambda (r) (list (plist-get r :line) (plist-get r :end-line) (plist-get r :kind)))
+                           rules)
+                   '((3 4 prohibition) (5 5 obligation) (9 9 fact))))
+    (should (equal (plist-get (nth 2 rules) :section) "Rules › Facts"))
+    ;; On one line for reading, as it stands for replacing.
+    (should (equal (plist-get (car rules) :text)
+                   "- Never `git stash`. To compare use `git show` or a worktree."))
+    (should (string-search "a\n  worktree." (plist-get (car rules) :raw)))
+    ;; What it forbids and what it asks for instead.
+    (should (equal (plist-get (car rules) :forbidden) '("git stash")))
+    (should (equal (plist-get (car rules) :asked) '("git show")))
+    (should (equal (plist-get (nth 1 rules) :asked) '("date")))
+    ;; A path is no command.
+    (should-not (plist-get (nth 2 rules) :asked))))
+
+(ert-deftest claude-md/a-command-that-is-only-quoted-was-not-run ()
+  (test-claude-md--load)
+  (let ((re (+claude-md--command-regexp "git stash")))
+    (should (string-match-p re (+claude-md--strip-quoted "cd x && git stash")))
+    (should-not (string-match-p re (+claude-md--strip-quoted "git commit -m \"never git stash\"")))
+    (should-not (string-match-p re (+claude-md--strip-quoted "cat <<'EOF'\ngit stash\nEOF")))
+    (should-not (string-match-p re "legit stashing")))
+  ;; A command with placeholders is found up to them.
+  (should (string-match-p (+claude-md--command-regexp "notify-send -t 0 -a Claude \"TITLE\" \"BODY\"")
+                          "notify-send -t 0 -a Claude \"Done\" \"try it\"")))
+
+(ert-deftest claude-md/what-was-told-for-good-and-what-only-reads-like-it ()
+  (test-claude-md--load)
+  (should (equal (+claude-md-standing-sentences
+                  (concat "Please always check the inbox first. This is always in the way. "
+                          "Delete what is most likely never used again. "
+                          "Please give it a timestamp as you always do. "
+                          "Write that to your memory as well please. "
+                          "Keep the tasks updated while you work."))
+                 '("Please always check the inbox first." "Keep the tasks updated while you work.")))
+  (should (equal (+claude-md-prompt-tags "No, that is wrong.") '(correction)))
+  (should (equal (+claude-md-prompt-tags "SPC o w still just shows the red dot") '(correction)))
+  (should-not (+claude-md-prompt-tags "Can we go public or would you still want to wait?"))
+  ;; Typed by nobody.
+  (should-not (+claude-md-typed-p '("P" "t" "s" "/p" "" "<command-name>/compact</command-name>" "" "cli")))
+  (should (+claude-md-typed-p '("P" "t" "s" "/p" "" "Fix the test" "" "cli"))))
+
+(ert-deftest claude-md/phrases-typed-in-several-sessions ()
+  (test-claude-md--load)
+  (should (equal (+claude-md-phrases
+                  '(("a" "2026-01-01T00:00:00Z" "always research first never guess anything")
+                    ("b" "2026-01-02T00:00:00Z" "ok. always research first never guess anything please")
+                    ("c" "2026-01-03T00:00:00Z" "always research first never guess anything")))
+                 '(("always research first never guess anything" 3 "2026-01-03T00:00:00Z"))))
+  ;; Twice is not yet a habit, and a pasted comment line was not said.
+  (should-not (+claude-md-phrases
+               '(("a" "t1" "always research first never guess anything")
+                 ("b" "t2" "always research first never guess anything")
+                 ("c" "t3" ";; always research first never guess anything")))))
+
+(ert-deftest claude-md/figures-and-suggestions-from-events ()
+  (test-claude-md--load)
+  (let* ((dir (make-temp-file "claude-md" t))
+         (file (expand-file-name "CLAUDE.md" dir))
+         (events '(("P" "2026-12-01T10:00:00Z" "s1" "/p" "" "Please never use tabs for indenting in the Python files." "" "cli")
+                   ("T" "2026-12-01T10:01:00Z" "s1" "/p" "Bash" "git stash" "m1" "cli")
+                   ("T" "2026-12-01T10:02:00Z" "s1" "/p" "Bash" "git commit -m \"git stash\"" "m1" "cli")
+                   ("T" "2026-12-01T10:03:00Z" "s1" "/p" "Bash" "date" "m1" "cli")
+                   ("P" "2026-12-02T10:00:00Z" "s2" "/p" "" "No, that is wrong. I said the other file." "" "cli")
+                   ("P" "2026-12-02T10:05:00Z" "s2" "/p" "" "<command-name>/compact</command-name>" "" "cli"))))
+    (unwind-protect
+        (progn
+          (write-region test-claude-md--text nil file nil 'silent)
+          (let* ((result (+claude-md-analyse file test-claude-md--text nil events
+                                             (float-time (date-to-time "2026-12-03T00:00:00Z"))))
+                 (rules (plist-get result :rules))
+                 (suggestions (+claude-md-suggestions result)))
+            (should (= (plist-get result :prompts) 2))
+            (should (= (plist-get result :sessions) 2))
+            (should (= (plist-get result :calls) 3))
+            (should (= (plist-get result :corrections-total) 1))
+            ;; The forbidden command ran once; the commit message that names it does not count.
+            (should (equal (seq-take (car (plist-get (car rules) :checks)) 3) '("git stash" 0 1)))
+            (should (equal (seq-take (car (plist-get (nth 1 rules) :used)) 2) '("date" 1)))
+            ;; Most worth it first: the broken rule, then what was told and stands nowhere.
+            (should (equal (mapcar (lambda (s) (plist-get s :kind)) suggestions) '(broken say)))
+            (should (equal (plist-get (nth 1 suggestions) :new)
+                           "- Never use tabs for indenting in the Python files."))
+            (should (eq (plist-get (nth 1 suggestions) :op) 'add))
+            ;; The same suggestion keeps its name from run to run (dismissing rests on it).
+            (should (equal (mapcar (lambda (s) (plist-get s :id)) suggestions)
+                           (mapcar (lambda (s) (plist-get s :id)) (+claude-md-suggestions result))))
+            ;; What a model is given.
+            (let ((digest (+claude-md--digest result t)))
+              (should (string-search "line 3, git stash: 0 / 1" digest))
+              (should (string-search "nowhere: \"Please never use tabs" digest)))
+            ;; And the buffer draws from it, without a display.
+            (with-temp-buffer
+              (+claude-md-mode)
+              (setq +claude-md--target (list :file file :label "a test" :root nil)
+                    +claude-md--result result)
+              (let ((+claude-md-state-file (expand-file-name "state.eld" dir)))
+                (+claude-md--render)
+                (should (string-search "Line 3 was broken 1 time" (buffer-string)))
+                (goto-char (point-min))
+                (+claude-md/next-suggestion)
+                (should (eq (plist-get (+claude-md--suggestion-at-point) :kind) 'broken))
+                ;; Dismissed: gone, and it stays gone.
+                (+claude-md/dismiss)
+                (should-not (string-search "Line 3 was broken 1 time" (buffer-string)))
+                (+claude-md/undismiss)
+                (should (string-search "Line 3 was broken 1 time" (buffer-string)))))))
+      (delete-directory dir t))))
+
+(ert-deftest claude-md/a-suggestion-changes-the-text-exactly-once ()
+  (test-claude-md--load)
+  (with-temp-buffer
+    (insert test-claude-md--text)
+    (let ((buffers (list (current-buffer)))
+          (apply-plan (lambda (plan)
+                        (pcase-let ((`(,_ ,start ,end ,new) plan))
+                          (goto-char start) (delete-region start end) (insert new)))))
+      ;; Add after a rule: on the next line.
+      (funcall apply-plan
+               (+claude-md--plan (list :op 'add :new "- Ask before a download."
+                                       :after "- Read the clock (`date`) before writing a time.")
+                                 buffers))
+      (should (string-search "writing a time.\n- Ask before a download.\n\n## Facts" (buffer-string)))
+      ;; Add with no place named: at the end, one blank line before.
+      (funcall apply-plan (+claude-md--plan (list :op 'add :new "- Last.") buffers))
+      (should (string-suffix-p "```\n\n- Last.\n" (buffer-string)))
+      ;; After a list item (here one of two lines) it goes on with the list.
+      (funcall apply-plan (+claude-md--plan (list :op 'add :new "- Very last,\n  on two lines.") buffers))
+      (funcall apply-plan (+claude-md--plan (list :op 'add :new "- And one more.") buffers))
+      (should (string-suffix-p "- Last.\n- Very last,\n  on two lines.\n- And one more.\n" (buffer-string)))
+      ;; Replace a rule that runs over two lines, as it stands in the file.
+      (funcall apply-plan
+               (+claude-md--plan (list :op 'replace
+                                       :old "- Never `git stash`. To compare use `git show` or a\n  worktree."
+                                       :new "- Never `git stash`.")
+                                 buffers))
+      (should (string-search "# Rules\n\n- Never `git stash`.\n- Read the clock" (buffer-string)))
+      ;; Delete takes the line's end with it.
+      (funcall apply-plan (+claude-md--plan (list :op 'delete :old "- Ask before a download.") buffers))
+      (should (string-search "writing a time.\n\n## Facts" (buffer-string)))
+      ;; Not there, or there twice: refused, nothing guessed.
+      (should-error (+claude-md--plan (list :op 'delete :old "- No such line.") buffers) :type 'user-error)
+      (goto-char (point-max)) (insert "- Last.\n")
+      (should-error (+claude-md--plan (list :op 'replace :old "- Last." :new "x") buffers) :type 'user-error)
+      (should-error (+claude-md--plan (list :op nil) buffers) :type 'user-error))))
+
+(ert-deftest claude-md/a-models-review-is-read-and-checked-against-the-file ()
+  (test-claude-md--load)
+  (let* ((response (concat "Here it is:\n```json\n"
+                           "{\"suggestions\": ["
+                           "{\"title\": \"Cut the fact\", \"impact\": 70, \"evidence\": [\"never came up\"],"
+                           " \"op\": \"delete\", \"old\": \"The notes live in `~/vault`.\"},"
+                           "{\"title\": \"Sharpen\", \"impact\": 300, \"op\": \"replace\","
+                           " \"old\": \"- Never stash anything.\", \"new\": \"- No stash.\"},"
+                           "{\"title\": \"Say it\", \"op\": \"add\", \"new\": \"- Ask first.\", \"after\": \"\"}"
+                           "]}\n```"))
+         (found (+claude-md--parse-review response test-claude-md--text)))
+    (should (equal (mapcar (lambda (s) (plist-get s :op)) found) '(delete nil add)))
+    (should (equal (mapcar (lambda (s) (plist-get s :impact)) found) '(70 100 40)))
+    ;; The one that misquotes the file says so and can't be applied by a key.
+    (should (seq-some (lambda (line) (string-search "not in the file as quoted" line))
+                      (plist-get (nth 1 found) :why)))
+    (should (eq (plist-get (car found) :source) 'model)))
+  (should-not (+claude-md--parse-review "I can't do that." test-claude-md--text)))
+
+
+;;; +analytics-ask: a question about figures, with tools to check them
+
+(ert-deftest analytics-ask/the-agent-is-told-where-the-data-is-and-gets-tools ()
+  (load (expand-file-name "+analytics-ask" test-lisp-dir) nil t)
+  (defvar familiar-ask-agent-builtin-tools)
+  (defvar familiar-ask--buffer-name)
+  (let ((conversation (generate-new-buffer " *analytics-ask-test*"))
+        asked)
+    (unwind-protect
+        (let ((familiar-ask-agent-builtin-tools '("WebSearch"))
+              (familiar-ask--buffer-name (buffer-name conversation))
+              (+analytics-ask-agent-tools '("Read" "Grep")))
+          (cl-letf (((symbol-function 'familiar-ask)
+                     (lambda (prompt &optional fresh &rest _)
+                       (setq asked (list prompt fresh familiar-ask-agent-builtin-tools)))))
+            (with-temp-buffer
+              (rename-buffer "*some analytics*" t)
+              (+analytics-ask :title "the figures" :question " why so many? " :digest "42 of them\n"
+                              :sources '(("the log" . "/var/log/x.jsonl"))
+                              :elisp '(("(rows)" . "every row"))
+                              :buffer (current-buffer))
+              (let ((prompt (car asked)))
+                (should (string-search "The question: why so many?" prompt))
+                (should (string-search "42 of them" prompt))
+                (should (string-search "- the log: /var/log/x.jsonl" prompt))
+                (should (string-search "- in Emacs, (rows) gives every row" prompt))
+                (should (string-search (format "buffer_text on \"%s\"" (buffer-name)) prompt))
+                (should (string-search "Do not answer from the digest alone" prompt)))))
+          ;; A fresh conversation, started with the reading tools next to the user's own …
+          (should (eq (nth 1 asked) t))
+          (should (equal (nth 2 asked) '("Read" "Grep" "WebSearch")))
+          ;; … which it keeps for a later turn that starts its agent again,
+          (should (equal (buffer-local-value 'familiar-ask-agent-builtin-tools conversation)
+                         '("Read" "Grep" "WebSearch")))
+          ;; while every other conversation has what it had.
+          (should (equal familiar-ask-agent-builtin-tools '("WebSearch")))
+          (should-error (cl-letf (((symbol-function 'familiar-ask) #'ignore))
+                          (+analytics-ask :title "x" :question "  " :digest ""))
+                        :type 'user-error))
+      (kill-buffer conversation))))
+
+(ert-deftest analytics-ask/the-usage-suggestions-go-through-it ()
+  (load (expand-file-name "+usage" test-lisp-dir) nil t)
+  (let (asked)
+    (cl-letf (((symbol-function '+analytics-ask) (lambda (&rest args) (setq asked args)))
+              ((symbol-function '+usage-evidence) (lambda () "  12  find-file  via M-x×12  bound to SPC .")))
+      (+usage/suggest)
+      (should (string-search "find-file" (plist-get asked :digest)))
+      (should (string-search "check that it is free here" (plist-get asked :question)))
+      (should (equal (cdar (plist-get asked :sources)) +usage-file))
+      (should (assoc "(+usage--merged)" (plist-get asked :elisp))))))
