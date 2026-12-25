@@ -20,6 +20,34 @@
 (declare-function evil-textobj-tree-sitter-goto-textobj "ext:evil-textobj-tree-sitter"
                   (group &optional previous end query))
 
+;;;; Swapping text with umlauts
+
+;; `transpose-regions' (M-t, C-x C-t …) can spoil the text or end Emacs when
+;; the two pieces touch and aren't plain ASCII, in 31.1 and in 32 before
+;; 2026-12-13 (upstream 3ec5254 is the likely cure).  To be removed with a
+;; newer Emacs.
+(defun +edit-transpose-regions (fn start1 end1 start2 end2 &rest rest)
+  "Swap two regions by plain edits when they hold more than ASCII.
+FN does it otherwise, with the same START1 END1 START2 END2 and REST."
+  (pcase-let ((`(,a ,b) (sort (list (+ 0 start1) (+ 0 end1)) #'<))
+              (`(,c ,d) (sort (list (+ 0 start2) (+ 0 end2)) #'<)))
+    (when (< c a) (cl-rotatef a c) (cl-rotatef b d))
+    (if (or (> b c)                     ; an error, which FN signals
+            (not enable-multibyte-characters)
+            (save-excursion (goto-char a) (not (re-search-forward "[^[:ascii:]]" d t))))
+        (apply fn start1 end1 start2 end2 rest)
+      (barf-if-buffer-read-only)
+      (let ((first (buffer-substring a b)) (second (buffer-substring c d))
+            (between (buffer-substring b c)))
+        (combine-change-calls a d
+          (save-excursion
+            (goto-char a)
+            (delete-region a d)
+            (insert second between first))))
+      nil)))
+
+(advice-add 'transpose-regions :around #'+edit-transpose-regions)
+
 ;;;; Grow the selection
 
 ;; Doom binds expand-region only without evil (config/default); with evil
