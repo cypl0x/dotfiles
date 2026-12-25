@@ -592,6 +592,14 @@ index in PIECES.  KEPT, GONE and SAME as in `strata-weave--without'."
                 (when (and (not (cl-loop for i from k to end
                                          thereis (aref kept (aref (aref trail i) 3))))
                            (or (not (and beside-a beside-b))
+                               ;; The same for each part of it.
+                               (cl-loop
+                                for i from k to end
+                                for l = (outside (piece i) 5) for r = (outside (piece i) 6)
+                                for at-l = (and l (gethash (name l) there))
+                                for at-r = (and r (gethash (name r) there))
+                                thereis (or (and at-l (not (<= k at-l end)) (/= at-l (1- k)))
+                                            (and at-r (not (<= k at-r end)) (/= at-r (1+ end)))))
                                ;; What it was written beside is gone, and what
                                ;; stood there before is back: which is first?
                                (and (or (and left (null a)) (and right (null b)))
