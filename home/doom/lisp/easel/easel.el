@@ -123,11 +123,16 @@ a halo in the color HALO).")
 
 (defun easel-svg (shapes width height)
   "SHAPES in a picture of WIDTH x HEIGHT pixels, as the text of an SVG."
+  (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" stroke-linecap=\"round\" font-family=\"sans-serif\">%s</svg>"
+          width height (easel-svg-body shapes)))
+
+(defun easel-svg-body (shapes)
+  "SHAPES as the elements of an SVG, without the element around them.
+For a picture that brings its own frame: its size, its font, its map of
+places under the mouse."
   (let ((v (easel-shapes-items shapes)) (end (easel-shapes-end shapes)) (i 0))
     (cl-flet ((n (k) (easel--n (aref v (+ i k)))) (c (what k) (easel--paint-svg what (aref v (+ i k)))))
       (with-temp-buffer
-        (insert (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" stroke-linecap=\"round\" font-family=\"sans-serif\">"
-                        width height))
         (while (< i end)
           (cl-incf
            i
@@ -153,7 +158,6 @@ a halo in the color HALO).")
                           ">" (svg--encode-text (aref v (+ i 7))) "</text>"))
                 8)
              (7 (insert "<path d=\"M" (n 1) " " (n 2) "L" (n 3) " " (n 4) "L" (n 5) " " (n 6) "Z\"" (c "fill" 7) "/>") 8))))
-        (insert "</svg>")
         (buffer-string)))))
 
 ;;;; Showing it
