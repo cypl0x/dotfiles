@@ -185,9 +185,10 @@ the first, perhaps a popup nobody sees, and only that one is drawn anew.
 The one that shows PICTURE would keep the old pixels, because the next image
 gets the number that became free."
   (let ((frames (delete-dups (mapcar #'window-frame (get-buffer-window-list (easel-picture-buffer picture) nil t)))))
-    (if (not frames) (image-flush image t)
-      (image-flush image (car frames))
-      (mapc #'redraw-frame (cdr frames)))))
+    (cond ((not (fboundp 'image-flush)))  ; an Emacs without a display
+          ((not frames) (image-flush image t))
+          (t (image-flush image (car frames))
+             (mapc #'redraw-frame (cdr frames))))))
 
 (defun easel--put (picture image)
   "Display IMAGE as PICTURE, and drop what was there."
@@ -210,7 +211,7 @@ gets the number that became free."
 
 (defun easel-remove (picture)
   "Drop PICTURE's image and files."
-  (when-let* ((image (easel-picture-image picture))) (image-flush image t))
+  (when-let* ((image (easel-picture-image picture))) (easel--drop picture image))
   (dolist (file (easel-picture-files picture)) (ignore-errors (delete-file file)))
   (setf (easel-picture-files picture) nil (easel-picture-image picture) nil))
 
