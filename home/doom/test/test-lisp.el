@@ -9148,3 +9148,57 @@ neither is one that is too large."
       (setq typed " ")
       (+usage/ask)
       (should (string-prefix-p "Suggest concrete improvements" (car asked))))))
+
+;;; +modeline: every element answers the mouse
+
+(defvar doom-modeline--fn-alist nil)
+(load (expand-file-name "+modeline" test-lisp-dir) nil t)
+
+(ert-deftest test-modeline/a-segment-is-marked-without-its-blanks ()
+  "The text lights up, the blanks around it do not, and the given string stays."
+  (let* ((given " main ") (marked (+modeline--mark 'vcs given)))
+    (should (equal given (substring-no-properties marked)))
+    (should-not (get-text-property 0 '+modeline-element marked))
+    (should (eq 'vcs (get-text-property 1 '+modeline-element marked)))
+    (should (get-text-property 1 'mouse-face marked))
+    (should-not (get-text-property 5 'mouse-face marked))
+    (should-not (text-properties-at 1 given))))
+
+(ert-deftest test-modeline/parts-are-told-apart ()
+  "Icon and name, the parts of the misc segment, size and place."
+  (let ((info (+modeline--mark 'buffer-info " \U000F0F2E notes.org"))
+        (misc (+modeline--mark 'misc-info (concat (propertize " 8GB" 'help-echo "Mobile data: 8 GB")
+                                                  (propertize " x" 'help-echo "unheard of")))))
+    (should (eq 'buffer-state (get-text-property 1 '+modeline-element info)))
+    (should (eq 'buffer-name (get-text-property 3 '+modeline-element info)))
+    (should (eq 'datapass (get-text-property 1 '+modeline-element misc)))
+    (should (eq 'misc-info (get-text-property 5 '+modeline-element misc))))
+  (should (eq 'buffer-size (get-text-property 0 '+modeline-element (+modeline--mark 'matches "%I"))))
+  (should (eq 'position (plist-get (cddr (car (+modeline--mark 'buffer-position
+                                                               '((:propertize (line-number-mode "%l") face bold)))))
+                                   '+modeline-element))))
+
+(ert-deftest test-modeline/an-own-click-stays ()
+  "An element without a click of ours keeps its own, and gets the menu."
+  (let* ((own (make-sparse-keymap)) (_ (define-key own [mode-line mouse-1] #'ignore))
+         (map (+modeline--map-for 'major-mode own)))
+    (should (eq #'ignore (lookup-key map [mode-line mouse-1])))
+    (should (eq #'+modeline-menu (lookup-key map [mode-line down-mouse-3])))
+    (should (eq map (+modeline--map-for 'major-mode own)))
+    (should (eq #'+modeline-click (lookup-key (+modeline--map-for 'vcs own) [mode-line mouse-1])))))
+
+(ert-deftest test-modeline/help-says-state-and-clicks ()
+  "The help names the element once, its state without mouse hints, and clicks."
+  (let* ((string (+modeline--mark 'misc-info (propertize "8GB" 'help-echo "Mobile data: 8 GB\nmouse-1: x")))
+         (help (substring-no-properties (+modeline--help nil string 0))))
+    (should (equal "Mobile data: 8 GB   click: details   right click: menu" help))))
+
+(ert-deftest test-modeline/every-element-has-a-title-and-a-menu ()
+  "Each menu can be built, and what does not exist here is left out."
+  (maphash (lambda (_name plist)
+             (should (stringp (plist-get plist :title)))
+             (should (eq (null (plist-get plist :click)) (null (plist-get plist :does))))
+             (with-temp-buffer
+               (should (keymapp (+modeline--keymap "x" (funcall (plist-get plist :menu)) (lambda (_) (gensym)))))))
+           +modeline--elements)
+  (should (equal '(keymap "x") (+modeline--keymap "x" '(("Gone" no-such-command-here)) #'identity))))

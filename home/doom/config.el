@@ -608,6 +608,7 @@
 (load! "lisp/+info")        ;; Info: readable, highlighted, remembers where you were; own manuals in C-h i
 (load! "lisp/+hyprland")    ;; Hyprland windows, binds, workspaces, monitors (SPC o h)
 (load! "lisp/+desktop")     ;; SPC o y: network, Bluetooth, audio, disks, NixOS generations, power
+(load! "lisp/+modeline")    ;; every element of the mode line: help, a click, a menu
 (load! "lisp/+system")      ;; SPC o y: containers, ports, USB/PCI, temperatures, modules, users, machine
 (load! "lisp/+gh-fs")       ;; /github/OWNER/REPO[@REF]/…: GitHub as a read-only file system
 (load! "lisp/+wait")        ;; blocked on TRAMP/GitHub/a download: the echo area says on what, and C-g
