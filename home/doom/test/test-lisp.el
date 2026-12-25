@@ -4367,6 +4367,8 @@ journal to the daily note."
     (should (equal (nth 1 (assoc "t" (+org-capture--merge doom))) "TODO"))
     ;; One inbox for everything: no separate template for agents' tasks.
     (should-not (assoc "a" (+org-capture--merge doom)))
+    ;; Text typed right before a tag swallows it.
+    (should-not (cl-some (lambda (tp) (and (stringp (nth 4 tp)) (string-match-p "%\\? *:[a-z]+:" (nth 4 tp)))) +org-capture-templates))
     (should (cl-every (lambda (tp) (or (not (nth 3 tp)) (equal (nth 3 tp) '(file +org-capture-inbox))
                                        (equal (car tp) "j")))
                       +org-capture-templates))

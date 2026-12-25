@@ -302,7 +302,9 @@ Done items stay muted, in a grey dark text still reads on (WCAG 5.7)."
     ("l" "Link (the URL on the clipboard)" entry (file +org-capture-inbox)
      "* %(+org-capture--clip-link)%?\n%U\n" :empty-lines 1)
     ("?" "Question (answered, it moves to questions.org)" entry (file +org-capture-inbox)
-     "* TODO %? :question:\n%U\n" :empty-lines 1)
+     ;; Asked for first: typed in front of a tag, the text would touch it
+     ;; (aligning the tags moves point past the space), and it is no tag then.
+     "* TODO %^{Question}  :question:\n%U\n%?" :empty-lines 1)
     ("i" "Idea" entry (file +org-capture-inbox)
      "* IDEA %?\n%U\n" :empty-lines 1)
     ("m" "Meeting" entry (file +org-capture-inbox)
