@@ -349,11 +349,14 @@ Whoever writes a question tends to write the right option first."
            (progn (horizon) (message "Horizon: the course could not be planned: %s" why))
          (setq horizon--busy (cons (cons (plist-get course :id) "Composing the lessons…") horizon--busy))
          (when (eq (window-buffer) (get-buffer horizon-home-buffer)) (horizon))
-         (horizon-author-rest course))))))
+         (horizon-author-rest course)))
+     (plist-get intake :material))))
 
 ;;;###autoload
-(defun horizon-new-course (&optional request)
-  "Have a course made on REQUEST: what you want to learn, in your words."
+(defun horizon-new-course (&optional request material)
+  "Have a course made on REQUEST: what you want to learn, in your words.
+MATERIAL is a text to build it on: a document, a region, the keys of a
+package as they are in this Emacs."
   (interactive)
   (let* ((request (or request (read-string "What do you want to learn? ")))
          (known (let (lines)
@@ -368,7 +371,8 @@ Whoever writes a question tends to write the right option first."
      (lambda (intake why)
        (if (null intake)
            (progn (horizon) (message "Horizon: no questions came back: %s" why))
-         (let ((intake (horizon--mix-probes (plist-put intake :request request))))
+         (let ((intake (horizon--mix-probes
+                        (plist-put (plist-put intake :request request) :material material))))
            (with-current-buffer (get-buffer-create horizon-home-buffer)
              (let ((shown (eq (window-buffer) (current-buffer))))
                (save-selected-window
@@ -379,7 +383,8 @@ Whoever writes a question tends to write the right option first."
                                                 (when (eq name 'make) (horizon--make-course)))
                                         :bar (lambda () (list (list "q" "leave" #'horizon)))))
                    (setq-local horizon--home-shown nil)))
-               (setq-local horizon--intake intake)))))))))
+               (setq-local horizon--intake intake))))))
+     material)))
 
 (defun horizon-resume-intake ()
   "Show the questions of the course that was last asked for."

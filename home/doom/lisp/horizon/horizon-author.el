@@ -125,12 +125,25 @@ An ask has two to five options; the learner can also write an answer of their ow
 "
    horizon-author--json-only))
 
-(defun horizon-author-intake (request known callback)
+(defcustom horizon-author-material-limit 30000
+  "How many characters of a course's material the model is given at most."
+  :type 'integer :group 'horizon)
+
+(defun horizon-author--material (material)
+  "MATERIAL as a part of a prompt, or nil without any."
+  (when (and material (not (string-blank-p material)))
+    (concat "\n\n# Material the course is built on\nThe learner handed this over with the request. Teach what is in it, with its own names, keys and numbers, and do not put other facts in their place. It may be cut off at the end.\n\n"
+            (truncate-string-to-width material horizon-author-material-limit nil nil "\n[cut off here]")
+            "\n")))
+
+(defun horizon-author-intake (request known callback &optional material)
   "Ask what must be known before a course on REQUEST can be made.
 KNOWN is what the learner said about themselves before, as text.  CALLBACK
-gets a plist :topic :questions, each question a plist, or nil and why."
+gets a plist :topic :questions, each question a plist, or nil and why.
+MATERIAL is a text the course is to be built on, or nil."
   (horizon-author-ask
    (concat "The learner wants to learn: " request
+           (horizon-author--material material)
            (when (and known (not (string-blank-p known)))
              (concat "\n\nWhat they told you before, do not ask it again:\n" known)))
    horizon-author--intake-system
@@ -253,20 +266,23 @@ JSON: {\"title\": \"…\", \"summary\": \"one or two sentences, said to the lear
                                     (horizon-author--get unit 'lessons))))
                   (horizon-author--get json 'units)))))
 
-(defun horizon-author-outline (request answers scope wishes callback)
+(defun horizon-author-outline (request answers scope wishes callback &optional material)
   "Plan a course on REQUEST for a learner who gave ANSWERS (text).
 SCOPE is a name in `horizon-scopes'; WISHES is what the learner wants of
 the lessons, in their words, or nil.  CALLBACK gets the course, written to
-its file, or nil and why."
+its file, or nil and why.  MATERIAL is a text the course is to be built
+on, or nil; it is kept in the course for the lessons to come."
   (pcase-let* ((`(,_ ,units ,lessons ,aim) (or (assq scope horizon-scopes) (car horizon-scopes)))
                (prompt (format "The learner wants to learn: %s\n\nSize: about %d units and %d lessons in all, for %s.\n\n%s%s"
                                request units lessons aim
                                (if (and answers (not (string-blank-p answers)))
                                    (concat "What they answered:\n" answers "\n")
                                  "They were asked nothing.\n")
-                               (if (and wishes (not (string-blank-p wishes)))
-                                   (concat "\nHow they want the lessons to be, in their words: " wishes "\n")
-                                 "")))
+                               (concat
+                                (if (and wishes (not (string-blank-p wishes)))
+                                    (concat "\nHow they want the lessons to be, in their words: " wishes "\n")
+                                  "")
+                                (or (horizon-author--material material) ""))))
                (started (float-time)))
     (cl-labels
         ((accept (json why repaired)
@@ -286,6 +302,7 @@ its file, or nil and why."
            (setq course (plist-put course :id (horizon-course-fresh-id (plist-get course :title))))
            (when (and wishes (not (string-blank-p wishes))) (setq course (plist-put course :wishes wishes)))
            (when (and answers (not (string-blank-p answers))) (setq course (plist-put course :profile answers)))
+           (when (and material (not (string-blank-p material))) (setq course (plist-put course :material material)))
            (horizon-course-write course)
            (horizon-log :what 'composed :kind 'outline :course (plist-get course :id)
                         :lessons (length (horizon-course-lessons course))
@@ -374,6 +391,7 @@ What makes a lesson teach, whatever its shape:
      (format "Course: %s\n%s\nWhat the learner asked for: %s\n" (plist-get course :title)
              (or (plist-get course :summary) "") (or (plist-get course :topic) ""))
      (when-let* ((profile (plist-get course :profile))) (format "\nAbout the learner:\n%s\n" profile))
+     (horizon-author--material (plist-get course :material))
      (when-let* ((wishes (plist-get course :wishes)))
        (format "\nHow the learner wants lessons to be, in their words (follow it): %s\n" wishes))
      (when-let* ((wishes (plist-get lesson :wishes)))

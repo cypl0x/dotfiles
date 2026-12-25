@@ -100,7 +100,7 @@
     (dolist (key '(:topic :summary :created :origin :tutor))
       (when-let* ((value (plist-get course key)))
         (insert (format "#+%s: %s\n" (substring (symbol-name key) 1) (horizon--one-line value)))))
-    (let ((more (cl-loop for key in '(:profile :concepts :asked :wishes)
+    (let ((more (cl-loop for key in '(:profile :concepts :asked :wishes :material)
                          when (plist-get course key) append (list key (plist-get course key)))))
       (when more
         (insert "\n#+name: about\n#+begin_src lisp-data\n" (horizon--print more) "\n#+end_src\n")))

@@ -181,5 +181,32 @@
               (should (equal (cdr (assoc "aim" (horizon--intake-answers))) "Rye"))))
         (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
 
+(ert-deftest horizon/course-built-on-material ()
+  (horizon-test--with-state
+    (let* ((sent nil)
+           (horizon-author-function
+            (lambda (prompt system callback)
+              (push (cons prompt system) sent)
+              (funcall
+               callback
+               (cond ((eq system horizon-author--intake-system)
+                      "{\"topic\": \"Beds\", \"questions\": [{\"id\": \"aim\", \"kind\": \"ask\", \"question\": \"What for?\", \"options\": [\"Herbs\", \"Roots\"]}]}")
+                     ((eq system horizon-author--outline-system)
+                      "{\"title\": \"Beds\", \"summary\": \"Two beds.\", \"concepts\": [{\"id\": \"bed\", \"name\": \"Bed\", \"summary\": \"Where plants grow.\"}], \"units\": [{\"title\": \"One\", \"lessons\": [{\"title\": \"A bed\", \"objective\": \"Choose a bed.\", \"concepts\": [\"bed\"], \"idea\": \"Pick.\"}]}]}")
+                     (t "{\"scheme\": \"Ask.\", \"steps\": [{\"type\": \"stack\", \"children\": [{\"type\": \"number\", \"id\": \"q\", \"prompt\": \"How wide?\", \"concept\": \"bed\", \"answer\": 120}]}]}"))
+               nil))))
+      (unwind-protect
+          (progn
+            (horizon-new-course "beds" "The bed by the wall is 120 cm wide.")
+            ;; The material goes along from the first question on.
+            (should (string-match-p "120 cm wide" (car (car sent))))
+            (with-current-buffer horizon-home-buffer (horizon--make-course))
+            (let ((course (car (horizon-courses))))
+              ;; It is kept in the course file, and every lesson is composed with it.
+              (should (equal (plist-get course :material) "The bed by the wall is 120 cm wide."))
+              (should (cl-every (lambda (request) (string-match-p "120 cm wide" (car request))) sent))
+              (should (= 3 (length sent)))))
+        (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here
