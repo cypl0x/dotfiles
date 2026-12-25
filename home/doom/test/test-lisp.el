@@ -452,7 +452,7 @@
   (require 'org-capture)
   (let ((tpl (assoc "V" org-capture-templates)))
     (should tpl)
-    (should (eq (car (nth 3 tpl)) 'file+headline))
+    (should (equal (nth 3 tpl) '(file +vellumory-feedback-file)))
     (should (string-match-p "%a" (nth 4 tpl)))))
 
 
@@ -4351,7 +4351,8 @@ directory taken that way loses its /./."
 
 (ert-deftest org-capture/one-template-per-key-into-the-inbox ()
   "Ours replace Doom's personal templates (t n j took two keys each), Doom's
-project groups and packages' templates stay; ours go to the inbox."
+project groups and packages' templates stay; ours go to the inbox, the
+journal to the daily note."
   (require 'org)
   (with-temp-buffer
     (insert-file-contents (expand-file-name "+org-power.el" test-lisp-dir))
@@ -4367,8 +4368,19 @@ project groups and packages' templates stay; ours go to the inbox."
     ;; One inbox for everything: no separate template for agents' tasks.
     (should-not (assoc "a" (+org-capture--merge doom)))
     (should (cl-every (lambda (tp) (or (not (nth 3 tp)) (equal (nth 3 tp) '(file +org-capture-inbox))
-                                       (eq (car (nth 3 tp)) 'file+olp+datetree)))
-                      +org-capture-templates))))
+                                       (equal (car tp) "j")))
+                      +org-capture-templates))
+    (let ((org-directory (file-name-as-directory (make-temp-file "vault" t))))
+      (unwind-protect
+          (let* ((file (+org-capture-daily-file))
+                 (text (lambda () (with-temp-buffer (insert-file-contents file) (buffer-string))))
+                 (first (funcall text)))
+            (should (string-match-p "/roam/daily/[0-9-]+\\.org\\'" file))
+            (should (string-match-p "\\`:PROPERTIES:\n:ID: .*\n:END:\n#\\+title: " first))
+            ;; Made once: a second capture finds it as it is.
+            (should (equal (+org-capture-daily-file) file))
+            (should (equal (funcall text) first)))
+        (delete-directory org-directory t)))))
 
 (ert-deftest org-graph/reads-links-cuts-locally-lays-out ()
   "The vault's notes and file:/id: links; the neighbourhood of a note; a

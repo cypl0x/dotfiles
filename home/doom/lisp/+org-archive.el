@@ -1,7 +1,8 @@
 ;;; lisp/+org-archive.el --- Finished tasks move to archive.org once they are old -*- lexical-binding: t; -*-
 ;;
-;; The task lists (inbox, backlog, mess) fill up with done items.  Here
-;; they go to one file, ~/vault/archive.org, under "From FILE" headings:
+;; The task lists (inbox, mess) fill up with done items.  Here
+;; they go to one file, ~/vault/archive/archive.org, under "From FILE"
+;; headings (a directory below, so that the agenda doesn't read it):
 ;;
 ;;   M-x +org/archive-old   finished entries older than 30 days (C-u: ask
 ;;                          how many days): listed first, moved after a yes
@@ -30,13 +31,13 @@
 (defvar org-heading-regexp)
 (declare-function outline-next-heading "outline" ())
 
-(defvar +org-archive-files '("inbox.org" "backlog.org" "mess.org")
+(defvar +org-archive-files '("inbox.org" "mess.org")
   "Files whose old finished entries go to the archive, in `org-directory'.")
 
 (defvar +org-archive-days 30 "Finished for this many days or more: archived.")
 
 (defun +org-archive-file ()
-  (expand-file-name "archive.org" org-directory))
+  (expand-file-name "archive/archive.org" org-directory))
 
 (with-eval-after-load 'org
   (setq org-archive-location (concat (+org-archive-file) "::* From %s")))
@@ -109,6 +110,7 @@ how many days."
         (display-buffer (current-buffer)))
       (if (not (yes-or-no-p (format "Archive these %d entries? " (length cands))))
           (message "Nothing archived")
+        (make-directory (file-name-directory (+org-archive-file)) t)
         ;; From the bottom of each file up, so the markers above stay put.
         (dolist (c (sort (copy-sequence cands)
                          (lambda (a b) (> (marker-position (nth 3 a)) (marker-position (nth 3 b))))))

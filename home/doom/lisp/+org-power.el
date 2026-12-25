@@ -12,11 +12,13 @@
   :init
   ;; The whole vault is the graph (a note anywhere in it can be linked and
   ;; show backlinks; +org-roam/init makes existing files nodes); new notes
-  ;; still go under roam/, the database stays there.
+  ;; still go under roam/, the database stays there.  Not the flashcards:
+  ;; every looked-up word has an :ID:, and they hid the notes.
   (setq org-roam-directory org-directory
         org-roam-db-location (expand-file-name "roam/org-roam.db" org-directory)
         org-roam-dailies-directory "roam/daily/"
-        org-roam-file-exclude-regexp "\\(?:\\.git/\\|~\\'\\|\\.#\\|#[^/]*#\\'\\)"
+        org-roam-extract-new-file-path "roam/%<%Y%m%d%H%M%S>-${slug}.org"
+        org-roam-file-exclude-regexp "\\(?:\\.git/\\|~\\'\\|\\.#\\|#[^/]*#\\'\\|vocabulary\\.org\\'\\)"
         org-roam-completion-everywhere t)
   :config
   (org-roam-db-autosync-mode)
@@ -29,17 +31,17 @@
            :unnarrowed t)
           ("c" "concept" plain
            "* Definition\n%?\n\n* Properties\n\n* Examples\n\n* Related\n"
-           :target (file+head "roam/concepts/%<%Y%m%d%H%M%S>-${slug}.org"
+           :target (file+head "roam/%<%Y%m%d%H%M%S>-${slug}.org"
                               "#+title: ${title}\n#+filetags: :concept:\n\n")
            :unnarrowed t)
           ("r" "reference" plain
            "* Source\n- Author: %?\n- URL: \n- Year: \n\n* Summary\n\n* Key Points\n\n* Quotes\n"
-           :target (file+head "roam/refs/%<%Y%m%d%H%M%S>-${slug}.org"
+           :target (file+head "roam/%<%Y%m%d%H%M%S>-${slug}.org"
                               "#+title: ${title}\n#+filetags: :reference:\n\n")
            :unnarrowed t)
           ("t" "turm" plain
            "* Context\n%?\n\n* Type Theory\n\n* Implementation Notes\n\n* Proof Sketch\n"
-           :target (file+head "roam/turm/%<%Y%m%d%H%M%S>-${slug}.org"
+           :target (file+head "roam/%<%Y%m%d%H%M%S>-${slug}.org"
                               "#+title: ${title}\n#+filetags: :turm:dtt:\n\n")
            :unnarrowed t)))
 
@@ -270,11 +272,22 @@ Done items stay muted, in a grey dark text still reads on (WCAG 5.7)."
 
 ;; Everything goes to ~/vault/inbox.org first, as a top-level entry stamped
 ;; with when it came in (date and time); you or an agent sort it later.
+;; Only the journal goes elsewhere, into the daily note.
 ;; Doom's personal templates are replaced (they and these had both t and
 ;; n, and the second t and n couldn't be reached), its project groups (p,
 ;; o) stay.  No org-roam IDs: SPC m I gives one when a note needs it.
 (defvar +org-capture-inbox (expand-file-name "inbox.org" "~/vault/")
   "Where captures land before they are sorted.")
+
+(defun +org-capture-daily-file ()
+  "Today's daily note, the one org-roam-dailies opens; made if new."
+  (let ((file (expand-file-name (format-time-string "roam/daily/%Y-%m-%d.org") org-directory)))
+    (unless (or (file-exists-p file) (find-buffer-visiting file))
+      (make-directory (file-name-directory file) t)
+      (with-temp-file file
+        (insert ":PROPERTIES:\n:ID:       " (org-id-new) "\n:END:\n"
+                (format-time-string "#+title: %Y-%m-%d %A\n\n"))))
+    file))
 
 (defvar +org-capture-templates
   `(("t" "TODO" entry (file +org-capture-inbox)
@@ -288,11 +301,13 @@ Done items stay muted, in a grey dark text still reads on (WCAG 5.7)."
      "* %U %?\n#+begin_quote\n%i\n#+end_quote\nFrom: %a\n" :empty-lines 1)
     ("l" "Link (the URL on the clipboard)" entry (file +org-capture-inbox)
      "* %(+org-capture--clip-link)%?\n%U\n" :empty-lines 1)
+    ("?" "Question (answered, it moves to questions.org)" entry (file +org-capture-inbox)
+     "* TODO %? :question:\n%U\n" :empty-lines 1)
     ("i" "Idea" entry (file +org-capture-inbox)
      "* IDEA %?\n%U\n" :empty-lines 1)
     ("m" "Meeting" entry (file +org-capture-inbox)
      "* %U Meeting: %?\n** Attendees\n** Notes\n** Actions\n" :empty-lines 1)
-    ("j" "Journal (journal.org, by date)" entry (file+olp+datetree "journal.org")
+    ("j" "Journal (today's daily note)" entry (file +org-capture-daily-file)
      "* %U %?\n" :empty-lines 1))
   "The capture templates in front of Doom's project groups.")
 
@@ -310,6 +325,9 @@ and whatever packages added (vellumory's V) stay."
           (seq-remove (lambda (tp) (assoc (car tp) +org-capture-templates)) templates)))
 
 (after! org
+  ;; A link stored by hand gives its heading an :ID: and points at that, so
+  ;; it holds when the heading is refiled or archived.
+  (setq org-id-link-to-org-use-id 'create-if-interactive)
   (setq org-capture-templates (+org-capture--merge org-capture-templates)))
 
 ;; The menu these are picked from (and that of `org-insert-structure-template')

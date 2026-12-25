@@ -22,8 +22,8 @@
 (defvar vellumory-theme)
 
 (defvar +vellumory-feedback-file
-  (expand-file-name "vellumory-feedback.org" org-directory)
-  "Org file collecting Vellumory review notes.")
+  (expand-file-name "inbox.org" org-directory)
+  "Org file Vellumory review notes go to: the inbox, like every capture.")
 
 (after! vellumory
   ;; Pages in the Emacs theme's foreground and background ("theme colours").
@@ -66,7 +66,7 @@
 (after! org-capture
   (add-to-list 'org-capture-templates
                `("V" "Vellumory feedback" entry
-                 (file+headline +vellumory-feedback-file "Inbox")
+                 (file +vellumory-feedback-file)
                  ,(concat "* TODO %^{Feedback}  :vellumory:\n"
                           ":PROPERTIES:\n"
                           ":CREATED:  %U\n"

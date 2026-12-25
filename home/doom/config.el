@@ -588,7 +588,7 @@
 (load! "lisp/+screenshot")   ;; M-Y insert a screenshot, SPC o S browse them
 (load! "lisp/+firefox")      ;; SPC o w: Firefox's tabs, bookmarks, history
 (load! "lisp/+format")       ;; SPC c f: Org tidy (C-u canonical), eglot, indent
-(load! "lisp/+org-archive")  ;; finished tasks older than 30 days → ~/vault/archive.org (M-x +org/archive-old)
+(load! "lisp/+org-archive")  ;; finished tasks older than 30 days → ~/vault/archive/archive.org (M-x +org/archive-old)
 (load! "lisp/+org-lint")     ;; Org style rules (markdownlint-like) in org-lint and flycheck
 (load! "lisp/+diagnostics")  ;; flycheck messages at point in a child frame that fits
 (load! "lisp/+transient")   ;; SPC ' reopens the last minibuffer or transient menu
