@@ -6980,6 +6980,77 @@ commands with the ways they were run."
         (+analytics/ask)
         (should (equal (plist-get asked :title) "Plain analytics"))))))
 
+;;; +prompt-sessions
+
+(ert-deftest prompt-sessions/index-suggest-and-draw ()
+  "From transcripts to the page: only typed sessions, by project, with what helps."
+  (skip-unless (executable-find "jq"))
+  (load (expand-file-name "+prompt-analytics-agents" test-lisp-dir) nil t)
+  (load (expand-file-name "+prompt-analytics" test-lisp-dir) nil t)
+  (let* ((dir (file-name-as-directory (make-temp-file "prompt-sessions" t)))
+         (+session-analytics-directory dir)
+         (+prompt-sessions-file (expand-file-name "index.eld" dir)) (+prompt-sessions--cache nil)
+         (start (- (float-time) 7200))
+         (stamp (lambda (s) (format-time-string "%FT%T.000Z" (+ start s) t)))
+         (write (lambda (project name entrypoint texts)
+                  (let ((file (expand-file-name (format "%s/%s.jsonl" project name) dir)) (at 0))
+                    (make-directory (file-name-directory file) t)
+                    (with-temp-file file
+                      (dolist (text texts)
+                        (insert (json-serialize `(:type "user" :timestamp ,(funcall stamp at) :entrypoint ,entrypoint :cwd "/x"
+                                                  :message (:role "user" :content ,text))) "\n"
+                                (json-serialize `(:type "assistant" :timestamp ,(funcall stamp (+ at 60)) :entrypoint ,entrypoint
+                                                  :message (:id ,(format "%s-%d" name at) :model "claude-opus-5-6"
+                                                            :usage (:input_tokens 1000000 :output_tokens 0)
+                                                            :content [(:type "tool_use" :id "t" :name "Bash" :input (:command "ls"))]))) "\n")
+                        ;; Three minutes in which nothing happens but you reading.
+                        (setq at (+ at 240))))
+                    file))))
+    (unwind-protect
+        (progn
+          (funcall write "-home-me-dotfiles" "a" "sdk-ts"
+                   '("Fix the window focus bug. Always send sticky desktop notifications afterwards please."
+                     "No, that's wrong, it still fails" "What is a daemon?"))
+          (funcall write "-home-me" "b" "cli" '("Always send sticky desktop notifications, also here."))
+          (funcall write "-home-me-dotfiles" "c" "sdk-cli" '("Rate this text"))
+          (funcall write "-tmp-lab" "d" "sdk-ts" '("A test"))
+          (should (= (length (+prompt-sessions--stale (+prompt-sessions--index))) 3))
+          (+prompt-sessions-batch)
+          (should-not (+prompt-sessions--stale (+prompt-sessions--index)))
+          (let ((prompts (+prompt-sessions-prompts)))
+            (should (= (length prompts) 4))
+            (should (equal (sort (delete-dups (mapcar (lambda (p) (plist-get p :project)) prompts)) #'string<) '("dotfiles" "~")))
+            (should (= (length (+prompt-sessions-prompts nil '("dotfiles"))) 3))
+            (should (= (length (+prompt-sessions-prompts (+ start 200))) 2))
+            ;; Work, not the pause before the next prompt.
+            (should (equal (delete-dups (mapcar (lambda (p) (round (plist-get p :busy))) prompts)) '(60)))
+            (should (equal (mapcar (lambda (p) (and (+prompt-sessions--corrected-p p) t))
+                                   (+prompt-sessions-prompts nil '("dotfiles")))
+                           '(t nil nil)))
+            ;; Said in two sessions, once each.
+            (let ((groups (+prompt-sessions--repeated prompts)))
+              (should (= (length groups) 1))
+              (should (= (length (car groups)) 2)))
+            (should (seq-find (lambda (s) (string-search "2 times in 2 sessions" (plist-get s :title)))
+                              (+prompt-sessions-suggestions prompts)))
+            (should (= (length (nth 2 (+prompt-sessions-table))) 4)))
+          (cl-letf (((symbol-function '+prompt-analytics-agents-insert) #'ignore)
+                    ((symbol-function '+prompt-analytics--turns) (lambda (&rest _) nil)))
+            (with-temp-buffer
+              (+prompt-analytics-mode)
+              (setq +analytics-suggest-file (expand-file-name "dismissed.eld" dir))
+              (+prompt-analytics--render)
+              (should (eq (+prompt-analytics--view) 'sessions))
+              (dolist (part '("on the subscription" "prompts of yours in 2 sessions" "Suggestions"
+                              "What a length sets off" "names a file, key or command" "The latest"))
+                (should (string-search part (buffer-string))))
+              (goto-char (point-max))
+              (forward-line -1)
+              (should (plist-get (+analytics-suggest-at-point) :prompt))
+              (+prompt-analytics-switch)
+              (should (string-search "requests from Emacs (familiar, gptel)" (buffer-string))))))
+      (delete-directory dir t))))
+
 ;;; +prompt-analytics: limited to projects
 
 (ert-deftest prompt-analytics/limited-to-projects ()

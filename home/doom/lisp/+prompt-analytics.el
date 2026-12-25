@@ -22,10 +22,17 @@
 ;;
 ;; SPC o l p or M-x +prompt/analytics
 ;;
+;; It opens on your sessions with Claude Code, on the subscription
+;; (+prompt-sessions.el); b changes to the requests made from Emacs through
+;; familiar and gptel, which is where the API's bill is.
+;;
+;;   b  sessions / requests from Emacs
 ;;   r  range (all / 30d / 7d / today)
+;;   s  projects
+;;   RET the prompt or suggestion at point
 ;;   g  refresh
 ;;   a  AI: ask a question about your prompts
-;;   e  export CSV
+;;   e  export
 ;;   q  close
 ;;
 ;;; Code:
@@ -40,6 +47,22 @@
   (load (expand-file-name "+prompt-analytics-agents"
                           (file-name-directory (or load-file-name byte-compile-current-file buffer-file-name)))
         nil t))
+
+(unless (featurep '+prompt-sessions)
+  (load (expand-file-name "+prompt-sessions"
+                          (file-name-directory (or load-file-name byte-compile-current-file buffer-file-name)))
+        nil t))
+(declare-function +prompt-sessions-insert "+prompt-sessions" (&optional since projects))
+(declare-function +prompt-sessions-prompts "+prompt-sessions" (&optional since projects))
+(declare-function +prompt-sessions-suggestions "+prompt-sessions" (prompts))
+(declare-function +prompt-sessions-update "+prompt-sessions" (then))
+(declare-function +analytics-suggest/open "+analytics-suggest" ())
+(declare-function +analytics-suggest-at-point "+analytics-suggest" ())
+(declare-function +analytics-suggest-heading "+analytics-suggest" (text))
+(defvar +prompt-sessions-dismissed-file)
+(defvar +prompt-analytics--projects)
+(defvar +analytics-suggest-file)
+(defvar +analytics-suggest-refresh)
 
 (declare-function familiar--ledger "ext:familiar" ())
 (declare-function evil-define-key* "ext:evil-core" (state keymap key def &rest bindings))
@@ -705,9 +728,30 @@ Each plist has :system-size, :prompt, :context-size, :tool-calls,
 
 ;;;; AI-powered Q&A ───────────────────────────────────────────────────────────
 
+(defun +prompt-analytics--ask-sessions ()
+  "Ask an agent about your prompts to Claude Code."
+  (let* ((prompts (+prompt-sessions-prompts (+prompt-analytics--since) +prompt-analytics--projects))
+         (question (progn (autoload-do-load (symbol-function '+analytics-ask))
+                          (+analytics-ask-read "Ask about your prompts: "))))
+    (+analytics-ask
+     :title "how the user prompts Claude Code, over all sessions, and what came of it. Rest every claim on their prompts, quote them, and show a better wording as before and after"
+     :question question :buffer (current-buffer)
+     :digest (concat (buffer-substring-no-properties (point-min) (min (point-max) 9000))
+                     "\n\nThe newest prompts:\n"
+                     (mapconcat (lambda (p) (format "- [%s] %s" (plist-get p :project)
+                                                    (truncate-string-to-width (string-clean-whitespace (plist-get p :text)) 300 nil nil "…")))
+                                (last prompts 30) "\n"))
+     :elisp '(("(seq-take (reverse (+prompt-sessions-prompts)) 50)"
+               . "the newest prompts as plists: :time :project :file (the transcript) :text :ncalls :calls :errors :cost :busy (seconds) :interrupted; :next is the prompt after it, whole: print chosen keys only")))))
+
 (defun +prompt-analytics--ai-ask ()
-  "Ask a question about your prompts using AI."
+  "Ask an agent a question about what the page shows."
   (interactive)
+  (if (eq (+prompt-analytics--view) 'sessions) (+prompt-analytics--ask-sessions)
+    (+prompt-analytics--ask-requests)))
+
+(defun +prompt-analytics--ask-requests ()
+  "Ask a question about your requests from Emacs using AI."
   (let* ((turns (+prompt-analytics--turns))
          (ask-turns (seq-filter (lambda (turn) (eq (+prompt-analytics-turn-task turn) 'ask)) turns))
          (sample (seq-take ask-turns 20))
@@ -779,6 +823,27 @@ Each plist has :system-size, :prompt, :context-size, :tool-calls,
 (defvar-local +prompt-analytics--projects nil
   "Projects this page is limited to (names as the page lists them), or nil: all.")
 
+(defvar-local +prompt-analytics--view nil
+  "What the page shows: `sessions', `requests', or nil: where you prompt lately.")
+
+(defun +prompt-analytics--view ()
+  "What this page shows, `sessions' or `requests'."
+  (or +prompt-analytics--view
+      (if (or (+prompt-sessions-prompts (time-subtract nil (* 30 86400))) (null (+prompt-analytics--turns)))
+          'sessions 'requests)))
+
+(defun +prompt-analytics-switch ()
+  "Change between your agent sessions and the requests made from Emacs."
+  (interactive)
+  (setq +prompt-analytics--view (if (eq (+prompt-analytics--view) 'sessions) 'requests 'sessions))
+  (+prompt-analytics--render))
+
+(defun +prompt-analytics-act ()
+  "Open the prompt or suggestion at point; elsewhere, ask about the page."
+  (interactive)
+  (if (or (+analytics-suggest-at-point) (button-at (point))) (+analytics-suggest/open)
+    (+prompt-analytics--ai-ask)))
+
 (defconst +prompt-analytics--no-project "(no project)"
   "What a request made outside any project is filed under.")
 
@@ -846,10 +911,28 @@ Asks with completion; several are given with commas between them."
                (format "Limited to %s" (string-join +prompt-analytics--projects ", "))
              "All projects")))
 
+(defun +prompt-analytics--title (what)
+  "Insert the page's title; WHAT says which prompts these are."
+  (insert (propertize "Prompt analytics" 'face '(:inherit bold :height 1.5)) "\n"
+          (propertize (format "%s · %s · %s · b: %s\n" what
+                              (pcase +prompt-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n)))
+                              (if +prompt-analytics--projects (string-join +prompt-analytics--projects ", ") "all projects")
+                              (if (eq (+prompt-analytics--view) 'sessions) "requests from Emacs" "your sessions"))
+                      'face 'shadow)))
+
 (defun +prompt-analytics--render ()
-  "Render prompt analytics."
+  "Draw the page: your sessions, or the requests from Emacs."
+  (if (eq (+prompt-analytics--view) 'requests) (+prompt-analytics--render-requests)
+    (let ((inhibit-read-only t) (since (+prompt-analytics--since)))
+      (erase-buffer)
+      (+prompt-analytics--title "your sessions with Claude Code, on the subscription")
+      (+prompt-sessions-insert since +prompt-analytics--projects)
+      (+prompt-analytics-agents-insert #'+analytics-suggest-heading since +prompt-analytics--projects)
+      (goto-char (point-min)))))
+
+(defun +prompt-analytics--render-requests ()
+  "Draw the page for the requests made from Emacs (familiar, gptel)."
   (let* ((inhibit-read-only t)
-         (since (+prompt-analytics--since))
          (turns (+prompt-analytics-turns-shown))
          (ask-turns (seq-filter (lambda (turn) (eq (+prompt-analytics-turn-task turn) 'ask)) turns))
          (total-cost (+prompt-analytics--sum #'+prompt-analytics-turn-cost turns))
@@ -858,13 +941,7 @@ Asks with completion; several are given with commas between them."
     (erase-buffer)
 
     ;; 1. Title
-    (insert (propertize "prompt: analytics" 'face '(:weight bold :height 1.4 :foreground "#cba6f7"))
-            (propertize (format "   %s · %s\n"
-                                (pcase +prompt-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n)))
-                                (if +prompt-analytics--projects
-                                    (string-join +prompt-analytics--projects ", ")
-                                  "all projects"))
-                        'face 'shadow))
+    (+prompt-analytics--title "requests from Emacs (familiar, gptel)")
 
     (if (null turns)
         (insert "\nNo requests from Emacs in this range and these projects.\n")
@@ -1045,13 +1122,11 @@ Asks with completion; several are given with commas between them."
                         (+prompt-analytics-turn-cost turn)
                         (/ (+prompt-analytics-turn-tokens-in turn) 1000)
                         (truncate-string-to-width (+prompt-analytics-turn-prompt turn) 50 nil nil "…")))))
-
-    (+prompt-analytics-agents-insert #'+prompt-analytics--heading since +prompt-analytics--projects)
     (goto-char (point-min))))
 
 (defvar +prompt-analytics-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "RET") #'+prompt-analytics--ai-ask)
+    (define-key map (kbd "RET") #'+prompt-analytics-act)
     map))
 
 (define-derived-mode +prompt-analytics-mode special-mode "Prompt Analytics"
@@ -1059,7 +1134,16 @@ Asks with completion; several are given with commas between them."
 Evil normal state for j/k/C-d/C-u/v/y navigation + visual mode.
 Its keys are bound in evil normal state to avoid conflicts."
   :interactive nil
-  (setq buffer-read-only t))
+  (setq buffer-read-only t
+        truncate-lines t
+        +analytics-suggest-file +prompt-sessions-dismissed-file
+        +analytics-suggest-refresh #'+prompt-analytics--redraw))
+
+(defun +prompt-analytics--redraw ()
+  "Draw the page again on the same line."
+  (let ((line (line-number-at-pos)))
+    (+prompt-analytics--render)
+    (forward-line (1- line))))
 
 (defun +prompt-analytics-refresh ()
   "Read the prompts anew and draw the page."
@@ -1094,6 +1178,13 @@ Its keys are bound in evil normal state to avoid conflicts."
 (defun +prompt-analytics--agents-refresh ()
   "Read the agent logs that changed; then draw again, where you were."
   (let ((buf (current-buffer)))
+    (when (+prompt-sessions-update
+           (lambda ()
+             (when (buffer-live-p buf)
+               (with-current-buffer buf
+                 (+prompt-analytics--redraw)
+                 (when-let* ((window (get-buffer-window buf t))) (set-window-point window (point)))))))
+      (+prompt-analytics--render))
     (when (> (+prompt-analytics-agents-refresh
               (lambda ()
                 (when (buffer-live-p buf)

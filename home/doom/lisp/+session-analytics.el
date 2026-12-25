@@ -123,6 +123,9 @@ answer, C a compaction, N the session's title.")
          (delete-region from (if (search-forward "</context>" nil t) (point) (point-max)))
          (goto-char from)
          (insert (format "[%s]" name))))
+     ;; What another agent puts before a message it passes on.
+     (goto-char (point-min))
+     (when (looking-at "[ \n\t]*Message relayed by [^:\n]*:[ \t\n]*") (replace-match ""))
      (buffer-string))))
 
 (defun +session-analytics-digest-rows (rows)
@@ -131,8 +134,12 @@ answer, C a compaction, N the session's title.")
   (let ((answers (make-hash-table :test #'equal)) (names (make-hash-table :test #'equal))
         title directory prompts now context compactions last-time)
     (dolist (row rows)
-      (let ((time (or (+session-analytics--time (nth 1 row)) last-time)))
+      (let* ((time (or (+session-analytics--time (nth 1 row)) last-time))
+             (gap (if (and time last-time) (- time last-time) 0)))
         (setq last-time time)
+        ;; A longer pause is a session left alone, not work.
+        ;; Before a prompt it is you who is at work.
+        (when (and now (< 0 gap 900) (not (equal (car row) "P"))) (cl-incf (plist-get now :busy) gap))
         (pcase (car row)
           ("N" (setq title (nth 2 row)))
           ("P"
@@ -144,7 +151,7 @@ answer, C a compaction, N the session's title.")
              (setq directory (or (nth 4 row) directory)
                    now (list :n (1+ (length prompts)) :time time :end time
                              :text (+session-analytics--own-text (nth 2 row))
-                             :calls nil :ncalls 0 :errors nil :out 0 :cost 0.0 :files nil
+                             :calls nil :ncalls 0 :errors nil :out 0 :cost 0.0 :files nil :busy 0
                              :compactions 0 :interrupted nil :first nil :last nil :before-edit nil))
              (push now prompts))))
           (_

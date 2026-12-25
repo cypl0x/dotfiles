@@ -85,9 +85,15 @@
     (prompts
      :key "3" :name "Prompts" :what "what you ask and what it costs"
      :command +prompt/analytics :mode +prompt-analytics-mode
+     :act +prompt-analytics-act
      :range +prompt-analytics--range :scope +prompt-analytics-scope
      :refresh +prompt-analytics-refresh
-     :tables +analytics-export-prompts-tables :ask +prompt-analytics--ai-ask)
+     :tables +analytics-export-prompts-tables :ask +prompt-analytics--ai-ask
+     :more (("b" "Your sessions, or the requests from Emacs" +prompt-analytics-switch "sessions/requests")
+            ("x" "Dismiss the suggestion" +analytics-suggest/dismiss "dismiss")
+            ("U" "Bring back the dismissed" +analytics-suggest/undismiss)
+            ("n" "Next suggestion" +analytics-suggest/next)
+            ("p" "Previous suggestion" +analytics-suggest/previous)))
     (familiar
      :key "4" :name "familiar" :what "familiar's requests"
      :command familiar-analytics :mode familiar-analytics-mode

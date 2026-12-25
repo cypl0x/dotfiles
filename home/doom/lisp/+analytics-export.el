@@ -41,6 +41,10 @@
 (declare-function +datapass--history "+desktop" ())
 (declare-function +datapass-traffic-days "+datapass-traffic" (&optional days))
 (declare-function +prompt-analytics-turns-shown "+prompt-analytics" ())
+(declare-function +prompt-analytics--view "+prompt-analytics" ())
+(declare-function +prompt-analytics--since "+prompt-analytics" ())
+(declare-function +prompt-sessions-table "+prompt-sessions" (&optional since projects))
+(defvar +prompt-analytics--projects)
 (declare-function +prompt-analytics--effectiveness "+prompt-analytics" (turn))
 (declare-function +prompt-analytics-turn-time "+prompt-analytics" (turn))
 (declare-function +prompt-analytics-turn-model "+prompt-analytics" (turn))
@@ -124,8 +128,15 @@ the page's suggestions (the dismissed ones too)."
                       (+datapass-traffic-days)))))
 
 (defun +analytics-export-prompts-tables ()
-  "The prompts page's data: every turn in its range and of its projects."
-  (list (list "turns"
+  "The prompts page's data, in its range and of its projects.
+What it shows comes first: your prompts to agents, or the requests from Emacs."
+  (let ((sessions (+prompt-sessions-table (+prompt-analytics--since) +prompt-analytics--projects))
+        (turns (+analytics-export--prompt-turns)))
+    (if (eq (+prompt-analytics--view) 'sessions) (list sessions turns) (list turns sessions))))
+
+(defun +analytics-export--prompt-turns ()
+  "The requests from Emacs the prompts page is about."
+        (list "turns"
               '("time" "model" "task" "prompt_words" "tokens_in" "tokens_out" "cached" "cost"
                 "seconds" "project" "keywords" "effectiveness")
               (mapcar (lambda (turn)
@@ -141,7 +152,7 @@ the page's suggestions (the dismissed ones too)."
                               (+prompt-analytics-turn-project turn)
                               (mapconcat #'symbol-name (+prompt-analytics-turn-keywords turn) ";")
                               (+prompt-analytics--effectiveness turn)))
-                      (+prompt-analytics-turns-shown)))))
+                      (+prompt-analytics-turns-shown))))
 
 (defun +analytics-export-familiar-tables ()
   "The data of familiar's page: every request in its ledger."

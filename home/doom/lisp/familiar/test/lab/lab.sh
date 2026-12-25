@@ -92,6 +92,8 @@ EOF
              +prose-analytics-dismissed-file \"$LAB/state/prose-suggestions.eld\"
              +session-analytics-dismissed-file \"$LAB/state/session-suggestions.eld\"
              +session-tips-file \"$LAB/state/session-tips.eld\"
+             +prompt-sessions-file \"$LAB/state/prompt-sessions.eld\"
+             +prompt-sessions-dismissed-file \"$LAB/state/prompt-suggestions.eld\"
              +prose-tips-file \"$LAB/state/prose-tips.eld\")
        (savehist-mode -1) (recentf-mode -1)
        ;; No ghost-text suggestions: each would be a paid request to the API.
