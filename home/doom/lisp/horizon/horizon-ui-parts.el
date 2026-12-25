@@ -362,6 +362,17 @@ example, an insight.  One per screen at most, or none stands out."
                                                      'default)
                                         :inverse-video t)))))
 
+(defun horizon-ui--shares (wanted room)
+  "Widths for columns that want WANTED columns each, in ROOM altogether.
+Who wants little gets it; what is left is shared by those who want more."
+  (let* ((count (length wanted)) (widths (make-list count nil)) (left (max room (* 4 count))) (open count))
+    ;; Narrow ones first, so that what they leave goes to the wide ones.
+    (dolist (n (sort (number-sequence 0 (1- count)) (lambda (a b) (< (nth a wanted) (nth b wanted)))))
+      (let ((width (max 4 (min (nth n wanted) (/ left (max 1 open))))))
+        (setf (nth n widths) width)
+        (setq left (- left width) open (1- open))))
+    widths))
+
 (horizon-ui-define table
     "Rows and columns of short texts or numbers."
   :group text
@@ -378,26 +389,32 @@ example, an insight.  One per screen at most, or none stands out."
                                (let ((rows (horizon-ui-value node :rows context)))
                                  (and (listp rows) rows))))
                  (count (length columns))
-                 (room (max 4 (/ (- (plist-get context :width) (* 3 (1- count))) (max 1 count))))
-                 (widths (cl-loop for n below count
-                                  collect (min room
-                                               (apply #'max (string-width (nth n columns))
-                                                      (mapcar (lambda (row) (string-width (or (nth n row) "")))
-                                                              rows)))))
-                 (line (lambda (cells face)
-                         (string-trim-right
-                          (mapconcat #'identity
-                                     (cl-loop for n below count for width in widths
-                                              collect (let ((cell (horizon-ui-pad
-                                                                   (truncate-string-to-width
-                                                                    (or (nth n cells) "") width nil nil "…")
-                                                                   width)))
-                                                        (if face (propertize cell 'face face) cell)))
-                                     (propertize " │ " 'face 'horizon-ui-border))))))
-            (append (list (funcall line columns 'bold)
-                          (propertize (mapconcat (lambda (width) (make-string width ?─)) widths "─┼─")
+                 (wanted (cl-loop for n below count
+                                  collect (apply #'max (string-width (nth n columns))
+                                                 (mapcar (lambda (row) (string-width (or (nth n row) "")))
+                                                         rows))))
+                 (widths (horizon-ui--shares wanted (- (plist-get context :width) (* 3 (1- count)))))
+                 (bar (propertize " │ " 'face 'horizon-ui-border))
+                 ;; A cell too long for its column goes on in the next line;
+                 ;; nothing is cut off.
+                 (lines (lambda (cells face)
+                          (let* ((wrapped (cl-loop for n below count for width in widths
+                                                   collect (or (horizon-ui-wrap (or (nth n cells) "") width)
+                                                               (list ""))))
+                                 (height (apply #'max 1 (mapcar #'length wrapped))))
+                            (cl-loop for at below height
+                                     collect
+                                     (string-trim-right
+                                      (mapconcat
+                                       #'identity
+                                       (cl-loop for cell in wrapped for width in widths
+                                                collect (let ((part (horizon-ui-pad (or (nth at cell) "") width)))
+                                                          (if face (propertize part 'face face) part)))
+                                       bar)))))))
+            (append (funcall lines columns 'bold)
+                    (list (propertize (mapconcat (lambda (width) (make-string width ?─)) widths "─┼─")
                                       'face 'horizon-ui-border))
-                    (mapcar (lambda (row) (funcall line row nil)) rows)))))
+                    (cl-loop for row in rows append (funcall lines row nil))))))
 
 (horizon-ui-define terms
     "Words with what they mean, one under the other."

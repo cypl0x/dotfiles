@@ -70,6 +70,8 @@
         (,@(when next
              `((:type button :props (:label ,(format "%s: %s" (if (> done 0) "Go on" "Start") (plist-get next :title))
                                      :tone good :action (emit lesson ,id ,(plist-get next :id))))))
+         (:type button :props (:label "Introduction" :action (emit introduction ,id)
+                               :info "Why it is worth it, where it is used, and the plan of the course"))
          (:type button :props (:label "Open the file" :action (emit file ,id)
                                :info "The course is an Org file you can read and change"))
          (:type button :props (:label "Give away" :action (emit export ,id)
@@ -163,6 +165,7 @@ A plist :request :topic :questions :material.")
   (pcase name
     ('new (horizon-new-course (car arguments)))
     ('questions (horizon-resume-intake))
+    ('introduction (horizon-introduction (horizon-course (car arguments))))
     ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
@@ -178,12 +181,24 @@ A plist :request :topic :questions :material.")
     ('gallery (require 'horizon-views) (horizon-gallery))
     ('settings (require 'horizon-views) (horizon-settings))))
 
+(defun horizon--key (key otherwise)
+  "A command for KEY: what the line at the top says it does, else OTHERWISE.
+The views in the home buffer name their own keys there (leave, back,
+begin); a key does what the line says, never something else."
+  (lambda ()
+    (interactive)
+    (if-let* ((bar (plist-get horizon-ui-host :bar))
+              (entry (assoc key (funcall bar))))
+        (horizon-ui--do (nth 2 entry))
+      (call-interactively otherwise))))
+
 (defvar horizon-home-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map horizon-ui-view-mode-map)
-    (define-key map (kbd "n") #'horizon-new-course)
-    (define-key map (kbd "r") #'horizon-session-review)
-    (define-key map (kbd "b") #'horizon)
+    (define-key map (kbd "n") (horizon--key "n" #'horizon-new-course))
+    (define-key map (kbd "r") (horizon--key "r" #'horizon-session-review))
+    (define-key map (kbd "b") (horizon--key "b" #'horizon))
+    (define-key map (kbd "q") (horizon--key "q" #'quit-window))
     (define-key map (kbd "a") #'horizon-ask)
     (define-key map (kbd "g") #'horizon-again)
     map)
@@ -450,8 +465,9 @@ Whoever writes a question tends to write the right option first."
                     (message "Horizon: the course could not be planned: %s" why))
            (setq horizon--questions nil
                  horizon--busy (cons (cons (plist-get course :id) "Composing the lessons…") horizon--busy))
-           (horizon--back-home how)
-           (horizon-author-rest course))))
+           ;; First what the course is for and where it leads, with its
+           ;; plan at once; the lessons are composed while that is read.
+           (horizon--write-introduction course nil how #'horizon-author-rest))))
      (plist-get intake :material))))
 
 ;;;###autoload
@@ -486,6 +502,123 @@ package as they are in this Emacs."
                (message "Horizon: the questions for \"%s\" are ready%s" request
                         (if how "" " (on the home view)"))))))
        material))))
+
+;;;; The introduction of a course
+
+(defun horizon--introduction-tree (course writing)
+  "What COURSE is for and where it leads; WRITING: its words are on the way."
+  (let* ((id (plist-get course :id))
+         (written (when-let* ((tree (plist-get course :introduction)))
+                    (horizon-introduction-checked tree)))
+         (concepts (plist-get course :concepts))
+         (edges (cl-loop for concept in concepts
+                         append (cl-loop for need in (plist-get concept :needs)
+                                         when (cl-find need concepts :key (lambda (c) (plist-get c :id))
+                                                       :test #'equal)
+                                         collect (list :from need :to (plist-get concept :id)))))
+         (next (horizon-course-next-lesson course))
+         (begun (> (car (horizon-course-progress course)) 0)))
+    `(:type stack :props (:gap 1)
+      :children
+      ((:type heading :props (:text ,(plist-get course :title)))
+       ,@(when (plist-get course :summary)
+           `((:type text :props (:tone dim :text ,(plist-get course :summary)))))
+       ,@(cond (written (list written))
+               (writing
+                '((:type callout
+                   :props (:tone note :title "The introduction is being written"
+                           :text "Why this is worth your time, where it is used, and a picture of its central idea: it appears here in about a minute. The plan of the course is below already."))))
+               (t '((:type row :children
+                     ((:type button
+                       :props (:label "Have an introduction written" :action (emit write)
+                               :info "Why it is worth it, where it is used, what it leads to; needs the model")))))))
+       (:type divider :props (:label "The plan"))
+       (:type heading :props (:level 2 :text "What you will be able to do"))
+       ,@(cl-loop for unit in (plist-get course :units)
+                  append
+                  `((:type heading :props (:level 3 :text ,(plist-get unit :title)))
+                    ,@(when (plist-get unit :summary)
+                        `((:type text :props (:tone dim :text ,(plist-get unit :summary)))))
+                    (:type terms
+                     :props (:items ,(mapcar (lambda (lesson)
+                                               (list :term (concat (if (horizon-lesson-done-p course lesson) "✓ " "")
+                                                                   (plist-get lesson :title))
+                                                     :meaning (or (plist-get lesson :objective) "")))
+                                             (plist-get unit :lessons))))))
+       ,@(when (and (cdr concepts) edges)
+           `((:type heading :props (:level 2 :text "How its ideas build on each other"))
+             (:type graph :id "introduction-concepts"
+              :props (:value ,(plist-get (car concepts) :id)
+                      :nodes ,(mapcar (lambda (concept)
+                                        (list :id (plist-get concept :id) :label (plist-get concept :name)
+                                              :info (or (plist-get concept :summary) "")))
+                                      concepts)
+                      :edges ,edges))))
+       (:type row :children
+        (,@(when next
+             `((:type button
+                :props (:label ,(format "%s: %s" (if begun "Go on" "Begin") (plist-get next :title))
+                        :tone good :action (emit lesson ,id ,(plist-get next :id))))))
+         ,@(when written
+             '((:type button
+                :props (:label "Write it anew" :tone plain :action (emit anew)
+                        :info "Say what it should be like: shorter, more pictures, another example"))))
+         (:type button :props (:label "All courses" :tone plain :action (emit home)))))))))
+
+(defun horizon--introduction-show (course &optional writing keep)
+  "Show the introduction of COURSE in the home buffer; see the tree for WRITING.
+KEEP: it is there already and drawn again."
+  (let ((id (plist-get course :id)))
+    (horizon--show
+     (horizon--introduction-tree course writing)
+     (list :emit (lambda (name &rest arguments)
+                   (pcase name
+                     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
+                     ('write (horizon--write-introduction (horizon-course id) nil 'here))
+                     ('anew (horizon--write-introduction
+                             (horizon-course id)
+                             (read-string "What should the introduction be like? ") 'here))
+                     ('home (horizon))))
+           :bar (lambda ()
+                  (delq nil
+                        (list (when-let* ((course (horizon-course id))
+                                          (next (horizon-course-next-lesson course)))
+                                (list "b" "begin the next lesson"
+                                      (lambda () (interactive)
+                                        (horizon-open-lesson course (plist-get next :id)))))
+                              (list "q" "all courses" #'horizon))))
+           :menu #'horizon-ask-menu)
+     keep)
+    (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))))
+
+(defun horizon--write-introduction (course wish how &optional then)
+  "Have the introduction of COURSE written, following WISH if there is one.
+HOW says where the learner is, as `horizon--arrived' does: `here' or
+`behind' shows the plan at once and the words when they are there; nil
+shows nothing.  THEN is called with the course afterwards, written or not."
+  (let ((id (plist-get course :id)) token)
+    (when how
+      (let ((horizon--in-place (eq how 'behind)))
+        (horizon--introduction-show (plist-put (copy-sequence course) :introduction nil) t))
+      (setq token (list 'introduction id))
+      (with-current-buffer horizon-home-buffer (setq-local horizon--waiting token)))
+    (horizon-author-introduction
+     course
+     (lambda (now why)
+       (let ((there (and token (horizon--arrived token))))
+         (when there
+           (let ((horizon--in-place (eq there 'behind)))
+             (horizon--introduction-show (or now (horizon-course id)) nil t)))
+         (cond ((null now) (message "Horizon: the introduction could not be written: %s" why))
+               ((eq there 'here) (message "Horizon: the introduction is there")))
+         (when then (funcall then (or now (horizon-course id) course)))))
+     wish)))
+
+;;;###autoload
+(defun horizon-introduction (course)
+  "Show what COURSE is for and where it leads: its introduction and its plan."
+  (interactive (list (horizon--read-course "Introduction of: ")))
+  (horizon--introduction-show course))
 
 (defun horizon-resume-intake ()
   "Show the questions of the course that was last asked for."

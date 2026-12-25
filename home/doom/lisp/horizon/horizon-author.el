@@ -344,7 +344,7 @@ on, or nil; it is kept in the course for the lessons to come."
       (horizon-author-ask prompt horizon-author--outline-system
                           (lambda (json why) (accept json why nil))))))
 
-;;;; Lessons
+;;;; The introduction of a course
 
 (defconst horizon-author--expressions
   "A property marked \"may be an expression\" can follow what other parts hold: write {\"expr\": [WORD, ARGUMENT, …]} in its place. Arguments are numbers, strings or expressions again.
@@ -355,6 +355,101 @@ on, or nil; it is kept in the course for the lessons to come."
 - Lists: list, range (as [\"range\", FROM, TO, STEP]), map and filter (as [\"map\", \"x\", LIST, EXPRESSION] with [\"var\", \"x\"] inside), sum, mean, count, nth, first, last, length, sort, reverse, contains.
 In a plot, a curve's y is such an expression in [\"var\", \"x\"].
 Every part also takes `when`: with an expression there, the part is shown only while it is true. That is how something appears after a prediction ({\"expr\": [\"state\", \"q1/checked\"]}), or how a text reacts to a slider.")
+
+(defun horizon-author--introduction-system ()
+  (concat
+   "You write the introduction of a course for one learner in Horizon, a learning environment inside Emacs. It is the first thing they see once the course is planned, before any lesson and before anything is asked of them. It is one screen they read from top to bottom: a tree of parts from the catalog below, with a stack as its root. It is to make them want to begin, and to let them know what they are in for.
+
+What it holds, in an order and a form of your choosing:
+- Why this is worth their time. Open with something concrete that shows what the subject is good for: a small story, a striking case, a before and after, a question the course will answer. Not a definition, not praise of the subject, not \"In this course you will\".
+- Where it is used: two to four use cases, each concrete (who does what with it, and what they gain), fitted to what the learner said they want it for.
+- What the course leads to: what they will be able to do at its end that they cannot do now, and the way there in a few stations. Do not list the lessons: Horizon shows the plan itself, right below what you write.
+- Where it begins for them: a sentence or two that take up what they answered. What they know already is not taught again; say where the course starts instead.
+- At least one picture that carries the central idea of the subject, or its surprising side, better than words do: a diagram (flow, graph), a plot, a chart, a timeline, a drawing, a drawing that moves. Bind it to a slider or a choice where something depends on something, so that there is a thing to try before the first lesson. It is not decoration: say in one sentence what to look at.
+- No exercise, nothing that is checked: nothing is asked of them yet.
+- Two minutes of reading: 150 to 300 words in all texts together. One idea per text part, headings to find the way, a table for things side by side.
+- Write to the learner directly and plainly. No praise, no exclamation marks, no filler.
+
+"
+   horizon-author--expressions
+   "\n\nJSON: {\"introduction\": {\"type\": \"stack\", \"children\": [ … ]}}\nA node is {\"type\": NAME, \"id\": optional, …its properties…, \"children\": [nodes] for parts that hold children}.\n\n"
+   horizon-author--json-only
+   "\n\n# The catalog of parts\n\n"
+   (horizon-ui-catalog '(layout text input figure))))
+
+(defun horizon-author--introduction-prompt (course wish)
+  "What the model is told about COURSE to introduce it; WISH is the learner's."
+  (concat
+   (format "Course: %s\n%s\nWhat the learner asked for: %s\n" (plist-get course :title)
+           (or (plist-get course :summary) "") (or (plist-get course :topic) ""))
+   (when-let* ((profile (plist-get course :profile))) (format "\nAbout the learner:\n%s\n" profile))
+   (horizon-author--material (plist-get course :material))
+   "\nThe plan of the course, which they see below your introduction:\n"
+   (mapconcat
+    (lambda (unit)
+      (concat "- " (plist-get unit :title)
+              (when-let* ((summary (plist-get unit :summary))) (concat ": " summary))
+              "\n"
+              (mapconcat (lambda (lesson)
+                           (format "  - %s: %s" (plist-get lesson :title) (or (plist-get lesson :objective) "")))
+                         (plist-get unit :lessons) "\n")))
+    (plist-get course :units) "\n")
+   "\n\nIts concepts:\n"
+   (mapconcat (lambda (concept)
+                (format "- %s: %s" (plist-get concept :name) (or (plist-get concept :summary) "")))
+              (plist-get course :concepts) "\n")
+   (when-let* ((wishes (or (plist-get course :wishes) (horizon-pref :wishes))))
+     (format "\n\nHow the learner wants things to be, in their words (follow it): %s" wishes))
+   (when (and wish (not (string-blank-p wish)))
+     (format "\n\nFor this introduction the learner asked: %s" wish))))
+
+(defun horizon-author-introduction (course callback &optional wish)
+  "Write the introduction of COURSE: why, where it is used, what it leads to.
+CALLBACK gets the course as it is then, with the introduction in its file,
+or nil and why.  WISH is what the learner wants of it, or nil."
+  (let* ((system (horizon-author--introduction-system))
+         (prompt (horizon-author--introduction-prompt course wish))
+         (started (float-time)))
+    (cl-labels
+        ((tree (json)
+           (when-let* ((node (and json (horizon-author--get json 'introduction)))
+                       ((assq 'type node)))
+             (horizon-ui-from-json node)))
+         (store (tree problems first-problems repaired)
+           (let* ((file (horizon-course-file course))
+                  ;; The file as it is now: lessons may have been made meanwhile.
+                  (now (progn (remhash file horizon--course-cache)
+                              (if (file-exists-p file) (horizon-course-read file) course))))
+             (setq now (plist-put now :introduction (horizon-introduction-checked tree)))
+             (horizon-course-write now)
+             (horizon-log :what 'composed :kind 'introduction :course (plist-get course :id)
+                          :problems-first first-problems :problems (length problems)
+                          :repaired repaired :seconds (round (- (float-time) started)))
+             (let ((written (horizon-course (plist-get course :id))))
+               (run-hook-with-args 'horizon-author-progress-functions written "The introduction is ready")
+               (funcall callback written nil))))
+         (accept (json why)
+           (let ((made (tree json)))
+             (if (null made) (funcall callback nil (or why "no introduction came back"))
+               (let ((problems (horizon-introduction-problems made)))
+                 (if (null problems) (store made nil 0 nil)
+                   (horizon-author-ask
+                    (concat prompt "\n\nYour introduction was:\n" (json-encode json)
+                            "\n\nIt has these problems. Send the whole introduction again without them; keep what was good exactly as it was:\n- "
+                            (string-join problems "\n- "))
+                    system
+                    (lambda (again _why)
+                      (let* ((made-again (tree again))
+                             (problems-again (and made-again (horizon-introduction-problems made-again))))
+                        ;; The repair is kept only when it has fewer problems.
+                        (cond ((and made-again (< (length problems-again) (length problems)))
+                               (store made-again problems-again (length problems) t))
+                              ((horizon-introduction-checked made)
+                               (store made problems (length problems) nil))
+                              (t (funcall callback nil "the introduction could not be drawn"))))))))))))
+      (horizon-author-ask prompt system #'accept))))
+
+;;;; Lessons
 
 (defconst horizon-author--lisp
   "You may also use Emacs Lisp where it lets you make something the parts cannot: write {\"lisp\": \"FORM\"} in place of any value that may be an expression (FORM sees `state`, a function of an id that returns what that part holds), [\"lisp\", \"FORM\"] as an action, and a custom grader as the `done` of a goal. If the lesson needs a part that does not exist (a special board, a simulation, a small game of the subject), define it: put Emacs Lisp source into \"lisp\" at the top level of your answer, using (horizon-ui-define NAME \"DOC\" :group figure :props ((NAME TYPE \"DOC\") …) :draw (lambda (node context) …)) where the draw function returns a list of strings, one per line, (plist-get context :width) columns wide at most, reads properties with (horizon-ui-value node :NAME context), what parts hold with (horizon-ui-state context \"ID\"), and makes a piece clickable with (horizon-ui-live STRING node :sub \"NAME\" :act '(set \"ID\" VALUE) :title \"…\" :info \"…\" :does \"…\"). Name such parts with a prefix of the lesson. Use Lisp only where it earns its place; plain parts are checked more thoroughly.")
@@ -367,9 +462,10 @@ There is no template. Decide what shape teaches THIS objective best, as a teache
 a prediction the learner commits to before they see what really happens; a worked example whose steps fade until the learner does them alone; something faulty to find and repair; a slider and a plot bound to it, and a goal to reach by moving it; a case to judge; two things to tell apart; a thing built up piece by piece; a puzzle first and its explanation after; a graph to explore before questions about it.
 
 What makes a lesson teach, whatever its shape:
-- The learner does more than they read: more than half of the steps hold an exercise, the first exercise comes in step 1, 2 or 3, and there are never two steps in a row with nothing to do.
+- Step 1 is the opening and holds no exercise. It says what this lesson is about and why it is worth having: where one meets it, what goes wrong without it, or what the learner can do at its end that they cannot do now. It shows that where it can be shown: a figure, a small real example, something that moves or reacts to a slider. Open in another way each time, as the content asks: a case, a picture, a question left open, a thing to try out. No list of contents, no \"In this lesson you will learn\". Sixty to a hundred words.
+- From then on the learner does more than they read: more than half of the steps hold an exercise, the first exercise comes in step 2 or 3, and there are never two steps in a row with nothing to do.
 - Per idea: name it, give one concrete instance of it, say what it is NOT or what it is confused with, then test it.
-- Never test what was not taught, except as an open prediction at the start, which is there to make the learner curious; say so in its feedback.
+- Never test what was not taught, except as an open prediction right after the opening, which is there to make the learner curious; say so in its feedback.
 - The answer to an exercise is not readable on the same screen above it.
 - Every wrong option of a pick has a `why` that names the mistake behind choosing it, said to the learner. Options are alike in length and form. No \"all of the above\", no \"none of the above\", no joke options.
 - Every exercise names its `concept` (one of the lesson's), has one or two `hints` in stages (the first only nudges) and an `explain` that says why the right answer is right.

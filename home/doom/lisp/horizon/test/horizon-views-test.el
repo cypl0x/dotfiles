@@ -334,8 +334,86 @@
               ;; It is kept in the course file, and every lesson is composed with it.
               (should (equal (plist-get course :material) "The bed by the wall is 120 cm wide."))
               (should (cl-every (lambda (request) (string-match-p "120 cm wide" (car request))) sent))
-              (should (= 3 (length sent)))))
+              ;; Questions, plan, introduction, the one lesson.
+              (should (= 4 (length sent)))))
         (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
+
+(defconst horizon-views-test--introduction
+  "{\"introduction\": {\"type\": \"stack\", \"children\": [{\"type\": \"text\", \"text\": \"A bed that gets water at noon loses half of it to the air before a root has seen it. The same bed watered at six in the morning needs a third less, and the leaves stay dry when the sun comes. That is the whole of this course in one picture: when and how much decide more than how often.\"}, {\"type\": \"heading\", \"level\": 2, \"text\": \"Where you will use it\"}, {\"type\": \"table\", \"columns\": [\"Who\", \"Does what\"], \"rows\": [[\"On a balcony\", \"keeps herbs alive over a hot week\"], [\"In an allotment\", \"plans the cans for a dry month\"]]}, {\"type\": \"flow\", \"title\": \"From the can to the root\", \"steps\": [{\"label\": \"Pour\"}, {\"label\": \"Seep\"}, {\"label\": \"Root\"}]}%s]}}"
+  "An invented introduction; %s takes one more part.")
+
+(ert-deftest horizon/introduction-is-read-first-and-asks-nothing ()
+  (horizon-views-test--with
+    (let* ((good (format horizon-views-test--introduction ""))
+           (asking (format horizon-views-test--introduction
+                           ", {\"type\": \"number\", \"id\": \"q\", \"prompt\": \"How many cans?\", \"answer\": 2}"))
+           (tree (lambda (text) (horizon-ui-from-json (cdr (assq 'introduction (horizon-author--json text))))))
+           (replies (list asking good))
+           (sent nil)
+           (horizon-author-function (lambda (prompt system callback)
+                                      (push (cons prompt system) sent)
+                                      (funcall callback (pop replies) nil))))
+      ;; What it must be: read, with a picture, nothing asked, not a line only.
+      (should-not (horizon-introduction-problems (funcall tree good)))
+      (should (cl-some (lambda (problem) (string-match-p "exercise" problem))
+                       (horizon-introduction-problems (funcall tree asking))))
+      (let ((bare (horizon-introduction-problems '(:type stack :children ((:type text :props (:text "Short.")))))))
+        (should (cl-some (lambda (problem) (string-match-p "no picture" problem)) bare))
+        (should (cl-some (lambda (problem) (string-match-p "too short" problem)) bare)))
+      ;; Before it is written the plan is there, and a way to have it written.
+      (horizon-introduction (horizon-course "garden"))
+      (should-not problems)
+      (should (string-match-p "What you will be able to do\\(.\\|\n\\)*Begin: " (horizon-views-test--text)))
+      (should (string-match-p "Have an introduction written" (horizon-views-test--text)))
+      ;; A key does what the line at the top says it does in this view.
+      (with-current-buffer horizon-home-buffer
+        (should (equal "begin the next lesson" (nth 1 (assoc "b" (horizon-ui--bar-entries)))))
+        (cl-letf* ((opened nil)
+                   ((symbol-function 'horizon-open-lesson) (lambda (_course id) (setq opened id))))
+          (funcall (lookup-key horizon-home-mode-map "b"))
+          (should (equal opened (plist-get (car (horizon-course-lessons (horizon-course "garden"))) :id)))))
+      ;; Written on request: what asked something is sent back once, then kept.
+      (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'write))
+      (should (= 2 (length sent)))
+      (should (string-match-p "It holds an exercise" (car (car sent))))
+      (should (string-match-p "The plan of the course" (car (car sent))))
+      (should-not problems)
+      (should (string-match-p "loses half of it\\(.\\|\n\\)*From the can to the root\\(.\\|\n\\)*What you will be able to do"
+                              (horizon-views-test--text)))
+      (should-not (string-match-p "How many cans\\|being written" (horizon-views-test--text)))
+      ;; It is in the course file, and goes along when the course is given away.
+      (let ((course (horizon-course "garden"))
+            (file (expand-file-name "away.org" root)))
+        (should (plist-get course :introduction))
+        (horizon-course-export course file)
+        (let ((taken (horizon-course-import file)))
+          (should (equal (plist-get taken :introduction) (plist-get course :introduction)))))
+      ;; Emacs Lisp in one from elsewhere is counted and never run when shown.
+      (let* ((course (horizon-course "garden"))
+             (ran nil)
+             (with (plist-put (copy-tree course) :introduction
+                              '(:type stack :children
+                                ((:type text :props (:text (:lisp (setq ran t)))))))))
+        (ignore ran)
+        (should (equal "Introduction" (car (car (horizon-course-lisp with)))))
+        (horizon--introduction-show with)
+        (should-not ran)))))
+
+(ert-deftest horizon/course-file-says-not-where-it-is-kept ()
+  (let ((course (horizon-course-parse
+                 "#+title: Far\n#+horizon: 1\n\n#+begin_src lisp-data\n(:file \"/tmp/elsewhere.org\" :concepts ((:id \"a\" :name \"A\")))\n#+end_src\n\n* Unit\n** Lesson\n")))
+    (should-not (plist-get course :file))
+    (should (plist-get course :concepts))))
+
+(ert-deftest horizon/lesson-opens-before-it-asks ()
+  (let* ((ask '(:type stack :children
+                ((:type number :id "q" :props (:prompt "How wide?" :concept "bed" :answer 120)))))
+         (tell '(:type stack :children ((:type text :props (:text "A bed is as wide as two arms reach.")))))
+         (opening (lambda (lesson)
+                    (cl-some (lambda (problem) (string-match-p "Step 1 holds an exercise" problem))
+                             (horizon-lesson-problems lesson)))))
+    (should (funcall opening (list :title "Beds" :concepts '("bed") :steps (list ask (copy-tree ask)))))
+    (should-not (funcall opening (list :title "Beds" :concepts '("bed") :steps (list tell ask))))))
 
 (ert-deftest horizon/what-arrives-is-drawn-where-the-wait-was ()
   ;; The questions came while the learner was in another buffer: the home

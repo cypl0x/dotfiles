@@ -353,6 +353,30 @@ has units, a unit has lessons, a lesson has steps.")
           (should-not (and (re-search-forward word nil t)
                            (format "%s: %s" (file-name-nondirectory file) (match-string 0)))))))))
 
+(ert-deftest horizon/table-cuts-nothing-off ()
+  ;; A narrow column leaves its room to a wide one; what still does not fit
+  ;; goes on in the next line.
+  (should (equal '(10 40) (horizon-ui--shares '(10 40) 60)))
+  (should (equal '(10 50) (horizon-ui--shares '(10 90) 60)))
+  (should (equal '(30 30) (horizon-ui--shares '(80 90) 60)))
+  (let* ((long "see whether its dough was too wet for the flour that is in the cupboard")
+         (tree (list :type 'table
+                     :props (list :columns '("When" "What it lets you do")
+                                  :rows (list (list "A recipe fails" long) (list "Cold kitchen" "wait")))))
+         (draw (lambda (width)
+                 (mapcar #'substring-no-properties
+                         (horizon-ui-draw (car (horizon-ui-check (copy-tree tree)))
+                                          (list :width width :frontend 'terminal :spots (list nil)
+                                                :state #'ignore)))))
+         (wide (funcall draw 100)) (narrow (funcall draw 40)))
+    (should (= 4 (length wide)))
+    (should (string-match-p (regexp-quote long) (nth 2 wide)))
+    (should (> (length narrow) 4))
+    (dolist (line narrow) (should (<= (string-width line) 40)))
+    (should-not (string-match-p "…" (string-join narrow "\n")))
+    (dolist (word (split-string long))
+      (should (string-match-p (regexp-quote word) (string-join narrow "\n"))))))
+
 (ert-deftest horizon/graph-as-text-says-every-edge ()
   (let* ((names '("alpha" "beta" "gamma" "delta" "epsilon" "zeta" "eta" "theta"))
          (tree (list :type 'graph :id "g"

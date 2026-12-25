@@ -104,6 +104,10 @@
                          when (plist-get course key) append (list key (plist-get course key)))))
       (when more
         (insert "\n#+name: about\n#+begin_src lisp-data\n" (horizon--print more) "\n#+end_src\n")))
+    ;; What the learner sees first: why, where it is used, what it leads to.
+    (when-let* ((introduction (plist-get course :introduction)))
+      (insert "\n#+name: introduction\n#+begin_src lisp-data\n"
+              (horizon--print (list :introduction introduction)) "\n#+end_src\n"))
     (dolist (unit (plist-get course :units))
       (insert (format "\n* %s\n" (horizon--one-line (plist-get unit :title))))
       (when-let* ((summary (plist-get unit :summary))) (insert (horizon--one-line summary) "\n"))
@@ -183,7 +187,10 @@
               (cond ((null data))
                     (lesson (push data steps))
                     ((null unit)
+                     ;; Only what such a block is for: a file from
+                     ;; someone else does not set where the course is kept.
                      (cl-loop for (key value) on data by #'cddr
+                              when (memq key '(:profile :concepts :asked :wishes :material :introduction))
                               do (setq course (plist-put course key value)))))))
            ((and lesson (looking-at "^#\\+begin_src emacs-lisp"))
             (let* ((start (line-beginning-position 2))
@@ -328,13 +335,17 @@
     (nreverse found)))
 
 (defun horizon-course-lisp (course)
-  "The Emacs Lisp COURSE brings along: a list of (LESSON-TITLE . TEXTS)."
-  (cl-loop for lesson in (horizon-course-lessons course)
-           for own = (plist-get lesson :lisp)
-           for texts = (append (and own (not (string-blank-p own)) (list own))
-                               (horizon--lisp-in (plist-get lesson :steps))
-                               (horizon--lisp-in (plist-get lesson :kept)))
-           when texts collect (cons (plist-get lesson :title) texts)))
+  "The Emacs Lisp COURSE brings along: a list of (LESSON-TITLE . TEXTS).
+What its introduction brings is under the title \"Introduction\"."
+  (append
+   (when-let* ((texts (horizon--lisp-in (plist-get course :introduction))))
+     (list (cons "Introduction" texts)))
+   (cl-loop for lesson in (horizon-course-lessons course)
+            for own = (plist-get lesson :lisp)
+            for texts = (append (and own (not (string-blank-p own)) (list own))
+                                (horizon--lisp-in (plist-get lesson :steps))
+                                (horizon--lisp-in (plist-get lesson :kept)))
+            when texts collect (cons (plist-get lesson :title) texts))))
 
 (defun horizon-course-export (course file &optional material)
   "Write COURSE to FILE for someone else; FILE.
@@ -362,6 +373,8 @@ composed anew here."
     (unless (horizon-course-lessons course) (user-error "There is no course in %s" file))
     (when without-lisp
       (let ((bringing (mapcar #'car (horizon-course-lisp course))))
+        (when (horizon--lisp-in (plist-get course :introduction))
+          (setq course (plist-put course :introduction nil)))
         (dolist (lesson (horizon-course-lessons course))
           (when (member (plist-get lesson :title) bringing)
             (dolist (key '(:steps :lisp :kept :scheme))
@@ -370,6 +383,60 @@ composed anew here."
                                                                     (plist-get course :title)))))
     (horizon-course-write course)
     (horizon-course (plist-get course :id))))
+
+;;;; The introduction of a course
+
+(defconst horizon-introduction-figures '(chart drawing flow graph heat plot timeline)
+  "The parts that count as a picture in the introduction of a course.")
+
+(defun horizon-introduction-checked (tree)
+  "TREE, the introduction of a course, as it may be shown, or nil.
+Emacs Lisp is never run from it: it is something to read.  The names the
+check gave to its nameless parts are taken off again, since it is shown
+inside a view whose parts get such names too."
+  (let* ((horizon-ui-allow-lisp nil)
+         (checked (car (horizon-ui-check (copy-tree tree)))))
+    (when checked
+      (horizon-ui-walk
+       checked
+       (lambda (node)
+         (when-let* ((id (horizon-ui-id node))
+                     ((string-match-p (format "\\`%s-[0-9]+\\'" (horizon-ui-type node)) id)))
+           (plist-put node :id nil))))
+      checked)))
+
+(defun horizon-introduction-problems (tree)
+  "What is wrong with TREE as the introduction of a course: sentences.
+It is to be read, with a picture, and asks nothing yet."
+  (let ((horizon-ui-allow-lisp nil) (words 0) problems figure exercise)
+    (pcase-let ((`(,checked . ,wrong) (horizon-ui-check (copy-tree tree))))
+      (if (null checked) (list "Its root is no part there is.")
+        (dolist (problem wrong)
+          (push (format "%s: %s." (car problem) (cdr problem)) problems))
+        (let ((horizon-ui-draw-errors nil))
+          (ignore-errors
+            (horizon-ui-draw checked (list :width 80 :frontend 'terminal :state #'ignore
+                                           :spots (list nil))))
+          (dolist (failure horizon-ui-draw-errors)
+            (push (format "Drawing %s." failure) problems)))
+        (horizon-ui-walk
+         checked
+         (lambda (node)
+           (let ((type (horizon-ui-type node)) (text (horizon-ui-prop node :text)))
+             (when (eq 'exercise (plist-get (horizon-ui-part type) :group)) (setq exercise type))
+             (when (memq type horizon-introduction-figures) (setq figure t))
+             (when (stringp text) (cl-incf words (length (split-string text)))))))
+        (when exercise
+          (push (format "It holds an exercise (%s); nothing is asked in the introduction." exercise) problems))
+        (unless figure
+          (push (format "It has no picture; one of %s is to carry the central idea."
+                        (mapconcat #'symbol-name horizon-introduction-figures ", "))
+                problems))
+        (when (< words 60)
+          (push (format "It is too short to say why, where and what: %d words in its texts." words) problems))
+        (when (> words 450)
+          (push (format "It is too long to be read before one begins: %d words in its texts." words) problems))
+        (nreverse problems)))))
 
 ;;;; What is wrong with a course
 
@@ -427,7 +494,10 @@ with feedback for every wrong option."
               (unless first-exercise (setq first-exercise n)))))))
     (cond ((null steps) (push "The lesson has no steps." problems))
           ((= exercise-steps 0) (push "No step has an exercise: the learner only reads." problems))
-          (t (when (> first-exercise 3)
+          (t (when (and (= first-exercise 1) (cdr steps))
+               (push "Step 1 holds an exercise. It is the opening: what the lesson is about and why it is worth having, shown with a figure or a small example, and nothing asked yet. The first exercise belongs in step 2 or 3."
+                     problems))
+             (when (> first-exercise 3)
                (push (format "The first exercise comes only in step %d; it belongs in step 2 or 3."
                              first-exercise)
                      problems))
