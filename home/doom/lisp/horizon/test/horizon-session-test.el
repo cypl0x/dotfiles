@@ -335,5 +335,55 @@ explained before can be looked at below an exercise."
         (should (string-match-p "2 of 3" (buffer-string)))
         (should (string-match-p "Which bed" (buffer-string)))))))
 
+(ert-deftest horizon/courses-keep-the-order-one-gives-them ()
+  (horizon-test--with-state
+    (dolist (name '("alpha" "beta" "gamma"))
+      (let ((course (copy-sequence (horizon-test--course))))
+        (horizon-course-write (plist-put (plist-put course :id name) :title (capitalize name)))))
+    (let ((ids (lambda () (mapcar (lambda (course) (plist-get course :id)) (horizon-courses)))))
+      (should (= 3 (length (funcall ids))))
+      ;; To the top, to the bottom, one place, and next to another one.
+      ;; (Which is the newest of three written in one moment is not said.)
+      (horizon-course-move "gamma" 'top)
+      (horizon-course-move "alpha" 'bottom)
+      (should (equal '("gamma" "beta" "alpha") (funcall ids)))      (should-not (horizon-course-move "gamma" 'up))
+      (should-not (horizon-course-move "alpha" 'down))
+      (should (horizon-course-move "alpha" 'up))
+      (should (equal '("gamma" "alpha" "beta") (funcall ids)))
+      (should (horizon-course-move "gamma" '(after . "beta")))
+      (should (equal '("alpha" "beta" "gamma") (funcall ids)))
+      (should (horizon-course-move "gamma" '(before . "alpha")))
+      (should (equal '("gamma" "alpha" "beta") (funcall ids)))
+      (should-not (horizon-course-move "nothing" 'up))
+      ;; The order is in the state file, and a new course comes first.
+      (setq horizon--state nil)
+      (should (equal '("gamma" "alpha" "beta") (funcall ids)))
+      (horizon-course-write (plist-put (plist-put (copy-sequence (horizon-test--course)) :id "delta")
+                                       :title "Delta"))
+      (should (equal '("delta" "gamma" "alpha" "beta") (funcall ids)))
+      ;; At home: lines to put in order, and the keys on a course.
+      (let ((horizon--sorting nil) (horizon-home-function #'horizon))
+        (save-window-excursion
+          (horizon)
+          (with-current-buffer horizon-home-buffer
+            (should (string-search "Put in order" (buffer-string)))
+            (horizon--home-emit 'sort)
+            (should horizon--sorting)
+            (should (string-search "Newest first again" (buffer-string)))
+            (should (string-search "Drag" (horizon-ui-describe
+                                           (cddr (horizon-ui--place '("sort-name-beta"))))))
+            (setq horizon-ui--focus '("sort-down-gamma"))
+            (should (eq 'horizon-course-down (key-binding (kbd "M-<down>"))))
+            (horizon-course-down)
+            (should (equal '("delta" "alpha" "gamma" "beta") (funcall ids)))
+            ;; The keyboard went with the course.
+            (should (equal '("sort-down-gamma") horizon-ui--focus))
+            (horizon--home-emit 'move "beta" 'top)
+            (should (equal '("beta" "delta" "alpha" "gamma") (funcall ids)))
+            (horizon--home-emit 'sort-forget)
+            (should-not (horizon-pref :course-order))
+            (horizon--home-emit 'sort)
+            (should-not horizon--sorting)))))))
+
 (provide 'horizon-session-test)
 ;;; horizon-session-test.el ends here

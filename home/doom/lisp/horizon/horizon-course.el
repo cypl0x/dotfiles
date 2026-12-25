@@ -279,8 +279,40 @@ A course that was removed is not written."
                                      (file-attribute-modification-time (file-attributes a)))))))
 
 (defun horizon-courses ()
-  "The learner's courses, newest first."
-  (delq nil (mapcar (lambda (file) (ignore-errors (horizon-course-read file))) (horizon-course-files))))
+  "The learner's courses: in the order the learner gave them, else newest first.
+A course that has no place in that order yet (a new one) comes first."
+  (let ((courses (delq nil (mapcar (lambda (file) (ignore-errors (horizon-course-read file)))
+                                   (horizon-course-files))))
+        (order (horizon-pref :course-order)))
+    (if (null order) courses
+      (cl-stable-sort courses #'<
+                      :key (lambda (course)
+                             (or (cl-position (plist-get course :id) order :test #'equal) -1))))))
+
+(defun horizon-course-move (id where)
+  "Give the course ID another place among the learner's courses.
+WHERE is `up', `down', `top' or `bottom', or (before . OTHER) or
+\(after . OTHER) with the id of another course.  The order is remembered.
+Returns non-nil when the course moved."
+  (let* ((ids (mapcar (lambda (course) (plist-get course :id)) (horizon-courses)))
+         (at (cl-position id ids :test #'equal))
+         (others (remove id ids))
+         (to (and at
+                  (pcase where
+                    ('up (max 0 (1- at)))
+                    ('down (min (length others) (1+ at)))
+                    ('top 0)
+                    ('bottom (length others))
+                    (`(before . ,other) (cl-position other others :test #'equal))
+                    (`(after . ,other) (when-let* ((place (cl-position other others :test #'equal)))
+                                         (1+ place)))))))
+    (when (and to (/= at to))
+      (horizon-set-pref :course-order (append (cl-subseq others 0 to) (list id) (nthcdr to others)))
+      t)))
+
+(defun horizon-course-order-forget ()
+  "Forget the order the learner gave the courses: the newest comes first again."
+  (horizon-set-pref :course-order nil))
 
 (defun horizon-course (id)
   "The course with ID, or nil."

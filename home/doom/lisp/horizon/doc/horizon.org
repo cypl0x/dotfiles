@@ -179,6 +179,18 @@ home, a right click offers every view.
 The keys are those of this configuration; [[*Every command]] lists all
 commands with the keys they have in your Emacs.
 
+** The order of your courses
+
+At home the course worked on last comes first, until you say otherwise.
+=M-<up>= and =M-<down>= (or =M-k=, =M-j=) on a course move it one place.
+"Put in order" shows the courses as lines: every line has buttons for one
+place up or down, to the top and to the bottom, and the name of a course
+can be dragged onto another.  The order is remembered, a new course comes
+first, and "Newest first again" forgets it.
+
+In a graph (the map of concepts, a graph in a lesson) a click chooses a
+node; =ESC=, =C-g= or a click on the ground of the graph choose none.
+
 * Writing to the model
 
 Wherever Horizon asks for words that go to the model (a new course,

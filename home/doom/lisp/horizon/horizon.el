@@ -149,6 +149,44 @@ button that has all of them made at once, so that nothing waits later."
                                (mapcar (lambda (lesson) (horizon--lesson-node course lesson))
                                        (plist-get unit :lessons)))))))))
 
+(defvar horizon--sorting nil
+  "Non-nil while the home view shows the courses as lines to put in order.")
+
+(defun horizon--course-sort-node (course)
+  "COURSE as one line of the home view while the courses are put in order."
+  (let ((id (plist-get course :id)))
+    `(:type row :id ,(concat "sort-" id)
+      :children
+      ((:type button :id ,(concat "sort-up-" id)
+        :props (:label "↑" :action (emit move ,id up) :info "One place up  (M-↑)"))
+       (:type button :id ,(concat "sort-down-" id)
+        :props (:label "↓" :action (emit move ,id down) :info "One place down  (M-↓)"))
+       (:type button :id ,(concat "sort-top-" id)
+        :props (:label "⤒" :tone plain :action (emit move ,id top) :info "To the top"))
+       (:type button :id ,(concat "sort-bottom-" id)
+        :props (:label "⤓" :tone plain :action (emit move ,id bottom) :info "To the bottom"))
+       (:type button :id ,(concat "sort-name-" id)
+        :props (:label ,(plist-get course :title) :tone plain :action (emit sort-how)
+                :info "Drag it onto another course to put it there"))))))
+
+(defun horizon--order-nodes (courses)
+  "What the home view says about the order of COURSES, above them."
+  (when (cdr courses)
+    `((:type row :children
+       ((:type button :id "order"
+         :props (:label ,(if horizon--sorting "Done" "Put in order") :tone ,(if horizon--sorting 'good 'plain)
+                 :action (emit sort)
+                 :info ,(if horizon--sorting "Show the courses whole again"
+                          "Put your courses in the order you want")))
+        ,@(when (and horizon--sorting (horizon-pref :course-order))
+            '((:type button :id "order-forget"
+               :props (:label "Newest first again" :tone plain :action (emit sort-forget)
+                       :info "Forget your order: the course worked on last comes first"))))))
+      ,@(when horizon--sorting
+          '((:type text
+             :props (:tone dim
+                     :text "↑ ↓ move a course, or drag its name onto another. M-↑ and M-↓ on a course do it at any time.")))))))
+
 (defvar horizon--about-later nil
   "Non-nil: the learner put the introduction off until Emacs is started anew.")
 
@@ -226,7 +264,9 @@ A plist :request :topic :questions :material.")
               ((:type button :props (:label "Answer them" :tone good :action (emit questions)))
                (:type button :props (:label "Drop them" :tone plain :action (emit drop-questions)
                                      :info "No course is made from them"))))))
-       ,@(if courses (mapcar #'horizon--course-node courses)
+       ,@(horizon--order-nodes courses)
+       ,@(if courses (mapcar (if horizon--sorting #'horizon--course-sort-node #'horizon--course-node)
+                             courses)
            `((:type callout
               :props (:tone tip :title "No course yet"
                       :text "Press *n* and say what you want to learn: a topic, a skill, a question. Horizon asks what it needs to know, finds out where you stand, and composes a course for you."))))
@@ -350,6 +390,10 @@ by its key; with a prefix argument one is chosen."
                (horizon-export-course course (horizon--read-export-file course))))
     ('import (call-interactively #'horizon-import-course))
     ('remove (horizon-remove-course (horizon-course (car arguments))))
+    ('sort (setq horizon--sorting (not horizon--sorting)) (horizon--refresh-home))
+    ('sort-forget (horizon-course-order-forget) (horizon--refresh-home))
+    ('sort-how (message "Drag it onto another course, or use ↑ and ↓"))
+    ('move (horizon--move-course (nth 0 arguments) (nth 1 arguments)))
     ('removed (require 'horizon-views) (horizon-removed))
     ('material (call-interactively #'horizon-write-material))
     ('shelves (require 'horizon-views) (horizon-shelves))
@@ -374,6 +418,69 @@ begin); a key does what the line says, never something else."
         (horizon-ui--do (nth 2 entry))
       (call-interactively otherwise))))
 
+(defun horizon--course-of-key (key)
+  "The id of the course the place KEY of the home view belongs to, or nil."
+  (cl-loop for course in (horizon-courses)
+           for id = (plist-get course :id)
+           when (or (horizon-ui-within-p key (concat "sort-" id))
+                    (horizon-ui-within-p key (concat "course-" id)))
+           return id))
+
+(defun horizon--move-course (id where)
+  "Move the course ID to WHERE (see `horizon-course-move') and show it."
+  (let ((title (plist-get (horizon-course id) :title)))
+    (if (not (horizon-course-move id where))
+        (message "\"%s\" is there already" title)
+      (horizon--refresh-home)
+      (message "\"%s\" is number %d of your courses now" title
+               (1+ (cl-position id (horizon-courses)
+                                :key (lambda (course) (plist-get course :id)) :test #'equal))))))
+
+(defun horizon-course-up ()
+  "Move the course the cursor is on one place up among your courses."
+  (interactive)
+  (horizon--move-course (or (horizon--course-of-key horizon-ui--focus)
+                            (user-error "The cursor is on no course"))
+                        'up))
+
+(defun horizon-course-down ()
+  "Move the course the cursor is on one place down among your courses."
+  (interactive)
+  (horizon--move-course (or (horizon--course-of-key horizon-ui--focus)
+                            (user-error "The cursor is on no course"))
+                        'down))
+
+(defun horizon--course-on-line (posn)
+  "The id of the course whose line the mouse position POSN is on, or nil."
+  (when-let* ((point (posn-point posn)) ((integerp point)))
+    (save-excursion
+      (goto-char point)
+      (let ((at (line-beginning-position)) (end (line-end-position)) found)
+        (while (and (not found) (< at end))
+          (when-let* ((place (get-text-property at 'horizon-ui-place)))
+            (setq found (horizon--course-of-key (horizon-ui--key place))))
+          (setq at (or (next-single-property-change at 'horizon-ui-place nil end) end)))
+        found))))
+
+(defun horizon-course-drop (event)
+  "Put the course dragged where it was let go of; EVENT is the drag.
+That is while the courses are put in order, from the line of one course to
+the line of another.  Any other drag is a click where it began."
+  (interactive "e")
+  (let* ((window (posn-window (event-start event)))
+         (pair (and horizon--sorting (windowp window) (eq window (posn-window (event-end event)))
+                    (with-selected-window window
+                      (cons (horizon--course-on-line (event-start event))
+                            (horizon--course-on-line (event-end event)))))))
+    (if (not (and (car pair) (cdr pair) (not (equal (car pair) (cdr pair)))))
+        (horizon-ui-click event)
+      (with-selected-window window
+        (let* ((ids (mapcar (lambda (course) (plist-get course :id)) (horizon-courses)))
+               (down (< (cl-position (car pair) ids :test #'equal)
+                        (cl-position (cdr pair) ids :test #'equal))))
+          (setq horizon-ui--focus (list (concat "sort-name-" (car pair))))
+          (horizon--move-course (car pair) (cons (if down 'after 'before) (cdr pair))))))))
+
 (defvar horizon-home-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map horizon-ui-view-mode-map)
@@ -384,6 +491,11 @@ begin); a key does what the line says, never something else."
     (define-key map (kbd "q") (horizon--key "q" #'quit-window))
     (define-key map (kbd "a") #'horizon-ask)
     (define-key map (kbd "g r") #'horizon-again)
+    (define-key map (kbd "M-<up>") #'horizon-course-up)
+    (define-key map (kbd "M-<down>") #'horizon-course-down)
+    (define-key map (kbd "M-k") #'horizon-course-up)
+    (define-key map (kbd "M-j") #'horizon-course-down)
+    (define-key map (kbd "<drag-mouse-1>") #'horizon-course-drop)
     map)
   "Keys of Horizon's home view.")
 
