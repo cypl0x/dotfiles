@@ -32,6 +32,7 @@
 
 (declare-function org-get-heading "org" (&optional no-tags no-todo no-priority no-comment))
 (declare-function add-log-current-defun "add-log")
+(declare-function font-info "font.c" (name &optional frame)) ; not in an Emacs for terminals
 
 (defcustom strata-timeline-colours
   '("#61afef" "#e5a04b" "#c678dd" "#56b6c2" "#e06c75" "#98c379" "#d3869b" "#8f9df2" "#c9b458" "#4db892")
