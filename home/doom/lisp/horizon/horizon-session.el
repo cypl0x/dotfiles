@@ -167,6 +167,9 @@ done), :timer.")
          (key (or (plist-get entry :memory) (horizon-session--exercise-key entry node)))
          (firsts (horizon-session--get :firsts))
          (first (not (gethash key firsts))))
+    ;; With energy counted, a miss at the first try in a lesson costs one.
+    (when (and first (< credit 1) (horizon-energy-on-p) (eq (horizon-session--get :kind) 'lesson))
+      (horizon-energy-add -1))
     (when first
       (puthash key (list :credit credit :node node :entry entry
                          :grade (and (eq (horizon-ui-type node) 'recall) (horizon-ui-held (horizon-ui-id node))))
@@ -301,6 +304,8 @@ Where the course does not say, the short name itself in plain words."
                      concepts))))
          (cl-incf points (horizon-award (format "%s@%s" key (horizon-day)) (if (>= credit 1) 10 4)))))
      firsts)
+    ;; A review gives energy back at once.
+    (when (and (eq kind 'review) (> count 0) (horizon-energy-on-p)) (horizon-energy-add 1))
     (when (eq kind 'lesson)
       (puthash (horizon-lesson-key course lesson) now (plist-get (horizon-state) :lessons))
       (cl-incf points (horizon-award (concat "lesson:" (horizon-lesson-key course lesson)) 20))

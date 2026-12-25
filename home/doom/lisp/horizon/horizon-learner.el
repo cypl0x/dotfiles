@@ -161,6 +161,44 @@ A streak holds while today is still open: yesterday counts as its end."
       (setq left (- left need) level (1+ level) need (+ 100 (* 50 (1- level)))))
     (list level left need)))
 
+;;;; Energy: optional, and off unless the learner wants it
+
+(defcustom horizon-energy-size '(5 . 30)
+  "How much energy there is, and how many minutes bring one back.
+Energy counts only when the learner switched it on in the settings."
+  :type '(cons integer integer) :group 'horizon)
+
+(defun horizon-energy-on-p () "Non-nil when the learner wants energy counted." (horizon-pref :energy))
+
+(defun horizon-energy (&optional now)
+  "How much energy is left at NOW (now), with what came back by itself."
+  (pcase-let* ((`(,full . ,minutes) horizon-energy-size)
+               (`(,left . ,since) (or (plist-get (horizon-state) :energy) (cons full (float-time))))
+               (back (floor (/ (- (or now (float-time)) since) (* 60.0 minutes)))))
+    (min full (+ left (max 0 back)))))
+
+(defun horizon-energy-wait (&optional now)
+  "Minutes until one more energy comes back, seen at NOW (now).
+Nil when it is full."
+  (pcase-let* ((`(,full . ,minutes) horizon-energy-size)
+               (`(,_left . ,since) (or (plist-get (horizon-state) :energy) (cons full (float-time)))))
+    (when (< (horizon-energy now) full)
+      (let ((gone (/ (- (or now (float-time)) since) 60.0)))
+        (max 1 (ceiling (- minutes (mod gone minutes))))))))
+
+(defun horizon-energy-add (amount &optional now)
+  "Change the energy by AMOUNT at NOW (now), within what there can be.
+What is left."
+  (let* ((now (or now (float-time)))
+         (full (car horizon-energy-size))
+         (before (horizon-energy now))
+         (left (max 0 (min full (+ before amount))))
+         ;; The clock of what comes back starts when it stops being full.
+         (since (if (or (>= before full) (>= left full)) now
+                  (or (cdr (plist-get (horizon-state) :energy)) now))))
+    (setq horizon--state (plist-put (horizon-state) :energy (cons left since)))
+    left))
+
 ;;;; Memories: what comes back
 
 (defun horizon-memory (id) "The memory ID, or nil." (gethash id (plist-get (horizon-state) :memories)))

@@ -261,6 +261,56 @@
       (setq id (format "%s-%d" base (cl-incf n))))
     id))
 
+;;;; Badges: what was reached, for those who like to see it
+
+(defconst horizon-badge-list
+  '((first-lesson "First lesson" "One lesson worked through" :lessons 1)
+    (ten-lessons "Ten lessons" "Ten lessons worked through" :lessons 10)
+    (whole-course "A whole course" "Every lesson of a course" :courses 1)
+    (week "Seven days" "Seven days in a row" :streak 7)
+    (month "Thirty days" "Thirty days in a row" :streak 30)
+    (fifty-right "Fifty at once" "Fifty right at the first try" :right 50)
+    (reviewer "A hundred reviews" "A hundred answers in reviews" :reviews 100)
+    (curious "Ten questions" "Ten questions to the tutor" :asked 10))
+  "The badges: a name, what it is called, what for, what is counted, how many.")
+
+(defun horizon--longest-streak (days)
+  "The longest run of days in a row among DAYS, a list of day strings."
+  (let ((best 0))
+    (dolist (day days)
+      (unless (member (horizon--day-before day) days)
+        ;; A run begins here: count it forward.
+        (let ((n 1) (next day))
+          (while (progn (setq next (pcase-let ((`(,y ,m ,d) (mapcar #'string-to-number (split-string next "-"))))
+                                     (format-time-string "%F" (encode-time 0 0 12 (1+ d) m y))))
+                        (member next days))
+            (setq n (1+ n)))
+          (setq best (max best n)))))
+    best))
+
+(defun horizon-badge-counts ()
+  "What the badges count, from the state and the log: a plist."
+  (let* ((events (horizon-log-events))
+         (answers (cl-remove-if-not (lambda (e) (eq (plist-get e :what) 'answer)) events)))
+    (list :lessons (hash-table-count (plist-get (horizon-state) :lessons))
+          :courses (cl-count-if (lambda (course)
+                                  (pcase-let ((`(,done . ,all) (horizon-course-progress course)))
+                                    (and (> all 0) (= done all))))
+                                (horizon-courses))
+          :streak (horizon--longest-streak (horizon-active-days))
+          :right (cl-count-if (lambda (e) (and (plist-get e :first) (>= (or (plist-get e :credit) 0) 1))) answers)
+          :reviews (cl-count-if (lambda (e) (eq (plist-get e :kind) 'review)) answers)
+          :asked (cl-count-if (lambda (e) (eq (plist-get e :what) 'asked)) events))))
+
+(defun horizon-badges ()
+  "The badges, each a plist :id :name :words :have :need :earned."
+  (let ((counts (horizon-badge-counts)))
+    (mapcar (pcase-lambda (`(,id ,name ,words ,what ,need))
+              (let ((have (or (plist-get counts what) 0)))
+                (list :id id :name name :words words :have (min have need) :need need
+                      :earned (>= have need))))
+            horizon-badge-list)))
+
 ;;;; Giving a course away, taking one in
 
 (defun horizon--lisp-in (data)

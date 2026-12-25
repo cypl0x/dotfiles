@@ -96,7 +96,21 @@
              `((:type stat :props (:label "Level" :value ,(car level)
                                    :note ,(format "%d of %d points to the next" (nth 1 level) (nth 2 level))))))
          ,@(when (eq horizon-gamification 'full)
-             `((:type stat :props (:label "Days in a row" :value ,(horizon-streak (horizon-active-days))))))))
+             `((:type stat :props (:label "Days in a row" :value ,(horizon-streak (horizon-active-days))))))
+         ,@(when (horizon-energy-on-p)
+             `((:type stat :props (:label "Energy"
+                                   :value ,(format "%d of %d" (horizon-energy) (car horizon-energy-size))
+                                   :note ,(if-let* ((wait (horizon-energy-wait)))
+                                              (format "one more in %d min, or by a review" wait)
+                                            "full")))))))
+       ,@(when (eq horizon-gamification 'full)
+           `((:type row :children
+              ,(mapcar (lambda (badge)
+                         `(:type badge :props (:text ,(if (plist-get badge :earned) (plist-get badge :name)
+                                                        (format "%s %d/%d" (plist-get badge :name)
+                                                                (plist-get badge :have) (plist-get badge :need)))
+                                               :tone ,(if (plist-get badge :earned) 'good 'plain))))
+                       (horizon-badges)))))
        (:type row :children
         ((:type button :props (:label "New course" :tone good :action (emit new)
                                :info "Say what you want to learn; a course is made for you"))
@@ -251,6 +265,10 @@ What was never chosen there stays as the options say."
   "Work through the lesson ID of COURSE; it is composed first if it has to be."
   (let ((lesson (horizon-course-lesson course id)))
     (cond ((null lesson) (user-error "No such lesson"))
+          ((and (horizon-energy-on-p) (< (horizon-energy) 1)
+                (not (horizon-lesson-done-p course lesson)))
+           (user-error "No energy left: one more comes in %d min, or at once by a review (r)"
+                       (or (horizon-energy-wait) 1)))
           ((horizon-lesson-ready-p lesson)
            (horizon-lesson-prepare lesson)
            (horizon-session-start course lesson))

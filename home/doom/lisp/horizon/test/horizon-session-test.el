@@ -119,6 +119,47 @@
         (should (horizon-course-lisp taken)))
       (should-error (horizon-import-course (expand-file-name "state/" root))))))
 
+(ert-deftest horizon/energy-is-off-unless-wanted-and-comes-back ()
+  (horizon-test--with-state
+    (let ((horizon-energy-size '(5 . 30)) (t0 1000000.0))
+      (should-not (horizon-energy-on-p))
+      (should (= 5 (horizon-energy t0)))
+      (should-not (horizon-energy-wait t0))
+      (should (= 4 (horizon-energy-add -1 t0)))
+      (should (= 3 (horizon-energy-add -1 (+ t0 60))))
+      ;; One comes back every half hour, counted from when it stopped being full.
+      (should (= 3 (horizon-energy (+ t0 (* 29 60)))))
+      (should (= 1 (horizon-energy-wait (+ t0 (* 29 60)))))
+      (should (= 4 (horizon-energy (+ t0 (* 31 60)))))
+      (should (= 5 (horizon-energy (+ t0 (* 3 3600)))))
+      ;; Never below none, never above full.
+      (dotimes (_ 9) (horizon-energy-add -1 (+ t0 120)))
+      (should (= 0 (horizon-energy (+ t0 120))))
+      (should (= 5 (horizon-energy-add 9 (+ t0 180))))
+      ;; At none a new lesson waits, when energy is counted at all.
+      (let* ((course (horizon-test--course)))
+        (horizon-course-write course)
+        (dotimes (_ 5) (horizon-energy-add -1))
+        (horizon-set-pref :energy t)
+        (should-error (horizon-open-lesson (horizon-course "garden") "light") :type 'user-error)
+        (horizon-set-pref :energy nil)
+        (horizon-open-lesson (horizon-course "garden") "light")
+        (should (get-buffer "*horizon*"))))))
+
+(ert-deftest horizon/badges-count-what-was-reached ()
+  (horizon-test--with-state
+    (should (= 3 (horizon--longest-streak '("2026-01-30" "2026-01-31" "2026-02-01" "2026-02-05"))))
+    (should (= 0 (horizon--longest-streak nil)))
+    (let ((course (horizon-test--course)))
+      (horizon-course-write course)
+      (should-not (cl-some (lambda (badge) (plist-get badge :earned)) (horizon-badges)))
+      (puthash (horizon-lesson-key course (car (horizon-course-lessons course))) (float-time)
+               (plist-get (horizon-state) :lessons))
+      (let ((badges (horizon-badges)))
+        (should (plist-get (cl-find 'first-lesson badges :key (lambda (b) (plist-get b :id))) :earned))
+        (should (equal '(1 . 10) (let ((ten (cl-find 'ten-lessons badges :key (lambda (b) (plist-get b :id)))))
+                                   (cons (plist-get ten :have) (plist-get ten :need)))))))))
+
 (ert-deftest horizon/lesson-problems-and-shape ()
   (let* ((course (horizon-test--course))
          (good (horizon-course-lesson course "light"))
