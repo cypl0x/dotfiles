@@ -45,6 +45,7 @@ Asking
 
 * What goes along::
 * Naming files in the prompt::
+* Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
 * While an answer is written::
@@ -183,6 +184,7 @@ active minibuffer included.
 
 * What goes along::
 * Naming files in the prompt::
+* Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
 * While an answer is written::
@@ -211,7 +213,7 @@ API's model through gptel (‘gptel-track-media’), if it reads images.
 The agent can also open an image itself with the tool ‘view_image’.
 
 
-File: familiar.info,  Node: Naming files in the prompt,  Next: Words in the prompt,  Prev: What goes along,  Up: Asking
+File: familiar.info,  Node: Naming files in the prompt,  Next: Keys in the prompt and the conversation,  Prev: What goes along,  Up: Asking
 
 3.2 Naming files in the prompt
 ==============================
@@ -250,9 +252,38 @@ Claude Code get the text with the question; an ACP agent gets it as
 embedded resources, or links to whole files, as it takes them.
 
 
-File: familiar.info,  Node: Words in the prompt,  Next: The conversation,  Prev: Naming files in the prompt,  Up: Asking
+File: familiar.info,  Node: Keys in the prompt and the conversation,  Next: Words in the prompt,  Prev: Naming files in the prompt,  Up: Asking
 
-3.3 Words in the prompt
+3.3 Keys in the prompt and the conversation
+===========================================
+
+The keys of agent-shell, where familiar has the thing they are for;
+those with ‘g’ and ‘Z’ in evil's normal state.
+
+Key                 In the prompt                        In the conversation
+---------------------------------------------------------------------------------------------------------
+‘g c’ (‘C-c '’)     go on writing in a buffer            write the follow-up in one
+‘g v’ ‘C-c C-v’     which model answers                  the same, for the follow-up
+‘C-c C-t’           how hard the agent thinks            the same
+‘g m’ ‘C-c RET’     where the answer goes
+‘g s’ ‘C-<tab>’     the next of these places
+‘g o’ ‘C-c C-o’     show the conversation                to the buffer asked from
+‘g p’               paste; an image is saved and named   the same
+‘C-r’ ‘g /’ ‘M-r’   an earlier prompt
+‘g ?’ ‘C-c C-h’     the menu before sending              its menu (‘C-c ?’)
+‘Z Z’ ‘C-c C-c’     send                                 ‘C-c C-c’ sends
+‘Z Q’ ‘C-c C-k’     keep it for the next prompt          ‘C-c C-k’ stops the answer
+‘g q’ ‘g x’                                              what is asked next, stop
+‘g F’ ‘g R’ ‘g y’                                        copy it, end its agent, copy the session's ID
+‘g r’ ‘g j’ ‘g k’                                        write a follow-up, next and previous prompt
+
+   ‘familiar-ask-prompt-keys’ and ‘familiar-ask-conversation-keys’
+change them.
+
+
+File: familiar.info,  Node: Words in the prompt,  Next: The conversation,  Prev: Keys in the prompt and the conversation,  Up: Asking
+
+3.4 Words in the prompt
 =======================
 
 A word starting with ‘@’ anywhere in the prompt says how to answer.  It
@@ -281,7 +312,7 @@ what was said so far.
 
 File: familiar.info,  Node: The conversation,  Next: While an answer is written,  Prev: Words in the prompt,  Up: Asking
 
-3.4 The conversation
+3.5 The conversation
 ====================
 
 An Org buffer.  It is saved under ‘familiar-ask-directory’, one file a
@@ -325,7 +356,7 @@ conversation, which is shown first; in ‘familiar-menu’ it is the entry
 
 File: familiar.info,  Node: While an answer is written,  Next: An answer that waits to be read,  Prev: The conversation,  Up: Asking
 
-3.5 While an answer is written
+3.6 While an answer is written
 ==============================
 
 A follow-up asked while an answer is still being written is not lost and
@@ -343,7 +374,7 @@ what was asked next may no longer hold.
 
 File: familiar.info,  Node: An answer that waits to be read,  Next: What an answer took and how it is answered,  Prev: While an answer is written,  Up: Asking
 
-3.6 An answer that waits to be read
+3.7 An answer that waits to be read
 ===================================
 
 ‘M-x familiar-ask-attention-mode’ says in the mode line when a
@@ -358,7 +389,7 @@ answer counts as read once a window showed its conversation.
 
 File: familiar.info,  Node: What an answer took and how it is answered,  Next: Earlier conversations,  Prev: An answer that waits to be read,  Up: Asking
 
-3.7 What an answer took, and how it is answered
+3.8 What an answer took, and how it is answered
 ===============================================
 
 ‘M-x familiar-ask-usage’ says what the last answer took: the model, the
@@ -374,7 +405,7 @@ waits to be asked.
 
 File: familiar.info,  Node: Earlier conversations,  Next: Tools,  Prev: What an answer took and how it is answered,  Up: Asking
 
-3.8 Earlier conversations
+3.9 Earlier conversations
 =========================
 
 ‘M-x familiar-ask-sessions’ lists them: title, who answered, when, how
@@ -397,8 +428,8 @@ the conversation at point.
 
 File: familiar.info,  Node: Tools,  Prev: Earlier conversations,  Up: Asking
 
-3.9 Tools
-=========
+3.10 Tools
+==========
 
 The model may call Emacs: ‘describe’, ‘apropos’, ‘buffer_text’,
 ‘list_buffers’, ‘eval_elisp’, ‘replace_in_buffer’ (undoable),
@@ -1078,43 +1109,44 @@ work, without touching your session.  See ‘test/lab/README.org’.
 
 Tag Table:
 Node: Top215
-Node: Overview1517
-Node: Installation3077
-Node: Vanilla Emacs3884
-Node: Doom Emacs4659
-Node: Asking5108
-Node: What goes along5689
-Node: Naming files in the prompt6597
-Node: Words in the prompt8894
-Node: The conversation10492
-Node: While an answer is written12725
-Node: An answer that waits to be read13578
-Node: What an answer took and how it is answered14273
-Node: Earlier conversations15033
-Node: Tools16148
-Node: The agent17511
-Node: What it is17875
-Node: Choosing who answers18741
-Node: Models and effort19386
-Node: Emacs' tools for the agent20068
-Node: Starting ahead21045
-Node: Processes nobody waits for21475
-Node: The subscription's limits22494
-Node: Billing22950
-Node: Running a particular Claude Code23632
-Node: Another agent over ACP24072
-Node: Tasks24891
-Node: Completion25874
-Node: Org source blocks26978
-Node: Magit28423
-Node: The menu31506
-Node: Cost and analytics33077
-Node: History and prompts34352
-Node: Bridges36915
-Node: Org headings38995
-Node: The socket and the bridge40947
-Node: Writing a transport44480
-Node: Development46450
+Node: Overview1561
+Node: Installation3121
+Node: Vanilla Emacs3928
+Node: Doom Emacs4703
+Node: Asking5152
+Node: What goes along5777
+Node: Naming files in the prompt6685
+Node: Keys in the prompt and the conversation9002
+Node: Words in the prompt10790
+Node: The conversation12401
+Node: While an answer is written14634
+Node: An answer that waits to be read15487
+Node: What an answer took and how it is answered16182
+Node: Earlier conversations16942
+Node: Tools18057
+Node: The agent19422
+Node: What it is19786
+Node: Choosing who answers20652
+Node: Models and effort21297
+Node: Emacs' tools for the agent21979
+Node: Starting ahead22956
+Node: Processes nobody waits for23386
+Node: The subscription's limits24405
+Node: Billing24861
+Node: Running a particular Claude Code25543
+Node: Another agent over ACP25983
+Node: Tasks26802
+Node: Completion27785
+Node: Org source blocks28889
+Node: Magit30334
+Node: The menu33417
+Node: Cost and analytics34988
+Node: History and prompts36263
+Node: Bridges38826
+Node: Org headings40906
+Node: The socket and the bridge42858
+Node: Writing a transport46391
+Node: Development48361
 
 End Tag Table
 

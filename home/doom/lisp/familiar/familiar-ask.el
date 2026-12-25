@@ -3439,10 +3439,18 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
 (defun familiar-ask-pick-history ()
   "Replace the prompt with an earlier one, picked with completion."
   (interactive)
-  (if (fboundp 'consult-history)
+  (if (and (minibufferp) (fboundp 'consult-history))
       (consult-history familiar-ask-history)
-    (let ((pick (completing-read "Earlier prompt: " familiar-ask-history nil t)))
-      (delete-minibuffer-contents)
+    (let* ((enable-recursive-minibuffers t)
+           (pick (completing-read
+                  "Earlier prompt: "
+                  (lambda (string pred action)
+                    (if (eq action 'metadata)
+                        '(metadata (display-sort-function . identity)
+                                   (cycle-sort-function . identity))
+                      (complete-with-action action familiar-ask-history string pred)))
+                  nil t)))
+      (delete-region (minibuffer-prompt-end) (point-max))
       (insert pick)))
   ;; The picking had commands of its own: `familiar-ask--token-h' looks.
   (setq this-command 'familiar-ask-pick-history))
@@ -3490,6 +3498,20 @@ in the minibuffer."
   :lighter " ✦prompt"
   (when familiar-ask-edit-mode
     (setq header-line-format '(:eval (familiar-ask--edit-header)))))
+
+(defvar-local familiar-ask--edit-conversation nil
+  "The conversation this prompt buffer writes a follow-up to, or nil.")
+
+(defun familiar-ask--edit-put-back (text)
+  "Put TEXT under the last heading of the conversation; return its buffer.
+Close this prompt buffer.  Nil when it is no follow-up to one."
+  (when-let* ((conversation familiar-ask--edit-conversation)
+              ((buffer-live-p conversation)))
+    (quit-window t)
+    (pop-to-buffer conversation)
+    (goto-char (point-max))
+    (insert text)
+    conversation))
 
 (defvar-local familiar-ask--edit-header-keys nil
   "Cached key suffix for the prompt header (computed once per buffer).")
@@ -3582,6 +3604,15 @@ in the minibuffer."
 (defun familiar-ask-edit-send ()
   "Send the prompt in this buffer, along with its major mode."
   (interactive)
+  (if familiar-ask--edit-conversation
+      (let ((text (string-trim (buffer-string))))
+        (when (string-empty-p text) (user-error "Empty prompt"))
+        (add-to-history 'familiar-ask-history text)
+        (when (familiar-ask--edit-put-back text) (familiar-ask-send-follow-up)))
+    (familiar-ask--edit-send-new)))
+
+(defun familiar-ask--edit-send-new ()
+  "Ask the prompt in this buffer about where it was started."
   (let* ((text (string-trim (buffer-string)))
          (mode major-mode)
          ;; Where the prompt was started, not this prompt buffer.
@@ -3593,10 +3624,17 @@ in the minibuffer."
     (familiar-ask (format "%s\n\n(Prompt written in %s.)" text mode) nil origin)))
 
 (defun familiar-ask-edit-keep ()
-  "Close the prompt buffer, keeping its text for the next `familiar-ask'."
+  "Close the prompt buffer, keeping its text for the next `familiar-ask'.
+A follow-up's goes under the last heading of its conversation, not sent."
   (interactive)
-  (setq familiar-ask--draft (familiar-ask--without-token (string-trim (buffer-string))
-                                                         familiar-ask--token))
+  (unless (familiar-ask--edit-put-back (string-trim (buffer-string)))
+    (familiar-ask--edit-keep-draft)))
+
+(defun familiar-ask--edit-keep-draft ()
+  "Close the prompt buffer; its text is the next prompt's start."
+  (setq familiar-ask--draft (familiar-ask--without-token
+                             (string-trim (buffer-substring-no-properties (point-min) (point-max)))
+                             familiar-ask--token))
   (quit-window t)
   (message "Prompt kept; M-ß brings it back"))
 
@@ -3877,4 +3915,6 @@ embark: delete it, end its agent, copy its file's name."
       t t)
 
 (provide 'familiar-ask)
+;; After `provide': it needs this file.
+(require 'familiar-ask-keys)
 ;;; familiar-ask.el ends here

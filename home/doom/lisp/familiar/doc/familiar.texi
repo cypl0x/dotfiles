@@ -60,6 +60,7 @@ Asking
 
 * What goes along::
 * Naming files in the prompt::
+* Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
 * While an answer is written::
@@ -203,6 +204,7 @@ minibuffer included.
 @menu
 * What goes along::
 * Naming files in the prompt::
+* Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
 * While an answer is written::
@@ -271,6 +273,62 @@ What can't be read@comma{} or was cut (@samp{familiar-mention-max-chars})@comma{
 and in the echo area.  A remote host gets @samp{familiar-mention-remote-timeout}
 seconds.  The API and Claude Code get the text with the question; an ACP agent
 gets it as embedded resources@comma{} or links to whole files@comma{} as it takes them.
+
+@node Keys in the prompt and the conversation
+@section Keys in the prompt and the conversation
+
+The keys of agent-shell@comma{} where familiar has the thing they are for; those
+with @samp{g} and @samp{Z} in evil's normal state.
+
+@multitable {aaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Key
+@tab In the prompt
+@tab In the conversation
+@item @samp{g c} (@samp{C-c '})
+@tab go on writing in a buffer
+@tab write the follow-up in one
+@item @samp{g v} @samp{C-c C-v}
+@tab which model answers
+@tab the same@comma{} for the follow-up
+@item @samp{C-c C-t}
+@tab how hard the agent thinks
+@tab the same
+@item @samp{g m} @samp{C-c RET}
+@tab where the answer goes
+@tab 
+@item @samp{g s} @samp{C-<tab>}
+@tab the next of these places
+@tab 
+@item @samp{g o} @samp{C-c C-o}
+@tab show the conversation
+@tab to the buffer asked from
+@item @samp{g p}
+@tab paste; an image is saved and named
+@tab the same
+@item @samp{C-r} @samp{g /} @samp{M-r}
+@tab an earlier prompt
+@tab 
+@item @samp{g ?} @samp{C-c C-h}
+@tab the menu before sending
+@tab its menu (@samp{C-c ?})
+@item @samp{Z Z} @samp{C-c C-c}
+@tab send
+@tab @samp{C-c C-c} sends
+@item @samp{Z Q} @samp{C-c C-k}
+@tab keep it for the next prompt
+@tab @samp{C-c C-k} stops the answer
+@item @samp{g q} @samp{g x}
+@tab 
+@tab what is asked next@comma{} stop
+@item @samp{g F} @samp{g R} @samp{g y}
+@tab 
+@tab copy it@comma{} end its agent@comma{} copy the session's ID
+@item @samp{g r} @samp{g j} @samp{g k}
+@tab 
+@tab write a follow-up@comma{} next and previous prompt
+@end multitable
+
+@samp{familiar-ask-prompt-keys} and @samp{familiar-ask-conversation-keys} change them.
 
 @node Words in the prompt
 @section Words in the prompt

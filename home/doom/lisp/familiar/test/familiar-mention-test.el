@@ -282,6 +282,45 @@
         (should (string-search "\nbc\nfg\njk\n" (familiar-ask--context origin)))
         (should-error (familiar-ask--inline-place origin t) :type 'user-error)))))
 
+(ert-deftest familiar-ask-keys/words-are-put-in-front-once ()
+  (skip-unless test-mention--available)
+  (cl-flet ((after (text &rest words)
+              (with-temp-buffer
+                (insert text)
+                (dolist (w words) (familiar-ask--put-word (car w) (cdr w)))
+                (buffer-string))))
+    (should (equal (after "why" '("@model:x" "model")) "@model:x why"))
+    (should (equal (after "@model:a why @fast that" '("@model:x" "model" "fast")) "@model:x why that"))
+    (should (equal (after "@model:a why" '(nil "model")) "why"))
+    ;; Names that only begin like it stay.
+    (should (equal (after "@fast/x.md @faster" '(nil "fast")) "@fast/x.md @faster")))
+  (with-temp-buffer
+    (insert "why")
+    (dolist (want '("@follow-up why" "@echo why" "@inline why" "why" "@follow-up why"))
+      (familiar-ask-prompt-cycle-place)
+      (should (equal (buffer-string) want))
+      (should (= (point) (point-max))))))
+
+(ert-deftest familiar-ask-keys/a-follow-up-is-written-in-a-buffer ()
+  (skip-unless test-mention--available)
+  (let ((familiar-ask-prompt-capfs nil) (familiar-ask-history nil) sent)
+    (cl-letf (((symbol-function 'pop-to-buffer) (lambda (b &rest _) (set-buffer b)))
+              ((symbol-function 'quit-window) (lambda (&rest _) (kill-buffer)))
+              ((symbol-function 'familiar-ask--send-here) (lambda () (setq sent (buffer-string)))))
+      (with-temp-buffer
+        (let ((conversation (current-buffer)) (familiar-ask--origin (list :buffer (current-buffer) :point 1)))
+          (org-mode)
+          (insert "** one\n\nAnswer.\n\n** and")
+          (familiar-ask-mode 1)
+          (dolist (send '(nil t))
+            (with-current-buffer conversation (familiar-ask-compose-follow-up))
+            (with-current-buffer "*familiar-ask prompt*"
+              (should (string-prefix-p "and" (buffer-string)))
+              (goto-char (point-max)) (insert " two")
+              (if send (familiar-ask-edit-send) (familiar-ask-edit-keep))))
+          (should (equal sent "** one\n\nAnswer.\n\n** and two two"))
+          (should (equal familiar-ask-history '("and two two"))))))))
+
 (ert-deftest familiar-mention/agents-get-text-in-their-own-form ()
   (skip-unless (and test-mention--available (require 'familiar-agent nil t)
                     (require 'familiar-agent-acp nil t)))

@@ -140,6 +140,30 @@ and in the echo area.  A remote host gets =familiar-mention-remote-timeout=
 seconds.  The API and Claude Code get the text with the question; an ACP agent
 gets it as embedded resources, or links to whole files, as it takes them.
 
+** Keys in the prompt and the conversation
+
+The keys of agent-shell, where familiar has the thing they are for; those
+with =g= and =Z= in evil's normal state.
+
+| Key                  | In the prompt                      | In the conversation         |
+|----------------------+------------------------------------+-----------------------------|
+| =g c= (=C-c '=)      | go on writing in a buffer          | write the follow-up in one  |
+| =g v= =C-c C-v=      | which model answers                | the same, for the follow-up |
+| =C-c C-t=            | how hard the agent thinks          | the same                    |
+| =g m= =C-c RET=      | where the answer goes              |                             |
+| =g s= =C-<tab>=      | the next of these places           |                             |
+| =g o= =C-c C-o=      | show the conversation              | to the buffer asked from    |
+| =g p=                | paste; an image is saved and named | the same                    |
+| =C-r= =g /= =M-r=    | an earlier prompt                  |                             |
+| =g ?= =C-c C-h=      | the menu before sending            | its menu (=C-c ?=)          |
+| =Z Z= =C-c C-c=      | send                               | =C-c C-c= sends             |
+| =Z Q= =C-c C-k=      | keep it for the next prompt        | =C-c C-k= stops the answer  |
+| =g q= =g x=          |                                    | what is asked next, stop    |
+| =g F= =g R= =g y=    |                                    | copy it, end its agent, copy the session's ID |
+| =g r= =g j= =g k=    |                                    | write a follow-up, next and previous prompt |
+
+=familiar-ask-prompt-keys= and =familiar-ask-conversation-keys= change them.
+
 ** Words in the prompt
 
 A word starting with =@= anywhere in the prompt says how to answer.  It is
