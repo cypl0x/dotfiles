@@ -9,7 +9,8 @@
 ;;   buffer      the whole text
 ;;   project     every prose file of the project
 ;;   vault       every prose file under `+prose-analytics-vault'
-;;   everything  every prose file in your home directory
+;;   everything  every prose file in your home directory that you wrote: in a
+;;               repository, those you committed to
 ;;
 ;; One text:  figures, suggestions (the most worth it first), its sections
 ;; compared, how it changed over the days, then the report of well-formed
@@ -79,7 +80,7 @@
 (defconst +prose-analytics-scopes
   '((section . "the heading point is in") (buffer . "the whole text")
     (project . "every prose file of the project") (vault . "every prose file in the vault")
-    (everything . "every prose file in your home directory"))
+    (everything . "every prose file you wrote, in your home directory"))
   "The scopes and what they are.")
 
 (defvar-local +prose-analytics--scope 'buffer "The page's scope.")
@@ -399,10 +400,12 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
   "Everything about the texts of SCOPE seen from SOURCE, changed in DAYS days."
   (require 'well-formed-report)
   (let* ((root (+prose-analytics--root scope source))
-         (files (+prose-index-files root)) (table (+prose-analytics--table))
+         (found (+prose-index-files root))
+         (own (if (eq scope 'everything) (+prose-index-own found) (list found)))
+         (files (car own)) (table (+prose-analytics--table))
          (records (+prose-index-records files table (and days (- (float-time) (* days 86400)))))
          (sum (+prose-index-sum records)))
-    (list :scope scope :root root :files files :stale (+prose-index-stale files table)
+    (list :scope scope :root root :found found :unknown (length (cdr own)) :files files :stale (+prose-index-stale files table)
           :known (seq-count (lambda (f) (gethash f table)) files)
           :records records :sum sum :suggestions (+prose-analytics-many-suggestions sum records))))
 
@@ -476,7 +479,10 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
   "What of the texts of DATA is checked, in a line."
   (let ((stale (length (plist-get data :stale))))
     (propertize
-     (cond (+prose-index-progress
+     (cond ((> (or (plist-get data :unknown) 0) 0)
+            (format "Asking git which texts you wrote, in %d repositories; they are counted when that is known."
+                    (plist-get data :unknown)))
+           (+prose-index-progress
            (format "Checking in the background: %d of %d files.  K stops it; what is done stays."
                    (car +prose-index-progress) (cdr +prose-index-progress)))
           ((zerop stale) "Every file is checked as it is now.")
@@ -641,6 +647,21 @@ With ASK, more than `+prose-analytics-ask-above' bytes only after a yes."
 (defun +prose-analytics--show ()
   "Draw the page; many texts: check what changed too."
   (+prose-analytics--render)
+  (let ((page (current-buffer)) (unknown (> (or (plist-get +prose-analytics--data :unknown) 0) 0)))
+    (when (eq +prose-analytics--scope 'everything)
+      (+prose-index-own-update
+       (plist-get +prose-analytics--data :found)
+       (lambda (new)
+         (when (and new (buffer-live-p page))
+           (with-current-buffer page
+             (when (eq +prose-analytics--scope 'everything)
+               (+prose-analytics-refresh)
+               (when unknown (+prose-analytics--check-stale))))))))
+    ;; Whose they are comes first: others' texts need no check.
+    (unless unknown (+prose-analytics--check-stale))))
+
+(defun +prose-analytics--check-stale ()
+  "Check what changed, if anything did and no check runs."
   (when (and (plist-get +prose-analytics--data :stale) (not +prose-index-progress))
     (+prose-analytics-check t)))
 

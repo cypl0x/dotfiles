@@ -60,6 +60,7 @@
 (declare-function +analytics-suggest-at-point "+analytics-suggest" ())
 (declare-function +analytics-suggest-heading "+analytics-suggest" (text))
 (defvar +prompt-sessions-dismissed-file)
+(defvar +prompt-sessions-file)
 (defvar +prompt-analytics--projects)
 (defvar +analytics-suggest-file)
 (defvar +analytics-suggest-refresh)
@@ -829,7 +830,8 @@ Each plist has :system-size, :prompt, :context-size, :tool-calls,
 (defun +prompt-analytics--view ()
   "What this page shows, `sessions' or `requests'."
   (or +prompt-analytics--view
-      (if (or (+prompt-sessions-prompts (time-subtract nil (* 30 86400))) (null (+prompt-analytics--turns)))
+      (if (or (not (file-exists-p +prompt-sessions-file)) ; being read for the first time
+              (+prompt-sessions-prompts (time-subtract nil (* 30 86400))) (null (+prompt-analytics--turns)))
           'sessions 'requests)))
 
 (defun +prompt-analytics-switch ()

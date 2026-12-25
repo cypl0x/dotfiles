@@ -60,6 +60,110 @@
     (seq-remove (lambda (f) (string-match-p "/\\(?:node_modules\\|target\\|dist\\|vendor\\|LICENSE\\|COPYING\\)[/.]" f))
                 out)))
 
+;;;; Which of them are yours
+
+(defvar +prose-index-own-file
+  (expand-file-name "prose-own.eld" (or (bound-and-true-p doom-cache-dir) user-emacs-directory))
+  "Where it is kept which texts of a repository you wrote.")
+
+(defvar +prose-index-not-yours '("~/Downloads/" "~/nltk_data/")
+  "Directories outside any repository whose texts others wrote.")
+
+(defconst +prose-index--own-script "
+while [ $# -gt 1 ]; do
+  root=$1 known=$2; shift 2
+  head=$(git -C \"$root\" rev-parse -q --verify HEAD 2>/dev/null) || head=none
+  [ \"$head\" = \"$known\" ] && continue
+  printf 'R\\t%s\\t%s\\n' \"$head\" \"$root\"
+  [ \"$head\" = none ] && continue
+  name=$(git -C \"$root\" config user.name) mail=$(git -C \"$root\" config user.email)
+  [ -n \"$name\" ] && [ -n \"$mail\" ] || continue
+  git -C \"$root\" -c core.quotePath=false log -F --author=\"$name\" --author=\"$mail\" --name-only --format= -- $EXTENSIONS |
+    sort -u | while IFS= read -r f; do printf 'F\\t%s\\n' \"$f\"; done
+done"
+  "Lists, for repositories given as ROOT HEAD pairs, the texts you committed to.
+One whose head is still HEAD is left out.")
+
+(defun +prose-index--own-read ()
+  "What is known: a hash of repository to (HEAD . FILES), names from its root."
+  (let ((table (make-hash-table :test #'equal)))
+    (when (file-readable-p +prose-index-own-file)
+      (ignore-errors
+        (with-temp-buffer
+          (insert-file-contents +prose-index-own-file)
+          (pcase-dolist (`(,root . ,entry) (read (current-buffer))) (puthash root entry table)))))
+    table))
+
+(defun +prose-index-by-repository (files)
+  "FILES as ((ROOT . FILES) …); ROOT is nil for those in no repository."
+  (let ((roots (make-hash-table :test #'equal)) (groups (make-hash-table :test #'equal)) out)
+    (cl-labels ((root (directory)
+                  (let ((known (gethash directory roots 'new)))
+                    (if (not (eq known 'new)) known
+                      (puthash directory
+                               (let ((up (file-name-directory (directory-file-name directory))))
+                                 (cond ((file-exists-p (concat directory ".git")) directory)
+                                       ((or (null up) (equal up directory)) nil)
+                                       (t (root up))))
+                               roots)))))
+      (dolist (file files) (push file (gethash (root (file-name-directory file)) groups))))
+    (maphash (lambda (root those) (push (cons root (nreverse those)) out)) groups)
+    out))
+
+(defun +prose-index-own (files)
+  "Those of FILES you wrote, and the repositories nothing is known of yet:
+\(FILES . ROOTS).  Outside a repository all are yours but
+those in `+prose-index-not-yours'; in one, those you
+committed to, or all if that is half of them or more."
+  (let ((table (+prose-index--own-read)) own unknown
+        (not-yours (mapcar #'expand-file-name +prose-index-not-yours)))
+    (pcase-dolist (`(,root . ,those) (+prose-index-by-repository files))
+      (let ((entry (and root (gethash root table))))
+        (cond ((null root)
+               (setq own (append (seq-remove (lambda (f) (seq-some (lambda (d) (string-prefix-p d f)) not-yours)) those)
+                                 own)))
+              ((null entry) (push root unknown))
+              (t (let* ((names (make-hash-table :test #'equal))
+                        (mine (progn (dolist (name (cdr entry)) (puthash (concat root name) t names))
+                                     (seq-filter (lambda (f) (gethash f names)) those))))
+                   (setq own (append (if (>= (* 2 (length mine)) (length those)) those mine) own)))))))
+    (cons own unknown)))
+
+(defvar +prose-index--own-process nil "The process that asks git, while it runs.")
+
+(defun +prose-index-own-update (files then)
+  "Ask git in the background which of FILES you wrote.
+Call THEN when done, with whether anything is new."
+  (unless (process-live-p +prose-index--own-process)
+    (let* ((table (+prose-index--own-read)) (buffer (generate-new-buffer " *prose own*" t))
+           (process-environment
+            (cons (concat "EXTENSIONS=" (mapconcat (lambda (e) (concat "*." e)) +prose-index-extensions " ")) process-environment)))
+      (setq +prose-index--own-process
+            (make-process
+             :name "prose-own" :buffer buffer :noquery t :connection-type 'pipe
+             :command (append (and (executable-find "nice") '("nice" "-n" "19"))
+                              ;; -f: the patterns are git's, not the shell's.
+                              (list "sh" "-f" "-c" +prose-index--own-script "sh")
+                              (cl-loop for (root) in (+prose-index-by-repository files)
+                                       when root append (list root (or (car (gethash root table)) "unknown"))))
+             :sentinel
+             (lambda (process _)
+               (unless (process-live-p process)
+                 (let (root new)
+                   (with-current-buffer buffer
+                     (dolist (line (split-string (buffer-string) "\n" t))
+                       (pcase (split-string line "\t")
+                         (`("R" ,head ,name) (setq root name new t) (puthash root (list head) table))
+                         (`("F" ,name) (push name (cdr (gethash root table)))))))
+                   (kill-buffer buffer)
+                   (when (and new (zerop (process-exit-status process)))
+                     (let ((print-length nil) (print-level nil) out)
+                       (maphash (lambda (k v) (push (cons k v) out)) table)
+                       (make-directory (file-name-directory +prose-index-own-file) t)
+                       (with-file-modes #o600
+                         (with-temp-file +prose-index-own-file (prin1 out (current-buffer))))))
+                   (funcall then new)))))))))
+
 ;;;; The file
 
 (defun +prose-index-read ()
