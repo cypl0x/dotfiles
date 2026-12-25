@@ -421,10 +421,15 @@ A plist: :differences, :stays (places in the buffer) and :takes."
               (if (zerop unsure) ""
                 (format "; %d have a place that had to be chosen" unsure))))))
 
+(defvar-local strata--rest nil "The timer that waits for the wheel to rest, or nil.")
+
 (defun strata--moved (&optional act)
   "Show the turn at point, if it is another one or the text is.
-ACT non-nil: also if it was left out after something was taken back."
+ACT non-nil: also if it was left out after something was taken back.
+While the wheel turns nothing is shown: it would be worked out for each
+turn that passes."
   (when-let* (((derived-mode-p 'strata-list-mode))
+              ((or act (not strata--rest)))
               (turn (get-text-property (line-beginning-position) 'strata-turn))
               (turns (or strata--marked (list turn)))
               (buffer (or (strata--buffer-of turns) t))

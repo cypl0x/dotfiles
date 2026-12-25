@@ -49,6 +49,43 @@ Its buffer is bound to `document'."
                      (mapcar (lambda (entry) (plist-get (nth 2 entry) :model)) agents)))
       (should-not (equal (nth 3 (car agents)) (nth 3 (cadr agents)))))))
 
+(ert-deftest strata/timeline-rests ()
+  "While the wheel turns nothing is chosen; then the card that is there is."
+  (strata-timeline-test--in
+    (let ((row (lambda () (get-text-property (line-beginning-position) 'strata-row)))
+          (first (car strata-timeline--chosen)))
+      (goto-char (point-max))
+      (setq this-command 'mwheel-scroll)
+      (strata-timeline--moved)
+      (should (timerp strata--rest))
+      (should (equal first (car strata-timeline--chosen)))
+      ;; Nor is it worked out what taking it back would do.
+      (cl-letf (((symbol-function 'strata--compute) (lambda (&rest _) (error "Not now"))))
+        (strata--moved))
+      ;; A command that asks for the chosen one gets the one point is at.
+      (setq this-command 'strata-timeline-take-back)
+      (strata-timeline--rest-now)
+      (should-not strata--rest)
+      (should (equal (funcall row) (car strata-timeline--chosen)))
+      (should-not (equal first (car strata-timeline--chosen)))
+      ;; And when nothing follows, it is chosen by itself.
+      (goto-char (point-min))
+      (setq this-command 'ultra-scroll)
+      (strata-timeline--moved)
+      (cancel-timer strata--rest)
+      (strata-timeline--rested (current-buffer))
+      (should-not strata--rest)
+      (should (equal first (car strata-timeline--chosen)))
+      (setq this-command nil))))
+
+(ert-deftest strata/timeline-background ()
+  "The rows have the background of their buffer, if it has one of its own."
+  (with-temp-buffer
+    (should-not (strata-timeline--background))
+    (setq-local face-remapping-alist '((hl-line shadow) (default (:background "#123456") default)))
+    (should (equal "#123456" (strata-timeline--background)))
+    (should (equal "#123456" (plist-get (cdr (strata-timeline--image "" 10 10)) :background)))))
+
 (ert-deftest strata/timeline-act ()
   "A turn is taken back, brought back, and the text made what it was."
   (strata-timeline-test--in

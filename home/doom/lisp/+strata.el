@@ -223,6 +223,16 @@ three times within a minute the rest stays out, and you are told."
 (declare-function strata-backend-mode "strata-backend")
 (declare-function evil-normalize-keymaps "ext:evil-core" (&optional state))
 
+(defun +strata--no-cursor-p (&rest _)
+  "Non-nil in the timeline, which has no cursor to hide or to bring back."
+  (derived-mode-p 'strata-timeline-mode))
+
+;; After scrolling evil-collection drops the buffer's own cursor for the
+;; common one.
+(with-eval-after-load 'evil-collection-ultra-scroll
+  (dolist (f '(evil-collection-ultra-scroll--hide-cursor evil-collection-ultra-scroll--set-cursor-visible))
+    (when (fboundp f) (advice-add f :before-until #'+strata--no-cursor-p))))
+
 (with-eval-after-load 'strata
   (+strata-compile)
   (when (fboundp 'evil-make-overriding-map)

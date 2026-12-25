@@ -226,6 +226,8 @@ line of the list, and the coloured places in the text.
   that author, or all again.
 - right :: A menu for the card, the line or the name; beside them, one for
   the whole timeline.
+- wheel, or two fingers :: Along the time.  The card at the cursor is chosen,
+  and its place shown in the document, when the movement rests.
 - wheel with Ctrl, or two fingers moved apart :: Larger or smaller.
 - the buttons for back and forward :: The same author's turn before or after.
 
@@ -379,6 +381,11 @@ by itself, from a timer or a process, is told by the name of its functions:
 - strata-weave-least :: Characters a text must have to be taken for moved.
 - strata-list-height :: Lines of the list at most.
 - strata-timeline-colours :: The agents' colours, in the order they appear.
+- strata-timeline-ahead :: Rows drawn beyond the window before they are seen,
+  so that scrolling does not wait for them.  Each takes about half a megabyte
+  for some minutes; 0 draws none ahead.
+- strata-timeline-glide :: Seconds the rows glide to one outside the window; 0:
+  they jump.
 - strata-timeline-gap :: Seconds after which a pause is shown as one.
 - strata-timeline-interval :: Seconds between looks for new edits.
 - strata-timeline-pace :: Seconds each turn is shown when the past is played.

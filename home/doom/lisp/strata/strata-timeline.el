@@ -79,6 +79,8 @@ seconds; nil: there is no such button."
 (defvar-local strata-timeline--state nil "The document and its last step when this was drawn.")
 (defvar-local strata-timeline--width nil "Pixels the rows are wide.")
 (defvar-local strata-timeline--timer nil)
+(defvar-local strata-timeline--preparing nil "The timer that draws ahead.")
+(defvar-local strata-timeline--head-timer nil "The timer that draws the head after a step.")
 (defvar-local strata-timeline--took nil "Table of turn to the one it took back.")
 (defvar-local strata-timeline--where nil "Table of turn to where it wrote.")
 
@@ -507,7 +509,16 @@ NUMBER is the lane.  Return (SVG . AREAS)."
           (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" font-family=\"%s, monospace\">%s</svg>"
                   width height (strata-timeline--escape (format "%s" (face-attribute 'default :family nil t))) svg)
           'utf-8))
+   (when-let* ((back (strata-timeline--background))) (list :background back))
    (and map (list :map map))))
+
+(defun strata-timeline--background ()
+  "The background this buffer has instead of the frame's, or nil."
+  (cl-loop for spec in (ensure-list (cdr (assq 'default face-remapping-alist)))
+           for back = (cond ((eq spec 'default) nil)
+                            ((and (symbolp spec) (facep spec)) (face-background spec nil t))
+                            ((consp spec) (plist-get spec :background)))
+           when (stringp back) return back))
 
 (defun strata-timeline--draw-row (row line)
   "The image for ROW, which is at LINE."
@@ -691,15 +702,17 @@ Those of the mouse are in strata-mouse.el.")
               track-mouse t cursor-type nil
               strata-timeline--where (make-hash-table :test 'eq))
   ;; The chosen card shows where one is.
-  (setq-local hl-line-range-function #'ignore)
+  (setq-local hl-line-range-function (lambda () (cons (point) (point))))
   (jit-lock-register #'strata-timeline--draw)
   (add-hook 'post-command-hook #'strata-timeline--moved -10 t)
+  (add-hook 'pre-command-hook #'strata-timeline--rest-now nil t)
   (add-hook 'window-size-change-functions #'strata-timeline--resized nil t)
   (add-hook 'kill-buffer-hook #'strata-timeline--stop nil t))
 
 (defun strata-timeline--stop ()
-  "End looking for new edits."
-  (when (timerp strata-timeline--timer) (cancel-timer strata-timeline--timer)))
+  "End looking for new edits, and all that waits."
+  (dolist (timer (list strata-timeline--timer strata--rest strata-timeline--preparing strata-timeline--head-timer))
+    (when (timerp timer) (cancel-timer timer))))
 
 (defun strata-timeline--plain (row)
   "ROW as text, for terminals."
@@ -726,14 +739,136 @@ Those of the mouse are in strata-mouse.el.")
       (forward-line 0)
       (with-silent-modifications
         (while (and (< (point) to) (not (eobp)))
-          (strata-timeline--draw-line)
-          (forward-line 1))))))
+          ;; Drawn ahead already, see `strata-timeline--prepare'.
+          (unless (get-text-property (point) 'display) (strata-timeline--draw-line))
+          (forward-line 1))))
+    (strata-timeline--prepare-soon)))
 
 (defun strata-timeline--draw-line ()
   "Draw the row at point."
   (when-let* ((n (get-text-property (point) 'strata-row)) ((< n (length strata-timeline--rows)))
               (row (aref strata-timeline--rows n)))
-    (put-text-property (point) (line-end-position) 'display (strata-timeline--draw-row row n))))
+    (add-text-properties
+     (point) (line-end-position)
+     (list 'display (strata-timeline--draw-row row n) 'strata-ready nil
+           ;; Emacs finds the pixels of an image again only under a face with
+           ;; the colours they were made for, and what is made ahead is made
+           ;; for the frame's.  A buffer with a background of its own would
+           ;; have each row made twice.
+           'face (list :foreground (face-foreground 'default nil t) :background (face-background 'default nil t))))))
+
+;;;; Drawn before they come into sight
+
+;; To turn a row into pixels takes 12 ms, most of it for its words; the head
+;; takes 30.  A frame of a smooth movement has 16.  So the rows beyond both
+;; edges are made ready in the pauses between two events, and while the wheel
+;; turns nothing else is drawn: a card is chosen when it rests.
+
+(defcustom strata-timeline-ahead 40
+  "How many rows beyond the window's edges are drawn before they are seen.
+0 draws each as it comes into sight, which makes scrolling jerk."
+  :type 'natnum :group 'strata)
+
+;; These are only in an Emacs that shows images.
+(defvar image-cache-eviction-delay)
+(declare-function image-size "image.c" (spec &optional pixels frame))
+(declare-function pixel-scroll-precision-scroll-up "pixel-scroll" (delta))
+(declare-function pixel-scroll-precision-scroll-down "pixel-scroll" (delta))
+
+(defvar strata-timeline--gliding nil "Non-nil while the rows glide: nothing else is drawn.")
+
+(defun strata-timeline--prepare-soon ()
+  "Draw rows ahead as soon as Emacs has nothing else to do."
+  (unless (or (timerp strata-timeline--preparing) (zerop strata-timeline-ahead) (not (display-graphic-p)))
+    (setq strata-timeline--preparing (run-with-timer 0.004 nil #'strata-timeline--prepare (current-buffer)))))
+
+(defun strata-timeline--ready-p (pos)
+  "Non-nil if the row at POS is drawn and Emacs still has its pixels."
+  (when-let* ((time (get-text-property pos 'strata-ready)))
+    (or (not (numberp image-cache-eviction-delay))
+        (< (- (float-time) time) (/ image-cache-eviction-delay 2.0)))))
+
+(defun strata-timeline--next-unready (window)
+  "The row nearest to the edges of WINDOW that is to be drawn, or nil."
+  (let ((down (window-start window)) (up (window-start window)) (end (window-end window)) found)
+    (save-excursion
+      (goto-char down)
+      (while (and (not found) (< (point) end) (not (eobp)))
+        (if (strata-timeline--ready-p (point)) (forward-line 1) (setq found (point))))
+      (setq down (point))
+      (cl-loop repeat strata-timeline-ahead until found do
+               (goto-char down)
+               (cond ((eobp)) ((strata-timeline--ready-p (point)) (forward-line 1) (setq down (point)))
+                     (t (setq found (point))))
+               (goto-char up)
+               (when (and (not found) (zerop (forward-line -1)))
+                 (setq up (point))
+                 (unless (strata-timeline--ready-p (point)) (setq found (point))))))
+    found))
+
+(defun strata-timeline--prepare-chosen ()
+  "Have the pixels of the rows around the chosen one as they look when chosen."
+  (when-let* ((n (car strata-timeline--chosen)) (side (cdr strata-timeline--chosen)))
+    (dolist (at (list (1+ n) (1- n) (+ n 2) (- n 2)))
+      (when-let* (((not (input-pending-p))) ((< -1 at (length strata-timeline--rows)))
+                  (row (aref strata-timeline--rows at)) ((not (plist-get row :gap))))
+        (let ((strata-timeline--chosen (cons at (if (plist-get row side) side (if (eq side :left) :right :left)))))
+          (image-size (strata-timeline--draw-row row at) t))))))
+
+(defun strata-timeline--prepare (buffer)
+  "Draw rows of BUFFER ahead for a few milliseconds, and go on later."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq strata-timeline--preparing nil)
+      (when-let* (((not strata-timeline--gliding))
+                  (window (get-buffer-window buffer 'visible)) (stop (+ (float-time) 0.006)))
+        (with-selected-frame (window-frame window)
+          (let (at)
+            (while (and (not (input-pending-p)) (< (float-time) stop)
+                        (setq at (strata-timeline--next-unready window)))
+              (save-excursion
+                (goto-char at)
+                (with-silent-modifications
+                  (unless (get-text-property at 'display) (strata-timeline--draw-line))
+                  (let ((image (get-text-property at 'display)))
+                    (when (eq (car-safe image) 'image) (image-size image t)))
+                  (put-text-property at (min (point-max) (1+ (line-end-position))) 'strata-ready (float-time)))))
+            (if (strata-timeline--next-unready window) (strata-timeline--prepare-soon)
+              (unless strata--rest (strata-timeline--prepare-chosen)))))))))
+
+(defun strata-timeline--set-head-soon ()
+  "Draw the head when no further step follows."
+  (when (timerp strata-timeline--head-timer) (cancel-timer strata-timeline--head-timer))
+  (setq strata-timeline--head-timer
+        (run-with-timer 0.12 nil (lambda (buffer)
+                                   (when (buffer-live-p buffer)
+                                     (with-current-buffer buffer
+                                       (setq strata-timeline--head-timer nil)
+                                       (if strata-timeline--gliding (strata-timeline--set-head-soon)
+                                         (strata-timeline--set-head)
+                                         (force-mode-line-update)))))
+                        (current-buffer))))
+
+(defun strata-timeline--scroll-p (command)
+  "Non-nil if COMMAND moves the window and not point."
+  (and (symbolp command) command (string-search "scroll" (symbol-name command)) t))
+
+(defun strata-timeline--rest-now ()
+  "Choose where scrolling ended, before a command that asks for it."
+  (when (and strata--rest (not (strata-timeline--scroll-p this-command)))
+    (cancel-timer strata--rest)
+    (setq strata--rest nil)
+    (strata-timeline--moved-to)))
+
+(defun strata-timeline--rested (buffer)
+  "Choose the card point is at in BUFFER: the wheel rests."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq strata--rest nil)
+      ;; Point is the window's own while another one is selected.
+      (when-let* ((window (get-buffer-window buffer 'visible)))
+        (with-selected-window window (strata-timeline--moved-to) (strata--moved)))
+      (strata-timeline--prepare-soon))))
 
 (defun strata-timeline--redraw (&rest lines)
   "Draw the rows LINES again, if they had been."
@@ -839,9 +974,18 @@ Those of the mouse are in strata-mouse.el.")
         (put-text-property (line-beginning-position) (line-end-position) 'strata-turn turn))
       (unless (equal old strata-timeline--chosen)
         (strata-timeline--redraw (car old) n)
-        (strata-timeline--set-head)))))
+        (strata-timeline--set-head-soon)
+        (strata-timeline--prepare-soon)))))
 
 (defun strata-timeline--moved ()
+  "Choose the card point is at after a command; after scrolling, once it rests."
+  (when (derived-mode-p 'strata-timeline-mode)
+    (when strata--rest (cancel-timer strata--rest) (setq strata--rest nil))
+    (if (not (strata-timeline--scroll-p this-command)) (strata-timeline--moved-to)
+      (strata-timeline--prepare-soon)
+      (setq strata--rest (run-with-timer 0.15 nil #'strata-timeline--rested (current-buffer))))))
+
+(defun strata-timeline--moved-to ()
   "Choose the card in the line point is in now."
   (when (derived-mode-p 'strata-timeline-mode)
     (when (and (eobp) (bolp) (not (bobp))) (forward-line -1))
@@ -853,6 +997,47 @@ Those of the mouse are in strata-mouse.el.")
       (unless (or (null n) (eql n (car strata-timeline--chosen)))
         (strata-timeline--choose (or (cdr strata-timeline--chosen) :right))))))
 
+(defcustom strata-timeline-glide 0.14
+  "How many seconds the rows glide to one outside the window; 0: they jump."
+  :type 'number :group 'strata)
+
+(defun strata-timeline--pixels (from to)
+  "How high the rows FROM up to, but without, TO are together."
+  (save-excursion
+    (goto-char (point-min))
+    (forward-line from)
+    (cl-loop repeat (- to from)
+             unless (get-text-property (point) 'display) do (with-silent-modifications (strata-timeline--draw-line))
+             sum (let ((image (get-text-property (point) 'display)))
+                   (if (eq (car-safe image) 'image) (cdr (image-size image t)) (frame-char-height)))
+             do (forward-line 1))))
+
+(defun strata-timeline--away (row)
+  "How many pixels to scroll until ROW is in sight as a whole: down is positive."
+  (let* ((top (or (get-text-property (window-start) 'strata-row) 0)) (hidden (window-vscroll nil t))
+         ;; The pause above the first belongs to it.
+         (row (if (= row 1) 0 row)))
+    (cond ((> (abs (- row top)) 60) 0)
+          ((<= row top) (- (+ (strata-timeline--pixels row top) hidden)))
+          (t (max 0 (- (strata-timeline--pixels top (1+ row)) hidden (window-body-height nil t)))))))
+
+(defun strata-timeline--glide (row)
+  "Scroll softly until ROW is in sight.  A key ends it where it is."
+  (when (and (display-graphic-p) (> strata-timeline-glide 0) (eq (window-buffer) (current-buffer)))
+    (require 'pixel-scroll)
+    (let ((strata-timeline--gliding t) (all (strata-timeline--away row)) (begin (float-time)) (done 0))
+      (when (< 0 (abs all) (* 2 (window-body-height nil t)))
+        (condition-case nil
+            (while (and (/= done all) (not (input-pending-p)))
+              (let* ((part (min 1.0 (/ (- (float-time) begin) strata-timeline-glide)))
+                     (to (round (* all (- 1 (expt (- 1 part) 3))))) (move (- to done)))
+                (cond ((> move 0) (pixel-scroll-precision-scroll-down move))
+                      ((< move 0) (pixel-scroll-precision-scroll-up (- move))))
+                (setq done to)
+                (redisplay)
+                (when (< part 1.0) (sit-for 0.006 t))))
+          ((beginning-of-buffer end-of-buffer) nil))))))
+
 (defun strata-timeline--step (n test)
   "Go N rows on, over those for which TEST, called with a row, is nil."
   (let ((at (or (get-text-property (line-beginning-position) 'strata-row) 0)) (way (if (< n 0) -1 1)) found)
@@ -861,9 +1046,15 @@ Those of the mouse are in strata-mouse.el.")
                                  when (funcall test (aref strata-timeline--rows i)) return i)))
         (setq at next found t)))
     (unless found (user-error (if (< n 0) "This is the newest" "This is the oldest (+ looks further back)")))
+    ;; Chosen at once; the window comes after it.
+    (save-excursion
+      (goto-char (point-min))
+      (forward-line at)
+      (strata-timeline--moved-to))
+    (strata-timeline--glide at)
+    (strata-timeline--prepare-soon)
     (goto-char (point-min))
     (forward-line at)
-    (strata-timeline--moved)
     ;; The pause above belongs to it.
     (when (and (= 1 at) (= (window-start) (point))) (set-window-start nil (point-min)))))
 
