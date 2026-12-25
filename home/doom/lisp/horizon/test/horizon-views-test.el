@@ -1809,5 +1809,38 @@ one key puts everything back.  Answers to exercises are left alone."
     (should (= 290.0 (nth 0 heights)))
     (should (= 151.0 (nth 1 heights)))))
 
+(ert-deftest horizon/the-manual-says-what-there-is ()
+  "The manual has every part, action and word read off the code, and is
+Org that can be made into a manual."
+  (require 'horizon-manual)
+  (horizon-test--with-state
+    (let ((text (horizon-manual-text)))
+      ;; Nothing is left to fill in.
+      (should-not (string-match-p "^# \\(PARTS\\|ACTIONS\\|WORDS\\|COMMANDS\\|OPTIONS\\)$" text))
+      (dolist (part horizon-ui-parts)
+        (should (string-search (format "*** The part %s\n" (car part)) text)))
+      (dolist (action horizon-ui-actions)
+        (should (string-search (format "- ~%s~ :: " (car action)) text)))
+      (should (string-search "~state~" text))
+      (should (string-search "- ~M-x horizon-review~" text))
+      (should (string-search "- ~horizon-gamification~ :: " text))
+      ;; No heading by accident, and nobody's home.
+      (should-not (string-match-p "^\\*+ \\*" text))
+      (should-not (string-search (expand-file-name "~") text))
+      ;; Written once; written again only when it changed.
+      (let* ((file (horizon-manual-org))
+             (time (file-attribute-modification-time (file-attributes file))))
+        (should (string-prefix-p (expand-file-name "manual/" horizon-state-directory) file))
+        (horizon-manual-org)
+        (should (equal time (file-attribute-modification-time (file-attributes file)))))
+      ;; Org takes it.
+      (require 'ox-texinfo)
+      (let ((texinfo (with-temp-buffer
+                       (insert text)
+                       (let ((org-inhibit-startup t)) (delay-mode-hooks (org-mode)))
+                       (org-export-as 'texinfo nil nil nil '(:with-broken-links mark)))))
+        (should (string-search "@node The part slider" texinfo))
+        (should-not (string-search "BROKEN LINK" texinfo))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

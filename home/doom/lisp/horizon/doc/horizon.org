@@ -1,0 +1,396 @@
+#+title: Horizon
+#+subtitle: Learn anything, composed for you, inside Emacs
+#+author: Wolfhard Prell
+#+language: en
+#+options: toc:t num:t H:3 ':t
+#+texinfo_filename: horizon.info
+#+texinfo_dir_category: Emacs
+#+texinfo_dir_title: Horizon: (horizon)
+#+texinfo_dir_desc: Courses composed for one learner, and what they are made of
+
+Horizon makes courses for one learner.  You say in your own words what
+you want to learn; a model asks what it must know about you, plans a
+course and composes every lesson from parts: text, figures you can touch,
+exercises of many kinds.  What is composed is a file of yours and works
+without the model and without a network.  What you answered comes back
+for review when it is about to fade.
+
+The source of this manual is =doc/horizon.org=.  The chapters from
+[[*The parts]] on are read off the code when the manual is made, so they say
+what your Horizon has.  =M-x horizon-info= opens it.
+
+* First steps
+
+1. =M-x horizon= (=SPC L L= in this configuration) shows the home view:
+   your courses and what is due for review.
+2. =o= there, or =M-x horizon-new-course= (=SPC L n=), asks what you want
+   to learn.  Say it as you would say it to a person: "I want to read
+   sheet music, I play guitar by ear."
+3. Where your words leave something open the model asks a few questions,
+   and may test where you stand.  Answer, skip, or say "I don't know".
+4. The plan of the course appears: units and lessons.  The first lesson is
+   composed while you read the introduction.
+5. In a lesson =c= checks an answer and goes on.  The line at the top
+   always shows what can be done now; =?= shows everything.
+
+Everything in Horizon is made of the same parts, so everything is reached
+the same way: the mouse (point, click, right click), =TAB= and =RET=, the
+line at the top, =m= for the menu of the place the keyboard is on.
+
+* The words
+
+Horizon uses each of these words for one thing only.
+
+- learner :: You.
+- topic :: What a course is about, in your words.
+- course :: What was planned and composed for a topic.  One file.
+- unit :: A part of a course: a handful of lessons that belong together.
+- lesson :: What one sits down for: ten minutes, give or take.
+- step :: One screen of a lesson.
+- concept :: A thing to understand or to be able to do.  Lessons name the
+  concepts they are about; reviews and the map follow them.
+- scheme :: The way a lesson goes about it (predict, then see; a worked
+  example, then one to finish; ...).  The model chooses it for the content
+  and for what worked for you before; no two lessons need be alike.
+- tutor :: Who answers when you ask.
+- part :: A kind of thing a screen is made of: a text, a slider, a plot,
+  an exercise.  One use of a part is a node; a tree of nodes is a view.
+- place :: Whatever in a view can be pointed at, clicked or asked about.
+
+* A lesson
+
+A lesson is worked through step by step.  A bar at the top says how far
+it is.
+
+| Key        | What it does                                              |
+|------------+-----------------------------------------------------------|
+| =c=        | check the answer that waits; then: go on to the next step |
+| =H=        | the next hint                                             |
+| =S=        | skip the step; its open exercises count as missed         |
+| =b=        | back: the step before, as you left it                     |
+| =t=        | the theory of the steps before, below the exercise        |
+| =a=        | ask about what the keyboard is on, or about the step      |
+| =R=        | have the lesson composed anew: easier, harder, in words   |
+| =0=        | put every slider, choice and toggle back to its start     |
+| =TAB=      | the next place; =S-TAB= the one before                    |
+| =RET=      | do what the place does                                    |
+| arrows     | change a slider, move through options                     |
+| =1= ... =9= | choose by number                                         |
+| =m=        | the menu of the place, or of what is selected             |
+| =?=        | everything that can be done here                          |
+| =g r=      | draw again                                                |
+| =q=        | leave; the lesson waits where it was left                 |
+
+With the mouse: a place lights up under the pointer and the echo area
+says what it is and what a click and a right click do.  The right click
+opens the menu of the place, which always ends with what the line at the
+top offers.  Figures have places inside: a bar, a point of a curve, a day
+of a calendar.
+
+** Answers, hints and misses
+
+An exercise is checked with =c= or its button.  What was wrong is said,
+and why.  A step with a miss comes back once, a few steps on.  Where an
+exercise has hints, the next one appears by itself when nothing was
+answered for a while (after 45 and 100 seconds; =horizon-hint-delays=,
+or "Hints that come by themselves" in the settings).
+
+** Back, and the theory again
+
+=b= shows the step before exactly as it was left: answers stay answered
+and are not counted again, sliders stay where they were.  =c= leads
+forward again.  A lesson taken up again in the middle has the way back
+open as well.
+
+While an exercise waits, =t= opens what was explained in the steps before
+in a window below it, without the exercises.  There =p= and =n= walk
+through the steps and =q= closes.  In a review it shows the lesson the
+exercise came from.
+
+** Sliders and choices
+
+A slider, a choice or a toggle that was changed shows a small mark after
+it; a click on it puts that one back.  =0= puts all of them back.
+
+** Composed anew
+
+A lesson that was too hard, too easy or simply not to your liking is
+composed anew with =R=, or with the buttons at its end: easier, harder,
+or as you say in your own words.  The version before is told to the
+model, so that "easier" has something to be easier than.
+
+* Asking
+
+Whatever is on screen can be asked about: a sentence, a bar of a chart,
+an option, an answer that was marked wrong.  You say only what you want;
+the course, the lesson, the step as it is on screen, what you answered
+and the thing you point at go along by themselves.
+
+- =a= in a lesson, on the place the keyboard is on;
+- a right click on any place;
+- Embark on a place, then =H=;
+- =M-x horizon-ask-this= (=SPC L a=) in any buffer: the region, or what
+  is at point.
+
+The menu offers: explain this (=e=), say it more simply (=s=), go deeper
+(=d=), another example (=x=), show it as a picture (=v=), why is it so or
+why was I wrong (=w=), test me on this (=t=), and a question in your own
+words (=q=).  The kinds are yours to change: =horizon-ask-kinds=.
+
+One conversation belongs to each lesson, so a later question builds on
+the earlier ones.  The answer is composed from the same parts lessons are
+made of and shown beside the lesson.  There =K= keeps an answer in the
+course file, where it is there without a model; =[= and =]= go through
+the answers; =q= closes.
+
+* Review
+
+What you answered is remembered with the day it is likely to fade, by
+the FSRS method.  =r= on the home view, or =M-x horizon-review=
+(=SPC L r=), goes through what is due.  A review shows the exercise with
+what it refers to, and nothing else of its step.
+
+- =horizon-fsrs-retention= :: the chance to recall a thing at which it is
+  shown again; 0.9 from the start.  Higher means more reviews.
+- =horizon-day-starts= :: the hour a day begins (4): what is done after
+  midnight counts for the day before.
+
+* The views
+
+Every view is headed by its icon and its name.  A click on the icon leads
+home, a right click offers every view.
+
+| View                   | Key       | What it shows                                   |
+|------------------------+-----------+-------------------------------------------------|
+| Horizon (home)         | =SPC L L= | your courses, what is due                       |
+| Map of concepts        | =SPC L m= | what you know, what is due, what can come next  |
+| Timeline               | =SPC L t= | what you did, day by day                        |
+| Analytics              | =SPC L s= | how learning goes, how lessons were composed    |
+| Points and level       | =SPC L l= | how the points came about, and what follows     |
+| What is being made     | =SPC L P= | the requests that wait, how far every course is |
+| What the model took    | =SPC L U= | tokens, time and worth, in depth                |
+| Parts                  | =SPC L p= | every part, to try out                          |
+| Shelves                | =SPC L S= | courses others made, to take in                 |
+| What Horizon remembers | =SPC L R= | notes about you that go with every request      |
+| Removed courses        | =SPC L X= | what was removed, to bring back                 |
+| Settings               | =SPC L ,= | how Horizon is for you                          |
+| Horizon itself         | =SPC L ?= | what there is of it here, and where it lies     |
+
+The keys are those of this configuration; [[*Every command]] lists all
+commands with the keys they have in your Emacs.
+
+* Writing to the model
+
+Wherever Horizon asks for words that go to the model (a new course,
+something to read, a question, a wish for a lesson), they are read the
+same way.
+
+- =C-c '= :: write it in a buffer of its own; =C-c C-c= takes it, =C-c C-k=
+  throws it away.
+- =@= :: keywords, completed as you type:
+  - =@model:NAME= :: who answers this, and what is made from it
+  - =@effort:LEVEL= :: how hard it thinks
+  - =@file:PATH= :: a file goes along as material (a PDF as its text)
+  - =@buffer:NAME= :: a buffer goes along
+  - =@region= :: what is selected where you came from goes along
+  - =@lang:LANGUAGE= :: the language everything is written in
+  - =@scope:SIZE= :: how large a course is to be (=quick=, =standard=, =deep=)
+  - =@pdf= :: something to read is set as a PDF
+- =C-c m=, =C-c e=, =C-c f= :: pick a model, an effort, a file.
+- =C-r= :: an earlier prompt; =M-p= and =M-n= go through them.
+- =C-c ?= :: all of this, said.
+
+A keyword is taken out of the words before they are sent.  What =@model=
+and =@effort= say holds for everything the prompt sets off: the questions
+before a course, its plan and its lessons.
+
+* The model
+
+Horizon asks through the agent backend of familiar, so what it asks goes
+on your subscription, not on a paid interface.
+
+With nothing chosen it asks for =opus=, the agent's own name for the
+newest Opus, which goes on to a new version by itself.
+=M-x horizon-select-model= (=SPC L M=) and the settings offer the newest
+of the other families the same way, exact versions for whoever wants one
+and no later, and any name typed.  =M-x horizon-select-effort= (=SPC L E=)
+sets how hard it thinks.
+
+What is being made is shown in the mode line (=horizon-indicator=) and in
+detail in "What is being made".  Composing goes on beside your work; you
+are told when something that took long is done.
+
+* What Horizon remembers about you
+
+Notes about you go with every request: what you know already, what you
+mix up, how you like things explained.  You write them
+(=M-x horizon-remember=, =SPC L N=), and the model may add one when you
+say something that lasts.  All of them are in "What Horizon remembers"
+(=SPC L R=), where each can be forgotten and brought back, and in a file
+you can change by hand.  Whether the model notes things by itself is a
+switch there.
+
+=M-x horizon-introduce-yourself= (=SPC L y=) tells Horizon who you are in
+a few sentences; all of it is optional.
+
+* More ways to learn
+
+** Introductions
+
+A course begins with an introduction, and there is more than one way to
+begin: half a minute or a full theory, a story, a thing to play with, a
+paper to read.  =M-x horizon-introduction-kinds= (=SPC L b=) begins a
+course another way.  Which kind a new course begins with is learned from
+what you choose (=horizon-introduction-kind=).
+
+** Something to read
+
+=M-x horizon-write-material= (=SPC L d=) has something written for you as
+you ask for it: an Org file, or with =@pdf= a PDF that opens in the PDF
+reader of this Emacs.  =SPC L D= opens what was written.
+
+** Tutors
+
+A tutor is who answers when you ask: a name, a role, a manner, rules, and
+a knowledge base it draws on first.  =M-x horizon-new-tutor= (=SPC L T=)
+makes one from your words; a file or a region can be handed over as what
+it knows.  =M-x horizon-choose-tutor= (=SPC L u=) chooses who answers.  A
+tutor is an Org file made to be read and changed.
+
+** Learn later
+
+=M-x horizon-want= (=SPC L w=) notes a topic for later; it waits on the
+home view.
+
+** A course on what is here
+
+=SPC L c= has a course made on what you are looking at: the kind of
+buffer, with the keys as they are bound here.
+
+* Courses as files
+
+** Giving and taking
+
+A course is one Org file.  =M-x horizon-export-course= (=SPC L e=) writes
+it without what is yours alone; =M-x horizon-import-course= (=SPC L i=)
+takes one in, with a name of its own and no progress, and asks first when
+the course brings Emacs Lisp.
+
+A shelf is a git repository of course files.  =M-x horizon-shelves=
+(=SPC L S=) adds shelves by their address, looks through them and takes
+courses in.  Putting a course on a shelf commits it there and never
+pushes: publishing is yours.
+
+** Removing
+
+=M-x horizon-remove-course= (=SPC L x=) removes a course from the home
+view and keeps its file; =SPC L z= brings it back, and "Removed courses"
+lists them.  Deleting for good is a second, separate step.
+
+** The file
+
+#+begin_example
+,#+title: Sourdough from scratch
+,#+topic: baking sourdough bread
+,* Unit: The starter
+,** Lesson: What lives in the jar
+:PROPERTIES:
+:ID: starter-1
+:OBJECTIVE: Explain why a starter rises and falls.
+:CONCEPTS: wild-yeast feeding-cycle
+:END:
+,*** Step 1
+,#+begin_src lisp-data
+(:type stack :children (...))
+,#+end_src
+#+end_example
+
+A step is a tree of nodes, written as Lisp data: =(:type NAME :id "ID"
+:props (...) :children (...))=.  It is read, checked against the parts,
+and drawn.  What is wrong with a tree is said, not guessed around.
+[[*The parts]] lists every part with its properties.
+
+** Things that follow other things
+
+A property may be an expression instead of a value: =(:expr (* 2 (state
+"speed")))=.  =(state "ID")= is what the part with that id holds now, so
+a text can work something out from a slider, and a plot can change its
+shape.  The expression language can say nothing that reads a file, calls
+a command or runs without end; see [[*The words of expressions]].
+
+A lesson may also bring Emacs Lisp: =(:lisp FORM)= as a value, a =lisp=
+action, parts of its own.  That is what lets a lesson practise in real
+buffers.  It is on from the start for what your own model composes and
+asked about for courses taken in; "Emacs Lisp in lessons" in the
+settings, or =horizon-author-lisp=, switches it off.
+
+* Points, levels, and how much of a game it is
+
+From the start Horizon counts quietly: points for answers and lessons,
+and a level.  =horizon-gamification=, or "How much of a game" in the
+settings:
+
+- =off= :: nothing is counted for show.
+- =minimal= :: points and a level.
+- =full= :: also the days in a row and what was reached.
+
+The level on the home view can be pointed at and clicked: "Points and
+level" (=SPC L l=) shows how the points came about day by day, the weeks
+side by side, on which weekdays and at which hours most is done, and what
+follows from it.  It is worked out from what is recorded anyway and asks
+no model.
+
+Energy (a miss costs one, time and reviews bring it back) and a mascot on
+the home view are further switches in the settings, both off unless you
+want them.
+
+* Where things lie
+
+"Horizon itself" (=SPC L ?=) shows the directories with what is in them
+and opens each.
+
+- =horizon-directory= :: the courses, one Org file each.
+- =horizon-state-directory= :: what you remember and when it is due, your
+  settings, the log, the notes about you.
+- =horizon-material-directory= :: what was written for you to read.
+- =horizon-tutor-directory= :: the tutors.
+- =horizon-shelf-directory= :: the shelves.
+
+* The parts
+
+Lessons, answers and Horizon's own views are composed from these.  "Parts"
+(=SPC L p=) shows each of them alive, to try out.
+
+# PARTS
+
+* Actions
+
+What a click on a place does is an action: a list of its name and its
+arguments, as in =(set "speed" 4)=.
+
+# ACTIONS
+
+* The words of expressions
+
+# WORDS
+
+* Every command
+
+# COMMANDS
+
+* Every option
+
+=M-x customize-group RET horizon= shows them with their whole
+descriptions.
+
+# OPTIONS
+
+* Index of commands
+:PROPERTIES:
+:INDEX: fn
+:END:
+
+* Index of options
+:PROPERTIES:
+:INDEX: vr
+:END:
