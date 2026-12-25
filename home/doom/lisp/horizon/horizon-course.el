@@ -40,6 +40,7 @@
 (require 'horizon-ui-draw)
 (require 'horizon-ui-parts)
 (require 'horizon-ui-figure)
+(require 'horizon-ui-scene)
 (require 'horizon-ui-exercise)
 (require 'horizon-icon)
 
@@ -403,7 +404,7 @@ composed anew here."
 
 ;;;; The introduction of a course
 
-(defconst horizon-introduction-figures '(chart drawing flow graph heat plot timeline)
+(defconst horizon-introduction-figures '(chart drawing flow graph heat plot scene timeline)
   "The parts that count as a picture in the introduction of a course.")
 
 (defun horizon-introduction-checked (tree)

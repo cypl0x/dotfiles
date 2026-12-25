@@ -1402,5 +1402,54 @@ again and left out, one that is wanted now is not asked for twice."
       (dolist (words '("Horizon itself" "Everything there is" "What the model took" "Where it lies" "Courses"))
         (should (string-search words text))))))
 
+(ert-deftest horizon/a-scene-is-built-from-solids-one-can-touch ()
+  (require 'horizon-ui-scene)
+  (let* ((scene (plist-get (cdr (assq 'scene horizon-ui-parts)) :example))
+         (things (plist-get (plist-get scene :props) :things))
+         (context (list :width 90 :frontend 'graphical :state #'ignore :spots (list nil))))
+    ;; Every solid has faces, from far to near; a box shows three.
+    (dolist (shape horizon-ui-scene-shapes)
+      (should (horizon-ui-scene--faces (list :shape shape :at '(0 0 0) :size '(1 1 1) :to '(2 0 0)) 0)))
+    (should (equal '(top left right)
+                   (mapcar #'car (horizon-ui-scene--faces '(:shape box :at (0 0 0) :size (1 1 1)) 0))))
+    ;; x runs to the lower right, y to the lower left, z up.
+    (should (> (car (horizon-ui-scene--flat '(1 0 0))) 0))
+    (should (< (car (horizon-ui-scene--flat '(0 1 0))) 0))
+    (should (< (cdr (horizon-ui-scene--flat '(0 0 1))) 0))
+    ;; The outline of a square is its four corners.
+    (should (= 4 (length (horizon-ui-scene--hull '((0 . 0) (2 . 0) (2 . 2) (0 . 2) (1 . 1))))))
+    ;; What is nearer is drawn later; what lies flat is under what stands.
+    (should (< (horizon-ui-scene--depth '(:shape box :at (0 0 0))) (horizon-ui-scene--depth '(:shape box :at (2 2 0)))))
+    (should (< (horizon-ui-scene--depth '(:shape arrow :at (5 5 0) :to (6 5 0)))
+               (horizon-ui-scene--depth '(:shape box :at (0 0 0)))))
+    ;; The picture: every named solid is a place with its outline, the nearest first.
+    (pcase-let ((`(,body ,width ,height ,areas) (horizon-ui-scene--svg scene context 0)))
+      (should (string-match-p "<path" body))
+      (should (string-match-p "<ellipse" body))
+      (should (and (> width 100) (> height 100)))
+      (should (= 4 (length areas)))
+      (should (eq 'poly (car (car (car areas)))))
+      (should (= 4 (length (car (plist-get context :spots)))))
+      (should (equal "Code" (plist-get (cdr (car (car (plist-get context :spots)))) :title))))
+    ;; A gear that spins is another picture a moment later; the places stay.
+    (should-not (equal (car (horizon-ui-scene--svg scene context 0)) (car (horizon-ui-scene--svg scene context 0.5))))
+    (should-not (nth 3 (horizon-ui-scene--svg scene context 0.5)))
+    ;; What is wrong with one is said.
+    (should-not (horizon-ui-scene--problems scene))
+    (should (= 3 (length (horizon-ui-scene--problems
+                          '(:type scene :props (:text "x" :things ((:shape box :at (0 0 0) :name "a")
+                                                                   (:shape box :at "here" :name "a")
+                                                                   (:shape arrow :at (0 0 0)))))))))
+    ;; Without pictures it is its words and its parts; the chosen one is told.
+    (let* ((terminal (list :width 90 :frontend 'terminal :state (lambda (name) (and (equal name "compiler") "Parser"))
+                           :spots (list nil)))
+           (text (mapconcat #'substring-no-properties
+                            (funcall (plist-get (cdr (assq 'scene horizon-ui-parts)) :draw) scene terminal) "\n")))
+      (should (string-search "[A compiler as a small machine" text))
+      (should (string-search "- Source: What you write" text))
+      (should (string-search "\nParser Reads the text" text)))
+    (should (= 5 (length things)))
+    (should (memq 'scene horizon-introduction-figures))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here
