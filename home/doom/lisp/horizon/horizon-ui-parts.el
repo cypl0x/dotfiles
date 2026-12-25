@@ -548,7 +548,8 @@ each step before it is shown."
           (tone (enum plain note tip warning good bad example insight question)
                 "Its weight: with a tone it is filled, the one thing to do next; plain it is quiet."
                 :default plain)
-          (info string "Words for the echo area: what it does."))
+          (info string "Words for the echo area: what it does.")
+          (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
   :example (:type button :props (:label "Start over" :action (set "speed" 0)))
   :draw (lambda (node context)
           (let ((label (horizon-ui-value node :label context "")))
@@ -559,7 +560,8 @@ each step before it is shown."
                                    :face (if (memq (horizon-ui-prop node :tone 'plain) '(plain nil))
                                              'horizon-ui-button
                                            'horizon-ui-chosen)
-                                   :title label :info (horizon-ui-prop node :info) :does "do it")))))
+                                   :title label :info (horizon-ui-prop node :info) :does "do it"
+                                   :menu (horizon-ui-prop node :menu))))))
 
 (horizon-ui-define choice
     "One of several to choose, with no right or wrong: a setting that other

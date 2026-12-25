@@ -41,6 +41,7 @@
 (declare-function horizon-progress "horizon-views")
 (declare-function horizon-usage "horizon-usage")
 (declare-function horizon-course-usage "horizon-usage")
+(declare-function horizon-versions-emit "horizon-versions")
 (declare-function horizon-introduce-yourself "horizon-views" (words))
 
 (defconst horizon-home-buffer "*horizon-home*")
@@ -57,6 +58,10 @@
       :props (:label ,(concat (cond (done "✓ ") (ready "▸ ") (t "… ")) (plist-get lesson :title))
               :tone ,(cond (done 'good) (ready 'plain) (t 'question))
               :action (emit lesson ,(plist-get course :id) ,(plist-get lesson :id))
+              :menu (,@(when ready
+                         `(("Customize it, in my words…"
+                            . (emit versions lesson-customize ,(plist-get course :id) ,(plist-get lesson :id)))))
+                     ("Its timeline" . (emit versions lesson-timeline ,(plist-get course :id) ,(plist-get lesson :id))))
               :info ,(concat (or (plist-get lesson :objective) "")
                              (cond (done "  (done; once more)") (ready "")
                                    (t "  (not composed yet: it is made when you open it, or with all the others at once)")))))))
@@ -139,6 +144,10 @@ button that has all of them made at once, so that nothing waits later."
                                :info "The picture the course is known by: have one drawn, or choose one"))
          (:type button :props (:label "Open the file" :action (emit file ,id)
                                :info "The course is an Org file you can read and change"))
+         (:type button :props (:label "Customize…" :action (emit versions course-customize ,id)
+                               :info "Say in your words what should be different about the plan: more, less, another order, another weight. What it was before is kept in its timeline"))
+         (:type button :props (:label "Timeline" :action (emit versions course-timeline ,id)
+                               :info "The states this course was in, each to read and to bring back"))
          (:type button :props (:label "Tokens" :action (emit course-usage ,id)
                                :info "What the model took for this course, lesson by lesson, and of what its requests were made"))
          (:type button :props (:label "Give away" :action (emit export ,id)
@@ -381,6 +390,7 @@ by its key; with a prefix argument one is chosen."
     ('progress (require 'horizon-views) (horizon-progress))
     ('usage (require 'horizon-usage) (horizon-usage))
     ('course-usage (require 'horizon-usage) (horizon-course-usage (horizon-course (car arguments))))
+    ('versions (require 'horizon-versions) (apply #'horizon-versions-emit arguments))
     ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
     ;; The mascot jumps and says its next remark; then it is as it was.

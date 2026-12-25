@@ -114,7 +114,7 @@ that suits its title, topic and summary, the same every time."
     (dolist (key '(:topic :summary :created :origin :tutor))
       (when-let* ((value (plist-get course key)))
         (insert (format "#+%s: %s\n" (substring (symbol-name key) 1) (horizon--one-line value)))))
-    (let ((more (cl-loop for key in '(:icon :profile :concepts :asked :wishes :material)
+    (let ((more (cl-loop for key in '(:icon :profile :concepts :asked :wishes :material :changes)
                          when (plist-get course key) append (list key (plist-get course key)))))
       (when more
         (insert "\n#+name: about\n#+begin_src lisp-data\n" (horizon--print more) "\n#+end_src\n")))
@@ -214,7 +214,7 @@ A course that was removed is not written."
                      ;; Only what such a block is for: a file from
                      ;; someone else does not set where the course is kept.
                      (cl-loop for (key value) on data by #'cddr
-                              when (memq key '(:icon :profile :concepts :asked :wishes :material :introduction
+                              when (memq key '(:icon :profile :concepts :asked :wishes :material :changes :introduction
                                                :introduction-kind :introductions :reading))
                               do (setq course (plist-put course key value)))))))
            ((and lesson (looking-at "^#\\+begin_src emacs-lisp"))
@@ -515,7 +515,7 @@ built on goes along only when MATERIAL is non-nil."
   (let* ((copy (copy-tree course))
          (coding-system-for-write 'utf-8-unix))
     ;; What was written to read are files on this machine.
-    (dolist (key (append '(:profile :asked :wishes :file :reading) (unless material '(:material))))
+    (dolist (key (append '(:profile :asked :wishes :changes :file :reading) (unless material '(:material))))
       (setq copy (plist-put copy key nil)))
     (dolist (lesson (horizon-course-lessons copy))
       (dolist (key '(:kept :wishes))

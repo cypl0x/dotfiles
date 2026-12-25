@@ -68,6 +68,10 @@
 (autoload 'horizon-progress "horizon-views" nil t)
 (autoload 'horizon-usage "horizon-usage" nil t)
 (autoload 'horizon-course-usage "horizon-usage" nil t)
+(autoload 'horizon-course-customize "horizon-versions" nil t)
+(autoload 'horizon-lesson-customize "horizon-versions" nil t)
+(autoload 'horizon-course-timeline "horizon-versions" nil t)
+(autoload 'horizon-lesson-timeline "horizon-versions" nil t)
 (autoload 'horizon-itself "horizon-views" nil t)
 (autoload 'horizon-removed "horizon-views" nil t)
 (autoload 'horizon-notebook "horizon-views" nil t)
@@ -212,6 +216,10 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "What is being made, in detail"  "P" #'horizon-progress
        :desc "What the model took, in depth"  "U" #'horizon-usage
        :desc "What a course took, by lesson"  "C" #'horizon-course-usage
+       :desc "Customize a course, in words"   "k" #'horizon-course-customize
+       :desc "Customize a lesson, in words"   "K" #'horizon-lesson-customize
+       :desc "A course's states, to bring back" "v" #'horizon-course-timeline
+       :desc "A lesson's states, to bring back" "V" #'horizon-lesson-timeline
        :desc "Horizon itself: what, where"    "?" #'horizon-itself
        :desc "The manual"                     "h" #'horizon-info
        :desc "Points and level, closely"      "l" #'horizon-points

@@ -52,6 +52,9 @@ quietly.  `full': also the days in a row and what was reached."
   :type '(choice (const off) (const minimal) (const full)) :group 'horizon)
 
 (defvar horizon-home-function nil "Called with no argument to show the home view.")
+(autoload 'horizon-lesson-customize "horizon-versions" nil t)
+(autoload 'horizon-lesson-timeline "horizon-versions" nil t)
+
 (defvar horizon-anew-function nil
   "Called with a course, a lesson and a wish to have the lesson composed anew.")
 
@@ -435,6 +438,8 @@ The exercise stays where it is and as it is; q there closes the theory."
                     (funcall horizon-next-lesson-function (horizon-session--get :course))))
     ('again (horizon-session-start (horizon-session--get :course) (horizon-session--get :lesson)))
     ('anew (horizon-session-anew (car arguments)))
+    ('customize (call-interactively #'horizon-lesson-customize))
+    ('lesson-timeline (call-interactively #'horizon-lesson-timeline))
     ('liked (let ((lesson (horizon-session--get :lesson)) (course (horizon-session--get :course)))
               (puthash (horizon-lesson-key course lesson)
                        (list :liked (car arguments) :scheme (plist-get lesson :scheme)
@@ -539,7 +544,13 @@ Where the course does not say, the short name itself in plain words."
                   (:type button :props (:label "Harder" :action (emit anew harder)
                                         :info "Less guidance, questions that need more thought"))
                   (:type button :props (:label "Differently…" :action (emit anew nil)
-                                        :info "Say in your words how this lesson should be"))))))))))
+                                        :info "Say in your words how this lesson should be"))))
+                (:type text :props (:tone dim :text "Or keep it and have only something about it changed; what it was before is kept:"))
+                (:type row :children
+                 ((:type button :props (:label "Customize…" :action (emit customize)
+                                        :info "Say in your words what should be different; the rest of the lesson stays as it is"))
+                  (:type button :props (:label "Its timeline" :tone plain :action (emit lesson-timeline)
+                                        :info "The states this lesson was in, each to bring back"))))))))))
     (goto-char (point-min))
     (setq horizon-ui--focus nil)))
 
@@ -556,6 +567,8 @@ Where the course does not say, the short name itself in plain words."
     (define-key map (kbd "q") #'horizon-session-leave)
     (define-key map (kbd "a") #'horizon-ask)
     (define-key map (kbd "R") #'horizon-session-anew)
+    (define-key map (kbd "C") #'horizon-lesson-customize)
+    (define-key map (kbd "T") #'horizon-lesson-timeline)
     map)
   "Keys of a session.")
 

@@ -69,6 +69,7 @@
 (defvar horizon-places)
 (declare-function horizon-usage "horizon-usage")
 (declare-function horizon-course-usage "horizon-usage")
+(declare-function horizon-versions-emit "horizon-versions")
 (declare-function horizon-place-heading "horizon")
 
 (defun horizon-views--emit (name &rest arguments)
@@ -109,6 +110,7 @@
                          (message "Nothing is there yet: %s" (abbreviate-file-name directory)))))
     ('usage (require 'horizon-usage) (horizon-usage))
     ('usage-span (require 'horizon-usage) (setq horizon-usage-span (car arguments)) (horizon-usage))
+    ('versions (require 'horizon-versions) (apply #'horizon-versions-emit arguments))
     ('course-usage (require 'horizon-usage)
                    (if (car arguments) (horizon-course-usage (horizon-course (car arguments)))
                      (call-interactively #'horizon-course-usage)))

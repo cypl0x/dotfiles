@@ -2073,5 +2073,190 @@ Org that can be made into a manual."
         (should (string-search "@node The part slider" texinfo))
         (should-not (string-search "BROKEN LINK" texinfo))))))
 
+;;;; Customizing, and the states a course was in
+
+(require 'horizon-versions)
+
+(defmacro horizon-views-test--with-record (&rest body)
+  "Run BODY with a record that stands in for strata's: `kept' is what it holds."
+  (declare (indent 0))
+  `(let ((kept nil) (clock 1798240000.0) (strata-record-mode t))
+     (cl-letf (((symbol-function 'strata-record-file)
+                (lambda (file &rest _)
+                  (push (cons (cl-incf clock 60) (with-temp-buffer (insert-file-contents file) (buffer-string)))
+                        kept)
+                  t))
+               ((symbol-function 'strata-file-texts)
+                (lambda (_file)
+                  (let (seen out)
+                    (dolist (entry kept)
+                      (let ((hash (md5 (cdr entry))))
+                        (unless (member hash seen)
+                          (push hash seen)
+                          (push (cons (car entry) hash) out))))
+                    (nreverse out))))
+               ((symbol-function 'strata-file-text)
+                (lambda (hash) (cdr (cl-find hash kept :key (lambda (entry) (md5 (cdr entry))) :test #'equal)))))
+       ,@body)))
+
+(defconst horizon-views-test--customized
+  "{\"scheme\": \"Predict, then hear it.\", \"steps\": [{\"type\": \"stack\", \"children\": [{\"type\": \"text\", \"text\": \"Plants turn light into sugar, as a string turns a bow into sound.\"}]}, {\"type\": \"stack\", \"children\": [{\"type\": \"pick\", \"id\": \"q1\", \"prompt\": \"Which bed for tomatoes?\", \"concept\": \"sun\", \"hints\": [\"Think of noon.\"], \"options\": [{\"text\": \"South\", \"right\": true, \"why\": \"Yes.\"}, {\"text\": \"North\", \"why\": \"Too dark.\"}]}]}]}"
+  "The lesson about light as a model sends it back with an example from music
+and without its last step.")
+
+(ert-deftest horizon/a-lesson-is-customized-and-its-states-are-kept ()
+  "A lesson is changed in words; what it was is kept and comes back."
+  (horizon-views-test--with
+    (horizon-views-test--with-record
+      (let* ((sent nil) (reply horizon-views-test--customized)
+             (horizon-author-function
+              (lambda (prompt system callback) (push (cons prompt system) sent) (funcall callback reply nil)))
+             (course (horizon-course "garden"))
+             (lesson (horizon-course-lesson course "light")))
+        (puthash "garden/light/2/q1" (list :course "garden" :lesson "light" :step 2 :exercise "q1" :concept "sun")
+                 (plist-get (horizon-state) :memories))
+        (puthash "garden/light/3/q2" (list :course "garden" :lesson "light" :step 3 :exercise "q2" :concept "sun")
+                 (plist-get (horizon-state) :memories))
+        ;; Nothing to customize where nothing is composed, and nothing without words.
+        (should-error (horizon-lesson-customize course (horizon-course-lesson course "water") "shorter")
+                      :type 'user-error)
+        (should-error (horizon-lesson-customize course lesson " ") :type 'user-error)
+        ;; The model fails: the lesson is as it was, and can be asked for again.
+        (setq reply nil)
+        (horizon-lesson-customize course lesson "An example from music.")
+        (should (= 3 (length (plist-get (horizon-course-lesson (horizon-course "garden") "light") :steps))))
+        (should-not (horizon-versions-busy-p course lesson))
+        ;; It answers: it got the lesson as it is and the wish.
+        (setq reply horizon-views-test--customized sent nil)
+        (horizon-lesson-customize course lesson "An example from music.")
+        (should (cl-some (lambda (one)
+                           (and (string-search "As it is now" (car one))
+                                (string-search "Hours of sun a tomato wants?" (car one))
+                                (string-search "in their words: An example from music." (car one))))
+                         sent))
+        (let* ((now (horizon-course "garden")) (made (horizon-course-lesson now "light")))
+          (should (equal "Predict, then hear it." (plist-get made :scheme)))
+          (should (= 2 (length (plist-get made :steps))))
+          ;; The course says what was done to it.
+          (should (eq 'lesson (plist-get (car (plist-get now :changes)) :what)))
+          (should (equal "An example from music." (plist-get (car (plist-get now :changes)) :wish)))
+          ;; What is remembered stays for the exercise that is still there.
+          (should (horizon-memory "garden/light/2/q1"))
+          (should-not (horizon-memory "garden/light/3/q2"))
+          ;; Two states of the lesson: the one now, and the one before.
+          (let ((states (horizon-lesson-versions now made)))
+            (should (= 2 (length states)))
+            (should (plist-get (car states) :now))
+            (should (string-search "customized: \"An example from music.\"" (plist-get (car states) :made)))
+            (should (= 3 (length (plist-get (plist-get (cadr states) :lesson) :steps))))
+            ;; The view shows them and what leads on.
+            (horizon-lesson-timeline now made)
+            (should-not problems)
+            (let ((text (horizon-views-test--text)))
+              (should (string-search "Timeline of the lesson \"Light\"" text))
+              (should (string-search "2 steps, 1 exercises" text))
+              (should (string-search "3 steps, 2 exercises" text))
+              (should (string-search "Bring this one back" text))
+              (should (string-search "Customize this lesson…" text)))
+            ;; The one before comes back by its button; the one now is kept.
+            (horizon-views--emit 'versions 'lesson-back "garden" "light" (plist-get (cadr states) :hash))
+            (should-not problems)
+            (let* ((back (horizon-course "garden")) (again (horizon-course-lesson back "light")))
+              (should (= 3 (length (plist-get again :steps))))
+              (should (equal "Predict, then see." (plist-get again :scheme)))
+              (should (eq 'lesson-back (plist-get (car (plist-get back :changes)) :what)))
+              (should (= 3 (length (horizon-lesson-versions back again)))))))
+        ;; The course's timeline tells the same story, newest first.
+        (let* ((now (horizon-course "garden")) (states (horizon-course-versions now)))
+          (should (>= (length states) 3))
+          (should (plist-get (car states) :now))
+          (should (string-search "brought back" (horizon-versions--made-by (plist-get (cadr states) :course)
+                                                                          (plist-get (car states) :course))))
+          (should (member "Other steps in: Light (3; before, 2)"
+                          (horizon-versions-differences (plist-get (cadr states) :course)
+                                                        (plist-get (car states) :course))))
+          (horizon-course-timeline now)
+          (should-not problems)
+          (let ((text (horizon-views-test--text)))
+            (should (string-search "Timeline of \"A garden\"" text))
+            (should (string-search "as it is now" text))
+            (should (string-search "\"Light\" customized: \"An example from music.\"" text))
+            (should (string-search "Read its file" text)))
+          ;; A state is read as the file it was.
+          (horizon-versions-emit 'look "garden" (plist-get (cadr states) :hash))
+          (should (string-search "Predict, then hear it." (buffer-string)))
+          (kill-buffer (current-buffer)))
+        ;; A course that goes to someone else does not tell what was wished.
+        (let ((file (expand-file-name "given.org" root)))
+          (horizon-course-export (horizon-course "garden") file)
+          (should-not (string-search "from music" (with-temp-buffer (insert-file-contents file) (buffer-string)))))))))
+
+(ert-deftest horizon/a-course-is-customized-in-words ()
+  "The plan of a course is changed in words; what stays keeps what was composed."
+  (horizon-views-test--with
+    (horizon-views-test--with-record
+      (let* ((sent nil)
+             (reply "{\"changed\": \"A unit on the soil at the end.\", \"title\": \"A garden, and its soil\", \"summary\": \"From seed to plate.\", \"concepts\": [{\"id\": \"sun\", \"name\": \"Sun\", \"summary\": \"Plants need light.\"}, {\"id\": \"water\", \"name\": \"Water\", \"summary\": \"How much and when.\", \"needs\": [\"sun\"]}, {\"id\": \"soil\", \"name\": \"Soil\", \"summary\": \"What roots stand in.\"}], \"units\": [{\"title\": \"Light and water\", \"summary\": \"What a plant needs.\", \"lessons\": [{\"id\": \"light\", \"title\": \"Light\", \"objective\": \"Choose the bed for a plant.\", \"concepts\": [\"sun\"]}, {\"id\": \"water\", \"title\": \"Water\", \"objective\": \"Decide when to water.\", \"concepts\": [\"water\"]}]}, {\"title\": \"Soil\", \"summary\": \"Where it all stands.\", \"lessons\": [{\"title\": \"Soil by hand\", \"objective\": \"Distinguish clay from sand by touch.\", \"concepts\": [\"soil\"], \"idea\": \"Three samples to tell apart.\"}]}]}")
+             (horizon-author-function
+              (lambda (prompt system callback) (push (cons prompt system) sent) (funcall callback reply nil)))
+             (course (horizon-course "garden")))
+        (should-error (horizon-course-customize course "") :type 'user-error)
+        (horizon-course-customize course "A unit on the soil at the end.")
+        ;; The model got the plan with what is composed, and the wish.
+        (should (string-search "\"composed\":true" (car (car sent))))
+        (should (string-search "\"composed\":false" (car (car sent))))
+        (should (string-search "wants changed, in their words: A unit on the soil at the end." (car (car sent))))
+        (should (string-search "You change the plan of a course" (cdr (car sent))))
+        (let* ((now (horizon-course "garden")) (lessons (horizon-course-lessons now)))
+          (should (equal "A garden, and its soil" (plist-get now :title)))
+          (should (= 3 (length lessons)))
+          ;; The lesson that stays as planned keeps its steps; the new one
+          ;; has a name of its own and is yet to be composed.
+          (should (= 3 (length (plist-get (horizon-course-lesson now "light") :steps))))
+          (let ((new (car (last lessons))))
+            (should (equal "Soil by hand" (plist-get new :title)))
+            (should-not (member (plist-get new :id) '("light" "water")))
+            (should-not (horizon-lesson-ready-p new)))
+          (should (equal "A unit on the soil at the end." (plist-get (car (plist-get now :changes)) :said)))
+          ;; Its timeline says what was done and what is different.
+          (horizon-course-timeline now)
+          (should-not problems)
+          (let ((text (horizon-views-test--text)))
+            (should (string-search "The plan customized: \"A unit on the soil at the end.\"" text))
+            (should (string-search "New lesson: Soil by hand" text))
+            (should (string-search "Bring this one back" text)))
+          ;; The plan before comes back whole.
+          (let ((before (cl-find-if-not (lambda (state) (plist-get state :now)) (horizon-course-versions now))))
+            (horizon-course-bring-back now (plist-get before :hash))
+            (let ((back (horizon-course "garden")))
+              (should (equal "A garden" (plist-get back :title)))
+              (should (= 2 (length (horizon-course-lessons back))))
+              (should (eq 'back (plist-get (car (plist-get back :changes)) :what)))
+              (should (eq 'course (plist-get (cadr (plist-get back :changes)) :what))))))
+        ;; A lesson whose objective is another one is composed anew; one
+        ;; the plan leaves out is gone.
+        (setq reply "{\"changed\": \"Only light, and harder.\", \"title\": \"A garden\", \"units\": [{\"title\": \"Light\", \"lessons\": [{\"id\": \"light\", \"title\": \"Light\", \"objective\": \"Predict the yield of a bed from its hours of sun.\", \"concepts\": [\"sun\"]}]}]}")
+        (let* ((made (horizon-author--changed-course
+                      (horizon-course "garden")
+                      (json-parse-string reply :object-type 'alist :array-type 'list)))
+               (what (cdr made)))
+          (should (equal '("Light") (plist-get what :anew)))
+          (should (equal '("Water") (plist-get what :removed)))
+          (should-not (plist-get what :added))
+          (should-not (horizon-lesson-ready-p (horizon-course-lesson (car made) "light")))
+          (should (string-search "to be composed anew: Light; left out: Water" (horizon-versions--became what))))
+        ;; The card of a course and its lessons lead there.
+        (let ((tree (format "%S" (horizon--course-node (horizon-course "garden")))))
+          (should (string-search "(emit versions course-customize \"garden\")" tree))
+          (should (string-search "(emit versions course-timeline \"garden\")" tree))
+          (should (string-search "emit versions lesson-customize \"garden\" \"light\"" tree))
+          (should (string-search "emit versions lesson-timeline \"garden\" \"water\"" tree)))))
+    ;; Where nothing records, the view says why there is only one state.
+    (let ((strata-record-mode nil))
+      (horizon-course-timeline (horizon-course "garden"))
+      (should-not problems)
+      (should (string-search "Only what there is now" (horizon-views-test--text)))
+      (should-not (string-search "Bring this one back" (horizon-views-test--text))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

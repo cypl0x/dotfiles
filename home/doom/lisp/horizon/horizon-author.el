@@ -400,6 +400,7 @@ nil and a word on why."
 
 (defvar horizon-ui-judge-function)
 (declare-function horizon-ui-prop "horizon-ui")
+(declare-function horizon-ui--to-json "horizon-ui")
 
 (defconst horizon-author--judge-system
   (concat "You are the tutor in a lesson and read what a learner wrote in answer to an open question. Judge the understanding, not the wording: an answer in other words, shorter, or with small slips of language is right when it says what counts. What counts is given as points. Do not ask for more than the points. Answer in the language of the question. "
@@ -701,6 +702,166 @@ on, or nil; it is kept in the course for the lessons to come."
                         :seconds (round (- (float-time) started)))
            (funcall callback (horizon-course (plist-get course :id)) nil)))
       (horizon-author-ask prompt horizon-author--outline-system
+                          (lambda (json why) (accept json why nil))))))
+
+;;;; A plan changed in the learner's words
+
+(defconst horizon-author--change-system
+  (concat
+   "You change the plan of a course for one learner in Horizon, a learning environment. You get the plan as it is, what the learner said about themselves, and what they want changed, in their words.
+
+Send the whole plan again: changed as they ask, and otherwise as it was.
+- A lesson you keep keeps its `id`. Where `composed` is true the lesson is written already and the learner may have worked through it. Leave its objective and its concepts as they are and it stays as it is. Change its objective or its concepts and it is composed anew and what the learner did in it no longer counts: do that only where the wish asks for it.
+- A new lesson has no `id`. It takes about five minutes and has one objective: something the learner can do afterwards, starting with a verb such as Derive, Distinguish, Predict, Convert, Debug, Choose, Trace, Build, Explain why; never \"understand\", \"learn about\", \"explore\", \"know\". It names one to three concepts, as ids in small letters with dashes, and has an `idea`: one sentence on how it could go, what the learner does in it.
+- Leave a lesson out only where the wish asks for less, or where the lesson no longer belongs to what is asked.
+- A concept that stays keeps its id. Add the concepts new lessons bring, with what they need.
+- Order by what depends on what; units may be added, merged, renamed or reordered where the wish asks for it.
+- `changed` says to the learner in one or two sentences what you changed. If the wish cannot be met by changing the plan (it is about how lessons look or are written, say), change nothing and say that there.
+
+JSON: {\"changed\": \"…\", \"title\": \"…\", \"summary\": \"one or two sentences, said to the learner\", \"concepts\": [{\"id\": \"kebab-name\", \"name\": \"…\", \"summary\": \"one sentence\", \"needs\": [\"ids of concepts it builds on\"]}], \"units\": [{\"title\": \"…\", \"summary\": \"one sentence\", \"lessons\": [{\"id\": \"the id of a lesson that is kept\", \"title\": \"…\", \"objective\": \"…\", \"concepts\": [\"kebab-name\"], \"idea\": \"…\"}]}]}
+
+"
+   horizon-author--json-only)
+  "What the model is told when it changes the plan of a course.")
+
+(defun horizon-author--plan-json (course)
+  "The plan of COURSE as the model gets it when it is to change it."
+  `((title . ,(or (plist-get course :title) ""))
+    (summary . ,(or (plist-get course :summary) ""))
+    (concepts . ,(vconcat (mapcar (lambda (concept)
+                                    `((id . ,(plist-get concept :id))
+                                      (name . ,(or (plist-get concept :name) ""))
+                                      (summary . ,(or (plist-get concept :summary) ""))
+                                      (needs . ,(vconcat (plist-get concept :needs)))))
+                                  (plist-get course :concepts))))
+    (units . ,(vconcat
+               (mapcar (lambda (unit)
+                         `((title . ,(or (plist-get unit :title) ""))
+                           (summary . ,(or (plist-get unit :summary) ""))
+                           (lessons . ,(vconcat
+                                        (mapcar (lambda (lesson)
+                                                  `((id . ,(plist-get lesson :id))
+                                                    (title . ,(or (plist-get lesson :title) ""))
+                                                    (objective . ,(or (plist-get lesson :objective) ""))
+                                                    (concepts . ,(vconcat (plist-get lesson :concepts)))
+                                                    (idea . ,(or (plist-get lesson :idea) ""))
+                                                    (composed . ,(if (horizon-lesson-ready-p lesson) t :json-false))))
+                                                (plist-get unit :lessons))))))
+                       (plist-get course :units))))))
+
+(defun horizon-author--changed-course (course json)
+  "COURSE with the plan JSON brings, and what became of its lessons.
+A cons of the course and a plist: :added, :removed and :anew, each the
+titles of lessons, and :said, the model's words on what it changed.  A
+lesson that is kept by its id keeps what was composed for it, unless its
+objective or its concepts are others now: then it is composed anew."
+  (let* ((old (horizon-course-lessons course))
+         (ids (mapcar (lambda (lesson) (plist-get lesson :id)) old))
+         (n (length old))
+         (plain (lambda (text) (downcase (horizon--one-line (or text "")))))
+         kept added anew)
+    (cl-flet ((fresh (title)
+                (let (id)
+                  (while (progn (setq id (format "l%d-%s" (cl-incf n)
+                                                 (truncate-string-to-width (horizon-slug title) 30)))
+                                (member id ids)))
+                  (push id ids)
+                  id)))
+      (let* ((units
+              (mapcar
+               (lambda (unit)
+                 (list :title (or (horizon-author--get unit 'title) "Unit")
+                       :summary (horizon-author--get unit 'summary)
+                       :lessons
+                       (mapcar
+                        (lambda (lesson)
+                          (let* ((id (horizon-author--get lesson 'id))
+                                 (was (and (stringp id) (not (member id kept))
+                                           (cl-find id old :key (lambda (l) (plist-get l :id)) :test #'equal)))
+                                 (title (or (horizon-author--get lesson 'title) (plist-get was :title)
+                                            (format "Lesson %d" (1+ n))))
+                                 (objective (or (horizon-author--get lesson 'objective) (plist-get was :objective)))
+                                 (concepts (or (mapcar #'horizon-slug (horizon-author--get lesson 'concepts))
+                                               (plist-get was :concepts)))
+                                 (idea (or (horizon-author--get lesson 'idea) (plist-get was :idea))))
+                            (cond
+                             ((null was)
+                              (push title added)
+                              (list :id (fresh title) :title title :objective objective
+                                    :concepts concepts :idea idea))
+                             (t
+                              (push id kept)
+                              (let ((now (copy-sequence was)))
+                                (setq now (plist-put now :title title))
+                                (setq now (plist-put now :objective objective))
+                                (setq now (plist-put now :concepts concepts))
+                                (setq now (plist-put now :idea idea))
+                                (when (and (horizon-lesson-ready-p was)
+                                           (not (and (equal (funcall plain objective)
+                                                            (funcall plain (plist-get was :objective)))
+                                                     (equal (sort (copy-sequence concepts) #'string<)
+                                                            (sort (copy-sequence (plist-get was :concepts))
+                                                                  #'string<)))))
+                                  (push title anew)
+                                  (dolist (key '(:steps :scheme :lisp)) (setq now (plist-put now key nil))))
+                                now)))))
+                        (horizon-author--get unit 'lessons))))
+               (horizon-author--get json 'units)))
+             (concepts (mapcar (lambda (concept)
+                                 (list :id (horizon-slug (horizon-author--get concept 'id))
+                                       :name (or (horizon-author--get concept 'name)
+                                                 (horizon-author--get concept 'id))
+                                       :summary (horizon-author--get concept 'summary)
+                                       :needs (mapcar #'horizon-slug (horizon-author--get concept 'needs))))
+                               (horizon-author--get json 'concepts)))
+             (now (copy-sequence course)))
+        (setq now (plist-put now :title (or (horizon-author--get json 'title) (plist-get course :title))))
+        (setq now (plist-put now :summary (or (horizon-author--get json 'summary) (plist-get course :summary))))
+        (when concepts (setq now (plist-put now :concepts concepts)))
+        (setq now (plist-put now :units units))
+        (cons now
+              (list :added (nreverse added) :anew (nreverse anew)
+                    :removed (cl-loop for lesson in old
+                                      unless (member (plist-get lesson :id) kept)
+                                      collect (plist-get lesson :title))
+                    :said (let ((said (horizon-author--get json 'changed)))
+                            (and (stringp said) (not (string-blank-p said)) said))))))))
+
+(defun horizon-author-course-change (course wish callback)
+  "Have the plan of COURSE changed as WISH says, in the learner's words.
+CALLBACK gets a cons of the course as it would be and what became of its
+lessons (see `horizon-author--changed-course'), or nil and why.  Nothing
+is written here: who asked decides what is done with it."
+  (let* ((horizon-author-course (plist-get course :id))
+         (all (horizon-course-lessons course))
+         (units (max 1 (length (plist-get course :units))))
+         (prompt (concat
+                  (format "What the learner asked for when the course was planned: %s\n"
+                          (or (plist-get course :topic) ""))
+                  (when-let* ((profile (plist-get course :profile))) (format "\nAbout the learner:\n%s\n" profile))
+                  (when-let* ((wishes (plist-get course :wishes)))
+                    (format "\nHow they want the lessons to be, in their words: %s\n" wishes))
+                  "\nThe plan as it is:\n" (json-encode (horizon-author--plan-json course))
+                  "\n\nWhat the learner wants changed, in their words: " wish "\n")))
+    (cl-labels
+        ((accept (json why repaired)
+           (cond
+            ((null json) (funcall callback nil why))
+            ((null (horizon-author--get json 'units)) (funcall callback nil "the plan that came has no units"))
+            (t
+             (let* ((made (horizon-author--changed-course course json))
+                    ;; A wish may ask for much more; twice as much is taken as meant.
+                    (problems (horizon-author--outline-problems (car made) (* 2 units) (* 2 (max 1 (length all))))))
+               (if (and problems (not repaired))
+                   (horizon-author-ask
+                    (concat prompt "\n\nYour plan was:\n" (json-encode json)
+                            "\n\nIt has these problems; send the whole plan again without them:\n- "
+                            (string-join problems "\n- "))
+                    horizon-author--change-system
+                    (lambda (again why-again)
+                      (if again (accept again why-again t) (funcall callback made nil))))
+                 (funcall callback made nil)))))))
+      (horizon-author-ask prompt horizon-author--change-system
                           (lambda (json why) (accept json why nil))))))
 
 ;;;; The introduction of a course
@@ -1057,14 +1218,29 @@ The least distance to any of them, from 0 (a copy) to 1; nil for the first."
          (apply #'min (mapcar (lambda (other) (horizon-shape-distance shape (horizon-lesson-shape other)))
                               before)))))
 
-(defun horizon-author-lesson (course lesson callback)
+(defun horizon-author--lesson-json (lesson)
+  "LESSON as the model wrote it: what it gets back when it is to change it."
+  `((scheme . ,(or (plist-get lesson :scheme) ""))
+    (steps . ,(vconcat (mapcar #'horizon-ui--to-json (plist-get lesson :steps))))
+    ,@(when-let* ((lisp (plist-get lesson :lisp))) `((lisp . ,lisp)))))
+
+(defun horizon-author-lesson (course lesson callback &optional change)
   "Compose the steps of LESSON of COURSE.
 CALLBACK gets the course as it is then, with the lesson written into its
-file, or nil and why."
+file, or nil and why.  With CHANGE, words of the learner, the lesson is
+not composed from nothing: the model gets it as it is and changes what
+the words ask for.  Until that has come and holds, the lesson stays as
+it is."
   (let* ((horizon-author-course (plist-get course :id))
          (horizon-author-lesson-id (plist-get lesson :id))
          (system (horizon-author--lesson-system horizon-author-lisp))
-         (prompt (horizon-author--lesson-prompt course lesson))
+         (prompt (concat
+                  (horizon-author--lesson-prompt course lesson)
+                  (when change
+                    (concat "\nThe lesson is composed already. As it is now:\n"
+                            (json-encode (horizon-author--lesson-json lesson))
+                            "\n\nThe learner wants it changed like this, in their words: " change
+                            "\nSend the whole lesson again with that change. What the words do not touch stays exactly as it is: the steps, their order, the parts and their ids. The shape need not differ from the lessons before; it is this lesson's own.\n"))))
          (id (plist-get lesson :id))
          (started (float-time)))
     (cl-labels
@@ -1081,6 +1257,7 @@ file, or nil and why."
              (let ((written (horizon-course (plist-get course :id))))
                (horizon-log :what 'composed :kind 'lesson :course (plist-get course :id) :lesson id
                             :lisp (and horizon-author-lisp t) :used-lisp (and (plist-get made :lisp) t)
+                            :customized (and change t)
                             :steps (length (plist-get made :steps))
                             :problems-first first-problems :problems (length problems)
                             :repaired repaired

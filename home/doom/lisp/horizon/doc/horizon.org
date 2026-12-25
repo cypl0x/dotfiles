@@ -349,6 +349,41 @@ buffers.  It is on from the start for what your own model composes and
 asked about for courses taken in; "Emacs Lisp in lessons" in the
 settings, or =horizon-author-lisp=, switches it off.
 
+* Customizing a course or a lesson, and what they were before
+
+A course is planned once and a lesson composed once; you go on knowing
+better what you want.  Both can be customized in your own words.
+
+- A course :: "Customize…" on its card, or =SPC L k=.  Say what should
+  be different about the plan: more, less, another order, another
+  weight, a unit on something it lacks.  A lesson that stays as it was
+  planned keeps what was composed for it and what you did in it.  Before
+  lessons are left out or have to be composed anew you are asked.
+- A lesson :: =C= in the lesson, "Customize…" at its end, the right
+  click on its line under "All lessons", or =SPC L K=.  The model gets
+  the lesson as it is and changes what you ask for; the rest stays.  The
+  lesson stays as it is until the changed one has come.  That is the
+  difference to "Easier", "Harder" and "Differently…", which have the
+  lesson composed from nothing.
+
+Nothing is lost by it.  Before and after each such change strata is given
+the course file where it records, so every state can be had back:
+
+- "Timeline" on the card of a course, or =SPC L v=, shows the states the
+  course was in, newest first: what made each (your words), what is
+  different from the one before, and buttons to read its file and to
+  bring it back.
+- =T= in a lesson, "Its timeline" at its end or in the menu of its line,
+  or =SPC L V=, shows the states of that one lesson: how it went, how
+  many steps and exercises it had.  Bringing one back changes that lesson
+  only.
+
+Bringing a state back keeps the present one first, so it can be taken
+back the same way.  What you did in the lessons is never touched; what
+is remembered of an exercise stays as long as the exercise is still in
+its step.  Where strata does not record, customizing works all the same
+and the timelines say why they show only what there is now.
+
 * Points, levels, and how much of a game it is
 
 From the start Horizon counts quietly: points for answers and lessons,
