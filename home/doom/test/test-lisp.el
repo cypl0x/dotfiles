@@ -4543,10 +4543,11 @@ journal to the daily note."
             (should (equal (funcall text) first)))
         (delete-directory org-directory t)))))
 
-(ert-deftest org-graph/reads-links-cuts-locally-lays-out ()
-  "The vault's notes and file:/id: links; the neighbourhood of a note; a
-layout inside the picture."
+(ert-deftest org-graph/reads-links-cuts-locally-settles-and-draws ()
+  "The vault's notes and file:/id: links; the neighbourhood of a note; the
+notes settle apart; each is painted, found under the mouse and changed."
   (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
+  (load (expand-file-name "+org-graph-menu" test-lisp-dir) nil t)
   (let ((dir (file-name-as-directory (make-temp-file "vault" t))))
     (unwind-protect
         (progn
@@ -4566,12 +4567,36 @@ layout inside the picture."
               (let ((local (+org-graph-local g home 1)))
                 (should (= (hash-table-count (car local)) 3))     ; home, a, b; not alone, not the png
                 (should (= (hash-table-count (car (+org-graph-local g home 1 t))) 4)))
-              (let ((pos (+org-graph-layout g 400 300 40)))
-                (maphash (lambda (_ p) (should (and (<= 30 (car p) 370) (<= 30 (cdr p) 270)))) pos))
-              (let ((drawn (+org-graph-svg g (+org-graph-layout g 400 300 10) home)))
-                (should (eq (car (car drawn)) 'svg))
-                ;; One clickable area per node.
-                (should (= (length (cdr drawn)) 5))))))
+              (with-temp-buffer
+                (let* ((+org-graph-options nil) (+org-graph--places (make-hash-table :test #'equal)) (easel-ways '(svg))
+                       (v (+org-graph--make-view :all g :whole t :center home :mentions-known (+org-graph-mentions g)
+                                                 :picture (easel-insert 400 300)))
+                       (number (lambda (name) (gethash (expand-file-name name dir) (+gv-index v)))))
+                  (setq +org-graph--view v)
+                  (+org-graph--build v)
+                  (should (= (+gv-n v) 4))                          ; files only when asked for
+                  (dotimes (_ 200) (+org-graph--step v))
+                  (+org-graph--look-at-all v)
+                  (+org-graph--project v)
+                  (dotimes (i 4)
+                    (should (and (< 0 (aref (+gv-sx v) i) 1600) (< 0 (aref (+gv-sy v) i) 1200)))
+                    ;; Nothing lies on another: the mouse finds each.
+                    (should (eq i (+org-graph--at v (aref (+gv-sx v) i) (aref (+gv-sy v) i)))))
+                  (+org-graph--choose-labels v)
+                  (+org-graph--draw v)
+                  (let ((svg (image-property (easel-picture-image (+gv-picture v)) :data)))
+                    (dolist (name '("Home" "A" "B" "Alone")) (should (string-search (concat ">" name "</text>") svg))))
+                  ;; B links back to Home: a way from A leads there.
+                  (should (= 2 (length (+org-graph--way v (expand-file-name "a.org" dir) home))))
+                  (should-not (+org-graph--way v (expand-file-name "alone.org" dir) home))
+                  (should (funcall number "alone.org"))
+                  ;; A tag, a second one, the same again; a link at the end, twice.
+                  (let ((a (expand-file-name "a.org" dir)) (make-backup-files nil))
+                    (+org-graph-tag a "x") (+org-graph-tag a "y") (+org-graph-tag a "y")
+                    (+org-graph-link a home "Home") (+org-graph-link a b "B")
+                    (should (equal (with-temp-buffer (insert-file-contents a) (buffer-string))
+                                   "#+title: A\n#+filetags: :x:y:\n[[file:roam/b.org][B]]\n\nRelated: [[file:home.org][Home]], [[file:roam/b.org][B]]\n"))
+                    (kill-buffer (find-buffer-visiting a))))))))
       (delete-directory dir t))))
 
 (ert-deftest org-vault/collect-copies-linked-files-and-fixes-the-links ()

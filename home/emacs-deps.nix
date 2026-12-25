@@ -1,4 +1,5 @@
 {pkgs, ...}: let
+  easel = pkgs.callPackage ./doom/lisp/easel/package.nix {emacs = pkgs.emacs-git-pgtk;};
   # cape-dict (lisp/+completion.el): plain word lists, en_US, en_GB and de,
   # from the hunspell dictionaries jinx uses, with every inflected form:
   # unmunch applies each .aff's rules to the .dic stems ("gehst",
@@ -27,6 +28,9 @@ in {
     "dict/words-en".source = "${dictWords}/words-en";
     "dict/words-en-gb".source = "${dictWords}/words-en-gb";
     "dict/words-de".source = "${dictWords}/words-de";
+    # The painter of lisp/easel/ (the graph of the notes); without it Emacs
+    # draws the same as SVG, several times slower.
+    "easel/easel-module.so".source = "${easel}/lib/easel-module.so";
   };
 
   # Binary dependencies for Doom Emacs modules.
