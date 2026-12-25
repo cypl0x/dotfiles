@@ -621,48 +621,27 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
   (when (eq this-command 'org-store-link) (apply store args)))
 (advice-add 'org-ql-view--link-store :around #'+org-vault--view-link-a)
 
-;;;; SPC n K — what waits for your check
+;;;; SPC n K — what was finished lately
 
-;; An agent that finished a task it could not try with your eyes leaves it
-;; open, with a note "Done, check pending [date] (who):".  Those, from every
-;; file of the vault, oldest note first.  In the list: RET goes there, TAB
-;; shows the note, t sets the state (DONE when it holds, or leave it and
-;; write what is wrong).
-(declare-function outline-next-heading "outline" ())
+;; An agent that finished a task closes it, with a note on what it did and
+;; checked.  Those of the last days, from every file of the vault, the latest
+;; first.  In the list: RET goes there, TAB shows the note, t sets the state
+;; (TODO again when something is wrong).
 
-(defconst +org-vault-check-regexp "Done, check pending \\[\\([^]]+\\)\\]"
-  "The note of a task waiting for the user's check; group 1 is its date.")
-
-(defun +org-vault--check-date (element)
-  "The date of the check note under ELEMENT (an org-ql result), as a string."
-  (let ((marker (or (org-element-property :org-hd-marker element)
-                    (org-element-property :org-marker element))))
-    (or (and marker (marker-buffer marker)
-             (with-current-buffer (marker-buffer marker)
-               (save-excursion
-                 (save-restriction
-                   (widen)
-                   (goto-char marker)
-                   (let ((end (save-excursion (outline-next-heading) (point))))
-                     (and (re-search-forward +org-vault-check-regexp end t)
-                          (match-string-no-properties 1)))))))
-        "")))
-
-(defun +org-vault--check-older-p (a b)
-  "Non-nil if A's check note is older than B's."
-  (string< (+org-vault--check-date a) (+org-vault--check-date b)))
+(defvar +org-vault-finished-days 14
+  "How far back `+org-vault/finished' looks, in days.")
 
 ;;;###autoload
-(defun +org-vault/to-check ()
-  "Open tasks an agent reports done and that wait for your check."
+(defun +org-vault/finished ()
+  "The tasks finished in the last `+org-vault-finished-days' days, latest first."
   (interactive)
   (require 'org-ql)
   (org-ql-search (+org-vault--agent-files)
-    `(and (todo) (not (done)) (regexp ,(regexp-quote "Done, check pending")))
-    :title "Done, waiting for your check (t: set DONE)"
-    :sort #'+org-vault--check-older-p))
+    `(and (done) (closed :from ,(- +org-vault-finished-days)))
+    :title (format "Finished in the last %d days (t: open again)" +org-vault-finished-days)
+    :sort '(closed reverse)))
 
-(map! :leader :desc "Waiting for your check" "n K" #'+org-vault/to-check)
+(map! :leader :desc "Finished lately" "n K" #'+org-vault/finished)
 
 ;;;; SPC n . / h / H — one heading alone
 

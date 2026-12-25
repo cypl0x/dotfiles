@@ -8,8 +8,7 @@
 ;; The list is there at once, ordered by the words tasks share with all that
 ;; (rare words count more), by priority and deadline.  Then the model picks
 ;; from the best of them and says why; without it the first order stays.
-;; Only numbers come back from the model: it can't make a task up.  Tasks with
-;; a note "Done, check pending" are not open work: SPC n K has those.
+;; Only numbers come back from the model: it can't make a task up.
 ;;
 ;;   RET  go to the task         o  in another window     TAB  the next one
 ;;   a    ask familiar about it (the task goes along)     t    set its state
@@ -58,8 +57,7 @@ By regexp: turning Org on for each file would take seconds."
              (text (buffer-substring-no-properties (min end (1+ (point))) end))
              (above-here (seq-drop-while (lambda (a) (>= (plist-get a :level) level)) above))
              (closed (or (plist-get (car above-here) :closed)
-                         (member state '("DONE" "KILL"))
-                         (string-search "Done, check pending" text))))
+                         (member state '("DONE" "KILL")))))
         (setq above (cons (list :level level :title title :closed (and closed t) :tags tags) above-here))
         (when (and (member state +next-task-states) (not closed))
           (push (list :file file :pos beg :line (line-number-at-pos beg) :state state :title title
