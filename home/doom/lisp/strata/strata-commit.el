@@ -335,12 +335,12 @@ It has no tools, no settings of yours, and keeps nothing on disk."
          (funcall then nil (or (alist-get 'result answer)
                                (truncate-string-to-width (string-trim text) 200))))))))
 
-(defun strata-commit--scan (text then)
+(defun strata-commit--scan (text then &optional whole)
   "Call THEN with what gitleaks finds in TEXT, a vector.
-If it can't be told, with nil."
+If it can't be told, with nil.  WHOLE non-nil: with the passwords themselves."
   (if (not (executable-find "gitleaks")) (funcall then nil)
     (strata-commit--run
-     '("gitleaks" "stdin" "--no-banner" "--log-level" "error" "--redact" "--exit-code" "0"
+     `("gitleaks" "stdin" "--no-banner" "--log-level" "error" ,@(unless whole '("--redact")) "--exit-code" "0"
        "--report-format" "json" "--report-path" "-")
      text
      (lambda (status output)

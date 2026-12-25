@@ -265,7 +265,8 @@ on a busy computer for some seconds."
 (defun strata-store-put (store entry)
   "Write ENTRY to STORE; what can't be written is kept and tried again."
   (let ((began (float-time)))
-    (if (not (strata-store-flush store))
+    (if (or (not (strata-store-flush store))
+            (> (strata-store-retry store) began)) ; it failed or is held up
         (push entry (strata-store-queue store))
       (condition-case err
           (strata-store--write store entry)

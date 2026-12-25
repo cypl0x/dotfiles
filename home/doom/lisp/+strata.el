@@ -12,6 +12,8 @@
 ;;   M-x strata-record-mode     off and on again
 ;;   M-x strata-record-status   what is recorded, and what it costs
 ;;   M-x +strata/check          is the record right?  plays all of it back
+;;   M-x strata-forget          remove a text (the region, a password) from
+;;                              the record and from every version
 ;;
 ;;; Code:
 
@@ -21,6 +23,8 @@
 (autoload 'strata "strata" nil t)
 (autoload 'strata-commit "strata-commit" nil t)
 (autoload 'strata-versions "strata" nil t)
+(autoload 'strata-forget "strata-forget" nil t)
+(autoload 'strata-watch-mode "strata-forget" nil t)
 (autoload 'strata-backend-save "strata-backend" nil t)
 (autoload 'strata-backend-status "strata-backend" nil t)
 (autoload 'strata-record-mode "strata-record" nil t)
@@ -31,6 +35,8 @@
 (defvar strata-program-authors)
 (defvar strata-directory)
 (defvar strata-record-mode)
+(defvar strata-forget-announce-function)
+(declare-function strata-watch-mode "strata-forget")
 (defvar familiar-footprint--actor)
 (defvar familiar-mcp-rpc--call)
 (declare-function strata-record-mode "strata-record")
@@ -74,7 +80,14 @@ Doom loads these files as source, which is three times as slow here."
   (strata-record-mode 1)
   (require 'strata-backend)
   (add-hook 'strata-backend-roots-functions #'+strata-agent-directories)
-  (strata-backend-mode 1))
+  (strata-backend-mode 1)
+  (setq strata-forget-announce-function #'+strata-secret-found)
+  (strata-watch-mode 1))
+
+(defun +strata-secret-found (where)
+  "Tell that something like a password was written; WHERE says in which file."
+  (start-process "strata-notify" nil "notify-send" "-t" "0" "-a" "strata" "A password or key?"
+                 (format "%s\nM-x strata-forget takes it out of the\nrecord and all versions." where)))
 
 (defvar strata-commit-projects)
 (defvar strata-commit-announce-function)

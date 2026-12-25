@@ -61,6 +61,7 @@
   "Functions that return directories in which other programs are at work.")
 
 (defvar strata-backend-look-hook nil "Run after the regular look at the projects.")
+(defvar strata-backend-version-functions nil "Called with a job that made a new version.")
 
 (cl-defstruct (strata-job (:constructor strata-job--make) (:copier nil))
   "How far a backend is with a project."
@@ -386,7 +387,9 @@ ANYWAY non-nil: also to those that paused, failed or refused."
       (cl-incf (strata-job-spent job) (- (float-time) (strata-job-time job)))
       (unless (equal version "")
         (setf (strata-job-version job) version (strata-job-made job) (float-time))
-        (cl-incf (strata-job-count job)))
+        (cl-incf (strata-job-count job))
+        (with-demoted-errors "strata: %S"
+          (run-hook-with-args 'strata-backend-version-functions job)))
       (pcase status
         (0 (setf (strata-job-error job) nil (strata-job-refused job) nil))
         (4 (setf (strata-job-refused job) t))
