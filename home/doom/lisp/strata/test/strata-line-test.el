@@ -188,6 +188,23 @@ Return the number of touches."
 				(forward-line 1)))))
     (should (> checked 100))))
 
+(ert-deftest strata-line/begun-anew ()
+  "Where the record began anew the story goes on with the same line before."
+  (strata-line-test--in "a.txt" "one\ntwo\n"
+    (strata-line-test--as "A" (goto-char 5) (insert "number "))
+    (save-buffer) (kill-buffer)
+    (write-region "zero\none\nnumber two\nlast\n" nil file nil 'silent)
+    (with-current-buffer (find-file-noselect file)
+      (setq strata-line--texts nil)
+      (strata-line-test--as "B" (goto-char (point-max)) (insert "more\n"))
+      (should (= 2 (cl-count 'base (strata-test--steps) :key #'car)))
+      (goto-char 10)
+      (should (equal '(base ("A" "two" "number two")) (strata-line-test--turns)))
+      (goto-char 1)
+      (should (equal '(base (disk nil "zero")) (strata-line-test--turns)))
+      (goto-char 6)
+      (should (equal '(base) (strata-line-test--turns))))))
+
 (ert-deftest strata-line/pieces ()
   "Steps are fetched in pieces, and those added later are found."
   (let ((strata-line--piece 5))

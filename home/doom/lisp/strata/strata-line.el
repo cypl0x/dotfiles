@@ -137,6 +137,23 @@ Nil if none did."
                   ((string-match (concat "\\(?:\\`\\|\n\\)\\(" (regexp-quote line) "\\)\\(?:\n\\|\\'\\)") del)))
         (list from back (+ pos (match-beginning 1)))))))
 
+(defvar strata-line--texts nil "Texts before the record began anew: ((DOC . SEQ) . TEXT), newest first.")
+
+(defun strata-line--across (store doc seq line beg)
+  "Where LINE, at BEG after step SEQ of DOC, stood before that step, or nil.
+The step put the whole text of STORE in place anew.  The same line that is
+nearest counts."
+  (let* ((key (cons doc seq)) (known (assoc key strata-line--texts)))
+    (unless known
+      (setq known (cons key (concat "\n" (strata-text-at store doc (1- seq)) "\n"))
+            strata-line--texts (cons known (seq-take strata-line--texts 3))))
+    (let ((wanted (concat "\n" line "\n")) (at 0) (tries 0) best)
+      (while (and (< (cl-incf tries) 200) (setq at (string-search wanted (cdr known) at)))
+        ;; The newline put before the text makes an offset a position.
+        (cl-incf at)
+        (when (or (null best) (< (abs (- at beg)) (abs (- best beg)))) (setq best at)))
+      best)))
+
 (defun strata-line-story (store doc seq line beg &optional first)
   "The story of LINE, that begins at BEG in DOC after step SEQ, out of STORE.
 Return (END . TOUCHES).  TOUCHES are the steps that changed the line,
@@ -172,7 +189,12 @@ FIRST non-nil: stop at the first step that did more than move the line."
            (let ((ref (nth 6 rest)))
              (if (null ref) (setq end 'base)
                (while (and rows (> (caar rows) ref)) (next)))))
-          (`(,_ ,_ ,_ ,_ nil . ,_) (setq end 'base)) ; the whole text begins here
+          (`(,at ,_ ,_ ,_ nil . ,_)      ; the whole text begins here
+           (let ((row (car rows)) place)
+             (cond ((not (next)) (setq end 'base))
+                   ((setq place (strata-line--across store doc at line b))
+                    (setq b place e (+ place (length line))))
+                   (t (touch row nil) (setq end 'base)))))
           ((and row `(,at ,_ ,kind ,pos ,gone ,new ,_ ,first-newline ,last-newline . ,_))
            (let* ((stop (+ pos new)) (over (< (max b pos) (min e stop)))
                   (hit (or over
