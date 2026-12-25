@@ -20,7 +20,8 @@
 ;;     (CLAUDE.md: A apply, x dismiss, U bring back, R review).
 ;;
 ;;   - The line at the top of the window names the pages and the keys that
-;;     work on this one; it stays while the page scrolls.
+;;     work on this one; it stays while the page scrolls.  All of it can be
+;;     clicked: a click does what the key does.
 ;;
 ;;   - `?' opens a menu with every key of the page.  `SPC o l $' (M-x
 ;;     +analytics) opens the page you were on last.
@@ -288,34 +289,69 @@ See `+analytics--open-page-a'." (car page)))
   "A key in the line at the top."
   :group '+analytics)
 
+(defface +analytics-tab-hover '((t :inherit mode-line-highlight))
+  "What the mouse is on in the line at the top, when a click does something."
+  :group '+analytics)
+
 (defun +analytics--keys-here (page)
-  "The keys that work on PAGE: a list of (KEY . WORD), the verbs first."
+  "The keys that work on PAGE, the verbs first.
+A list of (KEY WORD COMMAND DESCRIPTION)."
   (append
-   (cl-loop for (verb key word) in +analytics-verbs
+   (cl-loop for (verb key word description) in +analytics-verbs
             when (or (plist-get (cdr page) verb) (memq verb '(:ask :export)))
-            collect (cons key word))
-   (cl-loop for (key _description _command word) in (plist-get (cdr page) :more)
-            when word collect (cons key word))))
+            collect (list key word (intern (format "+analytics/%s" word)) description))
+   (cl-loop for (key description command word) in (plist-get (cdr page) :more)
+            when word collect (list key word command description))))
+
+(defun +analytics/click (event)
+  "Do what the clicked part of the line at the top stands for.
+EVENT is the click; its text carries the command."
+  (interactive "e")
+  (let* ((posn (event-start event))
+         (text (posn-string posn))
+         (command (and text (get-text-property (cdr text) '+analytics-command (car text)))))
+    (when (window-live-p (posn-window posn)) (select-window (posn-window posn)))
+    (when command (call-interactively command))))
+
+(defvar +analytics-header-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [header-line mouse-1] #'+analytics/click)
+    map)
+  "The mouse on what can be clicked in the line at the top.")
+
+(defun +analytics--button (text command help)
+  "TEXT for the line at the top: a click calls COMMAND, HELP says what it does."
+  (propertize text '+analytics-command command 'help-echo help 'pointer 'hand
+              'mouse-face '+analytics-tab-hover 'local-map +analytics-header-map))
+
+(defun +analytics--tab (page current)
+  "PAGE in the line at the top; CURRENT when it is the one shown."
+  (let* ((key (plist-get (cdr page) :key))
+         (name (plist-get (cdr page) :name))
+         (what (plist-get (cdr page) :what))
+         (text (concat (propertize key 'face '+analytics-key) " "
+                       (propertize name 'face (if current '+analytics-tab-current
+                                                '+analytics-tab)))))
+    (if current
+        (propertize text 'help-echo (format "%s: %s (the page you are on)" name what))
+      (+analytics--button text (+analytics--page-command page)
+                          (format "%s: %s\nmouse-1 or %s: go to this page" name what key)))))
 
 (defun +analytics--header ()
   "The line at the top of an analytics page: the pages, then its keys."
   (let ((here (+analytics--page)))
     (concat
      " "
-     (mapconcat
-      (lambda (page)
-        (let ((current (eq (car page) (car here))))
-          (concat (propertize (plist-get (cdr page) :key) 'face '+analytics-key) " "
-                  (propertize (plist-get (cdr page) :name)
-                              'face (if current '+analytics-tab-current '+analytics-tab)))))
-      +analytics-pages "  ")
+     (mapconcat (lambda (page) (+analytics--tab page (eq (car page) (car here))))
+                +analytics-pages "  ")
      "   │  "
      ;; The way to all keys first: the end of the line may be cut off.
-     (mapconcat (lambda (key)
-                  (concat (propertize (car key) 'face '+analytics-key) " " (cdr key)))
-                (append '(("?" . "all keys"))
+     (mapconcat (pcase-lambda (`(,key ,word ,command ,description))
+                  (+analytics--button (concat (propertize key 'face '+analytics-key) " " word)
+                                      command (format "%s\nmouse-1 or %s" description key)))
+                (append '(("?" "all keys" +analytics/menu "Every key of this page, in a menu"))
                         (and here (+analytics--keys-here here))
-                        '(("q" . "close")))
+                        '(("q" "close" +analytics/close "Close analytics")))
                 " · "))))
 
 ;;;; The menu

@@ -1015,7 +1015,8 @@ pages open there.
 :END:
 
 =SPC o l $= opens the analytics page you were on last; =0= to =9= go to the
-others.  Page =0= is the overview: what changed much or should not wait,
+others, and so does a click on a name in the line at the top (the keys beside
+them can be clicked too; the echo area says what a click does).  Page =0= is the overview: what changed much or should not wait,
 three figures of every page beside the days before, the figures day by day
 under each other, and the suggestions of all pages in one list.
 

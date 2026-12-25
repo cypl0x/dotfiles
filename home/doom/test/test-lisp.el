@@ -3264,6 +3264,54 @@ names the pages and the keys that work here."
     (with-temp-buffer
       (should-error (+analytics/range) :type 'user-error))))
 
+(ert-deftest analytics/the-top-line-can-be-clicked ()
+  "Every page but the current one and every key is a button that does what
+the key does, in the window that was clicked."
+  (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+  (define-derived-mode test-analytics-click-mode special-mode "Test page")
+  (let* (went
+         (+analytics-pages
+          `((here :key "0" :name "Here" :what "this one" :command ignore
+                  :mode test-analytics-click-mode)
+            (there :key "1" :name "There" :what "the other one" :mode test-analytics-no-mode
+                   :command ,(lambda () (interactive) (setq went (selected-window))))))
+         (buffer (generate-new-buffer " *click*")))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (let ((page (split-window)) (other (selected-window)))
+            (set-window-buffer page buffer)
+            (with-current-buffer buffer
+              (test-analytics-click-mode)
+              (let ((line (+analytics--header)))
+                (cl-flet ((at (text property)
+                            (get-text-property (string-search text line) property line))
+                          (click (text)
+                            (+analytics/click
+                             `(mouse-1 (,page header-line (0 . 0) 0
+                                              (,line . ,(string-search text line)))))))
+                  ;; The key and the name are one button; the current page is none.
+                  (should (eq (at "1 There" 'mouse-face) '+analytics-tab-hover))
+                  (should (= (next-single-property-change (string-search "1 There" line)
+                                                          'mouse-face line)
+                             (+ (string-search "1 There" line) (length "1 There"))))
+                  (should (string-match-p "the other one\nmouse-1 or 1" (at "There" 'help-echo)))
+                  (should-not (at "Here" 'mouse-face))
+                  (should (string-match-p "you are on" (at "Here" 'help-echo)))
+                  (should (eq (at "all keys" '+analytics-command) '+analytics/menu))
+                  (should (eq (at "export" '+analytics-command) '+analytics/export))
+                  (should (eq (at "close" '+analytics-command) '+analytics/close))
+                  (should (eq (lookup-key (at "There" 'local-map) [header-line mouse-1])
+                              '+analytics/click))
+                  (select-window other)
+                  (click "There")
+                  (should (eq went page))
+                  ;; Beside the buttons: nothing but the window.
+                  (setq went nil)
+                  (click "│")
+                  (should-not went))))))
+      (kill-buffer buffer))))
+
 (ert-deftest suggest/a-question-in-a-note-is-not-answered ()
   "After a question of the writer's, a suggestion that answers it is dropped;
 one that writes on is kept, and so is the same opening anywhere else."
@@ -7795,6 +7843,26 @@ collecting the files `org-roam-db-update-file' is asked for."
       (should-not (+org-roam-update-pending t)))
     (should (equal +org-roam--pending (list file)))
     (should (timerp +org-roam--pending-timer))))
+
+(ert-deftest org-roam/a-stopped-attempt-leaves-no-half-open-note ()
+  "Org-roam opens a note nobody visits; a key in the middle of that left a
+buffer with half of Org mode, and it was the note's from then on."
+  (test-org-roam--pending
+    (dolist (stop (list (lambda () (throw throw-on-input t)) (lambda () (error "Broken"))))
+      (setq +org-roam--pending (list file))
+      (cl-letf (((symbol-function 'org-roam-db-update-file)
+                 (lambda (&optional f) (find-file-noselect f) (funcall stop))))
+        (let ((inhibit-message t)) (+org-roam-update-pending t)))
+      (should-not (find-buffer-visiting file))
+      ;; One that was open before stays.
+      (let ((mine (find-file-noselect file)))
+        (unwind-protect
+            (cl-letf (((symbol-function 'org-roam-db-update-file)
+                       (lambda (&optional _) (funcall stop))))
+              (setq +org-roam--pending (list file))
+              (let ((inhibit-message t)) (+org-roam-update-pending t))
+              (should (buffer-live-p mine)))
+          (kill-buffer mine))))))
 
 ;;; +usage-analytics: suggestions from the records
 
