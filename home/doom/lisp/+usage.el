@@ -49,6 +49,7 @@ keys (PREVIOUS . COMMAND) and (MAJOR-MODE . COMMAND).")
 (defvar +usage-coach) (defvar +usage-coach-after) (defvar +usage--run)   ; the coach, below
 (declare-function familiar-ask "familiar-ask" (prompt &optional new))
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
+(declare-function +analytics-ask-read "+analytics-ask" (prompt))
 (unless (fboundp '+analytics-ask)
   (autoload '+analytics-ask
     (expand-file-name "+analytics-ask"
@@ -326,21 +327,36 @@ PRESSED is the key that ran it, when known."
 (defun +usage/suggest ()
   "Ask familiar for workflow suggestions from what you actually use."
   (interactive)
+  (+usage--ask
+   (concat "Suggest concrete improvements: commands I run by M-x often that deserve a key "
+           "(a free one in Doom/evil: check that it is free here), long key sequences I "
+           "repeat that have shorter ones, chains of commands that want one command, "
+           "built-in or package features that would replace what I do by hand.  Lead "
+           "with the five with the most effect.")))
+
+(defun +usage--ask (question)
+  "Ask an agent QUESTION about how Emacs is used here."
   ;; The agent may look for itself: whether a key it names is free here,
   ;; what a command is bound to, the counts behind a line.
   (+analytics-ask
    :title "how I use Emacs (counts of commands, how each was invoked, what it's bound to)"
-   :question (concat "Suggest concrete improvements: commands I run by M-x often that deserve a key "
-                     "(a free one in Doom/evil: check that it is free here), long key sequences I "
-                     "repeat that have shorter ones, chains of commands that want one command, "
-                     "built-in or package features that would replace what I do by hand.  Lead "
-                     "with the five with the most effect.")
+   :question question
+   :buffer (get-buffer "*usage analytics*")
    :digest (+usage-evidence)
    :sources (list (cons "the counts, one Lisp form: (COMMAND (HOW . COUNT) …)" +usage-file))
    :elisp '(("(+usage--merged)" . "every command with its counts by how it was invoked")
             ("(key-description (where-is-internal 'COMMAND nil t))" . "the key a command has here")
             ("(key-binding (kbd \"SPC x y\"))" . "what a key runs here (nil: free)"))))
 
+
+(defun +usage/ask ()
+  "Ask an agent about how you use Emacs; an empty question asks for suggestions."
+  (interactive)
+  (autoload-do-load (symbol-function '+analytics-ask))
+  (let ((question (+analytics-ask-read "Ask about your usage (empty: suggestions): ")))
+    (if (string-blank-p question)
+        (+usage/suggest)
+      (+usage--ask question))))
 
 ;;;; One tip, not a list
 ;;

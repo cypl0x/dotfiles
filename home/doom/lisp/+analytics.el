@@ -69,7 +69,7 @@
      :key "1" :name "Usage" :what "how you use Emacs"
      :command +usage/analytics :mode +usage-analytics-mode
      :act +usage-analytics/open
-     :range +usage-analytics-range :refresh +usage-analytics-refresh :ask +usage/suggest
+     :range +usage-analytics-range :refresh +usage-analytics-refresh :ask +usage/ask
      :tables +analytics-export-usage-tables
      :more (("x" "Dismiss the suggestion" +usage-analytics/dismiss "dismiss")
             ("U" "Bring back the dismissed" +usage-analytics/undismiss)
