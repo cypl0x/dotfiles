@@ -38,7 +38,7 @@
 
 (cl-defstruct (easel-stage (:constructor easel-stage--make) (:copier nil))
   picture draw items (zoom 1.0) (ox 0.0) (oy 0.0) (least 0.05) (most 40.0)
-  on-click on-hover on-move on-menu hovered (shapes (easel-shapes)) (pinched 1.0) glide data)
+  on-click on-hover on-move on-menu hovered said (shapes (easel-shapes)) (pinched 1.0) glide data)
 
 (defvar easel-stage-step 1.3 "By how much one step comes nearer.")
 (defvar easel-stage-smooth t "Non-nil: a step nearer or back is made in a few frames.")
@@ -142,7 +142,8 @@ Without them the middle stays.  Not paint."
 PLIST: :draw, a function of the stage and the shapes to fill; :items, a
 function of the stage that gives the things one can point at, each (ID X Y
 RADIUS) in the world; :on-click (STAGE ID EVENT; ID nil: the ground),
-:on-hover (STAGE ID), :on-move (STAGE ID X Y: it was pulled there),
+:on-hover (STAGE ID; a string it gives stays in the echo area while the
+mouse is there), :on-move (STAGE ID X Y: it was pulled there),
 :on-menu (STAGE ID), which gives menu items (LABEL . FUNCTION); :data, yours."
   (let* ((picture (easel-insert width height))
          (stage (easel-stage--make :picture picture :draw (plist-get plist :draw) :items (plist-get plist :items)
@@ -240,8 +241,12 @@ Turned sideways it moves the view."
     (unless (equal id (easel-stage-hovered stage))
       (setf (easel-stage-hovered stage) id)
       (easel-pointer (easel-stage-picture stage) (if id 'hand 'arrow))
-      (when-let* ((say (easel-stage-on-hover stage))) (funcall say stage id))
-      (easel-stage-redraw stage))))
+      (setf (easel-stage-said stage)
+            (when-let* ((say (easel-stage-on-hover stage)) (words (funcall say stage id)) ((stringp words))) words))
+      (easel-stage-redraw stage))
+    ;; With every movement: Emacs wipes the echo area when the next arrives.
+    (when-let* ((words (easel-stage-said stage)))
+      (let ((message-log-max nil)) (message "%s" words)))))
 
 (defun easel-stage-hover (event)
   "Say which thing the mouse is on; EVENT is its movement."
@@ -391,7 +396,7 @@ is short and small is a click, for a hand trembles."
                                 (setq chosen id)
                                 (easel-stage-redraw stage)
                                 (message (if id "Disc %d" "The ground") id))
-                    :on-hover (lambda (_stage id) (when id (message "Disc %d   click: choose   drag: pull" id)))
+                    :on-hover (lambda (_stage id) (when id (format "Disc %d   click: choose   drag: pull" id)))
                     :on-menu (lambda (stage id)
                                (when id
                                  `((,(format "Bring disc %d to the middle" id)

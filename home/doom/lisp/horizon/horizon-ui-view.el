@@ -507,10 +507,12 @@ in every buffer."
         (setq horizon-ui--hover key)
         (horizon-ui-render))
       ;; Text says what it is by its help-echo; a picture's place here.
+      ;; Said again with every movement: Emacs wipes the echo area when the
+      ;; next one arrives, so words said once were gone before they were read.
       (let ((said (and spot key)))
-        (unless (equal said horizon-ui--said)
-          (setq horizon-ui--said said)
-          (when (or spot (null place)) (horizon-ui--say spot))))))
+        (cond (spot (horizon-ui--say spot))
+              ((and (null place) horizon-ui--said) (horizon-ui--say nil)))
+        (setq horizon-ui--said said))))
   (setq this-command last-command))
 
 ;;;; Menus
