@@ -309,12 +309,15 @@ KEYS are as in `familiar-ask-prompt-keys'."
 
 (defun familiar-ask-prompt-keys-h ()
   "Set the keys of a prompt, in the minibuffer or in its buffer."
+  ;; A map of this buffer's own: the current one is shared, in the edit
+  ;; buffer it is Org's.
+  (use-local-map (make-composed-keymap (make-sparse-keymap) (current-local-map)))
   (familiar-ask--set-keys familiar-ask-prompt-keys (current-local-map))
   (familiar-ask--set-evil-key 'normal "ZZ" #'familiar-ask-prompt-send)
   (familiar-ask--set-evil-key 'normal "ZQ" #'familiar-ask-prompt-keep)
   (when (minibufferp)
-    (local-set-key (kbd "C-c C-c") #'familiar-ask-prompt-send)
-    (local-set-key (kbd "C-c C-k") #'familiar-ask-prompt-keep)
+    (define-key (current-local-map) (kbd "C-c C-c") #'familiar-ask-prompt-send)
+    (define-key (current-local-map) (kbd "C-c C-k") #'familiar-ask-prompt-keep)
     ;; Evil pastes a register with it in insert state.
     (familiar-ask--set-evil-key 'insert (kbd "C-r") #'familiar-ask-pick-history)
     (familiar-ask--set-evil-key 'normal "gc" #'familiar-ask-edit-prompt)))
@@ -326,10 +329,7 @@ KEYS are as in `familiar-ask-prompt-keys'."
 
 (defun familiar-ask-edit-keys-h ()
   "Set the keys of the buffer a prompt is written in."
-  (when familiar-ask-edit-mode
-    ;; Not Org's own map, which `current-local-map' is here.
-    (use-local-map (make-composed-keymap (make-sparse-keymap) (current-local-map)))
-    (familiar-ask-prompt-keys-h)))
+  (when familiar-ask-edit-mode (familiar-ask-prompt-keys-h)))
 
 (add-hook 'familiar-ask-prompt-setup-hook #'familiar-ask-prompt-keys-h)
 (add-hook 'familiar-ask-edit-mode-hook #'familiar-ask-edit-keys-h)
