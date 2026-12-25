@@ -146,7 +146,14 @@
         modules = [
           ./hosts/thinkpad
           inputs.nix-index-database.nixosModules.nix-index
-          {nixpkgs.overlays = [emacs-overlay.overlays.default];}
+          # The second names the commit of Emacs master that is built: see
+          # the file for why emacs-overlay's own is not taken.
+          {
+            nixpkgs.overlays = [
+              emacs-overlay.overlays.default
+              (import ./modules/overlays/emacs-master.nix)
+            ];
+          }
           home-manager.nixosModules.home-manager
           {
             home-manager = {
