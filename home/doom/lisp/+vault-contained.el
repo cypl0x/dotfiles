@@ -296,11 +296,11 @@ project that never was in the vault is not the vault's README."
              (list (format "%s: still there, in %s." (+vault-contained--names (mapcar #'car moved))
                            (string-join (seq-uniq (mapcar (lambda (m) (string-join (seq-take (split-string (abbreviate-file-name (cdr m)) "/") 3) "/")) moved)) ", ")))
              "fix the links"
-             (lambda () (pcase-dolist (`(,item . ,file) moved) (+vault-contained--relink item file)) (+vault-contained--redraw)))
+             (lambda () (+vault-contained--relink moved) (+vault-contained--redraw)))
         (add "relink" (mapcar #'car twins)
              (format "Point %d broken link%s to the file of that name in the vault" (length twins) (if (cdr twins) "s" ""))
              (list (format "%s." (+vault-contained--names (mapcar #'car twins)))) "fix the links"
-             (lambda () (pcase-dolist (`(,item . ,twin) twins) (+vault-contained--relink item twin)) (+vault-contained--redraw)))
+             (lambda () (+vault-contained--relink twins) (+vault-contained--redraw)))
         (add "lost" lost
              (format "%d link%s to nothing: correct or remove %s" (length lost) (if (cdr lost) "s lead" " leads") (if (cdr lost) "them" "it"))
              (list (format "%s." (+vault-contained--names lost))) "list them"
@@ -336,24 +336,29 @@ project that never was in the vault is not the vault's README."
           (let ((+org-vault-collect-on-save nil)) (ignore +org-vault-collect-on-save) (save-buffer)))))
     (unless (or open (buffer-modified-p buffer)) (kill-buffer buffer))))
 
-(defun +vault-contained--relink (item file)
-  "Make every link to ITEM point to FILE, relative to its note."
-  (dolist (note (seq-uniq (mapcar #'car (plist-get item :places))))
+(defun +vault-contained--relink (pairs)
+  "Make the links to each ITEM of PAIRS, ((ITEM . FILE) …), point to its FILE.
+Relative to the note in the vault, by its full name elsewhere.  Each note is
+opened and saved once."
+  (dolist (note (seq-uniq (mapcan (lambda (pair) (mapcar #'car (plist-get (car pair) :places))) pairs)))
     (+vault-contained--in-note
      note
      (lambda ()
        ;; From the end: what is before keeps its place.
        (dolist (link (nreverse (+vault-contained-links)))
          (when-let* ((name (+vault-contained--file-of (plist-get link :raw)))
-                     ((equal (directory-file-name (expand-file-name name (file-name-directory note))) (plist-get item :target))))
+                     (target (directory-file-name (expand-file-name name (file-name-directory note))))
+                     (file (cdr (seq-find (lambda (pair) (equal (plist-get (car pair) :target) target)) pairs))))
            (goto-char (+ 2 (plist-get link :beg)))
-           (let ((typed (looking-at "[a-z+]+:")))
+           (let ((new (concat (if (looking-at-p "[a-z+]+:") "" "file:")
+                              (if (file-in-directory-p file (+org-graph--root)) (file-relative-name file (file-name-directory note))
+                                (abbreviate-file-name file)))))
              (search-forward name)
-             (replace-match (concat (if typed "" "file:") (file-relative-name file (file-name-directory note))) t t))))))))
+             (replace-match new t t))))))))
 
 (defun +vault-contained-copy-files (items)
   "Copy the files ITEMS stand for into the vault and fix the links to them."
-  (let ((copied 0) (bytes 0))
+  (let ((copied 0) (bytes 0) pairs)
     (dolist (item items)
       (let ((file (plist-get item :target)))
         (when (or (< (+vault-contained--size file) +vault-contained-max-bytes)
@@ -366,7 +371,8 @@ project that never was in the vault is not the vault's README."
                 (make-directory (file-name-directory target) t)
                 (copy-file file target nil t)
                 (cl-incf copied) (cl-incf bytes (+vault-contained--size target)))
-              (+vault-contained--relink item target))))))
+              (push (cons item target) pairs))))))
+    (+vault-contained--relink pairs)
     (message "Vault: %d file%s copied (%s), the links point there" copied (if (= copied 1) "" "s")
              (file-size-human-readable bytes 'si " " "B"))
     (+vault-contained--redraw)))

@@ -98,7 +98,7 @@
         (funcall (plist-get (seq-find (lambda (s) (equal (plist-get s :id) id)) suggestions) :do))))
     (should (equal (test-vault--text (expand-file-name "agent/r.org" dir))
                    (format "[[file:%s]] [[file:../archive/old.org]] [[file:../nowhere.txt]]\n"
-                           (file-relative-name (expand-file-name "Proj/README.org" out) (expand-file-name "agent/" dir)))))))
+                           (abbreviate-file-name (expand-file-name "Proj/README.org" out)))))))
 
 (ert-deftest vault/unsaved-edits-stay-unsaved ()
   (test-vault--with '(("n.org" . "[[file:%sa.txt]]\n"))

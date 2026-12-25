@@ -1049,6 +1049,28 @@ pages open there.
 | =SPC m A= | in a PDF or on Dired's marked ones: summarize, review, translate, compare… |
 | =M-ß=     | any question about the PDF you read; =@a.pdf= names others                 |
 
+** =+vault-contained.el= — How Much of the Vault Is in the Vault
+:PROPERTIES:
+:CUSTOM_ID: vault-contained
+:END:
+
+The page (=9= among the analytics pages) gives the share of what the notes
+need that is in the vault, and suggestions by how much each would add: copy
+files, save web pages, mend links that broke when a note moved, list those
+that lead to nothing.  Folders, projects, hidden files and other hosts are
+references: listed, not counted, never copied.
+
+| Key         | What                                                                       |
+|-------------+----------------------------------------------------------------------------|
+| =SPC n r S= | the page; =RET= does the suggestion at point                               |
+| =SPC n r a= | the link at point into the vault: a file, or a web page as one HTML file; away from a link, all of this note |
+| =C-u= …     | the text of the linked file into the note, as a block                      |
+| =SPC n r A= | the screenshots of all notes (also on save)                                |
+
+A saved page (=.attach/web/=) has its styles and pictures inside, no scripts,
+and a policy that keeps the browser from loading anything else.  A page that
+is empty without scripts is written by Chromium first.
+
 ** =+perf.el= — Measured Performance Fixes
 :PROPERTIES:
 :CUSTOM_ID: perf
