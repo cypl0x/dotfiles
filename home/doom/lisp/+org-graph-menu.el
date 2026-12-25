@@ -25,6 +25,8 @@
 (declare-function gptel-make-tool "ext:gptel-request" (&rest args))
 (declare-function +redact "+redact" (text))
 (declare-function org-id-new "org-id" (&optional prefix))
+(declare-function org-set-tags "org" (tags))
+(declare-function org-get-tags "org" (&optional pos local))
 (defvar familiar-ask-keyword-functions)
 (defvar familiar-ask-turn-tools-functions)
 (defvar familiar-ask-context-functions)
@@ -44,7 +46,10 @@
                           ('bool (not value))
                           (`(,(and low (pred numberp)) ,high ,step) (max low (min high (+ value (if back (- step) step)))))
                           (_ (or (cadr (memq value kind)) (car kind)))))
-    (+org-graph--again (if (memq key '(color text line labels fade arrows badges)) 0.0 0.6) (memq key '(layout files)))
+    ;; These two say how the vault is read.
+    (when (memq key '(level via))
+      (let ((v (+org-graph--current))) (if (+gv-picture v) (+org-graph--read v) (setf (+gv-all v) (+org-graph--read-all)))))
+    (+org-graph--again (if (memq key '(color text line labels fade arrows badges)) 0.0 0.6) (memq key '(layout files level via)))
     (let ((message-log-max nil)) (message "%s: %s" name doc))))
 
 (defun +org-graph--preset (settings)
@@ -91,7 +96,7 @@ the value smaller.  MORE are further columns, as transient takes them."
 
 (+org-graph--define-settings +org-graph/settings
   "How the graph looks and behaves.  What is set here stays."
-  (("Graph" ("l" layout) ("c" color) ("s" size) ("v" animate))
+  (("Graph" ("l" layout) ("h" level) ("y" via) ("c" color) ("s" size) ("v" animate))
    ("Shown" ("f" files) ("u" mentions) ("w" lonely) ("a" arrows) ("b" badges))
    ("Forces" ("p" push) ("e" length) ("i" pull) ("m" middle))
    ("less" ("P" push) ("E" length) ("I" pull) ("M" middle))
@@ -156,7 +161,13 @@ the value smaller.  MORE are further columns, as transient takes them."
   "Copy links to the notes meant, as Org writes them."
   (interactive)
   (let ((v (+org-graph--current)))
-    (kill-new (mapconcat (lambda (f) (format "[[file:%s][%s]]" (abbreviate-file-name f) (+org-graph--title-of v f))) (+org-graph--targets) "\n"))
+    (kill-new (mapconcat (lambda (f)
+                           (let ((node (gethash f (car (+gv-all v)))) (title (+org-graph--title-of v f)))
+                             (cond ((plist-get node :id) (format "[[id:%s][%s]]" (plist-get node :id) title))
+                                   ((+org-graph--heading-p node)
+                                    (format "[[file:%s::*%s][%s]]" (abbreviate-file-name (+org-graph-key-file f)) title title))
+                                   (t (format "[[file:%s][%s]]" (abbreviate-file-name f) title)))))
+                         (+org-graph--targets) "\n"))
     (message "Copied: %s" (current-kill 0 t))))
 
 (defun +org-graph/pause ()
@@ -196,13 +207,25 @@ the value smaller.  MORE are further columns, as transient takes them."
   (interactive)
   (let ((v (+org-graph--current))) (+org-graph--choose-file (+org-graph--pick v "Note: "))))
 
+(defun +org-graph--text-of (v key)
+  "The text of the node KEY of V: a note's, or a heading's with all under it."
+  (let ((node (gethash key (car (+gv-all v)))))
+    (with-temp-buffer
+      (insert-file-contents (+org-graph-key-file key))
+      (if (not (+org-graph--heading-p node)) (buffer-string)
+        (goto-char (min (point-max) (plist-get node :pos)))
+        (let ((from (point)) (case-fold-search nil))
+          (forward-line 1)
+          (buffer-substring from (if (re-search-forward (format "^\\*\\{1,%d\\} " (plist-get node :level)) nil t) (match-beginning 0)
+                                   (point-max))))))))
+
 (defun +org-graph--search (v words)
   "The notes of V's vault with all WORDS in them, title and tags included."
   (let ((words (split-string (downcase words) "[ \t]+" t)) found)
     (maphash (lambda (f node)
-               (when (and (+org-graph--note-p node) (file-readable-p f))
+               (when (and (+org-graph--note-p node) (file-readable-p (+org-graph-key-file f)))
                  (with-temp-buffer
-                   (insert-file-contents f)
+                   (insert (+org-graph--text-of v f))
                    (insert (plist-get node :title) " ")
                    (let ((case-fold-search t))
                      (when (seq-every-p (lambda (w) (goto-char (point-min)) (search-forward w nil t)) words) (push f found))))))
@@ -346,27 +369,38 @@ V and TIMES (when the notes still to come were begun) are for the steps."
 (defun +org-graph--edit (file change)
   "Call CHANGE in the buffer of the note FILE and save it.
 A buffer with unsaved edits of the user's is changed, but left for them to save."
-  (with-current-buffer (find-file-noselect file)
+  (with-current-buffer (find-file-noselect (+org-graph-key-file file))
     (let ((clean (not (buffer-modified-p))))
       (save-excursion (save-restriction (widen) (goto-char (point-min)) (funcall change)))
       (if clean (save-buffer) (message "%s had unsaved edits: changed, not saved" (buffer-name))))))
 
 (defun +org-graph--link-text (from to title)
-  "A link from the note FROM to the file TO, called TITLE."
-  (format "[[file:%s][%s]]" (file-relative-name to (file-name-directory from)) title))
+  "A link from the note FROM to the file or heading TO, called TITLE.
+To a heading by its ID where it has one, else by its words."
+  (let ((node (+org-graph--node-of to)))
+    (if (plist-get node :id) (format "[[id:%s][%s]]" (plist-get node :id) title)
+      (format "[[file:%s%s][%s]]" (file-relative-name (+org-graph-key-file to) (file-name-directory (+org-graph-key-file from)))
+              (if (+org-graph--heading-p node) (concat "::*" (plist-get node :title)) "") title))))
 
 (defun +org-graph-link (from to title)
-  "Write a link to the file TO, called TITLE, into the note FROM.
-It goes into the line \"Related: …\" at the note's end, made when missing."
-  (+org-graph--edit
+  "Write a link to the file or heading TO, called TITLE, into the note FROM.
+It goes into the line \"Related: …\" at the note's end, made when missing;
+from a heading, at the end of the text that is its own."
+  (let ((link (+org-graph--link-text from to title)) (node (+org-graph--node-of from)))
+   (+org-graph--edit
    from (lambda ()
-          (let ((link (+org-graph--link-text from to title)) (case-fold-search nil))
+          (let ((case-fold-search nil))
+            (when (+org-graph--heading-p node)
+              (goto-char (+org-graph--heading-pos node))
+              (let ((begin (point)))
+                (forward-line 1)
+                (narrow-to-region begin (if (re-search-forward "^\\*+ " nil t) (match-beginning 0) (point-max)))))
             (goto-char (point-max))
             (if (re-search-backward "^Related: .*$" nil t)
                 (progn (goto-char (line-end-position)) (insert ", " link))
               (skip-chars-backward " \t\n")
               (delete-region (point) (point-max))
-              (insert "\n\nRelated: " link "\n"))))))
+              (insert "\n\nRelated: " link "\n")))))))
 
 (defun +org-graph/link ()
   "Link the chosen note to another: the one marked, or one asked for."
@@ -419,8 +453,12 @@ bounds."
         (if done (+org-graph/refresh) (user-error "It is only named in code or keywords there"))))))
 
 (defun +org-graph-tag (file tag)
-  "Give the note FILE the TAG, in its #+filetags."
-  (+org-graph--edit
+  "Give the note FILE the TAG, in its #+filetags; a heading, at its line."
+  (if-let* ((node (+org-graph--node-of file)) ((+org-graph--heading-p node)))
+      (+org-graph--edit file (lambda ()
+                               (goto-char (+org-graph--heading-pos node))
+                               (org-set-tags (cl-adjoin tag (org-get-tags nil t) :test #'equal))))
+   (+org-graph--edit
    file (lambda ()
           (let ((case-fold-search t))
             (if (re-search-forward "^#\\+filetags:[ \t]*\\(.*\\)$" 4000 t)
@@ -429,7 +467,7 @@ bounds."
                     (replace-match (concat ":" (string-join (append tags (list tag)) ":") ":") t t nil 1)))
               (if (re-search-forward "^#\\+title:.*\n?" 4000 t) (unless (bolp) (insert "\n"))
                 (when (looking-at "\\(?:.*\n\\)*?:END:\n") (goto-char (match-end 0))))
-              (insert "#+filetags: :" tag ":\n"))))))
+              (insert "#+filetags: :" tag ":\n")))))))
 
 (defun +org-graph/tag ()
   "Give the notes meant a tag."
@@ -447,7 +485,7 @@ bounds."
   (require 'org-id)
   (let* ((v (+org-graph--current)) (from (+org-graph--chosen))
          (slug (string-trim (replace-regexp-in-string "[^[:alnum:]]+" "-" (downcase title)) "-" "-"))
-         (file (expand-file-name (concat slug ".org") (file-name-directory from))))
+         (file (expand-file-name (concat slug ".org") (file-name-directory (+org-graph-key-file from)))))
     (when (string-empty-p slug) (user-error "A note needs a title"))
     (when (file-exists-p file) (user-error "%s is there already" (abbreviate-file-name file)))
     (write-region (format ":PROPERTIES:\n:ID: %s\n:END:\n#+title: %s\n\n" (org-id-new) title) nil file nil 'quiet)
@@ -463,7 +501,7 @@ bounds."
   "The graph the assistant works with: the one shown, or the vault read anew."
   (or (and +org-graph--asked (+org-graph--live-p +org-graph--asked) +org-graph--asked)
       (when-let* ((b (get-buffer "*note graph*"))) (buffer-local-value '+org-graph--view b))
-      (let ((v (+org-graph--make-view :whole t :all (+org-graph-read))))
+      (let ((v (+org-graph--make-view :whole t :all (+org-graph--read-all))))
         (setf (+gv-mentions-known v) (+org-graph-mentions (+gv-all v)))
         (+org-graph--build v)
         v)))
@@ -530,7 +568,7 @@ bounds."
      (funcall tool "graph_note" "One note: its links in both directions, tags, how it begins." (list title)
               (lambda (title) (+org-graph--describe (+org-graph--ask-view) title)))
      (funcall tool "graph_read" "The text of a note." (list title)
-              (lambda (title) (let ((text (+org-graph--clean (with-temp-buffer (insert-file-contents (+org-graph--resolve (+org-graph--ask-view) title)) (buffer-string)))))
+              (lambda (title) (let* ((v (+org-graph--ask-view)) (text (+org-graph--clean (+org-graph--text-of v (+org-graph--resolve v title)))))
                                 (if (length> text 24000) (concat (substring text 0 24000) "\n[cut: the note is longer]") text))))
      (funcall tool "graph_search" "Titles of the notes that have all the words in their text."
               '((:name "words" :type string :description "Words, with spaces between"))
@@ -638,7 +676,12 @@ bounds."
     ("m" "Mark, or not" +org-graph/mark :transient t)
     ("p" "Pin, or let go" +org-graph/pin :transient t)
     ("x" "Hide" +org-graph/hide :transient t)
-    ("w" "Copy a link to it" +org-graph/copy-link)]
+    ("w" "Copy a link to it" +org-graph/copy-link)
+    ""
+    "Who wrote it"
+    ("v" "Timeline of its note" +org-graph/timeline)
+    ("b" "Story of its line" +org-graph/story)
+    ("B" "Authors beside the lines" +org-graph/authors)]
    ["Change notes"
     ("L" "Link it to another" +org-graph/link)
     ("U" "Make a mention a link" +org-graph/link-mention)
@@ -658,6 +701,7 @@ bounds."
     ("+" "One step further" +org-graph/deeper :transient t)
     ("-" "One step nearer" +org-graph/nearer :transient t)
     ("a" "Whole vault, or around" +org-graph/whole :transient t)
+    ("d" "Notes, or headings too" +org-graph/level :transient t)
     ("H" "Show the hidden" +org-graph/show-hidden :transient t)
     ("f" "Files" +org-graph/toggle-files :transient t)
     ("u" "Unlinked mentions" +org-graph/toggle-mentions :transient t)
@@ -684,9 +728,12 @@ bounds."
                             ("Mark, or not" . +org-graph/mark) ("Pin, or let go" . +org-graph/pin) ("Hide" . +org-graph/hide) ("--")
                             ("Link it to another…" . +org-graph/link) ("Make a mention a link…" . +org-graph/link-mention) ("Tag…" . +org-graph/tag)
                             ("New note, linked…" . +org-graph/new-note) ("Copy a link to it" . +org-graph/copy-link) ("--")
+                            ("Timeline: who changed its note" . +org-graph/timeline) ("Story of its line" . +org-graph/story)
+                            ("Authors beside the lines, or not" . +org-graph/authors) ("--")
                             ("The way to another…" . +org-graph/path) ("Ask about it…" . +org-graph/ask)))
                      '("Graph"
-                       ("" ("All in view" . +org-graph/fit) ("Whole vault, or around" . +org-graph/whole) ("Show the hidden" . +org-graph/show-hidden) ("--")
+                       ("" ("All in view" . +org-graph/fit) ("Whole vault, or around" . +org-graph/whole)
+                        ("Notes, or headings too" . +org-graph/level) ("Show the hidden" . +org-graph/show-hidden) ("--")
                         ("Find a note…" . +org-graph/find) ("Insights…" . +org-graph/insights) ("How it grew" . +org-graph/grow) ("--")
                         ("Settings…" . +org-graph/settings) ("All keys…" . +org-graph/menu)))))))
       (when choice (call-interactively choice)))))

@@ -32,14 +32,22 @@
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
 (declare-function evil-make-overriding-map "ext:evil-core" (keymap &optional state copy))
 (declare-function mwheel-event-window "mwheel" (event))
+(declare-function org-find-property "org" (property &optional value))
+(declare-function org-find-olp "org" (path &optional this-buffer))
+(declare-function org-reveal "org" (&optional siblings))
+(declare-function strata-blame-all-mode "ext:strata-blame" (&optional arg))
 
 ;;;; Settings
 
 (defconst +org-graph-settings
   '((layout "Arranged" free (free rings time groups)
             "free: by the links; rings: by distance from the note in the middle; time: by when a note was begun; groups: each group a place")
-    (color "Colour by" group (group cluster age tasks)
-           "group: first tag or folder; cluster: notes that link among themselves; age: last change; tasks: open tasks")
+    (level "Nodes" notes (notes headings)
+           "notes: each note one node; headings: a heading that links or is linked is a node of its own, under its note")
+    (via "Heading links" all (all id text)
+         "Which links lead to a heading: all; id: by id: or #custom-id; text: by the heading's words (*Heading, roam:Title)")
+    (color "Colour by" group (group note state cluster age tasks)
+           "group: first tag or folder; note: each note and its headings a hue; state: TODO, DONE …; cluster: notes that link among themselves; age: last change; tasks: open tasks")
     (size "Size by" links (links words tasks same) "What makes a note large.")
     (files "Files" nil bool "Linked files that aren't notes (images, PDFs) too.")
     (mentions "Unlinked mentions" t bool "Dashed: a note that names another without a link to it.")
@@ -92,7 +100,7 @@ KIND is a list of choices, `bool', or (LOWEST HIGHEST STEP).")
   (n 0) files nodes index               ; the notes shown, numbered
   x y vx vy mass held                   ; places and speeds
   tx ty hops                            ; where a layout wants them
-  from to dashed both near degree       ; links, by number
+  from to dashed tree both near degree  ; links, by number; TREE: a heading under its note
   radius color                          ; 0xRRGGBB
   legend off                            ; (KEY NAME COLOR COUNT), and the KEYs clicked away
   sx sy sr                              ; on the screen
@@ -117,7 +125,14 @@ KIND is a list of choices, `bool', or (LOWEST HIGHEST STEP).")
 
 (defsubst +org-graph--node (v i) "The plist of note I of V." (aref (+gv-nodes v) i))
 (defsubst +org-graph--file (v i) "The file of note I of V." (aref (+gv-files v) i))
-(defsubst +org-graph--note-p (node) "Whether NODE is a note, not a file." (eq (plist-get node :kind) 'note))
+(defsubst +org-graph--note-p (node)
+  "Whether NODE is a note or a heading of one, not a file."
+  (memq (plist-get node :kind) '(note heading)))
+(defsubst +org-graph--heading-p (node) "Whether NODE is a heading." (eq (plist-get node :kind) 'heading))
+
+(defun +org-graph--read-all ()
+  "The vault as the settings want it read: by notes, or by headings."
+  (if (eq (+org-graph-get 'level) 'headings) (+org-graph-read-headings nil (+org-graph-get 'via)) (+org-graph-read)))
 
 ;;;; Colours
 
@@ -197,11 +212,21 @@ note goes where it gains most, until none moves; then whole clusters do."
       (dotimes (i n) (aset own i (or (aref chief (aref own i)) i))))
     own))
 
+(defconst +org-graph--no-hue '("no tag" "no state" "a note")
+  "What notes are coloured by that says nothing: these share the gray.")
+
+(defun +org-graph--key-of (node)
+  "What NODE is coloured by, as the settings say: a string, or nil for a file."
+  (and (+org-graph--note-p node)
+       (pcase (+org-graph-get 'color)
+         ('note (or (plist-get node :note) (plist-get node :title)))
+         ('state (cond ((not (+org-graph--heading-p node)) "a note") ((plist-get node :state)) (t "no state")))
+         (_ (if (equal (plist-get node :group) "") "no tag" (plist-get node :group))))))
+
 (defun +org-graph--key (v i clusters)
   "What note I of V is coloured by: a string, or nil for a file; see CLUSTERS."
-  (let ((node (+org-graph--node v i)))
-    (if clusters (plist-get (+org-graph--node v (aref clusters i)) :title)
-      (and (+org-graph--note-p node) (if (equal (plist-get node :group) "") "no tag" (plist-get node :group))))))
+  (if clusters (plist-get (+org-graph--node v (aref clusters i)) :title)
+    (+org-graph--key-of (+org-graph--node v i))))
 
 (defun +org-graph--steps (v)
   "Colours by a quantity: one hue, five steps.  Fill V's colours and legend."
@@ -231,10 +256,9 @@ ninth group and on share a gray."
          (gray (+org-graph--face 'shadow :foreground "#888888"))
          (counts (make-hash-table :test #'equal)) (shown (make-hash-table :test #'equal)) names hues legend)
     (if clusters (dotimes (i (+gv-n v)) (when (aref (+gv-near v) i) (cl-incf (gethash (+org-graph--key v i clusters) counts 0))))
-      (maphash (lambda (_ node) (when (+org-graph--note-p node)
-                                  (cl-incf (gethash (if (equal (plist-get node :group) "") "no tag" (plist-get node :group)) counts 0))))
+      (maphash (lambda (_ node) (when-let* ((key (+org-graph--key-of node))) (cl-incf (gethash key counts 0))))
                (car (+gv-all v))))
-    (maphash (lambda (k c) (unless (or (equal k "no tag") (and clusters (< c 2))) (push (cons k c) names))) counts)
+    (maphash (lambda (k c) (unless (or (member k +org-graph--no-hue) (and clusters (< c 2))) (push (cons k c) names))) counts)
     (setq names (sort (mapcar #'car (seq-take (sort names (lambda (a b) (or (> (cdr a) (cdr b)) (and (= (cdr a) (cdr b)) (string< (car a) (car b))))))
                                               8))
                       #'string<)
@@ -247,7 +271,7 @@ ninth group and on share a gray."
     ;; What was clicked away stays in the legend, to be clicked back.
     (dolist (name names)
       (when (or (gethash name shown) (member name (+gv-off v)))
-        (push (list (and (not clusters) name) name (cdr (assoc name hues)) (gethash name shown 0)) legend)))
+        (push (list (and (not clusters) (eq (+org-graph-get 'color) 'group) name) name (cdr (assoc name hues)) (gethash name shown 0)) legend)))
     (let ((rest 0))
       (maphash (lambda (k c) (unless (assoc k hues) (cl-incf rest c))) shown)
       (when (> rest 0) (push (list nil (if clusters "alone" "other") gray rest) legend)))
@@ -275,6 +299,8 @@ ninth group and on share a gray."
     (unless (and (+org-graph-get 'lonely) (not (+gv-until v)))
       (let ((linked (make-hash-table :test #'equal)))
         (dolist (e (cdr graph)) (puthash (car e) t linked) (puthash (cdr e) t linked))
+        ;; A note with a linked heading is no lonely one.
+        (maphash (lambda (_ node) (when (plist-get node :parent) (puthash (plist-get node :parent) t linked))) (car graph))
         (setq graph (+org-graph--filter
                      graph (lambda (f) (or (gethash f linked) (equal f (+gv-center v))
                                            (and (+gv-until v) (+org-graph--note-p (gethash f nodes)))))))))
@@ -299,23 +325,30 @@ ninth group and on share a gray."
          (files (vconcat (sort (hash-table-keys (car graph)) #'string<)))
          (n (length files)) (index (make-hash-table :test #'equal))
          (mentions (and (+org-graph-get 'mentions) (listp (+gv-mentions-known v)) (+gv-mentions-known v)))
-         (links (append (cdr graph)
+         ;; A heading hangs on the node it is under.
+         (trees (let (out)
+                  (maphash (lambda (key node)
+                             (when-let* ((up (plist-get node :parent)) ((gethash up (car graph)))) (push (cons key up) out)))
+                           (car graph))
+                  (sort out (lambda (a b) (string< (car a) (car b))))))
+         (links (append (cdr graph) trees
                         (seq-filter (lambda (e) (and (gethash (car e) (car graph)) (gethash (cdr e) (car graph)))) mentions)))
          ;; Two notes that link each other are joined by one line.
          (there (let ((h (make-hash-table :test #'equal))) (dolist (e (cdr graph) h) (puthash e t h))))
          (back (seq-filter (lambda (e) (and (gethash (cons (cdr e) (car e)) there) (string< (cdr e) (car e)))) (cdr graph)))
          (links (seq-difference links back))
-         (count (length links)) (solid (- (length (cdr graph)) (length back))))
+         (count (length links)) (solid (- (length (cdr graph)) (length back))) (hung (+ solid (length trees))))
     (dotimes (i n) (puthash (aref files i) i index))
     (setf (+gv-graph v) graph (+gv-files v) files (+gv-n v) n (+gv-index v) index
           (+gv-nodes v) (vconcat (mapcar (lambda (f) (gethash f (car graph))) files)))
     (dolist (slot '(x y vx vy mass held tx ty degree radius color sx sy sr))
       (setf (cl-struct-slot-value '+org-graph-view slot v) (make-vector n 0)))
     (setf (+gv-near v) (make-vector n nil) (+gv-shown v) nil (+gv-hover v) nil (+gv-dragged v) nil (+gv-labels v) nil
-          (+gv-from v) (make-vector count 0) (+gv-to v) (make-vector count 0) (+gv-dashed v) (make-bool-vector count nil) (+gv-both v) (make-bool-vector count nil))
+          (+gv-from v) (make-vector count 0) (+gv-to v) (make-vector count 0) (+gv-dashed v) (make-bool-vector count nil) (+gv-tree v) (make-bool-vector count nil) (+gv-both v) (make-bool-vector count nil))
     (cl-loop for (a . b) in links for k from 0
              for i = (gethash a index) for j = (gethash b index)
-             do (aset (+gv-from v) k i) (aset (+gv-to v) k j) (aset (+gv-dashed v) k (>= k solid))
+             do (aset (+gv-from v) k i) (aset (+gv-to v) k j) (aset (+gv-dashed v) k (>= k hung))
+             (aset (+gv-tree v) k (and (>= k solid) (< k hung)))
              (aset (+gv-both v) k (and (gethash (cons b a) there) (< k solid)))
              (cl-pushnew j (aref (+gv-near v) i)) (cl-pushnew i (aref (+gv-near v) j))
              (when (< k solid) (cl-incf (aref (+gv-degree v) i)) (cl-incf (aref (+gv-degree v) j))))
@@ -628,9 +661,12 @@ It ends at the disc with radius R there."
 FG, DIM and ACCENT are colours."
   (let* ((s (+gv-shapes v)) (sx (+gv-sx v)) (sy (+gv-sy v)) (from (+gv-from v)) (to (+gv-to v)) (dashed (+gv-dashed v))
          (shown (+gv-shown v)) (fade (+gv-fade v)) (arrows (+org-graph-get 'arrows)) (both (+gv-both v)) (route (+gv-route v))
+         (tree (or (+gv-tree v) (make-bool-vector (length from) nil)))
          (middle (or (+gv-dragged v) (+gv-hover v) (and (not route) (not (+gv-lit v)) (+gv-selected v))))
          (width (max 2 (round (* 0.05 (+org-graph-get 'line)))))
          (rest (+org-graph--with dim (round (* 130 (- 1 (* fade 0.01 (+org-graph-get 'fade)))))))
+         ;; Under which note a heading is: thin and pale, it is no link.
+         (hangs (+org-graph--with dim (round (* 75 (- 1 (* fade 0.01 (+org-graph-get 'fade)))))))
          (bright (+org-graph--with (+org-graph--mix dim fg 0.75) (round (+ 130 (* 110 fade)))))
          (way (+org-graph--with accent 255)) late)
     (dotimes (k (length from))
@@ -638,22 +674,26 @@ FG, DIM and ACCENT are colours."
         (unless (or (and (< x1 0) (< x2 0)) (and (> x1 w) (> x2 w)) (and (< y1 0) (< y2 0)) (and (> y1 h) (> y2 h)))
           (if (and shown (aref shown a) (aref shown b) (or (not middle) (= a middle) (= b middle)))
               (push k late)
-            (if (aref dashed k) (easel-dash s x1 y1 x2 y2 (max 2 (- width 1)) rest) (easel-line s x1 y1 x2 y2 width rest))
-            (when (and arrows (not (aref dashed k))) (+org-graph--arrow s x1 y1 x2 y2 (aref (+gv-sr v) b) rest)
+            (cond ((aref dashed k) (easel-dash s x1 y1 x2 y2 (max 2 (- width 1)) rest))
+                  ((aref tree k) (easel-line s x1 y1 x2 y2 (max 2 (/ width 2)) hangs))
+                  (t (easel-line s x1 y1 x2 y2 width rest)))
+            (when (and arrows (not (aref dashed k)) (not (aref tree k))) (+org-graph--arrow s x1 y1 x2 y2 (aref (+gv-sr v) b) rest)
                   (when (aref both k) (+org-graph--arrow s x2 y2 x1 y1 (aref (+gv-sr v) a) rest)))))))
     ;; Those that stand out, over the others.
     (dolist (k late)
       (let* ((a (aref from k)) (b (aref to k)) (x1 (aref sx a)) (y1 (aref sy a)) (x2 (aref sx b)) (y2 (aref sy b))
              (on (and route (+org-graph--on-route v a b))) (color (if on way bright)))
-        (if (aref dashed k) (easel-dash s x1 y1 x2 y2 width color) (easel-line s x1 y1 x2 y2 (if on (* 3 width) (+ width 2)) color))
-        (when (and arrows (not (aref dashed k))) (+org-graph--arrow s x1 y1 x2 y2 (aref (+gv-sr v) b) color)
+        (cond ((aref dashed k) (easel-dash s x1 y1 x2 y2 width color))
+              ((and (aref tree k) (not on)) (easel-line s x1 y1 x2 y2 (max 2 (/ width 2)) color))
+              (t (easel-line s x1 y1 x2 y2 (if on (* 3 width) (+ width 2)) color)))
+        (when (and arrows (not (aref dashed k)) (not (aref tree k))) (+org-graph--arrow s x1 y1 x2 y2 (aref (+gv-sr v) b) color)
               (when (aref both k) (+org-graph--arrow s x2 y2 x1 y1 (aref (+gv-sr v) a) color)))))))
 
 (defun +org-graph--draw-notes (v w h fg bg accent warn)
   "Add V's notes to its shapes; W, H: the picture.
 FG, BG, ACCENT and WARN are colours."
   (let* ((s (+gv-shapes v)) (sx (+gv-sx v)) (sy (+gv-sy v)) (sr (+gv-sr v)) (shown (+gv-shown v)) (badges (+org-graph-get 'badges))
-         (pale (- 1 (* (+gv-fade v) 0.01 (+org-graph-get 'fade)))))
+         (pale (- 1 (* (+gv-fade v) 0.01 (+org-graph-get 'fade)))) (headings (eq (+org-graph-get 'level) 'headings)))
     (dotimes (i (+gv-n v))
       (let ((x (aref sx i)) (y (aref sy i)) (r (aref sr i)))
         (when (and (< (- r) x (+ w r)) (< (- r) y (+ h r)))
@@ -663,6 +703,8 @@ FG, BG, ACCENT and WARN are colours."
             ;; A ring of the ground keeps discs and lines apart.
             (easel-circle s x y (+ r 6) (+org-graph--with bg 255))
             (easel-circle s x y r (+org-graph--with color 255))
+            ;; Among headings a note has a ring around it.
+            (when (and headings (eq (plist-get node :kind) 'note)) (easel-ring s x y (+ r 13) 5 (+org-graph--with color 255)))
             (when (and badges clear (> (or (plist-get node :open) 0) 0) (> r 20))
               (let ((d (round (* 0.72 r))))
                 (easel-circle s (+ x d) (- y d) 18 (+org-graph--with bg 255))
@@ -794,12 +836,15 @@ FG, BG, ACCENT and WARN are colours."
     (string-join
      (delq nil
            (if (+org-graph--note-p node)
-               (list (and (plist-get node :tags) (mapconcat (lambda (tag) (concat "#" tag)) (plist-get node :tags) " "))
+               (list (plist-get node :state)
+                     (and (+org-graph--heading-p node)
+                          (concat "in " (string-join (cons (plist-get node :note) (butlast (plist-get node :path))) " › ")))
+                     (and (plist-get node :tags) (mapconcat (lambda (tag) (concat "#" tag)) (plist-get node :tags) " "))
                      (format "%s out, %d in" (+org-graph--count out "link") in)
                      (+org-graph--count (plist-get node :words) "word")
                      (and (> (plist-get node :open) 0) (+org-graph--count (plist-get node :open) "open task"))
                      (concat "changed " (+org-graph--ago (plist-get node :time))))
-             (list "a file" (+org-graph--count in "note") (if (file-exists-p file) (file-size-human-readable (file-attribute-size (file-attributes file)))
+             (list "a file" (+org-graph--count in "link") (if (file-exists-p file) (file-size-human-readable (file-attribute-size (file-attributes file)))
                                                             "missing"))))
      " · ")))
 
@@ -817,7 +862,10 @@ FG, BG, ACCENT and WARN are colours."
                      (t (format " Around %s, %s out" (plist-get (gethash (+gv-center v) (car (+gv-all v))) :title)
                                 (+org-graph--count (+gv-depth v) "step"))))
                'face 'bold)
-   (propertize (format "  %s, %s   " (+org-graph--count (cl-count-if #'+org-graph--note-p (+gv-nodes v)) "note")
+   (propertize (format "  %s, %s%s   " (+org-graph--count (cl-count 'note (+gv-nodes v) :key (lambda (node) (plist-get node :kind))) "note")
+                       (if (eq (+org-graph-get 'level) 'headings)
+                           (concat (+org-graph--count (cl-count-if #'+org-graph--heading-p (+gv-nodes v)) "heading") ", ")
+                         "")
                        (+org-graph--count (length (cdr (+gv-graph v))) "link"))
                'face 'shadow)
    (mapconcat (lambda (entry)
@@ -838,7 +886,8 @@ FG, BG, ACCENT and WARN are colours."
       (let ((title (truncate-string-to-width (or (plist-get (gethash f (car (+gv-all v))) :title) f) 40 nil nil "…")))
         (when (> room (string-width title))
           (cl-decf left) (cl-decf room (+ 3 (string-width title)))
-          (insert-text-button (file-name-nondirectory title) 'action (lambda (_) (+org-graph--choose-file f)) 'follow-link t
+          (insert-text-button (if (+org-graph--note-p (gethash f (car (+gv-all v)))) title (file-name-nondirectory title))
+                              'action (lambda (_) (+org-graph--choose-file f)) 'follow-link t
                               'help-echo "Go to this note in the graph")
           (insert "   "))))
     (when (> left 0) (insert (propertize (format "and %d more" left) 'face 'shadow)))))
@@ -860,12 +909,12 @@ FG, BG, ACCENT and WARN are colours."
                              (cl-loop for (a . b) in (+gv-mentions-known v)
                                       when (equal a file) collect b when (equal b file) collect a))))
             (insert-text-button (plist-get node :title) 'action (lambda (_) (+org-graph-open-file file)) 'follow-link t
-                                'face '(:weight bold :inherit link) 'help-echo (abbreviate-file-name file))
+                                'face '(:weight bold :inherit link) 'help-echo (abbreviate-file-name (+org-graph-key-file file)))
             (insert "   " (propertize (+org-graph--facts v i) 'face 'shadow) "\n")
             (when (plist-get node :text) (insert (string-replace "\n" " " (plist-get node :text)) "\n"))
             (when linked (insert (propertize "Linked: " 'face 'shadow)) (+org-graph--link-buttons v linked) (insert "\n"))
             (when named (insert (propertize "Named, not linked: " 'face 'shadow)) (+org-graph--link-buttons v (delete-dups named)) (insert "\n"))))
-        (insert (propertize "RET open   o show   c around it   m mark   L link   / find   e ask   , settings   ? all keys" 'face 'shadow))
+        (insert (propertize "RET open   o show   c around it   d headings   v timeline   b who wrote it   m mark   / find   e ask   , settings   ? all keys" 'face 'shadow))
         (goto-char (min at (point-max)))))
     (setq header-line-format (+org-graph--header v))))
 
@@ -899,7 +948,7 @@ FG, BG, ACCENT and WARN are colours."
 The first time that takes a tenth of a second for all, too long at once."
   (when (and (+org-graph--live-p v) (+org-graph-get 'mentions))
     (let ((titles (+org-graph--titles (+gv-all v))) (end (+ (float-time) 0.015)) more)
-      (maphash (lambda (f n) (when (and (+org-graph--note-p n) (not more))
+      (maphash (lambda (f n) (when (and (eq (plist-get n :kind) 'note) (not more))
                                (if (> (float-time) end) (setq more t) (+org-graph--mentions-in f titles))))
                (car (+gv-all v)))
       (if more (run-at-time 0.05 nil #'+org-graph--mentions-step v)
@@ -909,8 +958,11 @@ The first time that takes a tenth of a second for all, too long at once."
 
 (defun +org-graph--read (v)
   "Read the vault for V."
-  (setf (+gv-all v) (+org-graph-read)
+  (setf (+gv-all v) (+org-graph--read-all)
         (+gv-mentions-known v) (+org-graph-mentions (+gv-all v) t))
+  ;; Read another way, a heading may be no node any more: its note is.
+  (when (and (+gv-center v) (not (gethash (+gv-center v) (car (+gv-all v)))))
+    (setf (+gv-center v) (+org-graph-key-file (+gv-center v))))
   (+org-graph--build v)
   (when (eq (+gv-mentions-known v) 'unknown) (run-at-time 0.3 nil #'+org-graph--mentions-step v)))
 
@@ -932,7 +984,7 @@ The first time that takes a tenth of a second for all, too long at once."
       (let ((file (+org-graph--file v i)))
         (insert (format "%3d  " (aref (+gv-degree v) i)))
         (insert-text-button (plist-get (+org-graph--node v i) :title) 'action (lambda (_) (+org-graph-open-file file)) 'follow-link t
-                            '+org-graph-file file 'help-echo (abbreviate-file-name file))
+                            '+org-graph-file file 'help-echo (abbreviate-file-name (+org-graph-key-file file)))
         (insert (propertize (concat "   " (+org-graph--facts v i) "\n") 'face 'shadow))))
     (goto-char (point-min))
     ;; Here a cursor says where one is.
@@ -954,17 +1006,22 @@ Doom loads these files as source, which is twenty times as slow here."
                               (byte-compile s)))))))
 
 (defun +org/graph (&optional all)
-  "The graph around this note; with ALL (C-u), the whole vault."
+  "The graph around this note; with ALL (C-u), the whole vault.
+Where headings are nodes (d in the graph), around the heading point is in."
   (interactive "P")
-  (let ((center (and buffer-file-name (expand-file-name buffer-file-name))) (buffer (get-buffer-create "*note graph*")))
+  (let ((center (and buffer-file-name (expand-file-name buffer-file-name))) (buffer (get-buffer-create "*note graph*"))
+        (line (line-number-at-pos nil t)))
     (+org-graph--hot-functions)
     (pop-to-buffer-same-window buffer)
     (+org-graph-mode)
     (let ((v (+org-graph--make-view :center center :whole (or all (null center)) :mentions-known 'unknown)) (inhibit-read-only t))
       (setq +org-graph--view v)
       (erase-buffer)
-      (setf (+gv-all v) (+org-graph-read))
+      (setf (+gv-all v) (+org-graph--read-all))
       (unless (gethash center (car (+gv-all v))) (setf (+gv-whole v) t))
+      (when (and center (not (+gv-whole v)) (eq (+org-graph-get 'level) 'headings))
+        (setq center (+org-graph-heading-at (+gv-all v) center line))
+        (setf (+gv-center v) center))
       (if (not (display-images-p)) (+org-graph--list v)
         (setf (+gv-picture v) (easel-insert 200 160))
         (with-silent-modifications
@@ -982,12 +1039,70 @@ Doom loads these files as source, which is twenty times as slow here."
 
 ;;;; Going about in it
 
-(defun +org-graph-open-file (file &optional stay)
-  "Open FILE in the other window; STAY in this one if asked to."
-  (if (not (file-exists-p file)) (user-error "Not there: %s" (abbreviate-file-name file))
-    (let ((here (selected-window)))
-      (find-file-other-window file)
-      (when stay (select-window here)))))
+(defun +org-graph--node-of (key)
+  "What this buffer's graph knows of the node KEY."
+  (and +org-graph--view (gethash key (car (+gv-all +org-graph--view)))))
+
+(defun +org-graph--heading-pos (node)
+  "Where the heading NODE is in this buffer, its note's.
+By its ID, else its place in the outline, else the line it was read at."
+  (require 'org)
+  (save-excursion
+    (save-restriction
+      (widen)
+      (or (and (plist-get node :id) (org-find-property "ID" (plist-get node :id)))
+          (when-let* ((at (ignore-errors (org-find-olp (plist-get node :path) t)))) (prog1 (marker-position at) (set-marker at nil)))
+          (progn (goto-char (point-min)) (forward-line (1- (plist-get node :line))) (point))))))
+
+(defun +org-graph-open-file (key &optional stay)
+  "Open the node KEY in the other window: a file, or a note at its heading.
+STAY in this window if asked to."
+  (let ((file (+org-graph-key-file key)) (node (+org-graph--node-of key)) (here (selected-window)))
+    (unless (file-exists-p file) (user-error "Not there: %s" (abbreviate-file-name file)))
+    (find-file-other-window file)
+    (when (and (+org-graph--heading-p node) (derived-mode-p 'org-mode))
+      (let ((at (+org-graph--heading-pos node)))
+        (unless (<= (point-min) at (point-max)) (widen))
+        (goto-char at)
+        (org-reveal)
+        (recenter 2)))
+    (when stay (select-window here))))
+
+;;;; Who wrote it: strata's views of a node
+
+(defun +org-graph--in-note (command)
+  "Go to the chosen node in the other window and call COMMAND, strata's, there."
+  (unless (fboundp command) (user-error "strata, which records who wrote what, is not loaded"))
+  (+org-graph-open-file (+org-graph--chosen))
+  (call-interactively command))
+
+(defun +org-graph/timeline ()
+  "Show along the time who changed the chosen node's note."
+  (interactive)
+  (+org-graph--in-note 'strata-timeline))
+
+(defun +org-graph/story ()
+  "Show the story of the chosen heading's line: who wrote it, and when."
+  (interactive)
+  (+org-graph--in-note 'strata-blame))
+
+(defun +org-graph/authors ()
+  "Show beside every line of the chosen node's note who wrote it, or no more."
+  (interactive)
+  (unless (fboundp 'strata-blame-all-mode) (user-error "strata, which records who wrote what, is not loaded"))
+  (+org-graph-open-file (+org-graph--chosen))
+  (strata-blame-all-mode 'toggle))
+
+(defun +org-graph/level ()
+  "Notes as nodes, or their headings too."
+  (interactive)
+  (+org-graph-set 'level (if (eq (+org-graph-get 'level) 'headings) 'notes 'headings))
+  (let ((v (+org-graph--current)))
+    (if (not (+gv-picture v)) (progn (setf (+gv-all v) (+org-graph--read-all)) (+org-graph--list v))
+      (setf (+gv-fit v) t)
+      (+org-graph--read v) (+org-graph--card v) (+org-graph--wake v 0.6))
+    (message "%s" (if (eq (+org-graph-get 'level) 'headings) "Headings that link or are linked are nodes, under their notes"
+                    "Each note is one node"))))
 
 (defun +org-graph--listed ()
   "The file of the button at point, where the graph is a list."
@@ -1103,7 +1218,7 @@ Near and straight ahead is best; what lies aside counts as further."
   "Read the vault again."
   (interactive)
   (let ((v (+org-graph--current)))
-    (setf (+gv-all v) (+org-graph-read))
+    (setf (+gv-all v) (+org-graph--read-all))
     (if (not (+gv-picture v)) (+org-graph--list v)
       (+org-graph--read v) (+org-graph--card v) (+org-graph--wake v 0.3))))
 
@@ -1285,6 +1400,7 @@ EVENT is the turn of the wheel; with Ctrl both zoom."
   "h" #'+org-graph/left "l" #'+org-graph/right "k" #'+org-graph/up "j" #'+org-graph/down
   "<left>" #'+org-graph/left "<right>" #'+org-graph/right "<up>" #'+org-graph/up "<down>" #'+org-graph/down
   "RET" #'+org-graph/open "<return>" #'+org-graph/open "o" #'+org-graph/show "c" #'+org-graph/center
+  "d" #'+org-graph/level "v" #'+org-graph/timeline "b" #'+org-graph/story "B" #'+org-graph/authors
   "TAB" #'+org-graph/next-neighbour "<tab>" #'+org-graph/next-neighbour "<backtab>" #'+org-graph/previous-neighbour
   "+" #'+org-graph/deeper "-" #'+org-graph/nearer "a" #'+org-graph/whole "g" #'+org-graph/refresh
   "z" #'+org-graph/zoom-in "Z" #'+org-graph/zoom-out "0" #'+org-graph/fit

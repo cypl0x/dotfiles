@@ -4739,6 +4739,97 @@ journal to the daily note."
             (should (equal (funcall text) first)))
         (delete-directory org-directory t)))))
 
+(ert-deftest org-graph/headings-are-nodes-of-their-own ()
+  "Read by headings, a link leaves the heading it is written under and arrives
+at the heading meant: by id, by *Heading, by #custom-id, by words, by roam:."
+  (require 'org)
+  (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
+  (load (expand-file-name "+org-graph-menu" test-lisp-dir) nil t)
+  (let* ((dir (file-name-as-directory (make-temp-file "graph-headings" t)))
+         (harbour (expand-file-name "harbour.org" dir)) (ropes (expand-file-name "ropes.org" dir))
+         (org-todo-keywords '((sequence "TODO(t)" "|" "DONE(d)")))
+         (+org-graph--scans (make-hash-table :test #'equal)) (+org-graph--heading-scans (make-hash-table :test #'equal))
+         (+org-graph--named (make-hash-table :test #'equal)))
+    (unwind-protect
+        (progn
+          (write-region (concat "#+title: Harbour\n#+filetags: :sea:\n\nIt has [[file:ropes.org][ropes]].\n\n"
+                                "* TODO Mend the nets [1/2]   :work:\n:PROPERTIES:\n:ID: nets-1\n:END:\n"
+                                "See [[file:ropes.org::*Splicing][how]] and [[*Tide table]] and [[file:chart.png]].\n"
+                                "** DONE Buy twine\n[[id:knot-1][the bowline]], not [[https://example.org][the web]].\n"
+                                "* Tide table\n:PROPERTIES:\n:CUSTOM_ID: tides\n:END:\nHigh water at six.\n"
+                                "* Nothing here\nPlain words and [[file:chart.png][a chart]].\n")
+                        nil harbour nil 'quiet)
+          (write-region (concat "#+title: Ropes\n* Knots\n** Bowline\n:PROPERTIES:\n:ID: knot-1\n:END:\n"
+                                "Back to [[file:harbour.org::#tides][the tides]] and [[roam:Harbour]].\n"
+                                "* Splicing\nLong work. [[Knots]] first.\n")
+                        nil ropes nil 'quiet)
+          (cl-letf (((symbol-function '+org-graph--ids) (lambda () (make-hash-table :test #'equal))))
+            (let* ((g (+org-graph-read-headings dir)) (nodes (car g))
+                   (key (lambda (file what) (concat file "::" what)))
+                   (nets (funcall key harbour "nets-1")) (twine (funcall key harbour "*Mend the nets / Buy twine"))
+                   (tides (funcall key harbour "*Tide table")) (knots (funcall key ropes "*Knots"))
+                   (bowline (funcall key ropes "knot-1")) (splicing (funcall key ropes "*Splicing")))
+              ;; Each kind of link arrives at its heading.
+              (dolist (edge (list (cons harbour ropes) (cons nets splicing) (cons nets tides) (cons twine bowline)
+                                  (cons bowline tides) (cons bowline harbour) (cons splicing knots)))
+                (should (member edge (cdr g))))
+              ;; A heading with a picture only is no node; its note has the picture.
+              (should-not (gethash (funcall key harbour "*Nothing here") nodes))
+              (should (member (cons harbour (expand-file-name "chart.png" dir)) (cdr g)))
+              (should (= 6 (cl-count 'heading (hash-table-values nodes) :key (lambda (n) (plist-get n :kind)))))
+              ;; What a heading says of itself.
+              (let ((node (gethash nets nodes)))
+                (should (equal (plist-get node :title) "Mend the nets"))
+                (should (equal (plist-get node :state) "TODO"))
+                (should (equal (plist-get node :tags) '("work")))
+                (should (equal (plist-get node :parent) harbour))
+                (should (= 1 (plist-get node :open))))
+              (should (equal (plist-get (gethash twine nodes) :parent) nets))
+              (should (equal (plist-get (gethash twine nodes) :state) "DONE"))
+              (should (equal (plist-get (gethash bowline nodes) :parent) knots))
+              ;; Where one is, and what is around a heading.
+              (should (equal (+org-graph-heading-at g harbour 11) twine))
+              (should (equal (+org-graph-heading-at g harbour 18) harbour))
+              (should (= 7 (hash-table-count (car (+org-graph-local g bowline 1)))))
+              (should (gethash twine (car (+org-graph-local g nets 0))))
+              ;; Only one kind of link to headings.
+              (let ((by-id (cdr (+org-graph-read-headings dir 'id))) (by-text (cdr (+org-graph-read-headings dir 'text))))
+                (should (member (cons twine bowline) by-id))
+                (should-not (member (cons nets splicing) by-id))
+                (should (member (cons nets splicing) by-text))
+                (should-not (member (cons twine bowline) by-text)))
+              ;; The picture: headings hang on what they are under, and count no link.
+              (with-temp-buffer
+                (let* ((+org-graph-options '((level . headings) (color . state))) (+org-graph-options-file (expand-file-name "options" dir))
+                       (+org-graph--places (make-hash-table :test #'equal)) (easel-ways '(svg)) (+org-graph-directory dir)
+                       (v (+org-graph--make-view :all g :whole t :mentions-known nil :picture (easel-insert 400 300))))
+                  (setq +org-graph--view v)
+                  (+org-graph--build v)
+                  (should (= 8 (+gv-n v)))
+                  (should (= 6 (cl-count t (append (+gv-tree v) nil))))
+                  (let ((i (gethash nets (+gv-index v))))
+                    (should (= 2 (aref (+gv-degree v) i)))
+                    (should (string-match-p "TODO · in Harbour · #work · 3 links out, 0 in" (+org-graph--facts v i))))
+                  (should (equal (mapcar #'cadr (+gv-legend v)) '("DONE" "TODO" "other")))
+                  (dotimes (_ 30) (+org-graph--step v))
+                  (+org-graph--look-at-all v) (+org-graph--project v) (+org-graph--choose-labels v) (+org-graph--draw v)
+                  (should (string-match-p "2 notes, 6 headings, 7 links" (+org-graph--header v)))
+                  ;; Words are found in the heading they stand under.
+                  (should (equal (+org-graph--search v "high water") (list harbour tides)))
+                  ;; A link from a heading goes to the end of its own text, to a heading by its ID.
+                  (+org-graph-link tides bowline "Bowline")
+                  (with-temp-buffer
+                    (insert-file-contents harbour)
+                    (should (string-match-p "High water at six\\.\n\nRelated: \\[\\[id:knot-1\\]\\[Bowline\\]\\]\n\\* Nothing here" (buffer-string))))
+                  (with-current-buffer (find-file-noselect harbour) (revert-buffer t t) (org-mode))
+                  (+org-graph-tag tides "moon")
+                  (with-temp-buffer
+                    (insert-file-contents harbour)
+                    (should (string-match-p "^\\* Tide table[ \t]+:moon:$" (buffer-string))))
+                  (easel-remove (+gv-picture v))))))
+          (when-let* ((b (get-file-buffer harbour))) (kill-buffer b)))
+      (delete-directory dir t))))
+
 (ert-deftest org-graph/reads-links-cuts-locally-settles-and-draws ()
   "The vault's notes and file:/id: links; the neighbourhood of a note; the
 notes settle apart; each is painted, found under the mouse and changed."
