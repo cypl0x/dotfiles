@@ -21,6 +21,8 @@
 lib.mkIf (config.home.username == "wap") (let
   neo = neomacs.packages.${pkgs.stdenv.hostPlatform.system}.default;
   local = "${config.xdg.dataHome}/neomacs-doom/";
+  # The Mesa it was built with (already part of the package).
+  inherit (neomacs.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) mesa;
   setup = ''
     local=${lib.escapeShellArg local}
     mkdir -p "$local/straight"
@@ -32,6 +34,12 @@ lib.mkIf (config.home.username == "wap") (let
     # a busy terminal makes neomacs wait.  Warnings and errors only; set
     # RUST_LOG yourself for more.
     export RUST_LOG="''${RUST_LOG:-warn}"
+    # OpenGL through its own Mesa, as the package does for Vulkan.  Else it
+    # loads the system's EGL drivers: Mesa there may need a newer glibc than
+    # the one neomacs brings (2.43 against 2.42 on 2026-12-25), and with
+    # NVIDIA's alone neomacs ends at the start ("GPU adapter worker exited
+    # without a result").
+    export __EGL_VENDOR_LIBRARY_FILENAMES="''${__EGL_VENDOR_LIBRARY_FILENAMES:-${mesa}/share/glvnd/egl_vendor.d/50_mesa.json}"
   '';
 in {
   home.packages = [
