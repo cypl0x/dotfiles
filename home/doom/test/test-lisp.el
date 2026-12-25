@@ -4739,6 +4739,32 @@ journal to the daily note."
             (should (equal (funcall text) first)))
         (delete-directory org-directory t)))))
 
+(ert-deftest org-graph/a-graph-has-settings-of-its-own ()
+  "`+vault/graph' opens by headings without changing what `+org/graph' shows."
+  (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
+  (load (expand-file-name "+org-graph-menu" test-lisp-dir) nil t)
+  (let* ((dir (file-name-as-directory (make-temp-file "graph-own" t)))
+         (+org-graph-options-file (expand-file-name "options.eld" dir))
+         (+org-graph-options nil))
+    (unwind-protect
+        (with-temp-buffer
+          (should (eq 'notes (+org-graph-get 'level)))
+          (setq +org-graph--own (list (cons 'level 'headings)))
+          (should (eq 'headings (+org-graph-get 'level)))
+          ;; Changed there, it is changed there only: nothing is remembered.
+          (+org-graph-set 'level 'notes)
+          (should (eq 'notes (+org-graph-get 'level)))
+          (should (equal '((level . notes)) +org-graph--own))
+          (should-not (assq 'level +org-graph-options))
+          ;; Another graph has what was remembered.
+          (with-temp-buffer
+            (+org-graph-set 'level 'headings)
+            (should (eq 'headings (+org-graph-get 'level))))
+          (should (eq 'headings (cdr (assq 'level +org-graph-options))))
+          (should (eq 'notes (+org-graph-get 'level)))
+          (should (commandp '+vault/graph)))
+      (delete-directory dir t))))
+
 (ert-deftest org-graph/headings-are-nodes-of-their-own ()
   "Read by headings, a link leaves the heading it is written under and arrives
 at the heading meant: by id, by *Heading, by #custom-id, by words, by roam:."

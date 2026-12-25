@@ -419,8 +419,11 @@ under CENTER belong to it, and what is kept brings the nodes it is under."
 
 (autoload '+org/graph (expand-file-name "+org-graph-menu" +org-graph--directory)
   "The graph around this note." t)
+(autoload '+vault/graph (expand-file-name "+org-graph-menu" +org-graph--directory)
+  "The graph of the whole vault with headings as nodes of their own." t)
 
-(map! :leader :desc "Graph of the vault" "n r g" #'+org/graph)
+(map! :leader :desc "Graph of the vault" "n r g" #'+org/graph
+      :leader :desc "Graph of the vault, by headings" "n r G" #'+vault/graph)
 
 (provide '+org-graph)
 ;;; +org-graph.el ends here

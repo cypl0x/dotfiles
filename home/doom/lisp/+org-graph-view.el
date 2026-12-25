@@ -80,12 +80,25 @@ KIND is a list of choices, `bool', or (LOWEST HIGHEST STEP).")
           (ignore-errors (with-temp-buffer (insert-file-contents +org-graph-options-file) (read (current-buffer))))))
   +org-graph-options)
 
+(defvar-local +org-graph--own nil
+  "Settings that hold in this buffer only: an alist of (KEY . VALUE).
+A graph opened with a setting of its own (`+vault/graph': headings) keeps
+it, and changing it there changes it there, not for every graph.")
+
 (defun +org-graph-get (key)
   "The value of the setting KEY."
-  (if-let* ((set (assq key (+org-graph--options)))) (cdr set) (nth 2 (assq key +org-graph-settings))))
+  (cond ((assq key +org-graph--own) (cdr (assq key +org-graph--own)))
+        ((assq key (+org-graph--options)) (cdr (assq key (+org-graph--options))))
+        (t (nth 2 (assq key +org-graph-settings)))))
 
 (defun +org-graph-set (key value)
-  "Set KEY to VALUE and remember it."
+  "Set KEY to VALUE and remember it.
+A setting this buffer has of its own is changed for this buffer only."
+  (if (assq key +org-graph--own) (setf (alist-get key +org-graph--own) value)
+    (+org-graph--set key value)))
+
+(defun +org-graph--set (key value)
+  "Set KEY to VALUE for every graph and remember it."
   (+org-graph--options)
   (setq +org-graph-options (assq-delete-all key +org-graph-options))
   (unless (equal value (nth 2 (assq key +org-graph-settings))) (push (cons key value) +org-graph-options))
@@ -1009,11 +1022,27 @@ Doom loads these files as source, which is twenty times as slow here."
   "The graph around this note; with ALL (C-u), the whole vault.
 Where headings are nodes (d in the graph), around the heading point is in."
   (interactive "P")
+  (+org-graph--open all nil))
+
+(defun +vault/graph (&optional around)
+  "The graph of the whole vault with headings as nodes of their own.
+A heading that links or is linked stands under its note, so one sees
+which part of a note the links belong to.  With AROUND (C-u), only what
+is around the heading point is in.  In the graph, d goes back to notes
+alone and a to the other extent; both hold for this graph only, and
+`+org/graph' keeps the level it was left at."
+  (interactive "P")
+  (+org-graph--open (not around) '((level . headings))))
+
+(defun +org-graph--open (all own)
+  "Show the graph: the whole vault with ALL, else around where point is.
+OWN is an alist of settings that hold for this graph only."
   (let ((center (and buffer-file-name (expand-file-name buffer-file-name))) (buffer (get-buffer-create "*note graph*"))
         (line (line-number-at-pos nil t)))
     (+org-graph--hot-functions)
     (pop-to-buffer-same-window buffer)
     (+org-graph-mode)
+    (setq +org-graph--own (copy-alist own))
     (let ((v (+org-graph--make-view :center center :whole (or all (null center)) :mentions-known 'unknown)) (inhibit-read-only t))
       (setq +org-graph--view v)
       (erase-buffer)
