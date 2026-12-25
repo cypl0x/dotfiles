@@ -121,15 +121,23 @@ state of CONTEXT.  DEFAULT when there is none or it goes wrong."
   "BLOCK in a frame WIDTH columns wide, with TITLE in its top line."
   (let* ((face (or face 'horizon-ui-border))
          (inner (max 4 (- width 4)))
-         (title (if (and title (not (string-empty-p title)))
-                    (concat " " (truncate-string-to-width title (- inner 2) nil nil "…") " ")
+         (title (and title (not (string-empty-p title)) title))
+         ;; A picture at the head of the title is wider than the one
+         ;; character it is, and seldom a whole number of columns: a blank
+         ;; as wide as what is missing follows it, so that the corner of
+         ;; the frame stands above its side.
+         (columns (and title (get-text-property 0 'horizon-ui-columns title)))
+         (pixels (and columns (get-text-property 0 'horizon-ui-pixels title)))
+         (missing (if pixels (- (* columns (if (display-graphic-p) (frame-char-width) 9)) pixels) 0))
+         (title (if (> missing 0)
+                    (concat (substring title 0 1) (propertize " " 'display `(space :width (,missing)))
+                            (substring title 1))
+                  title))
+         (extra (cond ((null columns) 0) ((> missing 0) (- columns 2)) (t (1- columns))))
+         (title (if title
+                    (concat " " (truncate-string-to-width title (- inner 2 extra) nil nil "…") " ")
                   ""))
-         ;; A picture in the title is wider than the one character it is.
-         (wide (+ (string-width title)
-                  (if-let* ((columns (and (not (string-empty-p title))
-                                          (get-text-property 1 'horizon-ui-columns title))))
-                      (1- columns)
-                    0)))
+         (wide (+ (string-width title) extra))
          (line (lambda (s) (propertize s 'face face))))
     (append
      (list (concat (funcall line "╭─") title

@@ -120,6 +120,7 @@ Nil without AREA."
                                         (lambda (a b)
                                           (< (string-to-number (substring (symbol-name a) 16))
                                              (string-to-number (substring (symbol-name b) 16)))))
+                'horizon-ui-pixels width
                 'horizon-ui-columns (ceiling width (float (car (horizon-ui--cell)))))))
 
 (defun horizon-ui--graphical-p (context) (eq (plist-get context :frontend) 'graphical))
