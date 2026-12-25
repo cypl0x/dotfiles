@@ -1309,8 +1309,10 @@ it is."
 
 (defcustom horizon-author-width 2
   "How many lessons of one course are composed at the same time.
-More is sooner done.  A lesson is told the shapes of those before it so that
-it gets another; those composed beside it are not there yet to be told."
+More is sooner done: the model writes each as fast as it would alone (five
+requests at once were measured, none slower for it).  A lesson is told the
+shapes of those before it so that it gets another; those composed beside it
+are not there yet to be told.  The settings have it too."
   :type 'natnum :group 'horizon)
 
 (defvar horizon-author--writers (make-hash-table :test #'equal)

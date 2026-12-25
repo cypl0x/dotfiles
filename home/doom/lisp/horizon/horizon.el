@@ -579,7 +579,8 @@ What was never chosen there stays as the options say."
         horizon-ui-frontend (horizon-pref :frontend horizon-ui-frontend)
         horizon-author-lisp (horizon-pref :lisp horizon-author-lisp)
         horizon-model (horizon-pref :model horizon-model)
-        horizon-effort (horizon-pref :effort horizon-effort)))
+        horizon-effort (horizon-pref :effort horizon-effort)
+        horizon-author-width (horizon-pref :width horizon-author-width)))
 
 ;;;###autoload
 (defun horizon ()

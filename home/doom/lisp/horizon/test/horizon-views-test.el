@@ -239,6 +239,16 @@ be worn at once and customized like one of the learner's own."
       (horizon-mascot-customize "a green scarf" (horizon-pref :mascot-own))
       (should (string-match-p "\"parts\"" (car asked))))))
 
+(ert-deftest horizon/how-many-lessons-at-a-time-is-chosen-in-the-settings ()
+  (horizon-views-test--with
+    (let ((horizon-author-width 2))
+      (horizon-settings)
+      (should-not problems)
+      (should (string-search "Lessons composed at a time" (horizon-views-test--text)))
+      (horizon-views--emit 'pref :width 4)
+      (should (= 4 horizon-author-width))
+      (should (= 4 (horizon-pref :width))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")
