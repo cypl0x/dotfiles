@@ -300,11 +300,7 @@ A line that can't be read is given as (broken FILE LINE)."
          (dolist (row (sqlite-select db "SELECT time, data FROM stat ORDER BY time"))
            (push (cons (car row) (car (read-from-string (cadr row)))) stats))
          (dolist (row (sqlite-select db "SELECT * FROM step ORDER BY doc, seq DESC"))
-           (push (cl-destructuring-bind (doc seq time kind pos del ins who hash ref) row
-                   (list :doc doc :seq seq :time time :kind (intern kind) :pos pos
-                         :del (strata-store--text del) :ins (strata-store--text ins)
-                         :who who :hash hash :ref ref))
-                 (gethash (car row) steps)))))
+           (push (strata-store--step row) (gethash (car row) steps)))))
       ('files
        (strata-store--lines
         store (lambda (entry)
@@ -321,6 +317,62 @@ A line that can't be read is given as (broken FILE LINE)."
                 steps)))
     (maphash (lambda (doc list) (puthash doc (vconcat list) steps)) steps)
     (list :docs docs :who who :steps steps :stats (nreverse stats) :broken broken)))
+
+(defun strata-store--step (row)
+  "The step in ROW, all columns of the table in order."
+  (cl-destructuring-bind (doc seq time kind pos del ins who hash ref) row
+    (list :doc doc :seq seq :time time :kind (intern kind) :pos pos
+          :del (strata-store--text del) :ins (strata-store--text ins)
+          :who who :hash hash :ref ref)))
+
+(defun strata-store-steps (store doc from &optional to)
+  "The steps of DOC in STORE from number FROM to TO, in order."
+  (mapcar #'strata-store--step
+          (sqlite-select (strata-store-handle store)
+                         "SELECT * FROM step WHERE doc = ? AND seq BETWEEN ? AND ? ORDER BY seq"
+                         (list doc from (or to most-positive-fixnum)))))
+
+(defun strata-store-outline (store doc most)
+  "The newest MOST steps in STORE, of DOC or if nil of all, oldest first.
+Each is (DOC SEQ TIME KIND WHO DELETED INSERTED TEXT): two lengths and the
+beginning of the text."
+  (nreverse
+   (mapcar (lambda (row)
+             (setf (nth 3 row) (intern (nth 3 row)))
+             (setf (nth 7 row) (strata-store--text (nth 7 row)))
+             row)
+           (apply #'sqlite-select (strata-store-handle store)
+                  (concat "SELECT doc, seq, time, kind, who, coalesce(length(del), 0), coalesce(length(ins), 0), "
+                          "substr(CASE WHEN length(ins) > 0 THEN ins ELSE del END, 1, 160) FROM step "
+                          (if doc "WHERE doc = ? ORDER BY seq DESC LIMIT ?"
+                            "ORDER BY time DESC, seq DESC LIMIT ?"))
+                  (list (if doc (list doc most) (list most)))))))
+
+(defun strata-store-by (store doc numbers)
+  "The edits of DOC in STORE by the authors NUMBERS: a list of (SEQ NUMBER)."
+  (sqlite-select (strata-store-handle store)
+                 (format "SELECT seq, who FROM step WHERE doc = ? AND ins IS NOT NULL AND who IN (%s)"
+                         (mapconcat #'number-to-string numbers ","))
+                 (list doc)))
+
+(defun strata-store-who (store)
+  "The authors in STORE: a table of number to plist."
+  (let ((table (make-hash-table)))
+    (dolist (row (sqlite-select (strata-store-handle store) "SELECT id, data FROM who") table)
+      (puthash (car row) (car (read-from-string (cadr row))) table))))
+
+(defun strata-store-doc (store doc)
+  "What STORE knows of DOC: (NAME FILE MODE TIME)."
+  (car (sqlite-select (strata-store-handle store)
+                      "SELECT name, file, mode, time FROM doc WHERE id = ?" (list doc))))
+
+(defun strata-store-barrier (store doc seq)
+  "The last step of DOC in STORE up to SEQ that gives the whole text."
+  (when-let* ((row (car (sqlite-select
+                         (strata-store-handle store)
+                         "SELECT * FROM step WHERE doc = ? AND seq <= ? AND kind IN ('base', 'goto') ORDER BY seq DESC LIMIT 1"
+                         (list doc seq)))))
+    (strata-store--step row)))
 
 (defun strata-store-body (store hash)
   "The text STORE keeps under HASH, or nil."

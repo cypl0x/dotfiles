@@ -62,6 +62,15 @@ Written at its very end it might belong to what follows: that is told."
      (m "is here" "is not here"))
    "* One\nbody of one\n* Two\nbody of two is not here\n* Three\nbody of three, long\n"))
 
+(ert-deftest strata/weave-beside ()
+  "A section moved to right beside its old place is still there."
+  (let* ((text "* A\nfirst of the texts\n* B\nsecond of the texts\n* C\n")
+         (steps '((:pos 3 :del "A" :ins "Agent")
+                  (:pos 9 :del "first of the texts\n" :ins "")
+                  (:pos 9 :del "" :ins "first of the texts\n")))
+         (result (strata-weave text steps '(0) :groups '((0) (1 2)))))
+    (should (equal text (plist-get result :text)))))
+
 (ert-deftest strata/weave-deleted ()
   "What one deleted oneself stays away, wherever the agent had put it."
   (strata-weave-test--is

@@ -76,6 +76,11 @@ first whose name matches REGEXP gives AUTHOR, a plist as in
 (defvar strata--docs (make-hash-table :test 'eq :weakness 'key)
   "Buffer to its `strata-doc', or to (no MODE . FILE) when left out.")
 
+(defvar strata-note nil
+  "What to add to the author of what is done now, a plist.
+Taking back notes with :takes which steps it took back.")
+
+(defvar strata-record-mode)
 (defvar strata--open nil "The open stores.")
 (defvar strata--who-known (make-hash-table :test 'equal) "Author plist to its number.")
 (defvar strata--stat nil "Numbers since they were last written, see `strata--count'.")
@@ -189,6 +194,10 @@ From the innermost call outwards, the first that settles it."
         (if (and this-command (symbolp this-command) (eq (plist-get who :author) 'user))
             (append who (list :command (symbol-name this-command)))
           who))))
+
+(defun strata--signed ()
+  "Who is changing the buffer, with `strata-note'."
+  (append (strata--author) strata-note))
 
 (defun strata--who (author)
   "The number of AUTHOR's record; it is written when it is new."
@@ -368,7 +377,7 @@ Non-nil if they differed."
       (let ((doc (gethash (current-buffer) strata--docs))
             (tick (buffer-chars-modified-tick)))
         (when (and (strata-doc-p doc) (/= tick (strata-doc-tick doc)))
-          (let* ((author (strata--author))
+          (let* ((author (strata--signed))
                  (kind (cond (undo-in-progress 'undo)
                              ((eq (plist-get author :author) 'disk) 'disk)
                              (t 'edit)))
@@ -395,6 +404,19 @@ Non-nil if they differed."
                 (cl-incf (aref strata--times
                                (min 23 (max 0 (ceiling (log (max 1.0 (* 1e6 took)) 2))))))
                 (setq strata--began nil)))))))))
+
+(defun strata-document ()
+  "The document of the current buffer, begun now if it has none; nil if left out.
+It is up to date with the buffer."
+  (strata--safely 'document
+    (with-current-buffer (or (buffer-base-buffer) (current-buffer))
+      (let ((doc (strata--doc (current-buffer))))
+        (cond ((or (eq doc 'no) (not strata-record-mode)) nil)
+              (doc (strata--catch-up doc) doc)
+              (t (let ((doc (strata-doc--make :buffer (current-buffer))))
+                   (strata--base doc '(:author disk))
+                   (puthash (current-buffer) doc strata--docs)
+                   doc)))))))
 
 (defun strata--mark (kind)
   "Compare the whole text with the record and write a step of KIND."
@@ -455,8 +477,6 @@ Non-nil if they differed."
   (setq strata--open nil)
   (clrhash strata--docs)
   (clrhash strata--who-known))
-
-(defvar strata-record-mode)
 
 (defun strata--claim ()
   "Take `strata-directory' for this Emacs, or signal an error.

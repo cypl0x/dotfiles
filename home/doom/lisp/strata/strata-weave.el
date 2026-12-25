@@ -41,6 +41,7 @@ A shorter line is if it is there only once."
   by                                    ; the step that put them here, -1: none
   dead                                  ; the step that took them away, or nil
   left right                            ; numbers of the neighbours at that time
+  near                                  ; the last character these replaced
   prev next)
 
 (cl-defstruct (strata-weave (:constructor strata-weave--make) (:copier nil))
@@ -49,6 +50,8 @@ A shorter line is if it is there only once."
   (count 0)                             ; numbers given so far
   head                                  ; an empty piece before the first
   cursor (at 0)                         ; a piece and how much is alive before it
+  last                                  ; (STEP . PIECE) deleted last
+  goes                                  ; vector: the group of each step, or nil
   deleted                               ; step to the (ID . LEN) it deleted
   inserted)                             ; step to the (ID . LEN) it inserted
 
@@ -130,7 +133,7 @@ in the text as it is once the parts before are done."
          (piece (strata-weave--seek weave offset))
          (left (and (> (strata-weave--alive piece) 0)
                     (+ (strata-piece-id piece) (strata-piece-len piece) -1)))
-         (before piece) deleted)
+         (before piece) deleted near)
     (while (> del 0)
       (setq piece (or (strata-piece-next piece) (error "Step outside the text")))
       (unless (strata-piece-dead piece)
@@ -140,6 +143,7 @@ in the text as it is once the parts before are done."
         (setf (strata-piece-dead piece) number)
         (setq before piece)))
     (when deleted
+      (setf (strata-weave-last weave) (cons number before))
       (setf (gethash number (strata-weave-deleted weave))
             (append (gethash number (strata-weave-deleted weave)) (reverse deleted))))
     (unless (equal ins "")
@@ -148,11 +152,24 @@ in the text as it is once the parts before are done."
       (let ((after before))
         (while (and (strata-piece-next after) (strata-piece-dead (strata-piece-next after)))
           (setq after (strata-piece-next after)))
-        (when (and (not deleted) (eq ?\n (aref ins (1- (length ins)))))
+        ;; Text put where other text was taken away just before replaces it.
+        (let ((last (strata-weave-last weave)) (piece before))
+          (when (and last
+                     (or (= number (car last))
+                         (and (= number (1+ (car last))) (strata-weave-goes weave)
+                              (aref (strata-weave-goes weave) number)
+                              (eql (aref (strata-weave-goes weave) number)
+                                   (aref (strata-weave-goes weave) (car last))))))
+            (while (and piece (not (eq piece (cdr last))) (not (eq piece after)))
+              (setq piece (strata-piece-next piece)))
+            (when (and (eq piece (cdr last)) (strata-piece-dead piece))
+              (setq before piece
+                    near (+ (strata-piece-id piece) (strata-piece-len piece) -1)))))
+        (when (and (not near) (eq ?\n (aref ins (1- (length ins)))))
           (setq before after))
         (let* ((id (strata-weave--number weave ins))
                (right (strata-piece-next after)) (next (strata-piece-next before))
-               (new (strata-piece--make :id id :len (length ins) :by number :left left
+               (new (strata-piece--make :id id :len (length ins) :by number :left left :near near
                                         :right (and right (strata-piece-id right))
                                         :prev before :next next)))
           (setf (strata-piece-next before) new)
@@ -331,6 +348,9 @@ Return a plist:
          (total (length steps)) (gone (make-bool-vector (1+ total) nil))
          (head (strata-piece--make :id -1 :len 0 :by -1)) (strata-weave--texts nil))
     (dolist (n back) (aset gone n t))
+    (setf (strata-weave-goes weave) (make-vector (1+ total) nil))
+    (cl-loop for group in groups for i from 0 do
+             (dolist (n group) (aset (strata-weave-goes weave) n i)))
     (unless (equal text "")
       (setf (strata-piece-next head)
             (strata-piece--make :id (strata-weave--number weave text) :len (length text)
@@ -343,7 +363,7 @@ Return a plist:
 (defun strata-weave--pieces (weave same)
   "The pieces of WEAVE in order, cut so that each has one first name.
 SAME is what `strata-weave--moves' found.  Each is a vector: ID NAME LEN
-BY DEAD LEFT RIGHT."
+BY DEAD LEFT RIGHT NEAR."
   (let ((cuts (make-bool-vector (1+ (strata-weave-count weave)) nil)) pieces)
     (cl-flet ((first-name (id) (while (aref same id) (setq id (aref same id))) id))
       ;; Everywhere a piece or a moved run begins or ends, under each name.
@@ -367,7 +387,8 @@ BY DEAD LEFT RIGHT."
                        (push (vector start from (- i start) (strata-piece-by piece)
                                      (strata-piece-dead piece)
                                      (if (= start id) (strata-piece-left piece) (1- start))
-                                     (if (= i end) (strata-piece-right piece) i))
+                                     (if (= i end) (strata-piece-right piece) i)
+                                     (and (= start id) (strata-piece-near piece)))
                              pieces)
                        (setq start i from name)))))))
     (nreverse pieces)))
@@ -434,11 +455,14 @@ SAME is what `strata-weave--moves' found."
                              (aset alive j nil) (aset kept j t))))
                 (setq i (max end (1+ i))))))
           ;; What others wrote in text that goes back goes along with it.
-          (cl-flet ((away (id)          ; its name, if it belongs elsewhere
+          ;; Each piece says beside what it wants to be: (SIDE NAME OWNER).
+          (cl-flet ((away (id)          ; (NAME OWNER), if it belongs elsewhere
                       (let ((i (at id)))
                         (when (and i (not (aref home i)))
                           (let ((piece (aref pieces i)))
-                            (+ (aref piece 1) (- id (aref piece 0))))))))
+                            (list (+ (aref piece 1) (- id (aref piece 0)))
+                                  (cl-find-if (lambda (j) (aref home j))
+                                              (gethash (aref piece 1) places))))))))
             (dotimes (i count)
               (let* ((piece (aref pieces i)) (left (aref piece 5)) (right (aref piece 6)))
                 ;; Text that comes back goes where the text around it went.
@@ -452,27 +476,41 @@ SAME is what `strata-weave--moves' found."
                          (next (and b (aref (aref pieces b) 0)))
                          (from (away last)) (to (away next)))
                     (cond
+                     ((and (>= (by i) 0) (not (gone-p (by i))))) ; as one's own, below
                      ((and from (or to (/= ?\n (aref (strata-weave--string weave last 1) 0))))
-                      (push i (gethash from after)) (aset moved i from))
+                      (aset moved i (cons 'after from)))
                      ((and to (/= ?\n (aref (strata-weave--string
                                              weave (+ (aref piece 0) (aref piece 2) -1) 1)
                                             0)))
-                      (push i (gethash to before)) (aset moved i to)))))
+                      (aset moved i (cons 'before to))))))
                 (when (and (>= (by i) 0) (not (gone-p (by i))) (aref home i))
-                  (let ((from (away left)) (to (away right)))
+                  (let* ((near (away (aref piece 7))) (to (away right))
+                         ;; What was taken away here and put here again is
+                         ;; no neighbour: it is this text.
+                         (from (if (and near (/= (by (cadr near)) (by i))) near (away left))))
                     (cond
                      ;; Its left part goes along with an earlier one by itself.
                      ((and left (at left) (aref moved (at left)))
-                      (aset moved i t) (push i (gethash (aref moved (at left)) after))
                       (aset moved i (aref moved (at left))))
-                     (from (push i (gethash from after)) (aset moved i from))
+                     (from (aset moved i (cons 'after from)))
                      ((and to left
                            (eq ?\n (aref (strata-weave--string weave left 1) 0))
                            (not (eq ?\n (aref (strata-weave--string
                                                weave (+ (aref piece 0) (aref piece 2) -1) 1) 0))))
-                      (push i (gethash to before)) (aset moved i to))))))))))
+                      (aset moved i (cons 'before to)))))))))))
+      ;; Two that want to be beside each other: one of them stays.
+      (dotimes (i count)
+        (let ((j i) (left count))
+          (while (and (setq j (nth 2 (aref moved j))) (/= j i) (> left 0) (aref moved j))
+            (cl-decf left))
+          (when (or (eq j i) (= left 0)) (aset moved i nil))))
+      (dotimes (i count)
+        (pcase (aref moved i)
+          (`(after ,name ,_) (push i (gethash name after)))
+          (`(before ,name ,_) (push i (gethash name before)))))
       ;; Write it down.
-      (let ((marks (make-bool-vector (1+ (strata-weave-count weave)) nil)) parts spots trail (size 0))
+      (let ((marks (make-bool-vector (1+ (strata-weave-count weave)) nil)) parts spots trail (size 0)
+            (written (make-vector count 0)))
         (maphash (lambda (name _) (aset marks name t)) after)
         (maphash (lambda (name _) (aset marks name t)) before)
         (cl-labels ((add (id len i)
@@ -481,6 +519,7 @@ SAME is what `strata-weave--moves' found."
                     (put (i)
                       (let* ((piece (aref pieces i)) (id (aref piece 0)) (name (aref piece 1))
                              (len (aref piece 2)) (start 0))
+                        (cl-incf (aref written i))
                         (when (aref kept i)
                           (let ((len (if (aref alive i) len 0)))
                             (if (and spots (= (1+ size) (+ (caar spots) (cdar spots))))
@@ -497,6 +536,10 @@ SAME is what `strata-weave--moves' found."
                         (when (and (aref alive i) (> len start)) (add (+ id start) (- len start) i)))))
           (dotimes (i count)
             (when (and (aref home i) (not (aref moved i))) (put i))))
+        ;; Rather nothing than a text with something missing or twice.
+        (dotimes (i count)
+          (unless (= (aref written i) (if (aref home i) 1 0))
+            (error "This can't be taken back: a place was not found")))
         (list :text (apply #'concat (nreverse parts))
               :now (mapconcat (lambda (piece)
                                 (if (aref piece 4) "" (strata-weave--string weave (aref piece 0) (aref piece 2))))

@@ -178,6 +178,7 @@ styles still match the word itself."
     ("clipboard history, paste an older copy" (+default/yank-pop consult-yank-pop) "the kill ring")
     ("redo" (evil-redo undo-redo))
     ("undo history, undo tree" (undo-tree-visualize vundo))
+    ("undo what an agent did, revert a change of Claude, who changed this, history with authors" (strata) "SPC U, then u")
     ("command palette" (execute-extended-command) "M-x")
     ("quick open, go to a file in the project" (projectile-find-file project-find-file))
     ("open a file" (find-file))

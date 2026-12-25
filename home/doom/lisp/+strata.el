@@ -1,13 +1,14 @@
 ;;; lisp/+strata.el --- Doom integration for strata (lisp/strata/) -*- lexical-binding: t; -*-
 ;;
-;; strata writes down every edit of every document with its author and time;
-;; see lisp/strata/strata-record.el for how.  So far it only records: what is
-;; built on it (looking, taking back, git and restic underneath) is chosen
-;; with what the record shows of actual use.
+;; strata writes down every edit of every document with its author and time
+;; (lisp/strata/strata-record.el), shows who changed what, and takes back what
+;; one doesn't want while the rest stays (lisp/strata/strata.el).
 ;;
 ;; The record holds the text of notes and code.  It stays on this machine,
 ;; outside every repository, readable by its owner: ~/.local/state/strata.
 ;;
+;;   SPC U                      who changed what here; u takes it back
+;;                              (C-u: in all documents)
 ;;   M-x strata-record-mode     off and on again
 ;;   M-x strata-record-status   what is recorded, and what it costs
 ;;   M-x +strata/check          is the record right?  plays all of it back
@@ -17,6 +18,7 @@
 (add-to-list 'load-path
              (expand-file-name "strata" (file-name-directory (or load-file-name buffer-file-name))))
 
+(autoload 'strata "strata" nil t)
 (autoload 'strata-record-mode "strata-record" nil t)
 (autoload 'strata-record-status "strata-record" nil t)
 
@@ -69,6 +71,22 @@ Doom loads these files as source, which is three times as slow here."
 ;; The user's own daemon has no name; one with a name is the lab's.
 (when (eq t (daemonp))
   (add-hook 'doom-after-init-hook #'+strata-start))
+
+(map! :leader :desc "Undo by turn: who changed what" "U" #'strata)
+
+(defvar strata-list-mode-map)
+(defvar evil-snipe-disabled-modes)
+(declare-function evil-set-initial-state "ext:evil-core" (mode state))
+(declare-function evil-make-overriding-map "ext:evil-core" (keymap &optional state copy))
+
+(with-eval-after-load 'strata
+  (+strata-compile)
+  (when (fboundp 'evil-make-overriding-map)
+    (evil-set-initial-state 'strata-list-mode 'normal)
+    ;; Its letters are its own; j, k and the like stay Evil's.
+    (evil-make-overriding-map strata-list-mode-map 'normal)
+    (with-eval-after-load 'evil-snipe
+      (add-to-list 'evil-snipe-disabled-modes 'strata-list-mode))))
 
 (defun +strata/check ()
   "Play the whole record back in another Emacs and show whether it is right.
