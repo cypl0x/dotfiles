@@ -15,8 +15,9 @@
 ;;             how far you got
 ;;
 ;; Your own manuals, in C-h i (the "This configuration" section): this
-;; config's README, Org-roam here, well-formed (docs/*.org, built with
-;; ox-texinfo when they change).
+;; config's README, Org-roam here, well-formed, agent-shell (docs/*.org, built
+;; with ox-texinfo when they change).  agent-shell's ends with a reference of
+;; all commands and options, read from the installed package.
 ;;
 ;;; Code:
 
@@ -228,12 +229,103 @@
 (defvar +info-own-manuals
   '(("doom-config" "lisp/README.org" "This Doom Emacs configuration: what it adds and how to learn it")
     ("org-roam-here" "docs/org-roam-here.org" "Org-roam as configured here")
-    ("well-formed" "docs/well-formed.org" "well-formed, the writing assistant"))
+    ("well-formed" "docs/well-formed.org" "well-formed, the writing assistant")
+    ("agent-shell-here" "docs/agent-shell.org" "agent-shell as set up here, every command and option"))
   "(NAME ORG-FILE (from home/doom) DESCRIPTION) of the manuals built for C-h i.")
 
-(defvar +info--root
-  (file-truename (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))
+(defconst +info--root
+  ;; The link first, then up: ~/.config/doom/lisp is one, and what is above it
+  ;; there has no docs/.
+  (expand-file-name "../" (file-truename (file-name-directory (or load-file-name buffer-file-name))))
   "home/doom, where docs/ and lisp/README.org are (set when this file loads).")
+
+;; A line "# REFERENCE package" in a manual's Org stands for all commands and
+;; options of that package.  They are read from its source, not loaded: an
+;; update of the package makes the manual new, nobody has to.
+
+(defun +info--definitions (dir package)
+  "Commands and options defined in PACKAGE's files in DIR.
+((COMMAND . DOC) …) and ((OPTION DEFAULT . DOC) …), sorted by name."
+  (let (commands options)
+    (dolist (file (directory-files dir t (concat "\\`" (regexp-quote package) "[^.]*\\.el\\'")))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (condition-case nil
+            (while t
+              (pcase (read (current-buffer))
+                (`(,(or 'defun 'cl-defun) ,name ,_ ,(and doc (pred stringp)) . ,body)
+                 (when (assq 'interactive body) (push (cons name doc) commands)))
+                (`(,(or 'define-minor-mode 'transient-define-prefix) ,name . ,rest)
+                 (push (cons name (or (seq-find #'stringp rest) "")) commands))
+                (`(defcustom ,name ,default ,(and doc (pred stringp)) . ,_)
+                 (push (cons name (cons default doc)) options))))
+          (end-of-file nil))))
+    (cl-flet ((tidy (entries)
+                (sort (seq-remove (lambda (e) (string-search "--" (symbol-name (car e)))) entries)
+                      (lambda (a b) (string< (car a) (car b))))))
+      (cons (tidy commands) (tidy options)))))
+
+(defun +info--org-text (doc)
+  "The first line of DOC, a docstring, as Org: quoted names as code."
+  (let ((line (car (split-string (replace-regexp-in-string "\\`\\*\\|\\\\\\\\=" "" doc) "\n"))))
+    (replace-regexp-in-string "[`‘]\\([^`'‘’ \n]+\\)['’]" "=\\1=" line)))
+
+(defun +info--reference (dir package)
+  "PACKAGE's commands and options, from its source in DIR, as Org text."
+  (pcase-let ((`(,commands . ,options) (+info--definitions dir package))
+              (groups `(("Starting an agent" . "-start\\(?:-\\|\\'\\)")
+                        ("The viewport" . ,(concat "\\`" package "-viewport-"))
+                        ("Code blocks, tables, images, diffs" . ,(concat "\\`" package "-\\(?:markdown\\|diff\\|image\\|artist\\)-"))
+                        ("The list of shells" . ,(concat "\\`" package "-buffer-list-"))
+                        ("Everything else" . ""))))
+    (concat
+     (format "* Every command\n\n%d commands, from the installed version.\n\n" (length commands))
+     (mapconcat
+      (lambda (group)
+        (let ((mine (seq-filter (lambda (c) (string-match-p (cdr group) (symbol-name (car c)))) commands)))
+          (setq commands (seq-difference commands mine #'eq))
+          (if (null mine) ""
+            (concat "** " (car group) "\n\n"
+                    (mapconcat (lambda (c) (format "#+findex: %s\n- =M-x %s= :: %s\n" (car c) (car c) (+info--org-text (cdr c))))
+                               mine "")
+                    "\n"))))
+      groups "")
+     (format "* Every option\n\n%d options, each with its default.  =M-x customize-option= or =C-h v= shows the\nwhole description.\n\n" (length options))
+     (mapconcat
+      (lambda (o)
+        (format "#+vindex: %s\n- =%s= :: %s\n\n  : %s\n\n" (car o) (car o) (+info--org-text (cddr o))
+                (truncate-string-to-width (replace-regexp-in-string "[ \n]+" " " (prin1-to-string (cadr o))) 66 nil nil "…")))
+      options "")
+     "* Index of commands\n:PROPERTIES:\n:INDEX: fn\n:END:\n\n* Index of options\n:PROPERTIES:\n:INDEX: vr\n:END:\n")))
+
+(defun +info--with-reference (org)
+  "ORG, or a copy in the cache with the reference it asks for.
+The copy is written again when ORG or the package is newer."
+  (let ((package (with-temp-buffer
+                   (when (file-exists-p org) (insert-file-contents org))
+                   (and (re-search-forward "^# REFERENCE \\(.+\\)$" nil t) (match-string 1)))))
+    (if-let* ((package)
+              (library (locate-library (concat package ".el")))
+              (dir (file-name-directory (file-truename library)))
+              (copy (expand-file-name (concat "docs/" (file-name-nondirectory org)) doom-cache-dir)))
+        (progn
+          (when (seq-some (lambda (source) (file-newer-than-file-p source copy))
+                          (cons org (directory-files dir t (concat "\\`" (regexp-quote package) "[^.]*\\.el\\'"))))
+            (make-directory (file-name-directory copy) t)
+            (let ((reference (+info--reference dir package)))
+              (with-temp-file copy
+                (insert-file-contents org)
+                (goto-char (point-min))
+                (re-search-forward "^# REFERENCE .+$")
+                (replace-match reference t t))))
+          copy)
+      org)))
+
+(defun +info/agent-shell ()
+  "The manual of agent-shell as it is set up here."
+  (interactive)
+  (info (+docs--info-of (+info--with-reference (expand-file-name "docs/agent-shell.org" +info--root))
+                        "agent-shell-here")))
 
 (defun +info-own-manuals-dir ()
   "Build (when their Org changed) this configuration's manuals and a `dir'
@@ -246,7 +338,7 @@ listing them; return the directory."
               "\x1f\nFile: dir,\tNode: Top\tThis is the top of the INFO tree\n\n* Menu:\n\n"
               "This configuration\n")
       (pcase-dolist (`(,name ,org ,desc) +info-own-manuals)
-        (let ((org (expand-file-name org root)))
+        (let ((org (+info--with-reference (expand-file-name org root))))
           (when (and (file-exists-p org) (ignore-errors (+docs--info-of org name)))
             (insert (format "* %s: (%s).%s%s.\n" name name (make-string (max 1 (- 22 (length name))) ?\s) desc))))))
     dir))

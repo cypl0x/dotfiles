@@ -5191,6 +5191,48 @@ lighter on a dark background, darker on a light one; readable ones stay."
             (push (format "%s:%d" (file-name-nondirectory file) (line-number-at-pos)) offenders)))))
     (should-not offenders)))
 
+(ert-deftest info/own-manuals-are-found-through-the-link ()
+  (let ((link (make-temp-name (expand-file-name "lisp-link" temporary-file-directory))))
+    (make-symbolic-link (directory-file-name (expand-file-name test-lisp-dir)) link)
+    (unwind-protect
+        (progn
+          (load (expand-file-name "+info" link) nil t)
+          (pcase-dolist (`(,_ ,org ,_) +info-own-manuals)
+            (should (file-exists-p (expand-file-name org +info--root)))))
+      (delete-file link))))
+
+(ert-deftest info/a-reference-is-read-from-the-package ()
+  (load (expand-file-name "+info" test-lisp-dir) nil t)
+  (let* ((dir (file-name-as-directory (make-temp-file "info-ref" t)))
+         (doom-cache-dir (expand-file-name "cache/" dir))
+         (org (expand-file-name "guide.org" dir))
+         (load-path (cons dir load-path)))
+    (unwind-protect
+        (progn
+          (with-temp-file org (insert "#+title: Guide\n\nHow to.\n\n* First\n\nText.\n\n# REFERENCE pack\n"))
+          (should (equal (+info--with-reference org) org)) ; not installed
+          (with-temp-file (expand-file-name "pack.el" dir)
+            (insert "(defun pack-start () \"Start `pack' now.\nMore.\" (interactive) 1)\n"
+                    "(defun pack--inner () \"Hidden.\" (interactive) 1)\n"
+                    "(defun pack-helper () \"No command.\" 1)\n"
+                    "(defcustom pack-size 3 \"How large.\" :type 'integer)\n"))
+          (let* ((copy (+info--with-reference org))
+                 (text (with-temp-buffer (insert-file-contents copy) (buffer-string))))
+            (should-not (equal copy org))
+            (should (string-prefix-p "#+title: Guide\n\nHow to.\n\n* First\n\nText.\n\n* Every command" text))
+            (should (string-search "#+findex: pack-start\n- =M-x pack-start= :: Start =pack= now.\n" text))
+            (should (string-search "#+vindex: pack-size\n- =pack-size= :: How large.\n\n  : 3\n" text))
+            (should-not (string-search "pack--inner" text))
+            (should-not (string-search "pack-helper" text))
+            ;; Written again only when a source is newer.
+            (with-temp-file copy (insert "kept"))
+            (+info--with-reference org)
+            (should (equal "kept" (with-temp-buffer (insert-file-contents copy) (buffer-string))))
+            (set-file-times (expand-file-name "pack.el" dir) (time-add nil 5))
+            (+info--with-reference org)
+            (should-not (equal "kept" (with-temp-buffer (insert-file-contents copy) (buffer-string))))))
+      (delete-directory dir t))))
+
 ;;;; +next-task
 
 (load (expand-file-name "+next-task" test-lisp-dir) nil t)

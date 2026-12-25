@@ -67,6 +67,8 @@ and took a minute)."
     (recenter 0)))
 
 ;;;###autoload
+(defvar org-inhibit-startup)
+
 (defun +docs--info-of (org name)
   "Info manual NAME.info built from Org file ORG (in the cache, rebuilt when
 ORG is newer); its path."
@@ -78,7 +80,11 @@ ORG is newer); its path."
       (require 'ox-texinfo)
       ;; Built in the cache, not next to the source (that's the repo).
       (let ((texi (expand-file-name (concat name ".texi") dir)))
-        (with-current-buffer (find-file-noselect org)
+        ;; Not visited: the checkers would go over it, and it would stay open.
+        (with-temp-buffer
+          (insert-file-contents org)
+          (setq default-directory (file-name-directory org))
+          (let ((org-inhibit-startup t)) (delay-mode-hooks (org-mode)))
           (org-export-to-file 'texinfo texi nil nil nil nil
                               '(:with-broken-links mark)))
         (unless (zerop (call-process "makeinfo" nil "*makeinfo*" nil

@@ -1,0 +1,257 @@
+#+title: agent-shell here
+#+subtitle: Coding agents in Emacs, as this configuration sets them up
+#+texinfo_filename: agent-shell-here.info
+#+texinfo_dir_category: This configuration
+#+texinfo_dir_title: agent-shell: (agent-shell-here)
+#+texinfo_dir_desc: Coding agents in Emacs
+#+options: toc:nil
+
+agent-shell runs a coding agent (Claude Code, Codex, Gemini CLI, Goose and
+some twenty others) in an Emacs buffer.  The agent is the same program as in
+a terminal; Emacs talks to it over the Agent Client Protocol (ACP) and draws
+what it says, does and asks.
+
+This manual has three parts: how to work with it, with the keys as they are
+in this configuration (evil); what this configuration adds; and a reference
+of every command and option, made from the installed version, so it is never
+behind it.  =i= looks a command or option up by name.
+
+* In five minutes
+
+1. =SPC A s= starts Claude Code in the current project.  You are asked
+   whether to start anew or to go on with an earlier session.
+2. =i= to write at the prompt, =RET= to send it.  =ESC= back to normal state,
+   where =j=, =k= and all other keys move as everywhere.
+3. While the agent works you can go on writing.  =RET= puts the prompt in the
+   queue for afterwards; =M-RET= hands it to the turn that is running.
+4. =g x= (or =C-c C-c=) interrupts the agent.  Not =z x=: that kills the buffer
+   and ends the session.  It asks first while the agent works.
+5. =g c= opens a buffer of its own for a longer prompt; =C-c C-c= sends it.
+
+Everything else is in the menu on =SPC A=.
+
+* Starting and resuming
+
+| Do this                                | With                                         |
+|----------------------------------------+----------------------------------------------|
+| start Claude Code here                 | =SPC A s=                                    |
+| choose the agent                       | =SPC A n=, =M-x agent-shell=                 |
+| always a new shell                     | =C-u M-x agent-shell=                        |
+| go to another agent's buffer           | =SPC A S=                                    |
+| all shells with status and title       | =SPC A l=                                    |
+| resume by session ID                   | =M-x agent-shell-resume-session=             |
+| all that were open when Emacs ended    | =M-x agent-shell-restore-all-sessions=       |
+| a new shell in a new git worktree      | =M-x agent-shell-new-worktree-shell=         |
+| in a temporary directory               | =M-x agent-shell-new-temp-shell=             |
+
+A shell belongs to the project it was started in: that is the directory the
+agent works in, and where commands like "send the region" look for it.
+
+A resumed session shows its whole conversation.  Of a long one only the
+newest part is drawn at first; a line at the top says how much is left out,
+and scrolling up to it (or =RET= on it) draws the part before.
+
+* In the shell
+
+In normal state:
+
+| Key            | Does                                                    |
+|----------------+---------------------------------------------------------|
+| =TAB=, =S-TAB= | next, previous item: a tool call, a link, a code block  |
+| =RET=          | on a header: fold or unfold it                          |
+| =C-M-u=        | out of the item, to its start                           |
+| =g c=          | write a prompt in its own buffer                        |
+| =g o=          | the viewport: one question and its answer at a time     |
+| =g q=          | add a prompt to the queue                               |
+| =g x=          | interrupt the agent                                     |
+| =g v=          | choose the model                                        |
+| =g m=, =g s=   | choose the session mode, or the next one                |
+| =g p=          | paste; an image in the clipboard goes along as one      |
+| =g t=          | the transcript, a Markdown file                         |
+| =g F=          | fork: a new shell that knows all this one knows         |
+| =g r=          | reload: the same session, the agent started again       |
+| =g R=          | restart: a new conversation in the same project         |
+| =g y=          | copy the session ID                                     |
+
+In every state:
+
+| Key       | Does                                                         |
+|-----------+--------------------------------------------------------------|
+| =C-c C-c= | interrupt the agent                                          |
+| =C-c C-o= | the viewport and back                                        |
+| =C-c C-v= | choose the model                                             |
+| =C-c C-t= | choose the thought level (how long it thinks)                |
+| =C-c RET= | choose the session mode                                      |
+| =C-<tab>= | the next session mode                                        |
+| =C-c C-s= | any other option the agent offers                            |
+
+The header shows the agent, model, thought level, session mode and how full
+the context is.  A click on it asks for a new one in the minibuffer.
+
+** Session modes
+
+They say what the agent may do without asking: plan only, ask for each edit,
+accept edits, or everything.  =C-<tab>= goes through those the agent has.
+
+This configuration answers the agent's questions for permission with
+"always allow" (=agent-shell-permission-responder-function=).  To be asked:
+
+#+begin_src emacs-lisp
+(setq agent-shell-permission-responder-function nil)
+#+end_src
+
+A proposed edit can then be read as a diff first:
+
+| Key            | In the diff                                             |
+|----------------+---------------------------------------------------------|
+| =n=, =p=       | next, previous change                                   |
+| =RET=          | the file at this change                                 |
+| =g y=          | accept all                                              |
+| =g n=          | reject all                                              |
+| =q=            | close                                                   |
+
+* While the agent works
+
+You needn't wait for it.
+
+- Queue :: =RET= (or =g q=).  The prompt is sent when the turn is over.
+  Several are sent as one, with blank lines between them;
+  =agent-shell-prompt-queue-merge= set to nil sends them one by one.
+- Steer :: =M-RET=.  The running turn takes it in at once, to correct a wrong
+  direction.  Claude stops what it is writing and may drop what it was
+  doing: queue what is only to be done as well.  With an agent that can't
+  be steered the prompt is queued.
+- Both by mistake :: Queued what was meant to steer?  =M-RET= at the empty
+  prompt steers with the last one queued.
+
+=SPC A Q= lists the queue: =s= sends a prompt now, =d= removes one.  After an
+interruption you are asked whether to go on with the queue.
+
+* Writing prompts
+
+=@= completes a file of the project, =/= at the start a command or skill of
+the agent.
+
+** The compose buffer
+
+=g c= opens it: a buffer with Markdown colours, lists that go on by
+themselves, spelling, and room.
+
+| Key                  | Does                                              |
+|----------------------+---------------------------------------------------|
+| =C-c C-c=, =Z Z=     | send, or queue while the agent works              |
+| =M-RET=              | send into the running turn (steer)                |
+| =C-c C-k=, =Z Q=     | cancel                                            |
+| =C-c C-p=, =C-o=     | look at the last answer; the draft stays          |
+| =M-p=, =M-n=         | earlier, later prompts                            |
+| =M-r=, =g /=         | search the earlier prompts                        |
+| =g p=                | paste, images too                                 |
+| =C-c C-h=, =g ?=     | all its keys                                      |
+
+Pause while writing, and a fast model rates the prompt under the text, with a
+tip.  =C-c C-r= takes its version, =C-c C-v= shows both side by side.
+
+** The prompt box
+
+=SPC A i= keeps a small box for the prompt under the output, as Claude Code has
+it in the terminal.  =RET= sends, =S-RET= starts a new line, =C-c C-k= closes.
+
+** Sending something from elsewhere
+
+| What                            | With                                      |
+|---------------------------------+-------------------------------------------|
+| the selection                   | =SPC A r=                                 |
+| the whole buffer                | =SPC A b=                                 |
+| the selection or error at point | =M-x agent-shell-send-dwim=               |
+| a file                          | =M-x agent-shell-send-file=               |
+| a new screenshot                | =M-x agent-shell-send-screenshot=         |
+| a question, without going there | =SPC A a=                                 |
+| "explain this", "fix this"      | =SPC A e=, =SPC A f= with a selection     |
+| familiar's conversation so far  | =SPC A H=                                 |
+
+The commands ending in =-to= (=agent-shell-send-region-to=) ask which shell
+gets it, for when a project has several.
+
+* Reading answers: the viewport
+
+=g o= on an earlier question shows it with its answer, and nothing else; at
+the prompt it opens the compose buffer, where =C-o= goes to the last answer.
+
+| Key                | Does                                                |
+|--------------------+-----------------------------------------------------|
+| =[ [=, =] ]=       | the interaction before, after                       |
+| =n=, =p=           | next, previous item                                 |
+| =r=                | reply                                               |
+| =R=                | reply with the answer quoted                        |
+| =g y=, =g c=       | answer "yes", "continue" at once                    |
+| =g 1= to =g 9=     | answer with that number                             |
+| =g o=              | back to the shell                                   |
+| =q=                | bury it                                             |
+| =?=                | all its keys                                        |
+
+On a code block, table cell or link =M-w= copies just that, as text.
+=+= and =-= make an image larger and smaller.
+
+* What the agents are doing
+
+- =SPC A B= :: the shell commands the agents are running now, those in the
+  background too: how long, what, for which session.  =x= stops one.
+- =SPC A u= :: the tokens and the cost of this session.
+- =SPC A P= :: this session's page: your prompts, what each set off (time,
+  tools, files, corrections), and how to prompt better.
+- =M-x agent-shell-attention-dashboard= :: all sessions, those that wait for
+  you first.  =RET= goes there, =o= in another window, =D= ends one.
+- =SPC A R=, =SPC A /= :: browse and search the transcripts of all sessions.
+
+The agent can use your running Emacs through its MCP server, =SPC A M=: read
+buffers, evaluate Lisp, work with Org tasks.  You choose there what it may.
+
+* Changing how it behaves
+
+Your settings go into =lisp/+agent.el=.  Those people change most:
+
+| Option                                    | For                               |
+|-------------------------------------------+-----------------------------------|
+| =agent-shell-preferred-agent-config=      | the agent to start without asking |
+| =agent-shell-session-strategy=            | new, latest, or ask               |
+| =agent-shell-prefer-viewport-interaction= | the viewport as the usual view    |
+| =agent-shell-busy-submit-default-function= | what =RET= does while it works   |
+| =agent-shell-header-style=                | the header: picture, text, none   |
+| =agent-shell-mcp-servers=                 | MCP servers for every agent       |
+| =agent-shell-show-usage-at-turn-end=      | the cost after each turn          |
+
+An API key in the environment, for an agent that needs one:
+
+#+begin_src emacs-lisp
+(setq agent-shell-anthropic-claude-environment
+      (agent-shell-make-environment-variables :inherit-env t))
+#+end_src
+
+Something at the end of each turn, here a message:
+
+#+begin_src emacs-lisp
+(add-hook 'agent-shell-mode-hook
+          (lambda ()
+            (agent-shell-subscribe-to
+             :shell-buffer (current-buffer)
+             :event 'turn-complete
+             :on-event (lambda (_event) (message "The agent is done")))))
+#+end_src
+
+* When something is wrong
+
+- "The agent hangs" :: Look at =SPC A B= first: often a command it started
+  is still running.  =g x= interrupts.  =g r= starts the agent again and
+  keeps the session.
+- "Emacs stands still" :: A native menu that is open (right click, menu
+  bar) stops everything in Emacs until it is closed.  Else the freeze
+  recorder says what it was; =SPC h != measures.
+- "I killed the buffer" :: The session is not lost: =SPC A s= and choose it, or
+  =M-x agent-shell-resume-session=.
+- "The agent program is too old" :: =M-x agent-shell-update-agent=.  On this
+  machine Claude's comes from Nix: it is updated with the flake.
+- "What do they say to each other?" :: =SPC A t= shows the log of the protocol,
+  =M-x agent-shell-view-traffic= the messages.  Both hold what you wrote and
+  what the agent read: look before you pass them on.
+
+# REFERENCE agent-shell

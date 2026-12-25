@@ -390,6 +390,23 @@ It takes the bottom of the shell's window, as wide as the shell."
 
 (add-hook 'agent-shell-viewport-edit-mode-hook #'+agent-compose-font-lock-h)
 
+;;;; The viewport's keys are the ones its header names ──────────────────────
+;;
+;; The header says "n Next p Previous r Reply ? Help"; in evil's normal state
+;; these searched and replaced.  Not all of the mode's keys: y would send a
+;; "yes" where you mean to copy.
+
+(with-eval-after-load 'agent-shell-viewport
+  (with-eval-after-load 'evil
+    (evil-define-key* 'normal agent-shell-viewport-view-mode-map
+      "n" #'agent-shell-viewport-next-item
+      "p" #'agent-shell-viewport-previous-item
+      "r" #'agent-shell-viewport-reply
+      "R" #'agent-shell-viewport-quote-reply
+      "?" #'agent-shell-viewport-help-menu
+      "+" #'agent-shell-markdown-image-scale-increase
+      "-" #'agent-shell-markdown-image-scale-decrease)))
+
 ;;;; Wrapped lines align while composing ────────────────────────────────────
 ;;
 ;; agent-shell shifts the text by `line-prefix'; adaptive-wrap's indent for
@@ -597,31 +614,6 @@ A started shell lives until you kill its buffer."
      (format "Fix or improve this %s code. Show only the corrected version:\n\n```\n%s\n```"
              mode text))))
 
-;;;; Agent status ────────────────────────────────────────────────────────────
-
-(defun +agent/list-sessions ()
-  "Show all active agent-shell sessions in a buffer."
-  (interactive)
-  (let ((buf (get-buffer-create "*Agent Sessions*"))
-        (sessions (seq-filter
-                   (lambda (b)
-                     (with-current-buffer b
-                       (derived-mode-p 'agent-shell-mode)))
-                   (buffer-list))))
-    (with-current-buffer buf
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert (propertize "Active Agent Sessions\n\n" 'face '(:height 1.3 :weight bold)))
-        (if (null sessions)
-            (insert "No active sessions.\n")
-          (dolist (s sessions)
-            (insert (format "  %s  %s\n"
-                            (propertize "●" 'face 'success)
-                            (buffer-name s))))))
-      (goto-char (point-min))
-      (view-mode 1))
-    (pop-to-buffer buf)))
-
 ;;;; gptel — LLM in any buffer ───────────────────────────────────────────────
 
 (use-package! gptel
@@ -666,6 +658,8 @@ A started shell lives until you kill its buffer."
 (autoload 'agent-shell-open-transcript "agent-shell" nil t)
 (autoload 'agent-shell-show-usage "agent-shell-usage" nil t)
 
+(declare-function +info/agent-shell "+info" ())
+
 ;; Lazy wrappers for autoload safety in transient.
 (defun +agent/start-claude ()
   "Start Claude." (interactive) (call-interactively #'agent-shell-anthropic-start-claude-code))
@@ -684,8 +678,9 @@ A started shell lives until you kill its buffer."
       ("s" "Start Claude"     +agent/start-claude)
       ("S" "Switch buffer"    +agent/switch-buf)
       ("n" "New (pick agent)" agent-shell)
-      ("l" "List sessions"    +agent/list-sessions)
+      ("l" "List shells"      agent-shell-list-buffers)
       ("h" "Help menu"        +agent/help)
+      ("I" "Manual"           +info/agent-shell)
       ("i" "Prompt box"       +agent/prompt-box)
       ("Q" "Prompt queue"     +agent/prompt-queue-list)
       ("B" "Running shells"   +agent/shells)
