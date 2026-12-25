@@ -1719,5 +1719,44 @@ awards and the log alone."
           (should-not (plist-get report :days))
           (should-not (plist-get report :suggestions)))))))
 
+(ert-deftest horizon/what-one-sets-can-be-put-back ()
+  "A slider or a choice that was changed shows a mark that puts it back;
+one key puts everything back.  Answers to exercises are left alone."
+  (with-temp-buffer
+    (horizon-ui-view-mode)
+    (horizon-ui-set-tree
+     (copy-tree
+      '(:type stack :children
+        ((:type slider :id "a" :props (:label "Leg a" :min 1 :max 12 :value 3))
+         (:type slider :id "b" :props (:label "Leg b" :min 1 :max 12 :value 4))
+         (:type choice :id "unit" :props (:label "Unit" :options ("cm" "m")))
+         (:type text :props (:text (:expr ("+" ("state" "a") ("state" "b")))))
+         (:type number :id "q" :props (:prompt "How long?" :answer 5))))))
+    (let ((text (lambda () (buffer-substring-no-properties (point-min) (point-max)))))
+      (should-not (string-search "↺" (funcall text)))
+      (should-not (horizon-ui-changed-inputs))
+      (should-not (assoc "0" (horizon-ui--bar-entries)))
+      (horizon-ui-run '(set "a" 9))
+      (horizon-ui-run '(set "unit" 1))
+      (horizon-ui-hold "q" 7)
+      (should (equal '("a" "unit") (sort (horizon-ui-changed-inputs) #'string<)))
+      (should (= 2 (cl-count ?↺ (funcall text))))
+      (should (assoc "0" (horizon-ui--bar-entries)))
+      ;; Set back by hand to where it started: no mark.
+      (horizon-ui-run '(set "a" 3.0))
+      (should (equal '("unit") (horizon-ui-changed-inputs)))
+      ;; One part put back by its mark, the rest by the key.
+      (horizon-ui-run '(set "a" 9))
+      (horizon-ui-run '(set "b" 2))
+      (horizon-ui-run '(reset "a"))
+      (should (= 3 (horizon-ui-held "a")))
+      (should (= 2 (horizon-ui-held "b")))
+      (horizon-ui-reset)
+      (should (= 4 (horizon-ui-held "b")))
+      (should (= 0 (horizon-ui-held "unit")))
+      (should-not (string-search "↺" (funcall text)))
+      ;; The answer typed into the exercise is still there.
+      (should (= 7 (horizon-ui-held "q"))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

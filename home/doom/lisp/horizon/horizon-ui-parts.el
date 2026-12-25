@@ -572,7 +572,8 @@ option counted from 0."
   :draw (lambda (node context)
           (let* ((id (horizon-ui-id node)) (now (horizon-ui-state context id)))
             (append (when-let* ((label (horizon-ui-prop node :label)))
-                      (list (propertize label 'face 'horizon-ui-subheading)))
+                      (list (concat (propertize label 'face 'horizon-ui-subheading)
+                                    (horizon-ui-reset-mark node context))))
                     (horizon-ui-option-lines node context (horizon-ui-prop node :options)
                                              :chosen (lambda (n) (eql n now))
                                              :act (lambda (n) (list 'set id n)))))))
@@ -587,7 +588,8 @@ list of the numbers of those that are on."
   :draw (lambda (node context)
           (let* ((id (horizon-ui-id node)) (now (horizon-ui-state context id)))
             (append (when-let* ((label (horizon-ui-prop node :label)))
-                      (list (propertize label 'face 'horizon-ui-subheading)))
+                      (list (concat (propertize label 'face 'horizon-ui-subheading)
+                                    (horizon-ui-reset-mark node context))))
                     (horizon-ui-option-lines node context (horizon-ui-prop node :options)
                                              :multi t :does "switch"
                                              :chosen (lambda (n) (member n now))
@@ -600,12 +602,15 @@ list of the numbers of those that are on."
           (value boolean "On from the start." :default nil))
   :draw (lambda (node context)
           (let* ((id (horizon-ui-id node)) (on (horizon-ui-state context id)))
-            (list (horizon-ui-live (concat (if on (propertize "━━●" 'face 'horizon-ui-good)
+            (list (concat
+                   (horizon-ui-live (concat (if on (propertize "━━●" 'face 'horizon-ui-good)
                                              (propertize "●━━" 'face 'horizon-ui-dim))
                                            " " (horizon-ui-prop node :label ""))
                                    node :act (list 'toggle id) :plain t
                                    :title (horizon-ui-prop node :label) :info (if on "on" "off")
-                                   :does (if on "switch off" "switch on"))))))
+                                   :menu (horizon-ui-reset-menu node context)
+                                   :does (if on "switch off" "switch on"))
+                   (horizon-ui-reset-mark node context (if (horizon-ui-prop node :value) "on" "off")))))))
 
 (horizon-ui-define slider
     "A number the learner sets by sliding.  Other parts follow it with the
@@ -649,6 +654,7 @@ depends on another."
                          (number-sequence 0 (1- cells)) "")))
             (list (concat
                    (horizon-ui-live label node :plain t :keys keys :title label :info words
+                                    :menu (horizon-ui-reset-menu node context)
                                     :act (list 'ask-number id label) :does "type a number")
                    "  "
                    (horizon-ui-live "◀" node :sub "less" :skip t :act (cdr (assq 'left keys))
@@ -656,7 +662,11 @@ depends on another."
                    " " track " "
                    (horizon-ui-live "▶" node :sub "more" :skip t :act (cdr (assq 'right keys))
                                     :title label :info words :does "more")
-                   "  " (propertize words 'face 'bold))))))
+                   "  " (propertize words 'face 'bold)
+                   (horizon-ui-reset-mark
+                    node context
+                    (concat (horizon-ui-number (min high (max low (horizon-ui-prop node :value 0))))
+                            (when-let* ((unit (horizon-ui-prop node :unit))) (concat " " unit)))))))))
 
 (horizon-ui-define field
     "A line the learner types into, with no right or wrong.  It holds the text."

@@ -250,6 +250,27 @@ the view is drawn again when they come and go)."
            'help-echo 'horizon-ui--help-echo
            (and face (list 'face face)))))
 
+(defun horizon-ui-reset-mark (node context &optional started)
+  "A small place after NODE that puts it back to how it started.
+Blank while NODE holds what it held at the start: the room is kept, so
+nothing beside it moves when the mark comes.  STARTED: words for the start."
+  (if (when-let* ((changed (plist-get context :changed))) (funcall changed (horizon-ui-id node)))
+      (concat "  "
+              (horizon-ui-live "↺" node :sub "reset" :skip t
+                               :act (list 'reset (horizon-ui-id node))
+                               :face 'horizon-ui-accent
+                               :title (horizon-ui-prop node :label "Changed")
+                               :info (if started (format "it started at %s" started) "changed")
+                               :does "put it back to how it started"))
+    "   "))
+
+(defun horizon-ui-reset-menu (node context)
+  "Items for the menu of NODE, a part one sets, that put things back."
+  (when-let* ((changed (plist-get context :changed)))
+    (append (when (funcall changed (horizon-ui-id node))
+              (list (cons "Back to how it started" (list 'reset (horizon-ui-id node)))))
+            (list (cons "Everything here back to how it started" '(reset))))))
+
 (defconst horizon-ui-spot-count 300
   "How many places inside pictures one view can have.")
 

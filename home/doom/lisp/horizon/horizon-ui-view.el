@@ -87,11 +87,53 @@ Before anything was done to it, that is its `value' property."
   (let ((buffer (current-buffer)))
     (lambda (name) (with-current-buffer buffer (horizon-ui-held name)))))
 
+(defun horizon-ui-start (name)
+  "What the part NAME holds before anything is done to it."
+  (when-let* ((node (and horizon-ui--index (gethash name horizon-ui--index))))
+    (let ((written (horizon-ui-prop node :value 'horizon-ui--none)))
+      (if (eq written 'horizon-ui--none)
+          (plist-get (cdddr (assq 'value (plist-get (horizon-ui-part (horizon-ui-type node)) :props)))
+                     :default)
+        written))))
+
+(defun horizon-ui-changed-p (name)
+  "Non-nil when the part NAME holds something else than at the start."
+  (let ((value (if horizon-ui--values (gethash name horizon-ui--values 'horizon-ui--none)
+                 'horizon-ui--none)))
+    (and (not (eq value 'horizon-ui--none))
+         (let ((start (horizon-ui-start name)))
+           (not (if (and (numberp value) (numberp start)) (= value start) (equal value start)))))))
+
+(defun horizon-ui-changed-inputs ()
+  "The names of the parts one sets (sliders, choices) that were changed."
+  (let (names)
+    (when horizon-ui--index
+      (maphash (lambda (name node)
+                 (when (and (eq 'input (plist-get (horizon-ui-part (horizon-ui-type node)) :group))
+                            (horizon-ui-changed-p name))
+                   (push name names)))
+               horizon-ui--index))
+    names))
+
 ;;;; Actions
 
 (horizon-ui-define-action set (name value)
   "[\"set\", NAME, VALUE]: the part NAME holds VALUE from now on."
   (horizon-ui-hold name value))
+
+(horizon-ui-define-action reset (&rest names)
+  "[\"reset\", NAME, ...]: the parts named hold again what they held at the
+start.  With no name: every part one sets (slider, choice, toggle) of the view."
+  (dolist (name (or names (horizon-ui-changed-inputs)))
+    (remhash name horizon-ui--values)))
+
+(defun horizon-ui-reset ()
+  "Put every slider, choice and toggle of the view back to how it started."
+  (interactive)
+  (let ((changed (length (horizon-ui-changed-inputs))))
+    (if (zerop changed) (message "Nothing here was changed")
+      (horizon-ui-run '(reset))
+      (message "Back to how it started%s" (if (> changed 1) (format ": %d parts" changed) "")))))
 
 (horizon-ui-define-action toggle (name)
   "[\"toggle\", NAME]: what the part NAME holds becomes true or false, the other one."
@@ -161,6 +203,8 @@ Arguments that are expressions are worked out first."
 
 (defun horizon-ui--context (width spots)
   (list :width width :frontend (horizon-ui--frontend) :state (horizon-ui--state-function)
+        :changed (let ((buffer (current-buffer)))
+                   (lambda (name) (with-current-buffer buffer (horizon-ui-changed-p name))))
         :focus horizon-ui--focus :hover horizon-ui--hover :spots spots))
 
 (defun horizon-ui-render ()
@@ -648,6 +692,9 @@ first movement of the mouse on it, as long as a view was selected."
                       #'horizon-ui-right)))
      ;; What the place brings along itself: lists of KEY, LABEL, WHAT, words.
      (and place (plist-get place :bar))
+     (and (horizon-ui-changed-inputs)
+          (list (list "0" "reset" #'horizon-ui-reset
+                      "put every slider, choice and toggle here back to how it started")))
      (list (list "TAB" "next part" #'horizon-ui-next "go to the next part one can act on")
            (list "m" "menu" #'horizon-ui-menu-here "what can be done with what the cursor is on, or the selection")
            (list "?" "all keys" #'horizon-ui-help "everything that can be done here")))))
@@ -742,7 +789,7 @@ first movement of the mouse on it, as long as a view was selected."
                        ("<left>" . horizon-ui-left) ("<right>" . horizon-ui-right)
                        ("RET" . horizon-ui-activate) ("<return>" . horizon-ui-activate)
                        ("m" . horizon-ui-menu-here) ("?" . horizon-ui-help)
-                       ("g r" . horizon-ui-redraw)
+                       ("g r" . horizon-ui-redraw) ("0" . horizon-ui-reset)
                        ("<mouse-1>" . horizon-ui-click) ("<mouse-2>" . horizon-ui-click)
                        ;; On a place nothing begins when the button goes down:
                        ;; a click is a click however the hand moves.  On text
