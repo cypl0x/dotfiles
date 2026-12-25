@@ -411,6 +411,11 @@ taken out before the prompt is sent.  The prompt completes them.
 @tab an MCP server's tools@comma{} for this turn
 @end multitable
 
+Typed at the end of a conversation@comma{} a follow-up completes the same words@comma{}
+files and library prompts after an @samp{@@}@comma{} but for those that say where a
+prompt goes (@samp{@@new}@comma{} @samp{@@follow-up}@comma{} @samp{@@echo}@comma{} @samp{@@inline}@comma{} @samp{@@replace}@comma{}
+@samp{@@transient}).
+
 A follow-up stays with whoever answered last; @samp{@@agent} or @samp{@@api} in a
 follow-up moves the conversation over@comma{} and the one taking over is given
 what was said so far.

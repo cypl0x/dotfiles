@@ -127,6 +127,9 @@ familiar-mcp doctor                       # every link checked
 - =@FILE=, =@FILE:10-20=, =@FILE::*Heading=, =@*Buffer*= and Org links in the
   prompt go along; the selection stands in the prompt as =@FILE:FROM-TO=, and
   =DEL= after it takes it out.
+- A follow-up typed at the end of a conversation completes and shows the same
+  =@= words, files and =@p:NAME= prompts, but for those that say where a
+  prompt goes (=@new=, =@inline=…).
 - The context of where you are goes along: buffer, modes, point, region
   or nearby text, an active minibuffer's input and candidates, a shell's
   prompt.  =familiar-ask-context-functions= adds more (e.g. a PDF selection).

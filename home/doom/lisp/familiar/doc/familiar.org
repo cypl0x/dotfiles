@@ -219,6 +219,11 @@ taken out before the prompt is sent.  The prompt completes them.
 | =@p:NAME=             | a saved prompt, or one of Fabric's patterns; several compose |
 | =@SERVER=             | an MCP server's tools, for this turn                 |
 
+Typed at the end of a conversation, a follow-up completes the same words,
+files and library prompts after an =@=, but for those that say where a
+prompt goes (=@new=, =@follow-up=, =@echo=, =@inline=, =@replace=,
+=@transient=).
+
 A follow-up stays with whoever answered last; =@agent= or =@api= in a
 follow-up moves the conversation over, and the one taking over is given
 what was said so far.

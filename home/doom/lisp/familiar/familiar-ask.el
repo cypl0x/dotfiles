@@ -167,6 +167,9 @@ nil: as the agent does by default."
   "Words a prompt may contain as @WORD; taken out before it is sent.
 Next to gptel's presets (@fast, @smart, @deep), which gptel applies.")
 
+(defconst familiar-ask--opening-words '("follow-up" "new" "echo" "inline" "replace" "transient")
+  "Keywords that say where a prompt goes: not offered in a conversation.")
+
 (defvar familiar-ask-keyword-functions nil
   "Functions returning more keywords, as `familiar-ask-keywords' does.
 Called in the buffer asked from (e.g. MCP servers known for its project).")
@@ -1085,10 +1088,14 @@ An @model in it picks who answers, as in the M-ß prompt."
            (familiar-ask--turn-effort (cdr effort))
            (words (familiar-ask--keywords (car effort)))
            (backend (familiar-ask--backend-for (cdr words) model familiar-ask--backend))
+           (tools (mapcan (lambda (f) (copy-sequence (funcall f (cdr words) familiar-ask--origin)))
+                          familiar-ask-turn-tools-functions))
            (attached (progn (when (and (eq backend 'agent) familiar-ask--agent-turn)
                               (user-error "The agent is still answering; C-c C-k stops it"))
                             (familiar-ask--attach mentions)))
            (images (familiar-ask--attached-images attached)))
+      ;; An @server named here brings its tools; one named before keeps them.
+      (when tools (setq-local gptel-tools (append familiar-ask-tools tools)))
       (cond ((eq (car model) 'agent)
              (familiar-ask--hand-off
               typed (cdr model)
@@ -1252,6 +1259,8 @@ A click on it opens the menu too."
                 gptel-prompt-prefix-alist '((org-mode . "** "))
                 gptel-response-prefix-alist '((org-mode . "")))
     (familiar-ask-mode 1)
+    ;; After gptel's mode: its completion of presets would be asked first.
+    (familiar-ask--follow-up-setup)
     ;; Reopened: a follow-up stays with whoever answered last.
     (unless familiar-ask--backend
       (setq familiar-ask--backend (familiar-ask--kept-backend)))
@@ -3053,7 +3062,15 @@ From the minibuffer, for the buffer the prompt is about."
     (when (looking-back "@\\([[:alnum:]_-][^] \t\n\"@:]*\\|\\)" (line-beginning-position))
       ;; The start first: collecting the keywords searches too.
       (let* ((start (match-beginning 1))
-             (words (append (familiar-ask--all-keywords)
+             ;; A bare @ asks what there is: offered as you type, without
+             ;; the letters completion waits for elsewhere.
+             (bare (and (= start (point))
+                        (memq (char-before (1- start)) '(nil ?\s ?\t ?\n))
+                        t))
+             (words (append (if familiar-ask-mode
+                                (seq-remove (lambda (kw) (member (car kw) familiar-ask--opening-words))
+                                            (familiar-ask--all-keywords))
+                              (familiar-ask--all-keywords))
                             (mapcar (lambda (p)
                                       (cons (symbol-name (car p))
                                             (or (plist-get (cdr p) :description) "")))
@@ -3078,7 +3095,67 @@ From the minibuffer, for the buffer the prompt is about."
               :company-kind (lambda (c) (if (assoc c words) 'keyword 'file))
               :exit-function (lambda (name status)
                                (unless (assoc name words) (funcall quote-name name status)))
+              :company-prefix-length bare
               :exclusive 'no)))))
+
+(defun familiar-ask--prompt-beginning ()
+  "Where the prompt in this buffer begins, or nil if there is none.
+In a conversation the text under its last heading, while it is unanswered."
+  (cond ((not familiar-ask-mode) (minibuffer-prompt-end))
+        (familiar-ask--agent-turn nil)
+        (t (save-excursion
+             (goto-char (point-max))
+             ;; Bare: saving takes the space of an empty heading.
+             (when (re-search-backward "^\\*\\*\\(?: \\|$\\)" nil t)
+               (let ((start (match-end 0)))
+                 (unless (text-property-any start (point-max) 'gptel 'response) start)))))))
+
+(defun familiar-ask--in-prompt (capf)
+  "Complete with CAPF if point is in the prompt of this conversation.
+Names are looked up from where they are when it is sent."
+  (when-let* ((start (familiar-ask--prompt-beginning))
+              ((>= (point) start)))
+    (let ((default-directory (familiar-ask--directory familiar-ask--origin)))
+      (pcase (funcall capf)
+        (`(,beg ,end ,table . ,props)
+         (let ((directory default-directory))
+           `(,beg ,end
+             ,(lambda (string pred action)
+                (let ((default-directory directory))
+                  (complete-with-action action table string pred)))
+             ,@props)))))))
+
+(defun familiar-ask--follow-up-keywords-capf ()
+  "`familiar-ask--keywords-capf' in the follow-up of a conversation."
+  (familiar-ask--in-prompt #'familiar-ask--keywords-capf))
+
+(defun familiar-ask--follow-up-mention-capf ()
+  "`familiar-mention-capf' in the follow-up of a conversation."
+  (familiar-ask--in-prompt #'familiar-mention-capf))
+
+(defun familiar-ask--follow-up-prompts-capf ()
+  "`familiar-prompts-capf' in the follow-up of a conversation."
+  (when (fboundp 'familiar-prompts-capf)
+    (familiar-ask--in-prompt #'familiar-prompts-capf)))
+
+(defun familiar-ask--follow-up-highlight (beg &rest _)
+  "Show the @modifiers of the follow-up after a change at BEG in it."
+  ;; What writes the turn searches too: its matches stay as they were.
+  (save-match-data
+    (when-let* ((start (familiar-ask--prompt-beginning))
+                ((>= beg start)))
+      ;; Known since the last @: looking them up reads the project's files.
+      (when (or (null familiar-ask--names) (eq (char-after beg) ?@))
+        (setq familiar-ask--names (familiar-ask--modifier-names)))
+      (familiar-ask--highlight-modifiers))))
+
+(defun familiar-ask--follow-up-setup ()
+  "Complete and show @names in the follow-up as in the prompt of `familiar-ask'."
+  (dolist (capf '(familiar-ask--follow-up-keywords-capf
+                  familiar-ask--follow-up-mention-capf
+                  familiar-ask--follow-up-prompts-capf))
+    (add-hook 'completion-at-point-functions capf nil t))
+  (add-hook 'after-change-functions #'familiar-ask--follow-up-highlight nil t))
 
 (defun familiar-ask--keywords (prompt)
   "PROMPT without its @keywords, and the keywords: (TEXT . SYMBOLS)."
@@ -3203,9 +3280,12 @@ Kept, @replace with a region active would overwrite it unasked."
 (defun familiar-ask--highlight-mentions ()
   "Show what the prompt names in the faces of familiar-mention.el.
 Return their places, (BEG . END)."
-  (let ((from (minibuffer-prompt-end)) places)
+  (let ((from (familiar-ask--prompt-beginning)) places)
     (dolist (mention (familiar-ask--mentions (buffer-substring-no-properties from (point-max))
-                                             default-directory familiar-ask--token))
+                                             (if familiar-ask-mode
+                                                 (familiar-ask--directory familiar-ask--origin)
+                                               default-directory)
+                                             familiar-ask--token))
       (let ((beg (+ from (plist-get mention :beg))) (end (+ from (plist-get mention :end))))
         (push (cons beg end) places)
         ;; A name still being typed isn't wrong yet.
@@ -3228,7 +3308,7 @@ What it names (files, the selection) in faces of its own."
     (save-excursion
       (save-restriction
         ;; The prompt's text alone: its first @word is at ^.
-        (narrow-to-region (minibuffer-prompt-end) (point-max))
+        (narrow-to-region (familiar-ask--prompt-beginning) (point-max))
         (goto-char (point-min))
         (while (re-search-forward familiar-ask--modifier-re nil t)
           (when (and (or (member (match-string 2) names) (equal (match-string 2) "p"))

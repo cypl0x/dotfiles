@@ -347,6 +347,11 @@ Word                       Meaning
 ‘@p:NAME’                  a saved prompt, or one of Fabric's patterns; several compose
 ‘@SERVER’                  an MCP server's tools, for this turn
 
+   Typed at the end of a conversation, a follow-up completes the same
+words, files and library prompts after an ‘@’, but for those that say
+where a prompt goes (‘@new’, ‘@follow-up’, ‘@echo’, ‘@inline’,
+‘@replace’, ‘@transient’).
+
    A follow-up stays with whoever answered last; ‘@agent’ or ‘@api’ in a
 follow-up moves the conversation over, and the one taking over is given
 what was said so far.
@@ -1162,35 +1167,35 @@ Node: Naming files in the prompt6721
 Node: PDF documents9213
 Node: Keys in the prompt and the conversation11126
 Node: Words in the prompt12901
-Node: The conversation14512
-Node: While an answer is written16828
-Node: An answer that waits to be read17681
-Node: What an answer took and how it is answered18376
-Node: Earlier conversations19136
-Node: Tools20253
-Node: The agent21618
-Node: What it is21982
-Node: Choosing who answers22848
-Node: Models and effort23493
-Node: Emacs' tools for the agent24175
-Node: Starting ahead25152
-Node: Processes nobody waits for25582
-Node: The subscription's limits26601
-Node: Billing27057
-Node: Running a particular Claude Code27739
-Node: Another agent over ACP28179
-Node: Tasks28998
-Node: Completion29981
-Node: Org source blocks31085
-Node: Magit32530
-Node: The menu35613
-Node: Cost and analytics37184
-Node: History and prompts38459
-Node: Bridges41022
-Node: Org headings43045
-Node: The socket and the bridge44997
-Node: Writing a transport48530
-Node: Development50500
+Node: The conversation14771
+Node: While an answer is written17087
+Node: An answer that waits to be read17940
+Node: What an answer took and how it is answered18635
+Node: Earlier conversations19395
+Node: Tools20512
+Node: The agent21877
+Node: What it is22241
+Node: Choosing who answers23107
+Node: Models and effort23752
+Node: Emacs' tools for the agent24434
+Node: Starting ahead25411
+Node: Processes nobody waits for25841
+Node: The subscription's limits26860
+Node: Billing27316
+Node: Running a particular Claude Code27998
+Node: Another agent over ACP28438
+Node: Tasks29257
+Node: Completion30240
+Node: Org source blocks31344
+Node: Magit32789
+Node: The menu35872
+Node: Cost and analytics37443
+Node: History and prompts38718
+Node: Bridges41281
+Node: Org headings43304
+Node: The socket and the bridge45256
+Node: Writing a transport48789
+Node: Development50759
 
 End Tag Table
 

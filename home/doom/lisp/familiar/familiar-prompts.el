@@ -200,6 +200,40 @@ answers in the conversation."
 
 (advice-add 'familiar-ask :around #'familiar-prompts--ask-a)
 
+(defun familiar-prompts--send-here-a (fn)
+  "Around `familiar-ask--send-here' (FN): the same for a follow-up.
+What is typed at the end of the conversation is replaced by the prompt
+it names, filled in with the rest."
+  (pcase-let* ((start (familiar-ask--prompt-beginning))
+               (`(,text . ,names)
+                (and start (familiar-prompts--spec
+                            (buffer-substring-no-properties start (point-max))))))
+    (if (null names)
+        (funcall fn)
+      (let* ((buf (current-buffer))
+             (last (car (last names)))
+             (instructions (plist-get (familiar-prompts--get last) :text))
+             (send (lambda (input)
+                     (with-current-buffer buf
+                       (let ((start (familiar-ask--prompt-beginning)))
+                         (delete-region start (point-max))
+                         (goto-char start)
+                         (when (eq (char-before) ?*) (insert " "))
+                         (insert (familiar-prompts--wrap
+                                  (string-join (delete "" (cons (car (split-string text "\n")) names))
+                                               " → ")
+                                  (familiar-prompts--fill instructions input)))
+                         (familiar-ask--fold-blocks start)
+                         (goto-char (point-max))
+                         (funcall fn))))))
+        (if (cdr names)
+            (familiar-prompts--run-chain
+             (butlast names) text familiar-ask--origin send
+             (familiar-ask--backend-for (cdr (familiar-ask--keywords text)) nil familiar-ask--backend))
+          (funcall send text))))))
+
+(advice-add 'familiar-ask--send-here :around #'familiar-prompts--send-here-a)
+
 ;;;; Completion and picking
 
 (defun familiar-prompts--annotate (name)

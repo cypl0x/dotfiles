@@ -448,6 +448,55 @@ du -sh .
       (should (string-match-p "continue" (funcall (plist-get (nthcdr 3 capf) :annotation-function)
                                                   "follow-up"))))))
 
+(ert-deftest familiar-ask/a-follow-up-completes-as-the-prompt-does ()
+  ;; A conversation had only Org's completion: @ offered nothing there.
+  (skip-unless test-familiar-available)
+  (test-familiar-ask--asking
+   (with-current-buffer (familiar-ask "one")
+     (goto-char (point-max))
+     (insert "Mail me@fo" "\n\n** ")
+     (cl-flet ((at-point ()
+                 (run-hook-wrapped 'completion-at-point-functions
+                                   (lambda (f) (and (symbolp f) (string-prefix-p "familiar-" (symbol-name f))
+                                                    (funcall f)))))
+               (faces () (mapcar (lambda (ov) (buffer-substring (overlay-start ov) (overlay-end ov)))
+                                 familiar-ask--modifier-overlays)))
+       (insert "@")
+       (let* ((capf (at-point)) (all (all-completions "" (nth 2 capf))))
+         ;; At once, without a letter; what opens a conversation isn't offered.
+         (should (eq t (plist-get (nthcdr 3 capf) :company-prefix-length)))
+         (should (member "model" all))
+         (should-not (member "follow-up" all))
+         (should-not (member "inline" all)))
+       (insert "agent why")
+       (should (equal (faces) '("@agent")))
+       ;; Not in what was said before.
+       (goto-char (point-min))
+       (search-forward "me@fo")
+       (should-not (at-point))
+       ;; Nor in an answer still being written.
+       (goto-char (point-max))
+       (insert "\n\n" (propertize "The answer to @mo" 'gptel 'response))
+       (should-not (at-point))
+       (should (equal (faces) '("@agent")))))))
+
+(ert-deftest familiar-ask/a-follow-up-brings-its-servers-and-prompts ()
+  (skip-unless test-familiar-available)
+  (require 'familiar-prompts)
+  (test-familiar-ask--asking
+   (let ((familiar-ask-turn-tools-functions
+          (list (lambda (words _) (and (memq 'api words) (list 'a-tool)))))
+         (familiar-prompts--cache nil))
+     (cl-letf (((symbol-function 'familiar-prompts--get)
+                (lambda (name) (list :text (format "Do %s:\n{{input}}" name)))))
+       (with-current-buffer (familiar-ask "one")
+         (goto-char (point-max))
+         (insert "\n** why @api @p:short")
+         (familiar-ask-send-follow-up)
+         (should (memq 'a-tool gptel-tools))
+         (should (string-search "** why → short\n#+begin_src markdown\nDo short:\nwhy\n#+end_src"
+                                (buffer-string))))))))
+
 (ert-deftest familiar-ask/prompt-completes-the-word-at-point ()
   ;; A keyword function that searches moved the start of what is completed
   ;; far back into the prompt: nothing matched, and other words were offered.
