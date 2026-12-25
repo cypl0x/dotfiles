@@ -464,10 +464,13 @@ in the settings, and every request is sent with them."
       (cl-letf (((symbol-function 'familiar-agent-available-p) (lambda (&rest _) t))
                 ((symbol-function 'familiar-request)
                  (lambda (_prompt &rest keys) (push (list (plist-get keys :model) (plist-get keys :effort) (plist-get keys :via)) sent))))
-        ;; Nothing chosen: the strongest tier familiar knows, no effort asked for.
+        ;; Nothing chosen: the newest Opus by the agent's own name for it,
+        ;; whatever familiar's tiers say; no effort asked for.
         (horizon-author--familiar "p" "s" #'ignore)
-        (should (equal '(large nil agent) (car sent)))
-        (should (equal "large" (horizon-model-label)))
+        (should (equal '(opus nil agent) (car sent)))
+        (should (equal "Opus, the newest" (horizon-model-label)))
+        ;; What the agent reports it to have been is said by its version.
+        (should (equal "Opus 5.6" (horizon-model-label "claude-opus-5-6")))
         (horizon-select-model 'claude-sonnet-5-6)
         (horizon-select-effort 'low)
         (should (eq 'claude-sonnet-5-6 horizon-model))
@@ -492,7 +495,7 @@ in the settings, and every request is sent with them."
         (horizon-views--emit 'pref :model nil)
         (should-not horizon-model)
         (horizon-author--familiar "p" "s" #'ignore)
-        (should (equal '(large low agent) (car sent)))))))
+        (should (equal '(opus low agent) (car sent)))))))
 
 (ert-deftest horizon/the-learner-says-who-they-are ()
   ;; inbox 2026-12-25: optional fields about the learner, used by every call.
@@ -564,8 +567,8 @@ none, one or several wait; the view shows all of it; a progress bar is a place."
   (defvar familiar-models)
   (require 'horizon-indicator)
   (horizon-views-test--with
-    (let ((horizon-author--requests nil) (horizon-model nil) (horizon-effort nil)
-          (familiar-models '((deep . large))) (horizon-indicator 'always)
+    (let ((horizon-author--requests nil) (horizon-model 'large) (horizon-effort nil)
+          (horizon-indicator 'always)
           (horizon-indicator--ended nil) (horizon-indicator--failed nil)
           (horizon-author-request-functions (list #'horizon-indicator--note))
           callbacks)
@@ -1101,7 +1104,7 @@ again and left out, one that is wanted now is not asked for twice."
                  (lambda (_prompt &rest keys)
                    (should (plist-get keys :stream))
                    (push (plist-get keys :callback) callbacks))))
-        (let ((familiar-models '((deep . large))))
+        (let ((horizon-model 'large))
           ;; Nothing came back yet: no usual time, the model thinks.
           (should-not (horizon-author-usual "an icon"))
           (horizon-author--familiar "p" horizon-author--icon-system (lambda (answer _why) (setq heard answer)))

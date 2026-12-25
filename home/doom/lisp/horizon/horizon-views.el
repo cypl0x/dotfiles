@@ -1029,8 +1029,8 @@ One of `horizon-models', or any name the agent takes, typed.  It is
 remembered.  What is being composed right now goes on with the old one."
   (interactive
    (list (horizon--choose "Horizon asks the model: "
-                          (cons (list nil "The strongest familiar knows"
-                                      (format "Now %s" (let ((horizon-model nil)) (horizon-model-label))))
+                          (cons (list nil "Opus, the newest"
+                                      "Strong, composes well; goes on to a new version by itself")
                                 horizon-models)
                           (horizon-pref :model horizon-model))))
   (horizon-set-pref :model model)
@@ -1136,7 +1136,7 @@ remembered.  What is being composed right now goes on with the old one."
          ,@(when (horizon-about)
              '((:type button :props (:label "Forget all of it" :action (emit about-forget)))))))
        ,@(options (format "The model: %s" (horizon-model-label)) :model (horizon-pref :model horizon-model)
-                  (cons (list nil "The strongest familiar knows" "Whatever the last tier of familiar's models is")
+                  (cons (list nil "Opus, the newest" "Strong, composes well; goes on to a new version by itself")
                         (append horizon-models
                                 ;; One typed in by name is shown too.
                                 (when-let* ((own (horizon-pref :model horizon-model))

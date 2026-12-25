@@ -42,17 +42,17 @@
 
 (declare-function familiar-request "ext:familiar")
 (declare-function familiar-agent-available-p "ext:familiar-agent")
-(defvar familiar-models)
 
 (define-obsolete-variable-alias 'horizon-author-model 'horizon-model "2026-12-25")
 
 (defcustom horizon-model nil
   "The model everything in Horizon is made and answered with.
 Courses, lessons, icons, the tutor's answers: one place for all of them.
-nil: the strongest tier `familiar' knows.  Else the name of a model as the
-agent takes it, one of `horizon-models' or any other.  `horizon-select-model'
+nil: the newest Opus, by the agent's own name for it (`opus'), which goes
+on to a new version by itself.  Else the name of a model as the agent
+takes it, one of `horizon-models' or any other.  `horizon-select-model'
 sets and remembers it."
-  :type '(choice (const :tag "The strongest familiar knows" nil) symbol) :group 'horizon)
+  :type '(choice (const :tag "The newest Opus" nil) symbol) :group 'horizon)
 
 (defcustom horizon-effort nil
   "How hard the model thinks for Horizon: low, medium, high, xhigh or max.
@@ -62,12 +62,18 @@ nil leaves it to the agent.  `horizon-select-effort' sets and remembers it."
   :group 'horizon)
 
 (defcustom horizon-models
-  '((claude-fable-5-2 "Fable 5.2" "The most capable; slow, and it uses the subscription up soonest")
-    (claude-opus-5-6 "Opus 5.6" "Strong and quicker; composes well")
+  '((fable "Fable, the newest" "The most capable; slow, and it uses the subscription up soonest")
+    (sonnet "Sonnet, the newest" "Fast; lighter lessons, quick answers")
+    (haiku "Haiku, the newest" "Fastest; short answers, weak at composing")
+    (claude-fable-5-2 "Fable 5.2" "This version and no later one")
+    (claude-opus-5-6 "Opus 5.6" "This version and no later one")
     (claude-opus-5-5 "Opus 5.5" "The Opus before")
-    (claude-sonnet-5-6 "Sonnet 5.6" "Fast; lighter lessons, quick answers")
-    (claude-haiku-5-5 "Haiku 5.5" "Fastest; short answers, weak at composing"))
-  "The models `horizon-select-model' offers: a name, a label, a word on it."
+    (claude-sonnet-5-6 "Sonnet 5.6" "This version and no later one")
+    (claude-haiku-5-5 "Haiku 5.5" "This version and no later one"))
+  "The models `horizon-select-model' offers: a name, a label, a word on it.
+The short names (`fable', `sonnet', `haiku', and `opus' when nothing is
+chosen) are the agent's own: each means the newest version of its family,
+so nothing here grows old when a new one comes."
   :type '(repeat (list symbol string string)) :group 'horizon)
 
 (defconst horizon-efforts
@@ -81,7 +87,7 @@ nil leaves it to the agent.  `horizon-select-effort' sets and remembers it."
 
 (defun horizon-model-id ()
   "The name of the model Horizon asks now."
-  (or horizon-model (cdr (car (last (bound-and-true-p familiar-models))))))
+  (or horizon-model 'opus))
 
 (defun horizon-model-label (&optional model)
   "MODEL, or the one Horizon asks now, in words for the learner.
@@ -89,7 +95,8 @@ MODEL is a name as a symbol or, as the backend reports it, as a string,
 which may say more than the name (a date, a window)."
   (let* ((id (or model (horizon-model-id)))
          (name (and id (format "%s" id))))
-    (or (nth 1 (assq (and name (intern name)) horizon-models))
+    (or (and (equal name "opus") "Opus, the newest")
+        (nth 1 (assq (and name (intern name)) horizon-models))
         (and name (nth 1 (seq-find (lambda (entry) (string-prefix-p (symbol-name (car entry)) name))
                                    horizon-models)))
         name "none")))
