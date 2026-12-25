@@ -643,7 +643,9 @@ The examples in the descriptions are also sent to the model; these are not.")
   "USAGE, a plist of `horizon-author-usage', as stats in a row."
   `(:type row :children
     ((:type stat :props (:label "Requests" :value ,(plist-get usage :count)
-                         :note ,(if (> (plist-get usage :failed) 0) (format "%d failed" (plist-get usage :failed)) "all came back")))
+                         :note ,(cond ((> (plist-get usage :failed) 0) (format "%d failed" (plist-get usage :failed)))
+                                      ((> (plist-get usage :flying) 0) (format "%d wait" (plist-get usage :flying)))
+                                      (t "all came back"))))
      (:type stat :props (:label "Tokens in" :value ,(horizon--tokens (plist-get usage :input))
                          :note ,(format "%s of them from the cache" (horizon--tokens (plist-get usage :cached)))))
      (:type stat :props (:label "Tokens out" :value ,(horizon--tokens (plist-get usage :output))

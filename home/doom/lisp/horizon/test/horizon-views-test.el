@@ -573,7 +573,9 @@ none, one or several wait; the view shows all of it; a progress bar is a place."
         ;; Nothing: idle, and still there to click on.
         (should (equal '(idle . 0) (horizon-indicator-state)))
         (should (string-search "nothing is being made" (horizon-indicator-words)))
-        (should (get-text-property 0 'local-map (horizon-indicator-string)))
+        (should (get-text-property 1 'local-map (horizon-indicator-string)))
+        ;; The mode line of the configuration leaves a part alone that names itself.
+        (should (eq 'horizon (get-text-property 1 '+modeline-element (horizon-indicator-string))))
         (let ((horizon-indicator 'busy)) (should (equal "" (horizon-indicator-string))))
         ;; One: what it is for is said.
         (horizon-author--familiar "p" horizon-author--icon-system #'ignore)

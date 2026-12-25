@@ -173,9 +173,9 @@ It begins at the angle FROM and goes over SWEEP degrees."
              ,@(if flying
                    (mapcar (lambda (request)
                              (vector (format "%s   since %s" (plist-get request :what) (horizon-indicator--age request))
-                                     #'ignore :active nil))
+                                     '(ignore) :active nil))
                            flying)
-                 (list ["Nothing is being made" ignore :active nil]))
+                 (list ["Nothing is being made" (ignore) :active nil]))
              ,@(mapcar (lambda (course)
                          (vector (format "Stop composing \"%s\" after the lessons under way" (plist-get course :title))
                                  (lambda () (interactive) (horizon-author-stop course))))
@@ -215,11 +215,17 @@ It begins at the angle FROM and goes over SWEEP degrees."
                       ('one (concat " " (string-remove-prefix "a " (string-remove-prefix "an " (string-remove-prefix "the " (plist-get (car flying) :what))))))
                       ('many (format " %d" count))
                       (_ ""))))
-        (propertize (concat (horizon-indicator--glyph state count horizon-indicator--tick) words " ")
-                    'help-echo (lambda (&rest _) (horizon-indicator-words))
-                    'mouse-face 'mode-line-highlight
-                    'pointer 'hand
-                    'local-map horizon-indicator-map)))))
+        ;; The mark tells the configuration's mode line (`+modeline') that this
+        ;; part has its own help, click and menu, so it leaves them alone.
+        (concat
+         " "
+         (propertize (concat (horizon-indicator--glyph state count horizon-indicator--tick) words)
+                     '+modeline-element 'horizon
+                     'help-echo (lambda (&rest _) (horizon-indicator-words))
+                     'mouse-face 'mode-line-highlight
+                     'pointer 'hand
+                     'local-map horizon-indicator-map)
+         " ")))))
 
 (put 'horizon-indicator-string 'risky-local-variable t)
 
