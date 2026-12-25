@@ -483,13 +483,15 @@ could not be loaded is not in it.  CALLBACK deletes the files."
   (replace-regexp-in-string
    +vault-contained--css-url
    (lambda (whole)
-     (string-match +vault-contained--css-url whole)
-     (let ((url (match-string 1 whole)))
-       (if (string-prefix-p "data:" url) whole
-         (let ((got (gethash (+vault-contained--absolute url base) resources)))
-           (if (and got (string-prefix-p "image/" (plist-get got :type)))
-               (format "url(\"%s\")" (+vault-contained--data-url got))
-             "url(\"data:,\")")))))
+     ;; An older Emacs (31 too) still needs the match data afterwards.
+     (save-match-data
+       (string-match +vault-contained--css-url whole)
+       (let ((url (match-string 1 whole)))
+         (if (string-prefix-p "data:" url) whole
+           (let ((got (gethash (+vault-contained--absolute url base) resources)))
+             (if (and got (string-prefix-p "image/" (plist-get got :type)))
+                 (format "url(\"%s\")" (+vault-contained--data-url got))
+               "url(\"data:,\")"))))))
    ;; What it imports would be loaded from outside.
    (replace-regexp-in-string "@import[^;]*;" "" text) t t))
 
