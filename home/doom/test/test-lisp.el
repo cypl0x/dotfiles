@@ -1085,6 +1085,14 @@ and meanings learned before that are dropped."
       (should (equal stock fast)))))
 
 
+(ert-deftest perf/an-open-menu-is-no-freeze ()
+  (should (+perf--freeze-menu-p 21 0.6 "header-line mouse-1- (C-h for help)"))
+  (should (+perf--freeze-menu-p 21 0.6 "down-mouse-3-"))
+  (should-not (+perf--freeze-menu-p 21 15.0 "header-line mouse-1- (C-h for help)"))
+  (should-not (+perf--freeze-menu-p 21 0.6 "mouse-1: open"))
+  (should-not (+perf--freeze-menu-p 21 nil "mouse-1-"))
+  (should-not (+perf--freeze-menu-p 21 0.6 nil)))
+
 (ert-deftest perf/freeze-gap ()
   (let ((+perf-freeze-threshold 20))
     (should-not (+perf-freeze-gap 100.0 nil))         ; first tick
@@ -5331,6 +5339,35 @@ DEADLINE: <2020-01-02 Do>
 (defun test-agent--load ()
   (require 'transient)
   (load (expand-file-name "+agent" test-lisp-dir) nil t))
+
+(ert-deftest agent/header-menus-ask-in-the-minibuffer ()
+  (test-agent--load)
+  (let* (did asked
+         (level (lambda ()
+                  (let ((menu (make-sparse-keymap "Thought level")))
+                    (define-key menu [high] `(menu-item "High" (lambda () (interactive) (setq did 'high)) :button (:toggle . t)))
+                    (define-key menu [low] `(menu-item "Low" ,(lambda () (interactive) (setq did 'low)) :button (:toggle . nil)))
+                    menu)))
+         (whole (lambda ()
+                  (let ((menu (make-sparse-keymap "Agent shell")))
+                    (define-key menu [level] `(menu-item "Thought level" ,(+agent--menu-in-minibuffer-a level)))
+                    menu)))
+         (command (+agent--menu-in-minibuffer-a whole)))
+    ;; A command, not a keymap: a click on that opens a native menu.
+    (should (commandp command))
+    (should-not (keymapp command))
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (_prompt table &rest _)
+                 (setq asked (all-completions "" table))
+                 (let ((meta (cdr (funcall table "" nil 'metadata))))
+                   (should (equal (funcall (alist-get 'annotation-function meta) "Thought level: High") "  ✓ now"))
+                   (should-not (funcall (alist-get 'annotation-function meta) "Thought level: Low"))
+                   (should (equal (funcall (alist-get 'group-function meta) "Thought level: Low" nil) "Thought level"))
+                   (should (equal (funcall (alist-get 'group-function meta) "Thought level: Low" t) "Low")))
+                 "Thought level: Low")))
+      (call-interactively command))
+    (should (equal asked '("Thought level: Low" "Thought level: High")))
+    (should (eq did 'low))))
 
 (ert-deftest agent/attention-dashboard-header-names-the-keys-that-work ()
   "Under evil the dashboard's header shows the keys bound for normal

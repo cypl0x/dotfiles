@@ -25,6 +25,65 @@
   ;; prompt — consistent with other special buffers (magit, dired).
   (evil-set-initial-state 'agent-shell-mode 'normal))
 
+;;;; The header's menus, in the minibuffer ───────────────────────────────────
+;;
+;; While a native pop-up menu is open, Emacs on Wayland (PGTK) runs nothing:
+;; no timer, no process output, no agent, no MCP server.  The "freeze" of
+;; 2026-12-25 04:03 was a click on agent-shell's header, whose menu then
+;; stayed open.  The same choices in the minibuffer let all that go on.
+
+(defvar +agent--building-menu nil
+  "Non-nil while a menu is built: the menus in it stay keymaps.")
+
+(defun +agent--menu-entries (keymap &optional group)
+  "What can be chosen in KEYMAP, a menu: (TITLE GROUP CURRENT COMMAND) each.
+Submenus are taken apart; GROUP is the title of the one they are in."
+  (let (entries)
+    (map-keymap
+     (lambda (_event item)
+       (pcase item
+         (`(menu-item ,title ,target . ,props)
+          (if (keymapp target)
+              (setq entries (append (reverse (+agent--menu-entries target title)) entries))
+            (push (list title group (eval (cdr (plist-get props :button)) t) target) entries)))))
+     keymap)
+    (nreverse entries)))
+
+(defun +agent--read-menu (keymap)
+  "Choose from KEYMAP, a menu, in the minibuffer, and do it."
+  (let* ((name (or (keymap-prompt keymap) "Agent shell"))
+         (table (mapcar
+                 (lambda (entry)
+                   ;; Two groups may have an entry of the same name.
+                   (cons (if (nth 1 entry) (format "%s: %s" (nth 1 entry) (car entry)) (car entry)) entry))
+                 (+agent--menu-entries keymap)))
+         (choice (completing-read
+                  (concat name ": ")
+                  (lambda (string pred action)
+                    (if (eq action 'metadata)
+                        `(metadata (category . agent-shell-menu)
+                                   (display-sort-function . identity)
+                                   (annotation-function
+                                    . ,(lambda (c) (when (nth 3 (assoc c table)) "  ✓ now")))
+                                   (group-function
+                                    . ,(lambda (c transform)
+                                         (let ((entry (cdr (assoc c table))))
+                                           (if transform (if (nth 1 entry) (car entry) c) (or (nth 1 entry) name))))))
+                      (complete-with-action action table string pred)))
+                  nil t)))
+    (when-let* ((entry (cdr (assoc choice table)))) (call-interactively (nth 3 entry)))))
+
+(defun +agent--menu-in-minibuffer-a (build &rest args)
+  "Call BUILD with ARGS for a menu; return a command that asks for a choice."
+  (if +agent--building-menu (apply build args)
+    (let* ((+agent--building-menu t) (menu (apply build args)))
+      (lambda () (interactive "@") (+agent--read-menu menu)))))
+
+(dolist (build '(agent-shell--mode-line-model-menu agent-shell--mode-line-mode-menu
+                 agent-shell--mode-line-thought-level-menu agent-shell--mode-line-more-menu
+                 agent-shell--mode-line-combined-menu))
+  (advice-add build :around #'+agent--menu-in-minibuffer-a))
+
 ;;;; Follow the output, per window ────────────────────────────────────────────
 ;;
 ;; shell-maker follows the output only while point is exactly at the end of

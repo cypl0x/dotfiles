@@ -379,6 +379,16 @@ says so, instead of an error every 30 seconds.  A restart clears it."
               (error-message-string err))
      nil)))
 
+;; An open native menu stops everything but the menu (PGTK runs no timers
+;; then), and looks like a freeze from here.  The echo area still shows the
+;; unfinished click: "header-line mouse-1- (C-h for help)".
+
+(defun +perf--freeze-menu-p (gap cpu echo)
+  "Whether a gap of GAP seconds with CPU seconds of work was an open menu.
+ECHO is what the echo area says."
+  (and echo cpu (< cpu (* 0.2 gap))
+       (string-match-p "\\(?:\\`\\| \\)\\(?:down-\\)?mouse-[0-9]-" echo)))
+
 (defun +perf--freeze-tick ()
   (let* ((now (float-time))
          (run (cons (float-time (get-internal-run-time)) gc-elapsed))
@@ -392,6 +402,8 @@ says so, instead of an error every 30 seconds.  A restart clears it."
           +perf--freeze-ticks (1+ +perf--freeze-ticks))
     (unless (profiler-cpu-running-p) (profiler-cpu-start profiler-sampling-interval))
     (cond
+     ((and gap (+perf--freeze-menu-p gap (and last-run (- (car run) (car last-run))) (current-message)))
+      (message "A menu was open for %.0f s; nothing else runs in Emacs meanwhile" gap))
      (gap
       (let ((file (expand-file-name (format-time-string "freeze-%Y%m%d-%H%M%S.prof")
                                     +perf-freeze-dir)))
