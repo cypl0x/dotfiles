@@ -489,5 +489,73 @@
       ;; It opened.
       (should (get-buffer "*horizon*")))))
 
+(ert-deftest horizon/whole-course-is-composed-ahead ()
+  "All lessons are made at once, some at a time; one that fails is tried
+again and left out, one that is wanted now is not asked for twice."
+  (horizon-test--with-state
+    (let* ((pending nil) (told nil) (said nil) (got nil)
+           (horizon-author-width 2)
+           (horizon-notify-function (lambda (title words) (push (cons title words) told)))
+           (horizon-author-progress-functions (cons (lambda (_course words) (push words said)) horizon-author-progress-functions))
+           (good "{\"scheme\": \"Ask.\", \"steps\": [{\"type\": \"stack\", \"children\": [{\"type\": \"text\", \"text\": \"A bed wants light from the south.\"}]}, {\"type\": \"stack\", \"children\": [{\"type\": \"number\", \"id\": \"q\", \"prompt\": \"How wide?\", \"concept\": \"sun\", \"answer\": 120}]}]}")
+           (horizon-author-function
+            (lambda (prompt _system callback)
+              (string-match "The lesson to compose: \\(.*\\)" prompt)
+              (setq pending (append pending (list (cons (match-string 1 prompt) callback))))))
+           (answer (lambda (title text)
+                     (let ((entry (assoc title pending)))
+                       (should entry)
+                       (setq pending (delq entry pending))
+                       (funcall (cdr entry) text nil))))
+           (titles (lambda () (mapcar #'car pending)))
+           (course (horizon-test--course)))
+      (plist-put course :units
+                 (list (list :title "Beds" :summary "Five of them."
+                             :lessons (mapcar (lambda (n) (list :id (format "l%d" n) :title (format "Bed %d" n)
+                                                                :objective "Place a bed." :concepts '("sun")))
+                                              '(1 2 3 4 5)))))
+      (horizon-course-write course)
+      (setq course (horizon-course "garden"))
+      (should (string-match-p "Compose all 5 lessons" (format "%S" (horizon--composing-nodes course))))
+      (horizon-compose-all course)
+      ;; Two at a time, in their order.
+      (should (equal (funcall titles) '("Bed 1" "Bed 2")))
+      (let ((outlook (horizon-author-outlook course)))
+        (should (equal (list (plist-get outlook :ready) (plist-get outlook :all) (plist-get outlook :flying)) '(0 5 2)))
+        (should (plist-get outlook :whole))
+        (should (= 450 (plist-get outlook :seconds))))
+      (should (string-match-p "Composed: 0 of 5 lessons, about 8 minutes left" (format "%S" (horizon--composing-nodes course))))
+      ;; Wanted now: the fourth goes ahead; the first, on its way, is not asked for twice.
+      (horizon-author-want course (horizon-course-lesson course "l4") (lambda (now why) (push (list "l4" (and now t) why) got)))
+      (horizon-author-want course (horizon-course-lesson course "l1") (lambda (now why) (push (list "l1" (and now t) why) got)))
+      (should (equal (funcall titles) '("Bed 1" "Bed 2" "Bed 4")))
+      ;; An answer that cannot be read: once more, then it is left out, and the rest still follows.
+      (funcall answer "Bed 1" "no lesson")
+      (should (equal (funcall titles) '("Bed 2" "Bed 4" "Bed 1")))
+      (funcall answer "Bed 1" "no lesson")
+      (should (equal (car got) '("l1" nil "the answer was no JSON")))
+      (should (equal (funcall titles) '("Bed 2" "Bed 4")))
+      (funcall answer "Bed 2" good)
+      (should (equal (funcall titles) '("Bed 4" "Bed 3")))
+      (funcall answer "Bed 4" good)
+      (should (equal (car got) '("l4" t nil)))
+      (funcall answer "Bed 3" good)
+      (should-not told)
+      (funcall answer "Bed 5" good)
+      (should-not pending)
+      (should (string-match-p "\\`Stopped: 1 of its lessons could not be composed (Bed 1)" (car said)))
+      (should (equal (caar told) "A garden"))
+      (setq course (horizon-course "garden"))
+      (should (= 4 (plist-get (horizon-author-outlook course) :ready)))
+      (should-not (plist-get (horizon-author-outlook course) :whole))
+      ;; What is missing can be asked for again.
+      (should (string-match-p "Compose the lesson that is missing" (format "%S" (horizon--composing-nodes course))))
+      (horizon-compose-all course)
+      (funcall answer "Bed 1" good)
+      (should (equal (car said) "Every lesson is ready"))
+      (should (string-match-p "Every lesson is ready" (cdar told)))
+      (should-not (horizon--composing-nodes (horizon-course "garden")))
+      (should (cl-every #'horizon-lesson-ready-p (horizon-course-lessons (horizon-course "garden")))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

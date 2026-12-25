@@ -52,7 +52,37 @@
               :action (emit lesson ,(plist-get course :id) ,(plist-get lesson :id))
               :info ,(concat (or (plist-get lesson :objective) "")
                              (cond (done "  (done; once more)") (ready "")
-                                   (t "  (not composed yet: it is made when you open it)")))))))
+                                   (t "  (not composed yet: it is made when you open it, or with all the others at once)")))))))
+
+(defun horizon--minutes (seconds)
+  "SECONDS as a learner reads a wait: about so many minutes."
+  (let ((minutes (max 1 (round seconds 60.0))))
+    (if (= minutes 1) "about a minute" (format "about %d minutes" minutes))))
+
+(defun horizon--composing-nodes (course)
+  "What there is to say and do about the lessons of COURSE not composed yet.
+While they are being made: how far that is.  Else, if some are missing: a
+button that has all of them made at once, so that nothing waits later."
+  (let* ((outlook (horizon-author-outlook course)) (id (plist-get course :id))
+         (ready (plist-get outlook :ready)) (all (plist-get outlook :all)) (missing (- all ready)))
+    (cond ((= missing 0) nil)
+          ((plist-get outlook :whole)
+           `((:type progress
+              :props (:label ,(format "Composed: %d of %d lessons, %s left" ready all
+                                      (horizon--minutes (plist-get outlook :seconds)))
+                      :value ,ready :max ,(max 1 all)))
+             (:type text
+              :props (:tone dim
+                      :text "The whole course is being composed; you are told when it is there. A lesson that is ready can be begun now."))))
+          ((> (plist-get outlook :flying) 0)
+           '((:type text :props (:tone accent :text "A lesson is being composed…"))))
+          (t `((:type row :children
+                ((:type button
+                  :props (:label ,(if (= missing 1) "Compose the lesson that is missing"
+                                    (format "Compose all %d lessons that are missing" missing))
+                          :action (emit compose ,id)
+                          :info ,(format "So that nothing has to be made while you learn, and the course works without the model; takes %s"
+                                         (horizon--minutes (* 150.0 (ceiling missing (float (max 1 horizon-author-width)))))))))))))))
 
 (defun horizon--course-node (course)
   (pcase-let* ((`(,done . ,all) (horizon-course-progress course))
@@ -65,7 +95,8 @@
       (,@(when (plist-get course :summary)
            `((:type text :props (:tone dim :text ,(plist-get course :summary)))))
        (:type progress :props (:label ,(format "%d of %d lessons" done all) :value ,done :max ,(max 1 all)))
-       ,@(when busy `((:type text :props (:tone accent :text ,busy))))
+       ,@(or (horizon--composing-nodes course)
+             (when busy `((:type text :props (:tone accent :text ,busy)))))
        (:type row :children
         (,@(when next
              `((:type button :props (:label ,(format "%s: %s" (if (> done 0) "Go on" "Start") (plist-get next :title))
@@ -166,6 +197,7 @@ A plist :request :topic :questions :material.")
     ('new (horizon-new-course (car arguments)))
     ('questions (horizon-resume-intake))
     ('introduction (horizon-introduction (horizon-course (car arguments))))
+    ('compose (horizon-compose-all (horizon-course (car arguments))))
     ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
@@ -294,10 +326,61 @@ What was never chosen there stays as the options say."
   (setf (alist-get (plist-get course :id) horizon--busy nil 'remove #'equal) words)
   (horizon--refresh-home))
 
-(add-hook 'horizon-author-progress-functions
-          (lambda (course words)
-            (horizon--busy course (unless (string-match-p "\\`\\(Every\\|Stopped\\)" words) words))
-            (let ((message-log-max nil)) (message "Horizon: %s" words))))
+(defcustom horizon-notify-function #'horizon--notify
+  "Called with a title and a sentence when something that took long is done.
+That is: the whole of a course is composed, or could not be.  Nil: only the
+echo area says so."
+  :type '(choice function (const :tag "Only the echo area" nil)) :group 'horizon)
+
+(declare-function notifications-notify "notifications" (&rest params))
+
+(defun horizon--notify (title words)
+  "Tell the desktop TITLE and WORDS, where it listens."
+  (when (and (not noninteractive) (require 'notifications nil t) (getenv "DBUS_SESSION_BUS_ADDRESS"))
+    (ignore-errors (notifications-notify :app-name "Horizon" :title title :body words))))
+
+(defun horizon--refresh-introduction (course)
+  "Draw the introduction of COURSE again if that is what is on screen."
+  (when-let* ((buffer (get-buffer horizon-home-buffer))
+              ((get-buffer-window buffer))
+              (id (plist-get course :id))
+              ((equal (plist-get (buffer-local-value 'horizon-ui--tree buffer) :id) (concat "introduction-of-" id))))
+    (with-current-buffer buffer
+      (let ((focus horizon-ui--focus) (values horizon-ui--values))
+        (horizon-ui-set-tree (horizon--introduction-tree (or (horizon-course id) course)
+                                                         (equal horizon--waiting (list 'introduction id))))
+        (setq horizon-ui--values values horizon-ui--focus focus)
+        (horizon-ui-render)))))
+
+(defun horizon--progress (course words)
+  "Show that WORDS happened to COURSE; say it aloud when all of it is done."
+  (let ((end (string-match-p "\\`\\(Every\\|Stopped\\)" words)))
+    (horizon--busy course (unless end words))
+    (horizon--refresh-introduction course)
+    (let ((message-log-max (and end message-log-max)))
+      (message "Horizon: %s%s" (if end (format "\"%s\": " (plist-get course :title)) "") words))
+    (when (and end horizon-notify-function)
+      (funcall horizon-notify-function (plist-get course :title)
+               (if (string-prefix-p "Every" words) "Every lesson is ready: nothing waits while you learn."
+                 words)))))
+
+(add-hook 'horizon-author-progress-functions #'horizon--progress)
+
+(defun horizon-compose-all (course)
+  "Have every lesson of COURSE composed that is not there yet.
+So nothing has to be made while you learn, and the course works without the
+model.  It goes on beside your work; you are told when it is done."
+  (interactive (list (horizon--read-course "Compose every lesson of: ")))
+  (let ((outlook (horizon-author-outlook course)))
+    (cond ((= (plist-get outlook :ready) (plist-get outlook :all))
+           (message "Horizon: every lesson of \"%s\" is there already" (plist-get course :title)))
+          ((plist-get outlook :whole)
+           (message "Horizon: \"%s\" is being composed: %d of %d lessons are ready" (plist-get course :title)
+                    (plist-get outlook :ready) (plist-get outlook :all)))
+          (t (horizon-author-rest course)
+             (horizon--refresh-home) (horizon--refresh-introduction course)
+             (message "Horizon: composing the %d lessons of \"%s\" that are missing; you are told when they are there"
+                      (- (plist-get outlook :all) (plist-get outlook :ready)) (plist-get course :title))))))
 
 (defun horizon--waiting-tree (title words)
   `(:type stack :children
@@ -343,7 +426,8 @@ A wait never stays behind as if something were still being made."
           (t (let ((token (horizon--wait
                            (plist-get lesson :title)
                            "This lesson is being composed for you. That takes a minute or two; it opens by itself.")))
-               (horizon-author-lesson
+               ;; Ahead of the others, and not twice if it is on its way.
+               (horizon-author-want
                 course lesson
                 (lambda (now why)
                   (let ((how (horizon--arrived token)))
@@ -454,7 +538,7 @@ Whoever writes a question tends to write the right option first."
     (puthash (plist-get intake :topic) answers (plist-get (horizon-state) :profile))
     (horizon-save)
     (setq token (horizon--wait (plist-get intake :topic)
-                               "Your course is being planned. The first lesson follows right after; the rest are composed while you learn."))
+                               "Your course is being planned. Then all of its lessons are composed, so that nothing waits while you learn: you can begin as soon as the first is ready, and are told when the whole course is there."))
     (horizon-author-outline
      request answers scope wishes
      (lambda (course why)
@@ -465,9 +549,10 @@ Whoever writes a question tends to write the right option first."
                     (message "Horizon: the course could not be planned: %s" why))
            (setq horizon--questions nil
                  horizon--busy (cons (cons (plist-get course :id) "Composing the lessons…") horizon--busy))
-           ;; First what the course is for and where it leads, with its
-           ;; plan at once; the lessons are composed while that is read.
-           (horizon--write-introduction course nil how #'horizon-author-rest))))
+           ;; What the course is for and where it leads, with its plan at
+           ;; once; all its lessons are composed beside that, from now on.
+           (horizon--write-introduction course nil how)
+           (horizon-author-rest (or (horizon-course (plist-get course :id)) course)))))
      (plist-get intake :material))))
 
 ;;;###autoload
@@ -518,11 +603,12 @@ package as they are in this Emacs."
                                          collect (list :from need :to (plist-get concept :id)))))
          (next (horizon-course-next-lesson course))
          (begun (> (car (horizon-course-progress course)) 0)))
-    `(:type stack :props (:gap 1)
+    `(:type stack :id ,(concat "introduction-of-" id) :props (:gap 1)
       :children
       ((:type heading :props (:text ,(plist-get course :title)))
        ,@(when (plist-get course :summary)
            `((:type text :props (:tone dim :text ,(plist-get course :summary)))))
+       ,@(horizon--composing-nodes course)
        ,@(cond (written (list written))
                (writing
                 '((:type callout
@@ -574,6 +660,7 @@ KEEP: it is there already and drawn again."
      (list :emit (lambda (name &rest arguments)
                    (pcase name
                      ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
+                     ('compose (horizon-compose-all (horizon-course id)))
                      ('write (horizon--write-introduction (horizon-course id) nil 'here))
                      ('anew (horizon--write-introduction
                              (horizon-course id)

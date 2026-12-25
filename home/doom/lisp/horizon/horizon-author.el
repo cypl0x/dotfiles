@@ -640,18 +640,118 @@ file, or nil and why."
                             (funcall callback nil "the lesson could not be drawn"))))))))))))
       (horizon-author-ask prompt system #'accept))))
 
+;;;; The whole course, ahead of the learner
+
+(defcustom horizon-author-width 2
+  "How many lessons of one course are composed at the same time.
+More is sooner done.  A lesson is told the shapes of those before it so that
+it gets another; those composed beside it are not there yet to be told."
+  :type 'natnum :group 'horizon)
+
+(defvar horizon-author--writers (make-hash-table :test #'equal)
+  "What is being composed: a course's id to a table.
+In it `flying' are the ids of the lessons asked for, `tried' those asked for
+a second time, `failed' an alist of id to why, `waiting' an alist of id to
+functions to call, `all' whether every lesson is to be made, `done' what to
+call then, and `seconds' how long the lessons made so far took.")
+
+(defun horizon-author--writer (id &optional make)
+  "The table of what is being composed for the course ID; MAKE it if missing."
+  (or (gethash id horizon-author--writers)
+      (and make (puthash id (make-hash-table :test #'eq) horizon-author--writers))))
+
+(defun horizon-author-flying (course)
+  "The ids of the lessons of COURSE that are being composed now."
+  (when-let* ((writer (horizon-author--writer (plist-get course :id)))) (gethash 'flying writer)))
+
+(defun horizon-author-outlook (course)
+  "How far COURSE is composed, a plist.
+:ready and :all count lessons, :flying those being made now, :whole says
+that every lesson is being made, :failed lists (ID . WHY), and :seconds is
+about how long the rest takes, where every lesson is being made."
+  (let* ((writer (horizon-author--writer (plist-get course :id)))
+         (lessons (horizon-course-lessons course))
+         (ready (cl-count-if #'horizon-lesson-ready-p lessons))
+         (took (and writer (gethash 'seconds writer)))
+         (each (if took (/ (apply #'+ took) (float (length took))) 150.0)))
+    (list :ready ready :all (length lessons)
+          :flying (length (and writer (gethash 'flying writer)))
+          :whole (and writer (gethash 'all writer) t)
+          :failed (and writer (gethash 'failed writer))
+          :seconds (and writer (gethash 'all writer)
+                        (round (* each (ceiling (- (length lessons) ready) (float (max 1 horizon-author-width)))))))))
+
+(defun horizon-author--fly (course lesson-id)
+  "Have the lesson LESSON-ID of COURSE composed, and go on when it is there."
+  (let* ((id (plist-get course :id)) (writer (horizon-author--writer id t)) (started (float-time)))
+    (puthash 'flying (cons lesson-id (gethash 'flying writer)) writer)
+    (horizon-author-lesson
+     course (horizon-course-lesson course lesson-id)
+     (lambda (now why)
+       (puthash 'flying (remove lesson-id (gethash 'flying writer)) writer)
+       (cond (now (puthash 'seconds (cons (- (float-time) started) (gethash 'seconds writer)) writer)
+                  (horizon-author--landed writer lesson-id now nil))
+             ;; Once more: an answer that could not be read is often chance.
+             ((not (member lesson-id (gethash 'tried writer)))
+              (puthash 'tried (cons lesson-id (gethash 'tried writer)) writer)
+              (horizon-author--fly (or (horizon-course id) course) lesson-id))
+             (t (puthash 'failed (cons (cons lesson-id why) (gethash 'failed writer)) writer)
+                (horizon-author--landed writer lesson-id nil why)))
+       (horizon-author--more id)))))
+
+(defun horizon-author--landed (writer lesson-id now why)
+  "Tell those of WRITER who wait for LESSON-ID: the course NOW, or nil and WHY."
+  (let ((waiting (cdr (assoc lesson-id (gethash 'waiting writer)))))
+    (puthash 'waiting (cl-remove lesson-id (gethash 'waiting writer) :key #'car :test #'equal) writer)
+    (dolist (function (reverse waiting))
+      (with-demoted-errors "Horizon: %S" (funcall function now why)))))
+
+(defun horizon-author--more (id)
+  "Have the next lessons of the course ID composed, or say that all is done."
+  (when-let* ((writer (horizon-author--writer id)) (course (horizon-course id)))
+    (when (gethash 'all writer)
+      (let (next)
+        (while (and (eq writer (horizon-author--writer id))
+                    (< (length (gethash 'flying writer)) (max 1 horizon-author-width))
+                    (setq next (cl-find-if
+                                (lambda (lesson)
+                                  (not (or (horizon-lesson-ready-p lesson)
+                                           (member (plist-get lesson :id) (gethash 'flying writer))
+                                           (assoc (plist-get lesson :id) (gethash 'failed writer)))))
+                                (horizon-course-lessons (setq course (or (horizon-course id) course))))))
+          (horizon-author--fly course (plist-get next :id)))))
+    (when (and (eq writer (horizon-author--writer id)) (null (gethash 'flying writer)))
+      (remhash id horizon-author--writers)
+      (when (gethash 'all writer)
+        (let* ((course (or (horizon-course id) course)) (failed (gethash 'failed writer))
+               (why (and failed
+                         (format "%d of its lessons could not be composed (%s)" (length failed)
+                                 (mapconcat (lambda (entry)
+                                              (or (plist-get (horizon-course-lesson course (car entry)) :title) (car entry)))
+                                            failed "; ")))))
+          (run-hook-with-args 'horizon-author-progress-functions course
+                              (if why (concat "Stopped: " why) "Every lesson is ready"))
+          (when (gethash 'done writer) (funcall (gethash 'done writer) (and (null why) course) why)))))))
+
 (defun horizon-author-rest (course &optional done)
-  "Compose every lesson of COURSE that has no steps yet, one after the other.
+  "Compose every lesson of COURSE that has no steps yet.
+`horizon-author-width' of them at a time, in their order; one that cannot
+be made is tried once more and then left out, the others still follow.
 DONE is called with the course when all are made, or with nil and why."
-  (if-let* ((lesson (cl-find-if-not #'horizon-lesson-ready-p (horizon-course-lessons course))))
-      (horizon-author-lesson course lesson
-                             (lambda (now why)
-                               (if now (horizon-author-rest now done)
-                                 (run-hook-with-args 'horizon-author-progress-functions course
-                                                     (format "Stopped: %s" why))
-                                 (when done (funcall done nil why)))))
-    (run-hook-with-args 'horizon-author-progress-functions course "Every lesson is ready")
-    (when done (funcall done course nil))))
+  (let ((writer (horizon-author--writer (plist-get course :id) t)))
+    (puthash 'all t writer) (puthash 'done done writer)
+    (puthash 'failed nil writer) (puthash 'tried nil writer)
+    (horizon-author--more (plist-get course :id))))
+
+(defun horizon-author-want (course lesson callback)
+  "Have LESSON of COURSE composed now, ahead of the others.
+If it is being composed already, that is waited for: it is not asked for
+twice.  CALLBACK gets the course with the lesson in it, or nil and why."
+  (let* ((id (plist-get course :id)) (lesson-id (plist-get lesson :id)) (writer (horizon-author--writer id t)))
+    (push callback (alist-get lesson-id (gethash 'waiting writer) nil nil #'equal))
+    (unless (member lesson-id (gethash 'flying writer))
+      (puthash 'failed (cl-remove lesson-id (gethash 'failed writer) :key #'car :test #'equal) writer)
+      (horizon-author--fly course lesson-id))))
 
 (provide 'horizon-author)
 ;;; horizon-author.el ends here
