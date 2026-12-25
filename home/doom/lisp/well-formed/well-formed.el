@@ -199,8 +199,17 @@ replacement strings (\"\" deletes)."
                  (cl-remove ',id well-formed--rules :key #'well-formed-rule-id)))
      ',id))
 
+(defvar well-formed--rule-table nil
+  "(RULES . TABLE): TABLE finds a rule by id, made from the list RULES.")
+
 (defun well-formed--rule (id)
-  (cl-find id well-formed--rules :key #'well-formed-rule-id))
+  ;; Asked for each finding, several times: a walk through the rules took
+  ;; seconds for a long text.  Defining a rule makes a new list.
+  (unless (eq (car well-formed--rule-table) well-formed--rules)
+    (let ((table (make-hash-table :test #'eq)))
+      (dolist (rule well-formed--rules) (puthash (well-formed-rule-id rule) rule table))
+      (setq well-formed--rule-table (cons well-formed--rules table))))
+  (gethash id (cdr well-formed--rule-table)))
 
 ;;;; Paragraphs
 
