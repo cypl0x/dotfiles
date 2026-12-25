@@ -157,8 +157,9 @@ longer one (finish the paragraph or block) and one taking another direction.
   "You write as the writer, in the first person where they do.  The text is \
 their own note, not a message to you: when it asks a question or asks for \
 something, do not answer it and do not address the writer.  Continue what \
-they are writing: the rest of the question, what they would add to it, or \
-nothing."
+they are writing: the rest of the question, what they would add to it.  \
+When you cannot tell what comes next, output only the marker \
+<endCompletion>: never say that you are unsure or that you leave it open."
   "What the model is told about whose text it is.")
 
 (defconst +suggest-prose-fewshots
@@ -332,6 +333,18 @@ push it sideways, so in prose only M-n asks for one."
           "\\|</?\\(?:cursorPosition\\|contextAfterCursor\\|contextBeforeCursor\\|endCompletion\\)>")
   "Suggestions matching this are the model talking, not text to insert.")
 
+;; Or it says that it has nothing to say: "I'm not sure what this is about
+;; yet, so I'll leave the rest of the heading open." came after a heading of
+;; one word (2026-12-25).  "I'm not sure" alone is something a writer writes;
+;; these are not.
+(defconst +suggest-shrug-re
+  (concat "\\<\\(?:what\\|than\\) I can \\(?:infer\\|tell from\\|guess from\\)\\>"
+          "\\|\\<I\\(?:'ll\\|’ll\\| will\\) leave \\(?:the rest\\|this\\|it\\)\\>[^.\n]*\\<\\(?:open\\|blank\\|empty\\|as is\\)\\>"
+          "\\|\\<\\(?:no\\|not a\\|without a\\) \\(?:clear\\|obvious\\|natural\\|good\\) \\(?:continuation\\|completion\\)\\>"
+          "\\|\\<\\(?:nothing\\|continuation\\|completion\\) to \\(?:suggest\\|complete\\|continue\\)\\>"
+          "\\|\\<I \\(?:can't\\|can’t\\|cannot\\|don't\\|don’t\\) [^.\n]*\\<\\(?:continuation\\|completion\\|come next\\|comes next\\)\\>")
+  "Suggestions matching this say that there is nothing to suggest.")
+
 ;; And garbled: one word or a few over and over ("the the the the …" came
 ;; as a suggestion on a heading line, 2026-12-24).
 (defun +suggest-garbled-p (suggestion)
@@ -393,6 +406,7 @@ One brought back (`+suggest/again') was checked when it first came."
     (let* ((all (seq-filter #'stringp (car args)))
            (items (mapcar #'+suggest-org-markup
                           (seq-remove (lambda (s) (or (string-match-p +suggest-meta-re s)
+                                                      (string-match-p +suggest-shrug-re s)
                                                       (+suggest-garbled-p s)
                                                       (+suggest-answering-p s)))
                                       all)))

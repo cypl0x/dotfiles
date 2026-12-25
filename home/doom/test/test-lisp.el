@@ -2894,6 +2894,15 @@ findings stand, following the text; once saved it runs again."
                          (list (list " and more." "Wait, the cursor sits right after \"here\"."
                                      "text <endCompletion>" "so the cursorPosition is"))))
                    '(" and more.")))
+    ;; Saying that there is nothing to say (what came on 2026-12-25), while
+    ;; a writer's own doubt stays.
+    (should (equal (car (+suggest-sane-a
+                         (list (list "I'm not sure what this is about yet, so I'll leave the rest of the heading open."
+                                     "Actually, that goes beyond what I can infer."
+                                     "there's no clear continuation to suggest."
+                                     " but I'm not sure what this costs."
+                                     " and I will leave the door open."))))
+                   '(" but I'm not sure what this costs." " and I will leave the door open.")))
     ;; The buffer changed while point stayed (a revert, an agent's edit).
     (save-excursion (goto-char (point-min)) (insert "X") (delete-char -1))
     (should-not (car (+suggest-sane-a (list (list " and more.")))))))

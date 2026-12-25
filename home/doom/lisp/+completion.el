@@ -418,7 +418,7 @@ Near: this Org section (or paragraph) and the window; buffer: up to
 (defun +completion--roam-titles-capf ()
   "`org-roam-complete-everywhere', its titles marked as notes in the popup."
   (when-let* ((result (org-roam-complete-everywhere)))
-    (append result (list :annotation-function (lambda (_) "  note")
+    (append result (list :annotation-function (lambda (_) "  link to note")
                          :company-kind (lambda (_) 'reference)))))
 
 (with-eval-after-load 'org-roam-node
