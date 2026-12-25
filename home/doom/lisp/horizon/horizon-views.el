@@ -81,6 +81,10 @@
     ('pref (horizon-set-pref (nth 0 arguments) (nth 1 arguments)) (horizon-save)
            (horizon-apply-prefs) (horizon-views-refresh))
     ('select-model (call-interactively #'horizon-select-model))
+    ('about (horizon-about-set (car arguments)))
+    ('about-introduce (call-interactively #'horizon-introduce-yourself))
+    ('about-forget (when (y-or-n-p "Forget what you said about yourself? ")
+                     (horizon-set-pref :about nil) (horizon-views-refresh)))
     ('tutor (let ((words (read-string "How should the tutor be? (empty: as it is) "
                                       (horizon-pref :tutor))))
               (horizon-set-pref :tutor (unless (string-blank-p words) words))
@@ -615,6 +619,61 @@ The examples in the descriptions are also sent to the model; these are not.")
 
 ;;;; The settings
 
+(defconst horizon--about-system
+  (concat "A learner introduces themselves to a learning environment. Sort what they say into these fields, in their own words, shortened to a phrase each: name; languages (which they speak, and in which they want lessons, if said); profession (what they do); interests; knows (schooling, fields they are at home in); age; location; more (anything else a teacher should take into account). Only what they said: leave a field out when they said nothing on it, guess nothing, add nothing.
+
+JSON: {\"name\": \"…\", \"languages\": \"…\", \"profession\": \"…\", \"interests\": \"…\", \"knows\": \"…\", \"age\": \"…\", \"location\": \"…\", \"more\": \"…\"}
+
+"
+          horizon-author--json-only)
+  "What the model is told when it sorts an introduction into the fields.")
+
+(defun horizon--about-refresh ()
+  "Show again whichever of the home view and the settings is there."
+  (if horizon-views--current (horizon-views-refresh)
+    ;; Called from anywhere, perhaps before Horizon was ever shown.
+    (when (and (boundp 'horizon-home-buffer) (get-buffer horizon-home-buffer)) (horizon))))
+
+;;;###autoload
+(defun horizon-introduce-yourself (words)
+  "Tell Horizon who you are, in WORDS of your own; all of it is optional.
+What you say is kept at once, and the model sorts it into the fields of the
+settings (name, languages, what you do, interests …), where each can be
+changed and removed.  It goes with every request from then on, so that
+examples, language and tone fit you.  It is in your state file only."
+  (interactive
+   (list (read-string "Introduce yourself (what you do and like, your languages; empty: not now): ")))
+  (if (string-blank-p words) (message "Nothing said; the fields are in the settings")
+    (let ((before (horizon-about :more)))
+      ;; Kept first, whole: sorting it needs the model, having it does not.
+      (horizon-set-about :more (string-join (delq nil (list before (string-trim words))) " "))
+      (horizon-set-pref :about-asked t)
+      (horizon--about-refresh)
+      (condition-case err
+          (progn
+            (horizon-author-ask
+             (concat "The learner writes:\n" (string-trim words)) horizon--about-system
+             (lambda (json why)
+               (if (null json) (message "Kept as you wrote it (%s)" (or why "it could not be sorted"))
+                 (horizon-set-about :more before)
+                 (pcase-dolist (`(,key . ,_) horizon-about-fields)
+                   (when-let* ((value (horizon-author--get json (intern (substring (symbol-name key) 1))))
+                               ((stringp value)) ((not (string-blank-p value))))
+                     (horizon-set-about key (if (and (eq key :more) before) (concat before " " value) value))))
+                 ;; Nothing it could place: the words stay as they were written.
+                 (unless (horizon-about) (horizon-set-about :more (string-trim words)))
+                 (horizon--about-refresh)
+                 (message "Noted. What Horizon knows about you is in the settings"))))
+            (message "Kept. Sorting it into the fields…"))
+        (error (message "Kept as you wrote it (%s)" (error-message-string err)))))))
+
+(defun horizon-about-set (key)
+  "Ask for what the learner says on KEY and remember it; empty forgets it."
+  (pcase-let ((`(,_ ,label ,what) (assq key horizon-about-fields)))
+    (horizon-set-about key (read-string (format "%s (%s; empty: nothing): " label what) (horizon-about key)))
+    (horizon-set-pref :about-asked t)
+    (horizon--about-refresh)))
+
 (defun horizon--choose (prompt choices now)
   "Read one of CHOICES, each (NAME LABEL WORDS), with PROMPT; NOW is marked.
 Returns the name; what is typed and not among them, as a symbol."
@@ -702,6 +761,24 @@ remembered.  What is being composed right now goes on with the old one."
        ,@(options "Emacs Lisp in lessons" :lisp (horizon-pref :lisp horizon-author-lisp)
                   '((t "Allowed" "The model may write Emacs Lisp where the parts do not reach")
                     (nil "Parts only" "Lessons are composed from the parts and expressions only")))
+       (:type text :props (:text "*About you*"))
+       (:type text :props (:tone dim :text "Optional, each of it. What stands here is told to the model with every request, so that examples, language and tone fit you. It is kept in your state file, nowhere else."))
+       (:type row :children
+        ,(mapcar (pcase-lambda (`(,key ,label ,what))
+                   `(:type button
+                     :props (:label ,(if-let* ((value (horizon-about key)))
+                                         (format "%s: %s" label (truncate-string-to-width value 36 nil nil "…"))
+                                       (format "%s…" label))
+                             :tone ,(if (horizon-about key) 'good 'plain)
+                             :action (emit about ,key)
+                             :info ,(if (horizon-about key) (format "%s  Change it, or empty it" (horizon-about key))
+                                      what))))
+                 horizon-about-fields))
+       (:type row :children
+        ((:type button :props (:label "Introduce yourself in your own words" :action (emit about-introduce)
+                               :info "A few sentences; the model sorts them into the fields"))
+         ,@(when (horizon-about)
+             '((:type button :props (:label "Forget all of it" :action (emit about-forget)))))))
        ,@(options (format "The model: %s" (horizon-model-label)) :model (horizon-pref :model horizon-model)
                   (cons (list nil "The strongest familiar knows" "Whatever the last tier of familiar's models is")
                         (append horizon-models

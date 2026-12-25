@@ -436,7 +436,7 @@ the keyboard is on, or the whole of what is shown."
                      :waiting t :started (float-time)))
          (origin (current-buffer)))
     ;; Sent first: when nothing can be sent, nothing is shown as waiting.
-    (funcall horizon-author-function
+    (horizon-author-send
              (horizon-ask--prompt context thread question)
              (horizon-ask--system context)
              (lambda (answer why)

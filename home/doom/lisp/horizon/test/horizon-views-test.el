@@ -494,6 +494,66 @@ in the settings, and every request is sent with them."
         (horizon-author--familiar "p" "s" #'ignore)
         (should (equal '(large low agent) (car sent)))))))
 
+(ert-deftest horizon/the-learner-says-who-they-are ()
+  ;; inbox 2026-12-25: optional fields about the learner, used by every call.
+  "What the learner says about themselves is optional, kept, asked for once on
+the home view, sorted into fields by the model, and goes with every request."
+  (horizon-views-test--with
+    (let ((horizon--about-later nil) sent answer)
+      (progn
+        (let ((horizon-author-function
+               (lambda (prompt system callback) (push (list prompt system) sent) (when answer (funcall callback answer nil)))))
+          ;; Nothing said: nothing is added to a request, and the home view asks.
+          (should-not (horizon-about-text))
+          (horizon-author-ask "p" "the system" #'ignore)
+          (should (equal "the system" (nth 1 (car sent))))
+          (let ((horizon-home-function #'horizon))
+            (horizon)
+            (with-current-buffer horizon-home-buffer
+              (should (string-search "Who are you?" (buffer-string)))
+              ;; Put off: not asked again in this Emacs, but nothing is decided.
+              (horizon--home-emit 'about-later)
+              (should-not (string-search "Who are you?" (buffer-string)))
+              (should-not (horizon-pref :about-asked))))
+          ;; A field by hand; blank forgets it.
+          (horizon-set-about :name "Robin")
+          (horizon-set-about :interests "  sailing, bread  ")
+          (should (equal "sailing, bread" (horizon-about :interests)))
+          (horizon-set-about :name "  ")
+          (should-not (horizon-about :name))
+          (horizon-author-ask "p" "the system" #'ignore)
+          (should (string-prefix-p "the system\n\nWho the learner is" (nth 1 (car sent))))
+          (should (string-search "- interests: sailing, bread" (nth 1 (car sent))))
+          (should-not (string-search "name:" (nth 1 (car sent))))
+          ;; In their own words: kept whole when the model does not answer …
+          (horizon-set-pref :about nil)
+          (horizon-introduce-yourself "I am Robin, a nurse, I speak Dutch and English.")
+          (should (equal "I am Robin, a nurse, I speak Dutch and English." (horizon-about :more)))
+          (should (horizon-pref :about-asked))
+          (should (string-search "The learner writes:" (car (car sent))))
+          ;; … and sorted into the fields when it does, nothing made up.
+          (horizon-set-pref :about nil)
+          (setq answer "{\"name\": \"Robin\", \"profession\": \"nurse\", \"languages\": \"Dutch, English\", \"age\": \"\", \"shoe\": \"44\"}")
+          (horizon-introduce-yourself "I am Robin, a nurse, I speak Dutch and English.")
+          (should (equal '(:name "Robin" :languages "Dutch, English" :profession "nurse")
+                         (cl-loop for (key) in horizon-about-fields
+                                  when (horizon-about key) append (list key (horizon-about key)))))
+          ;; The settings show it, each field to change; the home view asks no more.
+          (setq answer nil)
+          (horizon-settings)
+          (should-not problems)
+          (with-current-buffer horizon-home-buffer
+            (dolist (words '("About you" "Name: Robin" "What you do: nurse" "Interests…" "Forget all of it"))
+              (should (string-search words (buffer-substring-no-properties (point-min) (point-max))))))
+          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Rotterdam")))
+            (horizon-views--emit 'about :location))
+          (should (equal "Rotterdam" (horizon-about :location)))
+          (setq horizon--about-later nil horizon-views--current nil)
+          (let ((horizon-home-function #'horizon))
+            (horizon)
+            (with-current-buffer horizon-home-buffer
+              (should-not (string-search "Who are you?" (buffer-string))))))))))
+
 (ert-deftest horizon/a-course-has-an-icon ()
   "A course wears an icon of the library until the model has drawn one;
 what is drawn is text in the course file and is refused when it is none."

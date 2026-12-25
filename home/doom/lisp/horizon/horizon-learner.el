@@ -93,6 +93,42 @@ finished), :xp, :awards (a hash table of keys points were given for), :prefs
     (horizon-save)
     value))
 
+;;;; What the learner says about themselves
+
+(defconst horizon-about-fields
+  '((:name "Name" "What you are called")
+    (:languages "Languages" "Which you speak; say which one lessons should be in")
+    (:profession "What you do" "At school, software developer, nurse, gardener")
+    (:interests "Interests" "What you like: examples are taken from there")
+    (:knows "What you know" "Schooling, fields you are at home in")
+    (:age "Age" "So that examples and tone fit")
+    (:location "Where you live" "Units, customs and examples from there")
+    (:more "Anything else" "Whatever every lesson should take into account"))
+  "What a learner may say about themselves: a key, a label, what it is for.
+All of it is optional; nothing is asked twice.")
+
+(defun horizon-about (&optional key)
+  "What the learner said about themselves, a plist; with KEY, that one."
+  (let ((about (horizon-pref :about)))
+    (if key (plist-get about key) about)))
+
+(defun horizon-set-about (key value)
+  "Remember VALUE, a string, as what the learner says on KEY; blank forgets it."
+  (let* ((value (and (stringp value) (not (string-blank-p value)) (string-trim value)))
+         (about (cl-loop for (k v) on (horizon-about) by #'cddr
+                         unless (eq k key) append (list k v))))
+    (horizon-set-pref :about (if value (append about (list key value)) about))
+    value))
+
+(defun horizon-about-text ()
+  "What the learner said about themselves, as words for the model; nil without."
+  ;; The labels speak to the learner (\"What you do\"); the model gets the keys.
+  (when-let* ((lines (cl-loop for (key) in horizon-about-fields
+                              for value = (horizon-about key)
+                              when value collect (format "- %s: %s" (substring (symbol-name key) 1) value))))
+    (concat "Who the learner is, as they say themselves. Let it choose examples, language, tone and what can be taken for granted. Do not recite it, do not flatter, and do not use their name more than a teacher who knows them would.\n"
+            (string-join lines "\n"))))
+
 (defun horizon-log (&rest event)
   "Add EVENT, a plist, to the log, with the time unless it has one."
   (let ((event (if (plist-member event :time) event

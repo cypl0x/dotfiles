@@ -17,6 +17,7 @@
 ;;             buffer); in Horizon itself: a on anything
 ;;   SPC L m t s p ,   map of concepts, timeline, analytics, parts, settings
 ;;   SPC L M E   the model everything is made with, and how hard it thinks
+;;   SPC L y   introduce yourself: who you are goes with every request
 ;;   SPC L w   note a topic for later
 ;;   H in Embark (C-;)   ask the tutor about the target
 ;;   [[horizon:COURSE/LESSON]]   an Org link to a lesson; org-store-link in
@@ -56,6 +57,7 @@
 (autoload 'horizon-gallery "horizon-views" nil t)
 (autoload 'horizon-settings "horizon-views" nil t)
 (autoload 'horizon-select-model "horizon-views" nil t)
+(autoload 'horizon-introduce-yourself "horizon-views" nil t)
 (autoload 'horizon-select-effort "horizon-views" nil t)
 (autoload 'horizon-ask "horizon-ask" nil t)
 (autoload 'horizon-ask-this "horizon-ask" nil t)
@@ -173,6 +175,7 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "Parts lessons are made of"      "p" #'horizon-gallery
        :desc "Settings"                       "," #'horizon-settings
        :desc "The model Horizon asks"         "M" #'horizon-select-model
+       :desc "Introduce yourself"             "y" #'horizon-introduce-yourself
        :desc "How hard the model thinks"      "E" #'horizon-select-effort
        :desc "The questions for a new course" "q" #'horizon-resume-intake
        :desc "Introduction of a course"       "I" #'horizon-introduction

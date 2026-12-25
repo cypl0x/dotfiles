@@ -135,10 +135,18 @@ the answer as text, or nil and a word on why.")
                                 :object-type 'alist :array-type 'list
                                 :null-object nil :false-object :false))))))
 
+(defun horizon-author-send (prompt system callback)
+  "Send PROMPT with SYSTEM by `horizon-author-function'; CALLBACK as there.
+Every request of Horizon goes this way, and what the learner said about
+themselves goes with it."
+  (funcall horizon-author-function prompt
+           (if-let* ((about (horizon-about-text))) (concat system "\n\n" about) system)
+           callback))
+
 (defun horizon-author-ask (prompt system callback)
   "Send PROMPT with SYSTEM; CALLBACK gets the answer's JSON as an alist, or
 nil and a word on why."
-  (funcall horizon-author-function prompt system
+  (horizon-author-send prompt system
            (lambda (text why)
              (let ((json (horizon-author--json text)))
                (funcall callback json (cond (json nil) (why) (t "the answer was no JSON")))))))

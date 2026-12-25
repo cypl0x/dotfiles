@@ -35,6 +35,7 @@
 (declare-function horizon-analytics "horizon-views")
 (declare-function horizon-gallery "horizon-views")
 (declare-function horizon-settings "horizon-views")
+(declare-function horizon-introduce-yourself "horizon-views" (words))
 
 (defconst horizon-home-buffer "*horizon-home*")
 
@@ -118,6 +119,9 @@ button that has all of them made at once, so that nothing waits later."
                                (mapcar (lambda (lesson) (horizon--lesson-node course lesson))
                                        (plist-get unit :lessons)))))))))
 
+(defvar horizon--about-later nil
+  "Non-nil: the learner put the introduction off until Emacs is started anew.")
+
 (defvar horizon--questions nil
   "The questions of the course asked for last, until it is planned.
 A plist :request :topic :questions :material.")
@@ -166,6 +170,17 @@ A plist :request :topic :questions :material.")
          (:type button :props (:label "Parts" :action (emit gallery)
                                :info "Every part lessons are composed from, to try out"))
          (:type button :props (:label "Settings" :action (emit settings)))))
+       ,@(unless (or (horizon-about) (horizon-pref :about-asked) horizon--about-later)
+           '((:type callout
+              :props (:tone note :title "Who are you?"
+                      :text "Horizon knows nothing about you yet. A few words on what you do, what you like and which languages you speak, and examples, language and tone are chosen for you. All of it is optional. It stays in your state file and is told to the model with each request."))
+             (:type row :children
+              ((:type button :props (:label "Introduce yourself" :action (emit about-introduce)
+                                     :info "In your own words, as much or as little as you like"))
+               (:type button :props (:label "Later" :action (emit about-later)
+                                     :info "Asked again when Emacs was started anew"))
+               (:type button :props (:label "Do not ask" :action (emit about-never)
+                                     :info "The fields stay in the settings, should you want them"))))))
        ,@(when horizon--questions
            `((:type callout
               :props (:tone note :title "Questions are waiting"
@@ -223,6 +238,9 @@ A plist :request :topic :questions :material.")
     ('timeline (require 'horizon-views) (horizon-timeline))
     ('analytics (require 'horizon-views) (horizon-analytics))
     ('gallery (require 'horizon-views) (horizon-gallery))
+    ('about-introduce (require 'horizon-views) (call-interactively #'horizon-introduce-yourself))
+    ('about-later (setq horizon--about-later t) (horizon))
+    ('about-never (horizon-set-pref :about-asked t) (horizon))
     ('settings (require 'horizon-views) (horizon-settings))))
 
 (defun horizon--key (key otherwise)
@@ -1025,7 +1043,7 @@ It becomes an Org file of the learner's, set as a PDF where the kind asks
 for one, and is listed with the course's introduction from then on."
   (let* ((entry (horizon-introduction-kind kind))
          (id (plist-get course :id)))
-    (funcall horizon-author-function
+    (horizon-author-send
              (concat (format "Write for me, as the beginning of a course: %s.\n%s\n\n"
                              (plist-get entry :label) (plist-get entry :brief))
                      (horizon-author--introduction-prompt course wish))
@@ -1238,7 +1256,7 @@ say otherwise; ABOUT is what is told about where you are."
   (when (string-blank-p wish) (user-error "Nothing asked for"))
   (let ((about (or about (horizon--material-about)))
         (wishes (horizon-pref :wishes)))
-    (funcall horizon-author-function
+    (horizon-author-send
              (string-join (delq nil (list (concat "Write for me: " wish)
                                           about
                                           (and wishes (format "How I learn best: %s" wishes))))
