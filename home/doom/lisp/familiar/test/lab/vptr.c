@@ -54,8 +54,11 @@ int main(int argc, char **argv) {
     zwlr_virtual_pointer_v1_button(p, now(), button, WL_POINTER_BUTTON_STATE_RELEASED);
     zwlr_virtual_pointer_v1_frame(p);
   } else if (!strcmp(argv[3], "drag") && argc > 7) {
-    /* In sixty steps, a second in all, as a hand does it. */
+    /* In sixty steps, a second in all, as a hand does it; VPTR_DRAG_MS says
+       another time, 60 for the tremble of a hand that only clicks. */
     int x2 = atoi(argv[6]), y2 = atoi(argv[7]);
+    const char *ms = getenv("VPTR_DRAG_MS");
+    useconds_t pause = (ms ? atoi(ms) : 1000) * 1000 / 60;
     zwlr_virtual_pointer_v1_button(p, now(), 0x110, WL_POINTER_BUTTON_STATE_PRESSED);
     zwlr_virtual_pointer_v1_frame(p);
     for (int i = 1; i <= 60; i++) {
@@ -63,7 +66,7 @@ int main(int argc, char **argv) {
                                               (int)y + (y2 - (int)y) * i / 60, w, h);
       zwlr_virtual_pointer_v1_frame(p);
       wl_display_roundtrip(dpy);
-      usleep(16000);
+      usleep(pause);
     }
     zwlr_virtual_pointer_v1_button(p, now(), 0x110, WL_POINTER_BUTTON_STATE_RELEASED);
     zwlr_virtual_pointer_v1_frame(p);

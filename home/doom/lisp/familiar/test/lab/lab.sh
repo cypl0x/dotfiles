@@ -10,6 +10,8 @@
 #   lab.sh key ARGS…        as wtype: 'text', -k Return, -M alt x -m alt
 #   lab.sh click X Y [BUTTON] | move X Y | scroll X Y STEPS
 #     (VPTR_HOLD=5 keeps the mouse there for 5 s: a native menu needs one)
+#   lab.sh drag X Y X2 Y2   the left button held from one place to the other,
+#     in a second (VPTR_DRAG_MS=60: as fast as a hand trembles in a click)
 #   lab.sh shot NAME        a PNG in $LAB/shots/
 #   lab.sh e 'LISP'         evaluate in the lab's Emacs
 set -eu
@@ -119,6 +121,7 @@ key)
 click) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H click "$2" "$3" "${4:-1}" ;;
 move) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H move "$2" "$3" ;;
 scroll) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H scroll "$2" "$3" "$4" ;;
+drag) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H drag "$2" "$3" "$4" "$5" ;;
 shot)
   WAYLAND_DISPLAY=$(dpy) grim "$LAB/shots/$2.png"
   echo "$LAB/shots/$2.png"

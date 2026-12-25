@@ -1343,7 +1343,7 @@ a movement in the middle of a key sequence would break it."
   (select-window (posn-window (event-start event)))
   (when-let* ((v (+org-graph--current)) (spot (+org-graph--spot event)))
     (let* ((i (+org-graph--at v (car spot) (cdr spot))) (from (mouse-pixel-position)) (ox (+gv-ox v)) (oy (+gv-oy v))
-           (was-held (and i (aref (+gv-held v) i))) (painted 0.0) (last from) moved trail e)
+           (was-held (and i (aref (+gv-held v) i))) (painted 0.0) (last from) (began (float-time)) moved trail e)
       (setf (+gv-px v) 0 (+gv-py v) 0)
       (track-mouse
         ;; Not every movement wakes Emacs: it is asked, sixty times a second.
@@ -1352,7 +1352,11 @@ a movement in the middle of a key sequence would break it."
           (when-let* ((at (mouse-pixel-position)) ((cadr at)) ((cddr at)) ((not (equal at last))))
             (setq last at)
             (let ((dx (- (cadr at) (cadr from))) (dy (- (cddr at) (cddr from))))
-              (when (and (not moved) (> (+ (abs dx) (abs dy)) 4))
+              ;; A hand that clicks trembles, on a touchpad by several
+              ;; pixels: what is short and small is a click, not a pull.
+              (when (and (not moved)
+                         (let ((far (+ (* dx dx) (* dy dy))))
+                           (or (> far 144) (and (> far 25) (> (- (float-time) began) 0.25)))))
                 (setq moved t)
                 (when i (setf (+gv-dragged v) i (+gv-hover v) nil (+gv-fit v) nil (+gv-alpha v) (max 0.35 (+gv-alpha v)))
                       (aset (+gv-held v) i 1)))
@@ -1373,8 +1377,11 @@ a movement in the middle of a key sequence would break it."
         (when (and moved (/= 0 was-held)) (+org-graph--pin v i)))
       (cond ((not moved) (if (not i) (+org-graph--choose v nil)
                            (+org-graph--choose v i)
-                           (when (eq (car-safe e) 'mouse-1) (+org-graph/open))))
-            (i (+org-graph--wake v 0.12))
+                           ;; Emacs calls a click that trembled a drag, and
+                           ;; the second of two quick ones a double click.
+                           (when (eq (event-basic-type e) 'mouse-1) (+org-graph/open))))
+            ;; What was pulled at is the one chosen: RET opens it.
+            (i (+org-graph--choose v i) (+org-graph--wake v 0.12))
             (t (+org-graph--throw v trail) (+org-graph--wake v))))))
 
 (defun +org-graph--throw (v trail)
