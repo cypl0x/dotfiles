@@ -27,6 +27,7 @@
 (require 'horizon-ui-view)
 (require 'horizon-ui-parts)
 (require 'horizon-ui-figure)
+(require 'horizon-ui-web)
 (require 'horizon-ui-exercise)
 (require 'horizon-learner)
 (require 'horizon-course)

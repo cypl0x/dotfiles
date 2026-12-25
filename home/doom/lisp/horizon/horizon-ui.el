@@ -73,7 +73,8 @@ PLIST: :props, a list of (NAME TYPE DOC [:required t] [:default VALUE]
 function of the node and the drawing context that returns a block;
 :example, a node that shows a good use; :problems, a function of the node
 that returns sentences on what is wrong with it beyond the kinds of its
-properties.  A TYPE is string, text (with Org
+properties; :menu, a function of the node that returns items for the menu
+anywhere on the part, each (LABEL . WHAT).  A TYPE is string, text (with Org
 markup), number, integer, boolean, any, expr, node, (enum A B...), (list
 TYPE) or (object PROP...).  A :live property may be an expression."
   (declare (indent 2) (doc-string 2))

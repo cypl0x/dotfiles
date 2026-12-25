@@ -12,6 +12,7 @@
 (require 'horizon-ui-view)
 (require 'horizon-ui-parts)
 (require 'horizon-ui-figure)
+(require 'horizon-ui-web)
 (require 'horizon-ui-exercise)
 
 (defconst horizon-ui-test--json
@@ -424,6 +425,95 @@ has units, a unit has lessons, a lesson has steps.")
     (should-not (string-match-p "…" (string-join narrow "\n")))
     (dolist (word (split-string long))
       (should (string-match-p (regexp-quote word) (string-join narrow "\n"))))))
+
+(ert-deftest horizon/graph-as-a-web-is-zoomed-moved-and-pulled-at ()
+  "A web lays its nodes out the same way every time, apart from each other,
+and the view holds how near one is and where nodes were pulled to."
+  (let* ((horizon-ui-frontend 'graphical)
+         (names '("seed" "root" "stem" "leaf" "flower" "alone"))
+         (pairs '(("seed" . "root") ("root" . "stem") ("stem" . "leaf") ("stem" . "flower")))
+         (places (horizon-ui-web--settle names pairs))
+         (again (horizon-ui-web--settle names pairs)))
+    ;; The same graph, the same places; no two nodes on one spot.
+    (dolist (name names) (should (equal (gethash name places) (gethash name again))))
+    (cl-loop for (a . more) on names
+             do (dolist (b more)
+                  (should (> (+ (abs (- (car (gethash a places)) (car (gethash b places))))
+                                (abs (- (cdr (gethash a places)) (cdr (gethash b places)))))
+                             0.3))))
+    ;; What nothing connects is a group of its own, beside the others.
+    (should (equal '(("seed" "root" "stem" "leaf" "flower") ("alone"))
+                   (horizon-ui-web--groups names pairs)))
+    ;; What something follows from stands left of it.
+    (should (< (car (gethash "seed" places)) (car (gethash "stem" places))))
+    (should (< (car (gethash "stem" places)) (car (gethash "flower" places))))
+    (horizon-ui-test--with-view
+        `(:type graph :id "g"
+          :props (:layout web :value "root"
+                  :nodes ,(mapcar (lambda (name)
+                                    (list :id name :label (concat "The " name " of a sunflower")
+                                          :group (if (equal name "alone") "Tools" "Sunflowers")
+                                          :info (format "What the %s does." name)))
+                                  names)
+                  :edges ,(mapcar (lambda (pair) (list :from (car pair) :to (cdr pair))) pairs)))
+      (let* ((at (text-property-any (point-min) (point-max) 'horizon-ui-web
+                                    (get-text-property (text-property-not-all (point-min) (point-max)
+                                                                              'horizon-ui-web nil)
+                                                       'horizon-ui-web)))
+             (web (get-text-property at 'horizon-ui-web))
+             (svg (lambda () (decode-coding-string
+                              (plist-get (cdr (get-text-property at 'display)) :data) 'utf-8)))
+             (scene (lambda () (cdr (horizon-ui-web--scene-of "g")))))
+        (should (equal "g" (car web)))
+        ;; Every node is a place with its words; no name is broken in a word.
+        (should (= (length names)
+                   (cl-count-if (lambda (spot) (member (plist-get (cdr spot) :sub) names)) horizon-ui--spots)))
+        (should (string-match-p ">The root of a<" (funcall svg)))
+        (should-not (string-match-p ">sunflo<" (funcall svg)))
+        ;; What the nodes belong to stands over them.
+        (should (string-match-p ">Sunflowers<" (funcall svg)))
+        (should (string-match-p ">Tools<" (funcall svg)))
+        ;; The arrows go to the node that lies that way.
+        (let ((points (plist-get (funcall scene) :points)))
+          (should (equal "root" (horizon-ui-web--towards points "seed" 1 0)))
+          (should-not (horizon-ui-web--towards points "seed" -1 0)))
+        ;; A node is found where it was painted.
+        (pcase-let ((`(,name ,x ,y ,_) (nth 2 (plist-get (funcall scene) :points))))
+          (should (equal name (horizon-ui-web--hit (funcall scene) (+ x 2) (- y 2))))
+          (should-not (horizon-ui-web--hit (funcall scene) 2 2)))
+        ;; Nearer: what was under the mouse stays under it.
+        (pcase-let* ((`(,_ ,x ,y ,_) (nth 3 (plist-get (funcall scene) :points))))
+          (horizon-ui-web--zoom "g" 2.0 x y)
+          (pcase-let ((`(,_ ,nx ,ny ,_) (nth 3 (plist-get (funcall scene) :points))))
+            (should (< (abs (- nx x)) 0.01))
+            (should (< (abs (- ny y)) 0.01))))
+        (should (= 2.0 (plist-get (funcall scene) :zoom)))
+        ;; The keys reach it once the keyboard is on the graph.
+        (should-not (horizon-ui-web--focused))
+        (setq horizon-ui--focus (cons "g" "root"))
+        (should (equal "g" (horizon-ui-web--focused)))
+        (should (eq 'horizon-ui-web-zoom-in (key-binding "+")))
+        (horizon-ui-web-zoom-out)
+        (should (< (plist-get (funcall scene) :zoom) 2.0))
+        (horizon-ui-web-fit)
+        (should (= 1.0 (plist-get (funcall scene) :zoom)))
+        ;; A node pulled somewhere stays there and can be let go again.
+        (let ((before (cdr (assoc "leaf" (plist-get (funcall scene) :world)))))
+          (horizon-ui-hold "g/places" '(("leaf" 9.0 . 9.0)))
+          (should (equal '(9.0 . 9.0) (cdr (assoc "leaf" (plist-get (funcall scene) :world)))))
+          (horizon-ui-run '(web-free "g" "leaf"))
+          (should (equal before (cdr (assoc "leaf" (plist-get (funcall scene) :world))))))
+        ;; The node the keyboard goes to says what it does on a card; the
+        ;; chosen one does not say it twice.
+        (should-not (string-match-p "What the root does" (funcall svg)))
+        (horizon-ui-run '(web-go "g" "stem"))
+        (should (equal '("g" . "stem") horizon-ui--focus))
+        (should (string-match-p "What the stem does" (funcall svg)))))
+    ;; A graph with more nodes than boxes have room for becomes a web itself.
+    (should (horizon-ui-web-p
+             `(:type graph :props (:nodes ,(mapcar (lambda (n) (list :id (format "n%d" n)))
+                                                   (number-sequence 1 13))))))
+    (should-not (horizon-ui-web-p '(:type graph :props (:nodes ((:id "a") (:id "b"))))))))
 
 (ert-deftest horizon/graph-as-text-says-every-edge ()
   (let* ((names '("alpha" "beta" "gamma" "delta" "epsilon" "zeta" "eta" "theta"))

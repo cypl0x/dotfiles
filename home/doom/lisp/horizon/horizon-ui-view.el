@@ -306,6 +306,9 @@ asked about and copied all the same."
                     (string-trim (buffer-substring-no-properties (line-beginning-position)
                                                                  (line-end-position))))))
         (list :node id :plain t
+              ;; What the part itself has to offer wherever one is in it.
+              :menu (when-let* ((menu (plist-get (horizon-ui-part (horizon-ui-type node)) :menu)))
+                      (funcall menu node))
               :title (capitalize (symbol-name (horizon-ui-type node)))
               :info (truncate-string-to-width line 60 nil nil "…")
               :text (or (and (stringp (horizon-ui-prop node :text)) (horizon-ui-prop node :text))
@@ -333,7 +336,7 @@ asked about and copied all the same."
     (concat (propertize (horizon-ui-markup title) 'face 'bold)
             (and info (not (string-empty-p info)) (concat ": " (horizon-ui-markup info)))
             (propertize (concat (and does (format "   %s: %s" (if keyboard "RET" "click") does))
-                                (and keyboard keys "   arrows: change")
+                                (and keyboard keys (format "   arrows: %s" (or (plist-get place :arrows) "change")))
                                 (format "   %s: menu" (if keyboard "m" "right click")))
                         'face 'shadow))))
 
@@ -349,11 +352,16 @@ asked about and copied all the same."
         (ignore window)
         (horizon-ui-describe place)))))
 
+(defvar horizon-ui-focus-functions nil
+  "Functions called with the place the keyboard went to, before it is shown.
+For a part that has to bring the place into sight first.")
+
 (defun horizon-ui--focus-on (key)
   "Put the keyboard on the place KEY and say what it is."
   (let ((picture (or (plist-get (horizon-ui-focused) :spot)
                      (plist-get (cddr (horizon-ui--place key)) :spot))))
     (setq horizon-ui--focus key)
+    (run-hook-with-args 'horizon-ui-focus-functions key)
     ;; A picture draws the mark itself.
     (if picture (horizon-ui-render) (horizon-ui--show-focus) (horizon-ui--set-header))
     (horizon-ui--say (horizon-ui-focused) t)))
@@ -507,7 +515,8 @@ in every buffer."
                       unless (member (car entry) '("RET" "m"))
                       collect (cons (format "%s  (%s)" (capitalize (nth 1 entry)) (nth 0 entry))
                                     (nth 2 entry)))))
-    (append (when-let* ((selected (horizon-ui-selection)))
+    (horizon-ui--tidy-menu
+     (append (when-let* ((selected (horizon-ui-selection)))
               (list (cons "Copy the selection"
                           (lambda () (kill-new selected) (message "Copied the selection")))
                     "--"))
@@ -522,7 +531,15 @@ in every buffer."
                                           (lambda () (kill-new (substring-no-properties text))
                                             (message "Copied"))))))
             (and bar (list "--"))
-            bar)))
+            bar))))
+
+(defun horizon-ui--tidy-menu (items)
+  "ITEMS of a menu without a line at its beginning or two lines in a row."
+  (let (tidy)
+    (dolist (item items)
+      (unless (and (equal item "--") (or (null tidy) (equal (car tidy) "--")))
+        (push item tidy)))
+    (nreverse tidy)))
 
 (defun horizon-ui--keymap (title items table)
   "A menu TITLE of ITEMS; what each does is put into the cell TABLE by its id."
@@ -562,7 +579,10 @@ in every buffer."
             ((integerp point) (goto-char point)))
       (horizon-ui--popup event
                          (cond (selected "Selection")
-                               (place (substring-no-properties (horizon-ui-describe place)))
+                               ;; Its name; what it says stands in the echo area.
+                               (place (substring-no-properties
+                                       (horizon-ui-markup
+                                        (or (plist-get place :title) (horizon-ui-describe place)))))
                                (part (plist-get part :title))
                                (t "Horizon"))
                          (horizon-ui--menu-items (or place part))))))
@@ -587,7 +607,10 @@ in every buffer."
      (and place (plist-get place :act)
           (list (list "RET" (or (plist-get place :does) "do it") #'horizon-ui-activate)))
      (and place (plist-get place :keys)
-          (list (list "←/→" "change" #'horizon-ui-right)))
+          (list (list (if (plist-get place :arrows) "←↑↓→" "←/→") (or (plist-get place :arrows) "change")
+                      #'horizon-ui-right)))
+     ;; What the place brings along itself: lists of KEY, LABEL, WHAT, words.
+     (and place (plist-get place :bar))
      (list (list "TAB" "next part" #'horizon-ui-next "go to the next part one can act on")
            (list "m" "menu" #'horizon-ui-menu-here "what can be done with what the cursor is on, or the selection")
            (list "?" "all keys" #'horizon-ui-help "everything that can be done here")))))

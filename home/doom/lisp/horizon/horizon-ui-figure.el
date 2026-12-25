@@ -26,6 +26,10 @@
 (require 'horizon-ui-draw)
 (require 'horizon-ui-parts)
 
+(declare-function horizon-ui-web-draw "horizon-ui-web" (node context))
+(declare-function horizon-ui-web-p "horizon-ui-web" (node))
+(declare-function horizon-ui-web-menu "horizon-ui-web" (node))
+
 ;;;; Colours and sizes
 
 (defun horizon-ui-colour (face &optional attribute fallback)
@@ -589,16 +593,19 @@ a text beside it can follow with [\"=\", [\"state\", ID], \"that-node\"]."
                                (label string "The words in its box.")
                                (info text "A sentence about it, shown under the mouse.")
                                (tone (enum plain note tip warning good bad example insight question)
-                                     "Its colour.")))
+                                     "Its colour.")
+                               (group string "What it belongs to; in the layout web that name stands over the nodes that share it.")))
                  "The nodes." :required t :live t)
           (edges (list (object (from string "The id it starts at." :required t)
                                (to string "The id it ends at." :required t)
                                (label string "Words on it.")))
                  "The connections.")
-          (layout (enum layers circle) "layers: left to right in order; circle: around a ring, good for cycles."
+          (layout (enum layers circle web)
+                  "layers: boxes left to right in order, for up to a dozen nodes; circle: around a ring, good for cycles; web: discs held together by their connections, for many nodes: one comes nearer with the wheel, moves it and pulls at nodes."
                   :default layers)
           (directed boolean "Whether the connections have arrows." :default t)
           (value string "The id of the node chosen from the start."))
+  :menu (lambda (node) (and (fboundp 'horizon-ui-web-menu) (horizon-ui-web-menu node)))
   :example (:type graph :props (:nodes ((:id "a" :label "source" :info "What you write.")
                                         (:id "b" :label "bytecode" :info "What the compiler makes of it."))
                                 :edges ((:from "a" :to "b" :label "compile"))))
@@ -608,8 +615,10 @@ a text beside it can follow with [\"=\", [\"state\", ID], \"that-node\"]."
                           (list :type 'graph :id (horizon-ui-id node)
                                 :props (plist-put (copy-sequence (horizon-ui-props node)) :nodes nodes))))))
             (append (horizon-ui--title-lines node context)
-                    (if (horizon-ui--graphical-p context) (horizon-ui--graph-svg node context)
-                      (horizon-ui--graph-text node context))))))
+                    (cond ((not (horizon-ui--graphical-p context)) (horizon-ui--graph-text node context))
+                          ((and (fboundp 'horizon-ui-web-draw) (horizon-ui-web-p node))
+                           (horizon-ui-web-draw node context))
+                          (t (horizon-ui--graph-svg node context)))))))
 
 ;;;; flow
 
