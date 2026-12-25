@@ -1451,5 +1451,21 @@ again and left out, one that is wanted now is not asked for twice."
     (should (= 5 (length things)))
     (should (memq 'scene horizon-introduction-figures))))
 
+(ert-deftest horizon/a-wait-shows-what-is-made-as-a-scene ()
+  "Every wait is headed by an illustration of what is made from what."
+  (dolist (what '("the questions before a course" "the plan of a course" "a lesson" nil))
+    (let* ((tree (horizon--waiting-tree "Reading the tides" "It is being made." what))
+           (checked (horizon-ui-check tree))
+           scene)
+      (should-not (cdr checked))
+      (horizon-ui-walk (car checked) (lambda (node) (when (eq (horizon-ui-type node) 'scene) (setq scene node))))
+      (should scene)
+      (should (eq (horizon-ui-prop scene :moving) 'always))
+      ;; Everything that means something can be touched and says what it is.
+      (let ((named (seq-filter (lambda (thing) (plist-get thing :name)) (horizon-ui-prop scene :things))))
+        (should (>= (length named) 5))
+        (should (member "The model" (mapcar (lambda (thing) (plist-get thing :name)) named)))
+        (dolist (thing named) (should (plist-get thing :info)))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

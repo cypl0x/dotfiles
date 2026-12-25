@@ -492,6 +492,62 @@ model.  It goes on beside your work; you are told when it is done."
              (message "Horizon: composing the %d lessons of \"%s\" that are missing; you are told when they are there"
                       (- (plist-get outlook :all) (plist-get outlook :ready)) (plist-get course :title))))))
 
+(defun horizon--waiting-scene (title what)
+  "The illustration of a wait for TITLE: what is made from what, to touch.
+WHAT is what the model is asked for, as a request's :what says it.  It is
+made here, without the model, and wears the colour TITLE's icon would."
+  (let* ((hue (mod (or (plist-get (horizon-icon-for title) :hue) 0) 6))
+         (model '(:shape gear :at (3.3 1.3 0) :size (1.5 0.3 1.5) :name "The model" :tone dark :move spin
+                  :info "It works on this now; what it does at the moment is said below."))
+         (you '(:shape sphere :at (9 0.3 0) :size (0.7 0.7 0.7) :name "You" :tone third :move bob
+                :info "Nothing waits for you here: go on elsewhere, it opens by itself."))
+         (things
+          (pcase what
+            ("the questions before a course"
+             `((:shape box :at (0 1 0) :size (1.8 1.4 0.4) :name "Your words" :tone light
+                :info "What you asked for, and what you handed over with it.")
+               (:shape arrow :at (1.9 1.7 0) :to (3.1 1.7 0) :tone dark)
+               ,model
+               (:shape arrow :at (5.2 1.7 0) :to (6.4 1.7 0) :tone dark)
+               (:shape cylinder :at (6.6 0.4 0) :size (0.7 0.7 0.9) :name "What you know" :tone second
+                :info "A question on what you know of it already, so that nothing is too easy or too hard.")
+               (:shape cylinder :at (6.6 1.4 0) :size (0.7 0.7 1.4) :name "What you want"
+                :info "A question on what you want it for and how far it should lead.")
+               (:shape cylinder :at (6.6 2.4 0) :size (0.7 0.7 0.6) :name "How you learn" :tone light
+                :info "A question on how you like to learn; answer what you care about, skip the rest.")
+               ,you))
+            ("the plan of a course"
+             `((:shape box :at (0 1 0) :size (1.8 1.4 0.4) :name "Your answers" :tone light
+                :info "What you said: the plan is cut to it.")
+               (:shape arrow :at (1.9 1.7 0) :to (3.1 1.7 0) :tone dark)
+               ,model
+               (:shape arrow :at (5.2 1.7 0) :to (6.4 1.7 0) :tone dark)
+               (:shape box :at (6.5 0.8 0) :size (1.6 1.8 0.35) :name "The first unit"
+                :info "The plan comes in units, each with its lessons; the first is the ground the others stand on.")
+               (:shape box :at (6.6 0.9 0.35) :size (1.4 1.6 0.35) :name "The units after it" :tone light
+                :info "Each unit builds on the one below it.")
+               (:shape pyramid :at (6.75 1.05 0.7) :size (1.1 1.3 0.9) :name "Where it leads" :tone second
+                :info "What you can do at the end: the plan is made backwards from there.")
+               ,you))
+            (_
+             `((:shape box :at (0 0.8 0) :size (1.6 1.8 0.35) :name "The plan" :tone light
+                :info "What this is to teach, and what came before it.")
+               (:shape box :at (0.1 0.9 0.35) :size (1.4 1.6 0.35) :name "What you did so far"
+                :info "Where you were quick and where you stumbled goes along, so that it fits you.")
+               (:shape arrow :at (1.9 1.7 0) :to (3.1 1.7 0) :tone dark)
+               ,model
+               (:shape arrow :at (5.2 1.7 0) :to (6.4 1.7 0) :tone dark)
+               (:shape box :at (6.5 0.4 0) :size (0.8 0.8 0.4) :name "The opening" :tone light
+                :info "Something that makes curious before anything is explained.")
+               (:shape box :at (6.5 1.3 0) :size (0.8 0.8 0.8) :name "Trying it"
+                :info "Steps in which you do the thing yourself.")
+               (:shape box :at (6.5 2.2 0) :size (0.8 0.8 1.2) :name "Proving it" :tone second
+                :info "The last steps ask for it without help.")
+               ,you)))))
+    `(:type scene :id "horizon-waiting-scene"
+      :props (:text ,(format "What is being made: %s." (or what "what you asked for"))
+              :things ,things :hue ,hue :moving always :height 240))))
+
 (defun horizon--waiting-tree (title words &optional what)
   "The view of a wait for TITLE, with WORDS on what happens.
 WHAT is what the model is asked for, as a request's :what says it: the wait
@@ -500,6 +556,7 @@ model does at the moment."
   (let ((since (float-time)))
     `(:type stack :children
       ((:type heading :props (:text ,title))
+       ,(horizon--waiting-scene title what)
        (:type callout :props (:tone note :title "One moment" :text ,words))
        (:type activity
         :props (:label ,(if what (concat "Making " what) "Working")
