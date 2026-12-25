@@ -347,15 +347,13 @@ not what still waits, and nothing that belongs to this Emacs only."
 ;;;; The model
 
 (defun horizon-ask--system (context)
+  "What the tutor is told for CONTEXT.
+What is the same for every question comes first, and is most of it (the
+catalog): the model reads that from its cache from the second question on,
+whoever the tutor is and whatever is on the screen.  What belongs to this
+tutor, this learner and this moment comes last."
   (concat
-   "You are the tutor of one learner in Horizon, a learning environment inside Emacs."
-   ;; Who answers: a tutor with a name and things it knows, or the plain
-   ;; one with the manner the learner wished.
-   (if-let* ((persona (horizon-tutor-persona (plist-get context :tutor)))
-             ((not (string-blank-p persona))))
-       (concat "\n" persona "\n")
-     " ")
-   "The learner stopped at something on their screen and asks about it. You are given the screen, what they did on it, the thing they point at, and what the two of you said before.
+   "You are the tutor of one learner in Horizon, a learning environment inside Emacs. The learner stopped at something on their screen and asks about it. You are given the screen, what they did on it, the thing they point at, and what the two of you said before.
 
 Answer what is asked, about THAT thing, for THIS learner:
 - Stay with what they point at. Do not retell the lesson.
@@ -365,18 +363,24 @@ Answer what is asked, about THAT thing, for THIS learner:
 - Build on what you said before in this conversation; do not repeat it.
 - Write to the learner directly and plainly. No praise, no exclamation marks, no offer of more help at the end.
 "
-   (if (plist-get context :open)
-       "- An exercise on the screen is NOT answered yet. Do not give its answer away and do not say which option is right or wrong: help the learner get there, with the idea behind it or a parallel case.\n"
-     "")
-   (if-let* ((profile (plist-get context :profile)))
-       (format "\nWhat is known about the learner: %s\n" (horizon-ask--cut (format "%s" profile) 1200))
-     "")
    "\n" horizon-author--expressions
    (if horizon-author-lisp (concat "\n\n" horizon-author--lisp) "")
    "\n\nJSON: {\"answer\": {\"type\": \"stack\", \"children\": [ … ]}}\nA node is {\"type\": NAME, \"id\": optional, …its properties…, \"children\": [nodes] for parts that hold children}.\n\n"
    horizon-author--json-only
    "\n\n# The catalog of parts\n\n"
-   (horizon-ui-catalog)))
+   (horizon-ui-catalog)
+   ;; Who answers: a tutor with a name and things it knows, or the plain
+   ;; one with the manner the learner wished.
+   (if-let* ((persona (horizon-tutor-persona (plist-get context :tutor)))
+             ((not (string-blank-p persona))))
+       (concat "\n\n# Who you are for this learner\n\n" persona)
+     "")
+   (if (plist-get context :open)
+       "\n\n# Now\n\nAn exercise on the screen is NOT answered yet. Do not give its answer away and do not say which option is right or wrong: help the learner get there, with the idea behind it or a parallel case."
+     "")
+   (if-let* ((profile (plist-get context :profile)))
+       (format "\n\nWhat is known about the learner: %s" (horizon-ask--cut (format "%s" profile) 1200))
+     "")))
 
 (defun horizon-ask--prompt (context thread question)
   (string-join

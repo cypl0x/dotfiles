@@ -232,5 +232,20 @@ What was sent is in `sent', newest first, as (PROMPT . SYSTEM)."
         (should (string-match-p "north bed" prompt))
         (should (string-match-p "south bed has sun" prompt))))))
 
+(ert-deftest horizon/the-tutor-is-told-what-never-changes-first ()
+  "What is the same for every question (most of it: the catalog) comes first,
+so that the model reads it from its cache; who answers, what is open on the
+screen and what is known of the learner come after it."
+  (horizon-ask-test--with nil
+    (let ((plain (horizon-ask--system nil))
+          (now (horizon-ask--system '(:open t :profile "knows what a bed is" :tutor "strict, and brief"))))
+      (should (string-prefix-p "You are the tutor of one learner" plain))
+      (should (string-suffix-p (horizon-ui-catalog) plain))
+      (should (string-prefix-p plain now))
+      (let ((rest (substring now (length plain))))
+        (should (string-match-p "strict, and brief" rest))
+        (should (string-match-p "NOT answered yet" rest))
+        (should (string-match-p "knows what a bed is" rest))))))
+
 (provide 'horizon-ask-test)
 ;;; horizon-ask-test.el ends here
