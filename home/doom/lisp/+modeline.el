@@ -213,7 +213,10 @@ menu of its own, \"--\" a line.  Commands that do not exist are left out."
   (let* (commands
          (map (+modeline--keymap title items
                                  (lambda (command)
-                                   (let ((id (gensym "item"))) (push (cons id command) commands) id)))))
+                                   ;; Interned: `define-key' would put an interned one in its place.
+                                   (let ((id (intern (format "item-%d" (length commands)))))
+                                     (push (cons id command) commands)
+                                     id)))))
     (cdr (assq (car (last (x-popup-menu event map))) commands))))
 
 (defun +modeline-menu (event)

@@ -9151,6 +9151,14 @@ neither is one that is too large."
 
 ;;; +modeline: every element answers the mouse
 
+(ert-deftest test-modeline/the-chosen-item-gives-its-command ()
+  "What `x-popup-menu' returns for an item leads to the item's command."
+  (cl-letf (((symbol-function 'x-popup-menu)
+             (lambda (_event map) (let (id) (map-keymap (lambda (key item) (when (equal "Bottom" (nth 1 item)) (setq id key))) map)
+                                    (list id)))))
+    (should (eq 'end-of-buffer
+                (+modeline--popup nil "x" '(("Top" beginning-of-buffer) "--" ("Bottom" end-of-buffer)))))))
+
 (defvar doom-modeline--fn-alist nil)
 (load (expand-file-name "+modeline" test-lisp-dir) nil t)
 
