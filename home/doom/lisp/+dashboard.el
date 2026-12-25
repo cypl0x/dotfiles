@@ -101,7 +101,7 @@
 
                 (propertize "═══ Environment ═══\n" 'face '(:weight bold))
                 (format "Emacs:     %s\n" emacs-version)
-                (format "Doom:      %s\n" doom-version)
+                (format "Doom:      %s\n" (doom-version))
                 (format "System:    %s\n" system-type)
                 (format "Host:      %s\n" (system-name))
                 (format "User:      %s\n\n" user-login-name)

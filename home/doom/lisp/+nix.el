@@ -59,14 +59,15 @@
                              (native-comp-available-p))))
         ;; Doom
         (insert (propertize "Doom Emacs\n" 'face '(:weight bold)))
-        (insert (format "  Version: %s\n" doom-version))
+        (insert (format "  Version: %s\n" (doom-version)))
         (insert (format "  Dir:     %s\n" doom-user-dir))
         (insert (format "  Modules: %d loaded\n\n"
                         (length (doom-module-list))))
         ;; Packages count
         (insert (propertize "Packages\n" 'face '(:weight bold)))
         (insert (format "  Straight: %d\n"
-                        (hash-table-count straight--recipe-cache))))
+                        (if (boundp 'straight--recipe-cache)
+                            (hash-table-count straight--recipe-cache) 0))))
       (goto-char (point-min))
       (view-mode 1))
     (pop-to-buffer buf)))
