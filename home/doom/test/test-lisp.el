@@ -2929,6 +2929,12 @@ there is the answer, and the buffer and the windows are as before."
   (should (string-search "earlier prompts" (+asked--prompt-hint-text "@agent @web " 40)))
   (should-not (+asked--prompt-hint-text "a short question" 40))
   (should-not (+asked--prompt-hint-text "@agent a short question" 40))
+  ;; inbox 2026-12-25: the cursor stood behind the hint, not where one types.
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'minibuffer-contents-no-properties) #'buffer-string)
+              ((symbol-function 'minibuffer-prompt-width) (lambda () 0)))
+      (+asked--prompt-hint-h)
+      (should (get-text-property 0 'cursor (overlay-get +asked--prompt-hint 'after-string)))))
   (dolist (long (list (make-string 40 ?x) "two\nlines"))
     (should (string-search "[familiar-ask-edit-prompt] go on in a buffer"
                            (+asked--prompt-hint-text long 40)))))

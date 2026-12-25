@@ -141,8 +141,11 @@ Nil while a short question is typed."
                                     (minibuffer-contents-no-properties)
                                     ;; What is left of the first line.
                                     (max 20 (- (window-body-width) (minibuffer-prompt-width))))))
-                   (propertize (concat "  " (substitute-command-keys hint))
-                               'face 'shadow)))))
+                   ;; The cursor belongs before the hint, where the text goes;
+                   ;; without the property it is drawn after it.
+                   (concat (propertize " " 'cursor t)
+                           (propertize (concat " " (substitute-command-keys hint))
+                                       'face 'shadow))))))
 
 (with-eval-after-load 'familiar-ask
   (add-hook 'familiar-ask-prompt-setup-hook #'+asked--prompt-hint-h))
