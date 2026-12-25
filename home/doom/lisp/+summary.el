@@ -518,6 +518,16 @@ that belongs here, whole, in a buffer."
            (strata-everywhere . "all documents") (strata-more . "further back") (strata-timeline-zoom . "cards or lines")
            (strata-help . "menu") (strata-menu . "menu") (strata-quit . "quit")))
 
+(+summary-define 'horizon "Horizon"
+  :modes '(horizon-ui-view-mode)
+  :maps '(horizon-session-mode-map horizon-home-mode-map horizon-ui-view-mode-map)
+  :items '((horizon-ui-next . "next part") (horizon-ui-down . "next place")
+           (horizon-ui-activate . "do it") (horizon-ui-menu . "menu") (horizon-ui-dispatch . "all keys")
+           (horizon-session-continue . "check, continue") (horizon-session-hint . "hint")
+           (horizon-session-skip . "skip") (horizon-ask . "ask about this")
+           (horizon-new-course . "new course") (horizon-session-review . "review")
+           (horizon . "home") (horizon-again . "draw again")))
+
 (+summary-define 'strata-machine "Time machine"
   :modes '(strata-machine-mode strata-machine-folder-mode) :maps '(strata-machine-mode-map strata-machine-folder-mode-map) :rank 80
   :items '((strata-machine-older . "turn before") (strata-machine-newer . "next turn") (strata-machine-older-edit . "edit back")

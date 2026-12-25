@@ -1,0 +1,162 @@
+;;; lisp/+horizon.el --- Doom integration for Horizon (lisp/horizon/) -*- lexical-binding: t; -*-
+;;
+;; Horizon makes courses on what you ask for: a model asks what it has to
+;; know about you, plans the course and composes every lesson from parts
+;; (texts, figures you can move, exercises).  Lessons are written into an
+;; Org file per course (`horizon-directory', ~/.local/share/horizon/courses),
+;; so they work without a network; what you learned comes back for review
+;; before it fades.  The model is asked through familiar's agent backend (Claude Code,
+;; the subscription), never through a paid API.
+;;
+;;   SPC L L   the home view: courses, what is due, the overviews
+;;   SPC L n   a new course, in your words
+;;   SPC L c   a course on what is here: the region, this PDF, or the
+;;             keys of this buffer's mode as they are bound in this Emacs
+;;   SPC L r   review what is due
+;;   SPC L a   ask the tutor about the region or what is at point (any
+;;             buffer); in Horizon itself: a on anything
+;;   SPC L m t s p ,   map of concepts, timeline, analytics, parts, settings
+;;   SPC L w   note a topic for later
+;;   H in Embark (C-;)   ask the tutor about the target
+;;   [[horizon:COURSE/LESSON]]   an Org link to a lesson; org-store-link in
+;;             a lesson makes one
+;;
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+
+(add-to-list 'load-path
+             (expand-file-name "horizon" (file-name-directory (or load-file-name buffer-file-name))))
+
+(autoload 'horizon "horizon" nil t)
+(autoload 'horizon-new-course "horizon" nil t)
+(autoload 'horizon-review "horizon" nil t)
+(autoload 'horizon-want "horizon" nil t)
+(autoload 'horizon-resume-intake "horizon" nil t)
+(autoload 'horizon-open-lesson "horizon")
+(autoload 'horizon-map "horizon-views" nil t)
+(autoload 'horizon-timeline "horizon-views" nil t)
+(autoload 'horizon-analytics "horizon-views" nil t)
+(autoload 'horizon-gallery "horizon-views" nil t)
+(autoload 'horizon-settings "horizon-views" nil t)
+(autoload 'horizon-ask "horizon-ask" nil t)
+(autoload 'horizon-ask-this "horizon-ask" nil t)
+(autoload 'horizon-course "horizon-course")
+
+(defvar +summary-table)
+(defvar embark-general-map)
+(defvar horizon-ui-host)
+(declare-function +summary-here "+summary")
+(declare-function +summary--entries "+summary" (name))
+(declare-function horizon-session--get "horizon-session" (key))
+(declare-function horizon-course-lesson "horizon-course" (course id))
+(declare-function org-link-set-parameters "ol" (type &rest parameters))
+(declare-function org-link-store-props "ol" (&rest plist))
+
+;;;; A course on what is here
+
+(defvar +horizon-document-pages 40
+  "How many pages of a PDF are read for a course on it.")
+
+(defun +horizon--keys-material ()
+  "The keys that matter in this buffer, as text for a course, or nil.
+A cons of the title and the text.  The keys are looked up now, in this
+buffer, so the course teaches them as they are bound here."
+  (when (fboundp '+summary-here)
+    (let (title lines)
+      (dolist (name (+summary-here))
+        (when-let* ((entries (ignore-errors (+summary--entries name))))
+          (unless title (setq title (car entries)))
+          (dolist (entry (cdr entries))
+            (when (nth 0 entry)
+              (push (format "- %s: %s (%s)" (nth 0 entry) (nth 1 entry) (nth 2 entry)) lines)))))
+      (when lines
+        (cons title
+              (concat (format "The keys of %s in this Emacs (Doom Emacs with Evil), each with what it does and its command. These are the keys as they are bound for this learner; teach these, not the defaults of the package:\n\n" title)
+                      (string-join (delete-dups (nreverse lines)) "\n")))))))
+
+(defun +horizon--document-material (file)
+  "The text of the first pages of the PDF FILE, or nil."
+  (when (and file (executable-find "pdftotext"))
+    (with-temp-buffer
+      (when (eql 0 (ignore-errors
+                     (call-process "pdftotext" nil t nil "-l" (number-to-string +horizon-document-pages)
+                                   "-layout" (expand-file-name file) "-")))
+        (let ((text (string-trim (buffer-string))))
+          (unless (string-empty-p text) text))))))
+
+;;;###autoload
+(defun +horizon/course-on-this ()
+  "Have a course made on what is here.
+With a region: on that text.  In a PDF: on the document.  Otherwise: on
+working in this kind of buffer, with the keys as they are bound here."
+  (interactive)
+  (let ((file (buffer-file-name)))
+    (cond
+     ((use-region-p)
+      (let ((text (buffer-substring-no-properties (region-beginning) (region-end))))
+        (deactivate-mark)
+        (horizon-new-course
+         (read-string "What do you want to learn from this text? "
+                      (format "What this passage of %s says, so that I can use it" (buffer-name)))
+         text)))
+     ((and file (string-match-p "\\.pdf\\'" file))
+      (let ((text (or (+horizon--document-material file)
+                      (user-error "No text could be read from %s" (file-name-nondirectory file)))))
+        (horizon-new-course
+         (read-string "What do you want to learn from this document? "
+                      (format "What %s says" (file-name-base file)))
+         (concat (format "The first %d pages of %s:\n\n" +horizon-document-pages (file-name-nondirectory file))
+                 text))))
+     (t
+      (pcase-let ((`(,title . ,keys) (+horizon--keys-material)))
+        (horizon-new-course
+         (read-string "What do you want to learn here? "
+                      (format "Working fluently with %s in my Emacs" (or title (format-mode-line mode-name))))
+         keys))))))
+
+;;;; Org links to lessons
+
+(defun +horizon/follow-link (path &rest _)
+  "Open the lesson PATH names: COURSE/LESSON, or the home view for COURSE alone."
+  (pcase-let ((`(,course-id ,lesson-id) (split-string path "/")))
+    (let ((course (or (horizon-course course-id) (user-error "No course %s" course-id))))
+      (if lesson-id (horizon-open-lesson course lesson-id) (horizon)))))
+
+(defun +horizon/store-link ()
+  "In a lesson: a link to it for `org-store-link'."
+  (when (derived-mode-p 'horizon-session-mode)
+    (when-let* ((course (horizon-session--get :course))
+                (lesson (horizon-session--get :lesson)))
+      (org-link-store-props
+       :type "horizon"
+       :link (format "horizon:%s/%s" (plist-get course :id) (plist-get lesson :id))
+       :description (format "%s › %s" (plist-get course :title) (plist-get lesson :title))))))
+
+(with-eval-after-load 'ol
+  (org-link-set-parameters "horizon" :follow #'+horizon/follow-link :store #'+horizon/store-link))
+
+;;;; Keys
+
+;; The target of Embark, whatever it is, can be asked about.
+(with-eval-after-load 'embark
+  (define-key embark-general-map (kbd "H") #'horizon-ask-this))
+
+(map! :leader
+      (:prefix ("L" . "learn (Horizon)")
+       :desc "Courses and what is due"        "L" #'horizon
+       :desc "New course, in your words"      "n" #'horizon-new-course
+       :desc "Course on what is here"         "c" #'+horizon/course-on-this
+       :desc "Review what is due"             "r" #'horizon-review
+       :desc "Ask the tutor about this"       "a" #'horizon-ask-this
+       :desc "Map of concepts"                "m" #'horizon-map
+       :desc "Timeline"                       "t" #'horizon-timeline
+       :desc "Analytics"                      "s" #'horizon-analytics
+       :desc "Parts lessons are made of"      "p" #'horizon-gallery
+       :desc "Settings"                       "," #'horizon-settings
+       :desc "The questions for a new course" "q" #'horizon-resume-intake
+       :desc "Learn later"                    "w" #'horizon-want))
+
+(provide '+horizon)
+;;; +horizon.el ends here
