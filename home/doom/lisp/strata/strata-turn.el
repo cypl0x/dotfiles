@@ -44,7 +44,9 @@
   "What the steps of one turn have in common, from the author WHO, NUMBER."
   (cond ((or (plist-get who :takes) (and number (plist-get who :rest))) number)
         ((eq (plist-get who :author) 'agent)
-         (or (plist-get who :id) (plist-get who :name)))
+         ;; One may change the model within a conversation.
+         (list (or (plist-get who :id) (plist-get who :name)) (plist-get who :model)))
+        ((eq (plist-get who :author) 'program) (list 'program (plist-get who :name)))
         (t (plist-get who :author))))
 
 (defun strata-turns (store doc &optional most)

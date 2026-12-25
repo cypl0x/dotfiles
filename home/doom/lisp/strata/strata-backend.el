@@ -322,7 +322,7 @@ restic backup --json --skip-if-unchanged --exclude-file \"$list\" --tag strata -
                  (let* ((who (gethash who (or authors (setq authors (strata-store-who store)))))
                         (name (pcase (plist-get who :author)
                                 ('user "you") ('agent (or (plist-get who :name) "agent"))
-                                ('disk "disk") (_ "unknown"))))
+                                ('disk "disk") ('program (or (plist-get who :name) "Emacs")) (_ "unknown"))))
                    (cl-incf (alist-get name counts 0 nil #'equal) count)))
                (when counts
                  (push (format "%s: %s" (file-relative-name file root)

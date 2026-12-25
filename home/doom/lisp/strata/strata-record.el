@@ -35,7 +35,8 @@
   "Functions that say who is changing the buffer, asked in order.
 Each is called without arguments and returns nil or a plist: :author (a
 symbol such as `agent'), and what else is known, as strings or numbers,
-such as :id, :name, :call and :command."
+such as :id, :name, :model, :version, :session, :call and :command.
+Beside `agent', `program' is known: a package that writes by itself."
   :type 'hook
   :group 'strata)
 
@@ -44,8 +45,15 @@ such as :id, :name, :call and :command."
 A list of (REGEXP . AUTHOR).  When no command of the user explains a
 change, the functions running are looked at from the innermost on; the
 first whose name matches REGEXP gives AUTHOR, a plist as in
-`strata-author-functions'."
-  :type '(alist :key-type regexp :value-type plist)
+`strata-author-functions', or a function that returns one."
+  :type '(alist :key-type regexp :value-type (choice plist function))
+  :group 'strata)
+
+(defcustom strata-file-authors nil
+  "Who writes in a file when nothing else tells: a list of (REGEXP . AUTHOR).
+REGEXP is matched with the file's name; AUTHOR is as in
+`strata-program-authors'."
+  :type '(alist :key-type regexp :value-type (choice plist function))
   :group 'strata)
 
 (defcustom strata-exclude-modes
@@ -182,15 +190,25 @@ From the innermost call outwards, the first that settles it."
            (when-let* ((entry (cl-assoc-if (lambda (regexp)
                                              (string-match-p regexp (symbol-name fn)))
                                            strata-program-authors)))
-             (throw 'found (cdr entry))))))
+             (throw 'found (strata--author-of entry))))))
       nil)))
+
+(defun strata--author-of (entry)
+  "The author ENTRY, a (REGEXP . AUTHOR), stands for."
+  (if (functionp (cdr entry)) (funcall (cdr entry)) (cdr entry)))
+
+(defun strata--file-author ()
+  "The author `strata-file-authors' give for this buffer's file, or nil."
+  (when-let* ((file (and strata-file-authors buffer-file-name))
+              (entry (cl-assoc-if (lambda (regexp) (string-match-p regexp file)) strata-file-authors)))
+    (strata--author-of entry)))
 
 (defun strata--author ()
   "Who is changing the buffer: a plist."
   (or (run-hook-with-args-until-success 'strata-author-functions)
       (let ((who (strata--frames)))
         (when (eq (plist-get who :author) 'unknown)
-          (setq who (or (strata--program) who)))
+          (setq who (or (strata--program) (strata--file-author) who)))
         (if (and this-command (symbolp this-command) (eq (plist-get who :author) 'user))
             (append who (list :command (symbol-name this-command)))
           who))))

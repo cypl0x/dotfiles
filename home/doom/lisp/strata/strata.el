@@ -97,6 +97,7 @@
     ('user "you")
     ('agent (or (plist-get who :name) "agent"))
     ('disk "file on disk")
+    ('program (or (plist-get who :name) "Emacs"))
     (_ "unknown")))
 
 (defun strata--amount (n sign)

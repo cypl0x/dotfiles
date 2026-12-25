@@ -33,6 +33,7 @@
 (defvar byte-compile-warnings)
 (defvar strata-author-functions)
 (defvar strata-program-authors)
+(defvar strata-file-authors)
 (defvar strata-directory)
 (defvar strata-record-mode)
 (defvar strata-forget-announce-function)
@@ -42,15 +43,66 @@
 (declare-function strata-record-mode "strata-record")
 (declare-function strata-refresh "strata")
 (declare-function familiar-mcp-rpc-call-conn "familiar-mcp-rpc")
+(declare-function familiar-mcp-rpc-conn-hello "familiar-mcp-rpc")
 (declare-function familiar-mcp-rpc-call-tool "familiar-mcp-rpc")
 (declare-function familiar-mcp-rpc-call-started "familiar-mcp-rpc")
 (declare-function familiar-mcp-rpc-agent-id "familiar-mcp-rpc")
+
+(defvar +strata--transcripts (make-hash-table :test 'equal) "Session to its transcript.")
+(defvar +strata--claude nil "The last call asked about: (CALL . PLIST).")
+
+(defun +strata--last-model (transcript)
+  "The model that answered last in TRANSCRIPT, Claude Code's file of a session.
+Only its end is read: such a file may have hundreds of megabytes."
+  (when-let* ((size (file-attribute-size (file-attributes transcript))))
+    (cl-loop for length in '(65536 1048576) thereis
+             (with-temp-buffer
+               (set-buffer-multibyte nil)
+               (insert-file-contents-literally transcript nil (max 0 (- size length)) size)
+               (goto-char (point-max))
+               ;; Quoted in a text the quotation marks have backslashes.
+               (and (re-search-backward "\"model\":\"\\([a-z][^\"\\]*\\)\"" nil t)
+                    (match-string 1))))))
+
+(defun +strata--claude-of (pid)
+  "What Claude Code notes about its process PID: a plist, or nil.
+:model is exact, as it stands in the transcript: the names one chooses by
+(\"opus\", \"default\") mean something else after an upgrade."
+  (let* ((home (or (getenv "CLAUDE_CONFIG_DIR") "~/.claude"))
+         (file (expand-file-name (format "sessions/%s.json" pid) home)))
+    (when (file-readable-p file)
+      (let* ((data (with-temp-buffer (insert-file-contents file)
+                                     (json-parse-buffer :object-type 'alist)))
+             (session (alist-get 'sessionId data))
+             (transcript (or (gethash session +strata--transcripts)
+                             (when-let* ((file (car (file-expand-wildcards
+                                                     (expand-file-name (format "projects/*/%s.jsonl" session) home)))))
+                               (puthash session file +strata--transcripts))))
+             (model (and transcript (+strata--last-model transcript))))
+        (append (and model (list :model model))
+                (and (alist-get 'version data) (list :version (alist-get 'version data)))
+                (and session (list :session session)))))))
+
+(defun +strata--claude (call)
+  "What is known of the Claude Code that made CALL; asked once for each."
+  (unless (eq call (car +strata--claude))
+    (setq +strata--claude
+          (cons call (when-let* ((pid (alist-get 'pid (familiar-mcp-rpc-conn-hello
+                                                       (familiar-mcp-rpc-call-conn call)))))
+                       (ignore-errors (+strata--claude-of pid))))))
+  (cdr +strata--claude))
+
+(defun +strata--conversation ()
+  "Who writes the answers in a conversation with familiar."
+  (let ((model (or (bound-and-true-p familiar-ask--last-model) (bound-and-true-p gptel-model))))
+    (append '(:author agent :name "familiar") (and model (list :model (format "%s" model))))))
 
 (defun +strata-agent ()
   "Who of familiar's agents is changing the buffer, for `strata-author-functions'."
   (when-let* ((name (bound-and-true-p familiar-footprint--actor)))
     (let ((call (bound-and-true-p familiar-mcp-rpc--call)))
       (append (list :author 'agent :name (format "%s" name))
+              (if call (+strata--claude call) (cddddr (+strata--conversation)))
               (when call
                 (list :id (familiar-mcp-rpc-agent-id (familiar-mcp-rpc-call-conn call))
                       ;; When the call began tells one call from the next.
@@ -75,7 +127,10 @@ Doom loads these files as source, which is three times as slow here."
   (add-hook 'strata-author-functions #'+strata-agent)
   ;; Answers stream into a conversation from timers and process output.
   (setq strata-program-authors
-        '(("\\`familiar-\\(ask\\|document\\|acp\\|agent\\)-" :author agent :name "familiar")))
+        '(("\\`familiar-\\(ask\\|document\\|acp\\|agent\\)-" . +strata--conversation)
+          ;; A word looked up is entered once the dictionary has answered.
+          ("\\`\\+vocab-" :author program :name "vocabulary"))
+        strata-file-authors '(("/familiar-ask/[^/]*\\.org\\'" . +strata--conversation)))
   (+strata-compile)
   (strata-record-mode 1)
   (require 'strata-backend)
