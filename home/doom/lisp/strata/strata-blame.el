@@ -686,7 +686,9 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
                            :border-width 1 :border-color (face-foreground 'shadow nil t)
                            :background-color (face-background 'strata-blame-card nil t)
                            :foreground-color (face-foreground 'default nil t)
-                           :accept-focus nil))
+                           :accept-focus nil)
+            ;; A new frame stays empty until something else is drawn.
+            (redisplay t))
         (display-buffer strata-blame--card-name
                         '((display-buffer-in-side-window) (side . bottom) (window-height . fit-window-to-buffer)))))))
 
