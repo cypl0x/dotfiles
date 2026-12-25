@@ -378,9 +378,12 @@ brackets behind a name."
 
 (advice-add 'org--mks-read-key :before #'+org-select-colour)
 
+;; Both keys open the templates; SPC n x is the capture the AI files.
+(map! :leader :desc "Org capture" "X" #'org-capture)
+
 ;; ibuffer (SPC b i) did list a capture in progress, but not where one
 ;; looks: `CAPTURE-inbox.org' sat among the vault's sixty buffers and
-;; `*capture → vault*' (SPC X) at the very bottom, both without a file
+;; `*capture → vault*' (SPC n x) at the very bottom, both without a file
 ;; name.  They get a group of their own, on top.
 
 (defvar ibuffer-filter-groups)

@@ -1802,6 +1802,13 @@ not look; it deleted the window (or its frame) or left it unreachable."
           (set-buffer edit)
           (should-error (+org-subtree-edit-finish) :type 'user-error))))))
 
+(ert-deftest org-vault/a-view-asks-about-its-link-only-when-you-store-one ()
+  (load (expand-file-name "+org-vault" test-lisp-dir) nil t)
+  (let ((this-command 'org-capture))
+    (should-not (+org-vault--view-link-a (lambda (&rest _) 'stored))))
+  (let ((this-command 'org-store-link))
+    (should (eq (+org-vault--view-link-a (lambda (&rest _) 'stored)) 'stored))))
+
 (ert-deftest org-ai-capture/vault-files-everywhere-it-is-told ()
   (load (expand-file-name "+org-ai-capture" test-lisp-dir) nil t)
   (require 'org)

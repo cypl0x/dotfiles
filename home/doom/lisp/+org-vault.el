@@ -582,12 +582,12 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
       :desc "Self-contained? (page)" "n r S" #'+vault/analytics
       :desc "Link at point into the vault" "n r a" #'+vault/import)
 
-;;;; SPC n A — what you gave the agents
+;;;; SPC n A — all tasks
 
-;; Tasks tagged :agent: (by hand; the capture template for them is gone, as
-;; one inbox takes everything since 2026-12-24), in one view: open ones
-;; first, then those done in the last two weeks with the agent's note under
-;; them (RET goes there, TAB shows it).
+;; Every open task of the vault, whatever its tags, in one view, what is
+;; begun first, steps of a larger task under its name, and what waits or is
+;; only an idea last; below them those done in the last two weeks, with the note of who did them (RET goes
+;; there, TAB shows it).
 (declare-function org-ql-search "ext:org-ql-search" (buffers-files query &rest args))
 
 (defun +org-vault--agent-files ()
@@ -595,20 +595,31 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
   (directory-files org-directory t "\\`[^.#].*\\.org\\'"))
 
 ;;;###autoload
-(defun +org-vault/agent-tasks ()
-  "Your tasks for agents: open first, then done in the last 14 days."
+(defun +org-vault/tasks ()
+  "All tasks of the vault: open first, then done in the last 14 days."
   (interactive)
   (require 'org-ql)
   (org-ql-search (+org-vault--agent-files)
-    '(and (tags "agent")
-          (or (todo) (done))
-          (or (not (done)) (closed :from -14)))
-    :title "Agent tasks (open, then done in 14 days)"
+    '(or (todo) (and (done) (closed :from -14)))
+    :title "All tasks (open, then done in 14 days)"
     :sort '(todo priority date)
-    :super-groups '((:name "Open" :not (:todo ("DONE" "KILL")))
-                    (:name "Done, last 14 days" :todo ("DONE" "KILL")))))
+    :super-groups '((:name "Begun" :todo ("STRT" "[-]") :order 1)
+                    (:name "Waiting" :todo ("WAIT" "HOLD" "[?]") :order 4)
+                    (:name "Ideas" :todo ("IDEA" "PROJ" "LOOP") :order 5)
+                    (:name "Done, last 14 days" :todo ("DONE" "KILL" "[X]" "OKAY" "YES" "NO") :order 6)
+                    (:auto-parent t :order 3)
+                    (:name "To do" :anything t :order 2))))
 
-(map! :leader :desc "Agent tasks (open, done)" "n A" #'+org-vault/agent-tasks)
+(map! :leader :desc "All tasks (open, done)" "n A" #'+org-vault/tasks)
+
+;; A view offers a link to its search, and asks which files it should name.
+;; Right when you store a link; but `org-capture' takes a link of where you
+;; are as well, and SPC X in a view began with that question.  Then the link
+;; goes to the task at point.
+(defun +org-vault--view-link-a (store &rest args)
+  "Let a view offer a link to itself (STORE, ARGS) only when you store one."
+  (when (eq this-command 'org-store-link) (apply store args)))
+(advice-add 'org-ql-view--link-store :around #'+org-vault--view-link-a)
 
 ;;;; SPC n K — what waits for your check
 
