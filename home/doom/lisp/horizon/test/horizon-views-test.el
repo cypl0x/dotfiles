@@ -1373,6 +1373,93 @@ again and left out, one that is wanted now is not asked for twice."
         (should (eql 1 horizon-usage-span))
         (should-not problems)))))
 
+(ert-deftest horizon/what-a-course-took-is-told-lesson-by-lesson ()
+  (require 'horizon-usage)
+  (horizon-views-test--with
+    (let* ((now (float-time (encode-time '(0 0 12 20 6 2031 nil nil nil))))
+           (course (horizon-course "garden"))
+           (ids (mapcar (lambda (lesson) (plist-get lesson :id)) (horizon-course-lessons course)))
+           (first (car ids)) (second (cadr ids))
+           (events
+            (list (list :time (- now 9000) :what 'request :purpose "the plan of a course" :ok t :course "garden"
+                        :seconds 60.0 :input 4000 :output 2000 :cached 0 :equivalent 0.5
+                        :parts '(:instructions 3000 :about 200 :material 6000 :words 800))
+                  ;; From before lessons were noted: known by the lesson composed right after.
+                  (list :time (- now 8000) :what 'request :purpose "a lesson" :ok t :course "garden"
+                        :seconds 100.0 :input 10000 :output 5000 :cached 8000 :equivalent 1.0
+                        :parts '(:instructions 9000 :about 200 :material 0 :words 800))
+                  (list :time (- now 7999) :what 'composed :kind 'lesson :course "garden" :lesson first)
+                  ;; One nothing was composed after: not known which.
+                  (list :time (- now 7000) :what 'request :purpose "a lesson" :ok nil :course "garden"
+                        :seconds 20.0 :equivalent 0.0)
+                  ;; Noted with its lesson, as requests are now; and a question from within it.
+                  (list :time (- now 6000) :what 'request :purpose "a lesson" :ok t :course "garden" :lesson second
+                        :seconds 80.0 :input 9000 :output 4000 :cached 0 :equivalent 0.75
+                        :parts '(:instructions 9000 :about 200 :material 0 :words 1200))
+                  (list :time (- now 5000) :what 'request :purpose "an answer of the tutor" :ok t
+                        :course "garden" :lesson second
+                        :seconds 8.0 :input 2000 :output 300 :cached 0 :equivalent 0.05
+                        :parts '(:instructions 1000 :about 200 :material 0 :words 400))
+                  ;; A lesson that was mended: both requests are its own.
+                  (list :time (- now 4900) :what 'request :purpose "a lesson" :ok t :course "garden"
+                        :seconds 60.0 :equivalent 0.0)
+                  (list :time (- now 4801) :what 'request :purpose "a lesson" :ok t :course "garden"
+                        :seconds 40.0 :equivalent 0.0)
+                  (list :time (- now 4800) :what 'composed :kind 'lesson :course "garden" :lesson second
+                        :repaired t :seconds 160)
+                  ;; Another course's is not this one's.
+                  (list :time (- now 4000) :what 'request :purpose "a lesson" :ok t :course "else" :lesson first
+                        :seconds 80.0 :input 9000 :output 4000 :cached 0 :equivalent 0.75)))
+           (report (horizon-usage-course-report course events))
+           (lesson (lambda (id) (cl-find id (plist-get report :lessons)
+                                         :key (lambda (entry) (plist-get entry :id)) :test #'equal))))
+      (should (= 7 (plist-get (plist-get report :sum) :count)))
+      (should (= 2.3 (plist-get (plist-get report :sum) :equivalent)))
+      (should (equal (length ids) (length (plist-get report :lessons))))
+      (should (= 1 (plist-get (plist-get (funcall lesson first) :usage) :count)))
+      (should (= 10000 (plist-get (plist-get (funcall lesson first) :usage) :input)))
+      (should (= 4 (plist-get (plist-get (funcall lesson second) :usage) :count)))
+      (should (= 3 (plist-get (plist-get (funcall lesson second) :made) :count)))
+      (should (= 1 (plist-get (plist-get (funcall lesson second) :asked) :count)))
+      (should (= 1600 (plist-get (plist-get (funcall lesson second) :parts) :words)))
+      (should (= 1 (plist-get (plist-get report :unplaced) :count)))
+      (should (= 22000 (plist-get (plist-get report :parts) :instructions)))
+      ;; A request sent now says its lesson: what composes names it, and
+      ;; what is asked from within a lesson is for that lesson.
+      (let* ((seen nil)
+             (horizon-author-function
+              (lambda (_prompt _system _callback)
+                (setq seen (cons horizon-author-course horizon-author-lesson-id)))))
+        (let ((horizon-author-course "garden") (horizon-author-lesson-id "water"))
+          (horizon-author-send "Compose" "You compose one lesson" #'ignore))
+        (should (equal '("garden" . "water") seen))
+        (with-temp-buffer
+          (setq-local horizon-session (list :course course :lesson (car (horizon-course-lessons course))))
+          (horizon-author-send "Why?" "You are the tutor of one learner" #'ignore))
+        (should (equal (cons "garden" first) seen))
+        (horizon-author-send "Else" "You do." #'ignore)
+        (should (equal '(nil) seen)))
+      ;; The request for a lesson, as it would be now, without sending it.
+      (let ((would (horizon-usage-lesson-footprint course (car (horizon-course-lessons course)))))
+        (should (> (plist-get would :instructions) 1000))
+        (should (> (plist-get would :words) 50)))
+      ;; The view, from the course's card and from the view of all courses.
+      (cl-letf (((symbol-function 'horizon-log-events) (lambda () events)))
+        (horizon-course-usage course)
+        (should-not problems)
+        (let ((text (horizon-views-test--text)))
+          (dolist (words '("What \"A garden\" took" "By what it was for" "Lesson by lesson"
+                           "Of what the requests were made" "Tutor" "$2.30" "Every course"))
+            (should (string-search words text))))
+        ;; Drawn again it is the same course.
+        (horizon-views-refresh)
+        (should (string-search "What \"A garden\" took" (horizon-views-test--text)))
+        (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'usage))
+        (should (string-search "What the model took" (horizon-views-test--text)))
+        (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'course-usage "garden"))
+        (should (string-search "Lesson by lesson" (horizon-views-test--text)))
+        (should-not problems)))))
+
 (ert-deftest horizon/every-view-is-headed-by-its-icon ()
   (require 'horizon-usage)
   (require 'horizon-points)

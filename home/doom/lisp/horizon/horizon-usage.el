@@ -228,8 +228,16 @@ requests; and what the lessons not composed yet will take."
                                   :rows ,(horizon-usage--rows (plist-get report :by-model) whole)))
              (:type heading :props (:level 2 :text "By course"))
              ,(if (plist-get report :by-course)
-                  `(:type table :props (:columns ,(cons "Course" (cdr horizon-usage--columns))
-                                        :rows ,(horizon-usage--rows (plist-get report :by-course) whole #'horizon-usage--course-title)))
+                  `(:type stack :children
+                    ((:type table :props (:columns ,(cons "Course" (cdr horizon-usage--columns))
+                                          :rows ,(horizon-usage--rows (plist-get report :by-course) whole #'horizon-usage--course-title)))
+                     (:type row :children
+                      ,(cl-loop for (id) in (plist-get report :by-course)
+                                when (ignore-errors (horizon-course id))
+                                collect `(:type button
+                                          :props (:label ,(horizon-usage--course-title id) :tone plain
+                                                  :action (emit course-usage ,id)
+                                                  :info "This course closely: lesson by lesson, and of what its requests were made"))))))
                 '(:type text :props (:tone dim :text "No request of this time is known to be for a course. Requests are noted with their course since this view exists; the plan of a new course and its questions belong to none yet.")))
              (:type heading :props (:level 2 :text "Of what the requests were made"))
              ,@(if (zerop sent)
@@ -286,6 +294,242 @@ requests; and what the lessons not composed yet will take."
                                :info "The requests that wait, and those of this Emacs one by one"))
          (:type button :props (:label ,(format "The model: %s…" (horizon-model-label)) :action (emit select-model)))
          (:type button :props (:label "Settings" :action (emit settings)))))))))
+
+;;;; One course, lesson by lesson
+
+(defun horizon-usage--placed (events)
+  "The requests among EVENTS, each with its lesson where that can be told.
+A request says its lesson since lessons are noted.  One for a lesson from
+before that is given the lesson composed in the same course within the
+five seconds after it came back (in use that was a second at most); the
+requests before it, while a lesson that had to be mended was being made,
+are that lesson's too."
+  (let (requests waiting)
+    (dolist (event events)
+      (pcase (plist-get event :what)
+        ('request
+         (push event requests)
+         (when (and (null (plist-get event :lesson)) (plist-get event :course)
+                    (equal (plist-get event :purpose) "a lesson"))
+           (push event waiting)))
+        ('composed
+         (when (and (eq (plist-get event :kind) 'lesson) (plist-get event :lesson))
+           (let* ((ago (lambda (request) (- (or (plist-get event :time) 0) (or (plist-get request :time) 0))))
+                  (near (seq-filter (lambda (request)
+                                      (and (equal (plist-get request :course) (plist-get event :course))
+                                           (>= (funcall ago request) 0)))
+                                    waiting))
+                  ;; The one that brought the lesson: the last to come back before it.
+                  (last (car (seq-filter (lambda (request) (<= (funcall ago request) 5)) near)))
+                  (mended (and (plist-get event :repaired)
+                               (seq-filter (lambda (request)
+                                             (<= (funcall ago request) (+ 2 (or (plist-get event :seconds) 0))))
+                                           near))))
+             (dolist (request (delq nil (cons last mended)))
+               ;; The events were read for this: they are no one else's.
+               (plist-put request :lesson (plist-get event :lesson))
+               (setq waiting (delq request waiting))))))))
+    (nreverse requests)))
+
+(defun horizon-usage--parts-sum (requests)
+  "Of what REQUESTS were made, added up: a plist as of `horizon-author-footprint'."
+  (let (sum)
+    (dolist (request requests)
+      (dolist (part horizon-usage--parts)
+        (setq sum (plist-put sum (car part)
+                             (+ (or (plist-get sum (car part)) 0)
+                                (or (plist-get (plist-get request :parts) (car part)) 0))))))
+    sum))
+
+(defun horizon-usage--parts-size (parts)
+  "The characters of PARTS, a plist as of `horizon-author-footprint', added up."
+  (apply #'+ (mapcar (lambda (part) (or (plist-get parts (car part)) 0)) horizon-usage--parts)))
+
+(defun horizon-usage-lesson-footprint (course lesson)
+  "Of what the request for LESSON of COURSE would be made if it were sent now.
+A plist as of `horizon-author-footprint'.  Nothing is sent."
+  (horizon-author-footprint
+   (horizon-author--lesson-prompt course lesson)
+   (horizon-author--lesson-system horizon-author-lisp)
+   (when-let* ((parts (delq nil (list (horizon-about-text) (horizon-notebook-text)))))
+     (string-join parts "\n\n"))))
+
+(defun horizon-usage-course-report (course events)
+  "What the model took for COURSE, by what the log's EVENTS say: a plist.
+:sum is all of it as of `horizon-author-usage'; :by-purpose a list of
+\(NAME . USAGE); :parts of what the requests were made.  :lessons has a
+plist for every lesson, in the course's order: :id :title :ready :steps,
+:usage (all its requests), :made (those that composed it), :asked (those
+to the tutor from within it) and :parts.  :unplaced is the usage of
+requests for a lesson of which the log does not say which one.  :next is
+the first lesson not composed yet with the :parts its request would have
+now."
+  (let* ((id (plist-get course :id))
+         (requests (seq-filter (lambda (request) (equal (plist-get request :course) id))
+                               (horizon-usage--placed events)))
+         (usage (lambda (some) (horizon-author-usage (or some (list nil)))))
+         (lessons (horizon-course-lessons course))
+         (next (cl-find-if-not #'horizon-lesson-ready-p lessons)))
+    (list :sum (funcall usage requests)
+          :by-purpose (horizon-usage-groups requests :purpose)
+          :parts (horizon-usage--parts-sum requests)
+          :lessons
+          (mapcar (lambda (lesson)
+                    (let* ((own (seq-filter (lambda (request)
+                                              (equal (plist-get request :lesson) (plist-get lesson :id)))
+                                            requests))
+                           (made (seq-filter (lambda (request) (equal (plist-get request :purpose) "a lesson"))
+                                             own)))
+                      (list :id (plist-get lesson :id) :title (plist-get lesson :title)
+                            :ready (horizon-lesson-ready-p lesson)
+                            :steps (length (plist-get lesson :steps))
+                            :usage (funcall usage own) :made (funcall usage made)
+                            :asked (funcall usage (seq-difference own made))
+                            :parts (horizon-usage--parts-sum own))))
+                  lessons)
+          :unplaced (funcall usage (seq-filter (lambda (request)
+                                                 (and (null (plist-get request :lesson))
+                                                      (equal (plist-get request :purpose) "a lesson")))
+                                               requests))
+          :next (and next (list :id (plist-get next :id) :title (plist-get next :title)
+                                :parts (ignore-errors (horizon-usage-lesson-footprint course next)))))))
+
+(defun horizon-usage--parts-nodes (parts)
+  "PARTS, a plist as of `horizon-author-footprint', as a chart and a table."
+  (let ((sent (horizon-usage--parts-size parts)))
+    `((:type chart :props (:title "Characters sent, in thousands" :kind bar
+                           :labels ,(mapcar #'cadr horizon-usage--parts)
+                           :series ((:name "characters, in thousands"
+                                     :values ,(mapcar (lambda (part) (/ (or (plist-get parts (car part)) 0) 1000.0))
+                                                      horizon-usage--parts)))))
+      (:type table :props (:columns ("Part" "Characters" "About, in tokens" "Of all" "What it is")
+                           :rows ,(mapcar (lambda (part)
+                                            (let ((size (or (plist-get parts (car part)) 0)))
+                                              (list (nth 1 part) (horizon--tokens size)
+                                                    (horizon--tokens (horizon-author-tokens size))
+                                                    (horizon-views--share size sent) (nth 2 part))))
+                                          horizon-usage--parts))))))
+
+(defvar horizon-usage--course nil
+  "The id of the course `horizon-course-usage' showed last.")
+
+;;;###autoload
+(defun horizon-course-usage (&optional course)
+  "Show what the model took for COURSE, lesson by lesson.
+Tokens, time and worth of the whole course and of every lesson; what the
+requests were for; of what they were made (instructions, what you said
+about yourself, material, the words); and of what the request for the
+next lesson would be made now.  Asked for by its key, the course is
+chosen; drawn again, it is the one shown last."
+  (interactive
+   (list (let ((titles (mapcar (lambda (course) (cons (plist-get course :title) course))
+                               (horizon-courses))))
+           (cond ((null titles) (user-error "There is no course yet"))
+                 ((null (cdr titles)) (cdar titles))
+                 (t (cdr (assoc (completing-read "What it took, the course: " titles nil t)
+                                titles)))))))
+  (let* ((course (or course (and horizon-usage--course (horizon-course horizon-usage--course))
+                     (car (horizon-courses))
+                     (user-error "There is no course yet")))
+         (report (horizon-usage-course-report course (horizon-log-events)))
+         (sum (plist-get report :sum))
+         (whole (plist-get sum :equivalent))
+         (lessons (plist-get report :lessons))
+         (unplaced (plist-get report :unplaced))
+         (next (plist-get report :next))
+         (parts (plist-get report :parts))
+         (number 0))
+    (setq horizon-usage--course (plist-get course :id))
+    (horizon-views--show
+     (format "What \"%s\" took" (plist-get course :title)) #'horizon-course-usage
+     `((:type text
+        :props (:tone dim
+                :text "Every request sent for this course, with its tokens and its time. Worth is what it would have cost at the prices of the paid interface; the subscription pays. A composed lesson works without the model: only what you ask the tutor in it adds to this."))
+       ,(horizon--usage-stats sum)
+       ,@(if (zerop (plist-get sum :count))
+             '((:type text :props (:tone dim :text "No request of the log is known to be for this course. Requests are noted with their course since the view of what the model took exists.")))
+           `((:type heading :props (:level 2 :text "By what it was for"))
+             (:type table :props (:columns ,(cons "What" (cdr horizon-usage--columns))
+                                  :rows ,(horizon-usage--rows (plist-get report :by-purpose) whole)))
+             (:type heading :props (:level 2 :text "Lesson by lesson"))
+             ,@(when (cl-some (lambda (lesson) (> (plist-get (plist-get lesson :usage) :count) 0)) lessons)
+                 `((:type chart
+                    :props (:title "Tokens, in thousands" :kind bar
+                            :labels ,(let ((n 0)) (mapcar (lambda (_) (format "%d" (cl-incf n))) lessons))
+                            :series ((:name "in"
+                                      :values ,(mapcar (lambda (lesson)
+                                                         (/ (plist-get (plist-get lesson :usage) :input) 1000.0))
+                                                       lessons))
+                                     (:name "out"
+                                      :values ,(mapcar (lambda (lesson)
+                                                         (/ (plist-get (plist-get lesson :usage) :output) 1000.0))
+                                                       lessons)))))))
+             (:type table
+              :props (:columns ("" "Lesson" "Requests" "In" "Out" "Took" "Worth" "Sent" "Tutor")
+                      :rows
+                      ,(append
+                        (mapcar
+                         (lambda (lesson)
+                           (let* ((usage (plist-get lesson :usage))
+                                  (none (zerop (plist-get usage :count))))
+                             (list (cl-incf number)
+                                   (concat (plist-get lesson :title)
+                                           (cond ((not (plist-get lesson :ready)) " /(not composed yet)/")
+                                                 (none " /(composed before this was noted)/")
+                                                 (t "")))
+                                   (if none "" (plist-get usage :count))
+                                   (if none "" (horizon--tokens (plist-get usage :input)))
+                                   (if none "" (horizon--tokens (plist-get usage :output)))
+                                   (if none "" (horizon--span (plist-get usage :seconds)))
+                                   (if none "" (horizon-usage-worth (plist-get usage :equivalent)))
+                                   (if none ""
+                                     (horizon--tokens (horizon-author-tokens
+                                                       (horizon-usage--parts-size (plist-get lesson :parts)))))
+                                   (let ((asked (plist-get (plist-get lesson :asked) :count)))
+                                     (if (zerop asked) "" asked)))))
+                         lessons)
+                        (when (> (plist-get unplaced :count) 0)
+                          (list (list "" "/Lessons, not known which/" (plist-get unplaced :count)
+                                      (horizon--tokens (plist-get unplaced :input))
+                                      (horizon--tokens (plist-get unplaced :output))
+                                      (horizon--span (plist-get unplaced :seconds))
+                                      (horizon-usage-worth (plist-get unplaced :equivalent))
+                                      "" ""))))))
+             (:type text
+              :props (:tone dim
+                      :text "In: the tokens the model read, with what the agent adds by itself and what came from the cache. Sent: what Horizon itself sent, in tokens, four characters to one. Tutor: the questions asked and the answers judged from within the lesson; they are among its requests. Not known which: requests for a lesson from before lessons were noted with them, after which no lesson was composed at once."))
+             (:type heading :props (:level 2 :text "Of what the requests were made"))
+             ,@(if (zerop (horizon-usage--parts-size parts))
+                   '((:type text :props (:tone dim :text "Not noted for the requests of this course.")))
+                 (horizon-usage--parts-nodes parts))))
+       ,@(when next
+           `((:type heading :props (:level 2 :text "The next lesson to compose"))
+             ,@(if-let* ((would (plist-get next :parts)))
+                   `((:type text
+                      :props (:text ,(format "The request for \"%s\" would now be %s characters, about %s tokens, before the agent adds its own."
+                                             (plist-get next :title)
+                                             (horizon--tokens (horizon-usage--parts-size would))
+                                             (horizon--tokens (horizon-author-tokens
+                                                               (horizon-usage--parts-size would))))))
+                     ,@(horizon-usage--parts-nodes would))
+                 '((:type text :props (:tone dim :text "What its request would be made of could not be worked out."))))))
+       ,@(when-let* ((entry (cl-find (plist-get course :id) (horizon-usage-to-come (horizon-log-events))
+                                     :key (lambda (entry) (plist-get entry :course)) :test #'equal)))
+           `((:type callout
+              :props (:tone note :title "Still to come"
+                      :text ,(format "%d lessons are not composed yet. By what a lesson took so far on this machine: %s, and %s of the model's time."
+                                     (plist-get entry :missing)
+                                     (if (plist-get entry :worth) (concat "about " (horizon-usage-worth (plist-get entry :worth)))
+                                       "worth not known yet")
+                                     (if (plist-get entry :seconds) (concat "about " (horizon--span (plist-get entry :seconds)))
+                                       "a time not known yet"))))))
+       (:type row :children
+        ((:type button :props (:label "Every course" :action (emit usage)
+                               :info "What the model took for all of Horizon, in depth"))
+         (:type button :props (:label "Another course…" :action (emit course-usage)
+                               :info "The same for another of your courses"))
+         (:type button :props (:label "Open the file" :action (emit file ,(plist-get course :id))
+                               :info "The course is an Org file you can read and change"))))))))
 
 (provide 'horizon-usage)
 ;;; horizon-usage.el ends here

@@ -169,6 +169,7 @@ home, a right click offers every view.
 | Points and level       | =SPC L l= | how the points came about, and what follows     |
 | What is being made     | =SPC L P= | the requests that wait, how far every course is |
 | What the model took    | =SPC L U= | tokens, time and worth, in depth                |
+| What a course took     | =SPC L C= | the same for one course, lesson by lesson       |
 | Parts                  | =SPC L p= | every part, to try out                          |
 | Shelves                | =SPC L S= | courses others made, to take in                 |
 | What Horizon remembers | =SPC L R= | notes about you that go with every request      |
@@ -231,6 +232,18 @@ sets how hard it thinks.
 What is being made is shown in the mode line (=horizon-indicator=) and in
 detail in "What is being made".  Composing goes on beside your work; you
 are told when something that took long is done.
+
+** What it took
+
+Every request is written to the log with its tokens, its time, what it
+would have cost at the prices of the paid interface, and of what it was
+made: the instructions, what you said about yourself, material handed
+over, and the words of the wish.  "What the model took" (=SPC L U=) adds
+that up by day, by what it was for, by model and by course.  "What a
+course took" (=SPC L C=, or "Tokens" on a course at home) does it for one
+course and for every lesson of it, counts what you asked the tutor from
+within a lesson, and says of what the request for the next lesson would
+be made now, before anything is sent.
 
 * What Horizon remembers about you
 

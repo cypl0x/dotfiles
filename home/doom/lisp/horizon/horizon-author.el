@@ -132,12 +132,28 @@ also :seconds,
 :first-token, :input, :output and :cached (tokens), :equivalent (what it
 would cost at the prices of the paid interface), :why (it failed).
 :parts is of what it was made, as `horizon-author-footprint' says it, and
-:course the course it was for, if it was for one.")
+:course the course it was for, if it was for one, and :lesson its lesson.")
 
 (defvar horizon-author-course nil
   "The id of the course the requests sent now are for, or nil.
 Bound by what composes for a course; it holds for the requests their
 answers set off as well.")
+
+(defvar horizon-author-lesson-id nil
+  "The id of the lesson the requests sent now are for, or nil.
+Bound by what composes a lesson; a request sent from within a lesson (a
+question to the tutor, an answer to be judged) is for that lesson without
+it.  It holds for the requests their answers set off as well.")
+
+(defvar horizon-session)
+
+(defun horizon-author--where ()
+  "(COURSE . LESSON), the ids of what a request sent now is for; either may be nil.
+What composes says so itself; else it is the lesson this buffer shows."
+  (if horizon-author-course (cons horizon-author-course horizon-author-lesson-id)
+    (let ((session (and (boundp 'horizon-session) horizon-session)))
+      (cons (plist-get (plist-get session :course) :id)
+            (plist-get (plist-get session :lesson) :id)))))
 
 (defvar horizon-author--parts nil
   "Of what the request being sent is made: see `horizon-author-footprint'.")
@@ -190,7 +206,7 @@ The request is one of `horizon-author--requests'.")
                        :model (horizon-model-id) :sent (+ (length prompt) (length system))
                        :written 0 :first nil
                        :parts (or horizon-author--parts (horizon-author-footprint prompt system))
-                       :course horizon-author-course)))
+                       :course horizon-author-course :lesson horizon-author-lesson-id)))
     (push request horizon-author--requests)
     (when-let* ((rest (nthcdr 199 horizon-author--requests))) (setcdr rest nil))
     (run-hook-with-args 'horizon-author-request-functions request)
@@ -215,7 +231,8 @@ The request is one of `horizon-author--requests'.")
                  :input (plist-get request :input) :output (plist-get request :output)
                  :cached (plist-get request :cached) :equivalent (plist-get request :equivalent)
                  :first-token (plist-get request :first-token) :sent (plist-get request :sent)
-                 :parts (plist-get request :parts) :course (plist-get request :course))
+                 :parts (plist-get request :parts) :course (plist-get request :course)
+                 :lesson (plist-get request :lesson))
     (run-hook-with-args 'horizon-author-request-functions request)))
 
 (defun horizon-author-usage (&optional requests)
@@ -348,7 +365,11 @@ themselves and what was noted about them goes with it, what the answer
 notes about them is taken off it, and `horizon-author-directives' are
 obeyed."
   (let* ((said horizon-author-directives)
+         (for (horizon-author--where))
+         (horizon-author-course (car for))
+         (horizon-author-lesson-id (cdr for))
          (course horizon-author-course)
+         (lesson horizon-author-lesson-id)
          (about (when-let* ((parts (delq nil (list (horizon-about-text) (horizon-notebook-text)))))
                   (string-join parts "\n\n")))
          (where (and course (plist-get (horizon-course course) :title)))
@@ -358,7 +379,8 @@ obeyed."
     (funcall horizon-author-function prompt
              (if about (concat system "\n\n" about) system)
              (lambda (&rest answer)
-               (let ((horizon-author-directives said) (horizon-author-course course))
+               (let ((horizon-author-directives said) (horizon-author-course course)
+                     (horizon-author-lesson-id lesson))
                  (apply callback (horizon-notebook-take (car answer) where) (cdr answer)))))))
 
 (defun horizon-author-ask (prompt system callback)
@@ -1040,6 +1062,7 @@ The least distance to any of them, from 0 (a copy) to 1; nil for the first."
 CALLBACK gets the course as it is then, with the lesson written into its
 file, or nil and why."
   (let* ((horizon-author-course (plist-get course :id))
+         (horizon-author-lesson-id (plist-get lesson :id))
          (system (horizon-author--lesson-system horizon-author-lisp))
          (prompt (horizon-author--lesson-prompt course lesson))
          (id (plist-get lesson :id))

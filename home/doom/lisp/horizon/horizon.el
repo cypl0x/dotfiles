@@ -40,6 +40,7 @@
 (declare-function horizon-settings "horizon-views")
 (declare-function horizon-progress "horizon-views")
 (declare-function horizon-usage "horizon-usage")
+(declare-function horizon-course-usage "horizon-usage")
 (declare-function horizon-introduce-yourself "horizon-views" (words))
 
 (defconst horizon-home-buffer "*horizon-home*")
@@ -138,6 +139,8 @@ button that has all of them made at once, so that nothing waits later."
                                :info "The picture the course is known by: have one drawn, or choose one"))
          (:type button :props (:label "Open the file" :action (emit file ,id)
                                :info "The course is an Org file you can read and change"))
+         (:type button :props (:label "Tokens" :action (emit course-usage ,id)
+                               :info "What the model took for this course, lesson by lesson, and of what its requests were made"))
          (:type button :props (:label "Give away" :action (emit export ,id)
                                :info "Write the course to a file for someone else: the lessons, without your answers, questions and progress"))
          (:type button :props (:label "Remove" :tone plain :action (emit remove ,id)
@@ -373,6 +376,7 @@ by its key; with a prefix argument one is chosen."
     ('compose-stop (horizon-author-stop (horizon-course (car arguments))) (horizon))
     ('progress (require 'horizon-views) (horizon-progress))
     ('usage (require 'horizon-usage) (horizon-usage))
+    ('course-usage (require 'horizon-usage) (horizon-course-usage (horizon-course (car arguments))))
     ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
     ;; The mascot jumps and says its next remark; then it is as it was.
