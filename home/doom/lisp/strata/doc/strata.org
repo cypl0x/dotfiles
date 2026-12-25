@@ -273,6 +273,69 @@ line of the list, and the coloured places in the text.
 - wheel with Ctrl, or two fingers moved apart :: Larger or smaller.
 - the buttons for back and forward :: The same author's turn before or after.
 
+* The time machine
+
+=M-x strata-time-machine= (=SPC v t= in this configuration, =M= in the list
+and in the timeline) turns the window of a document into a view of its past.
+The text is the document's, in its own colours, and can't be changed there.
+The line at the top says which moment is shown and whose edit led to it.
+What that moment changed is marked: green came in, red struck out went.
+
+At the right edge is a rail with the days of the record, newest first.  The
+day shown is opened into its hours.  The bars say how much was changed, the
+light part by you, the coloured one by agents.  A click on a row, or =RET=
+there, shows the text as it was after the edits of that day or hour
+(=strata-machine-rail-go=).
+
+Other than a backup that is made every hour, the record has every edit, also
+of text that was never saved, and knows who made it.  So you can go by
+turn, by single edit or by day, ask when a sentence came in or went, and
+bring back just a part.
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-time-machine (M) :: Enter the time machine for this document; from
+  the list or the timeline, at the turn at point.
+- strata-machine-older (p), strata-machine-newer (n) :: The text after the
+  turn before, or after the next one.
+- strata-machine-older-same (M-p), strata-machine-newer-same (M-n) :: The same
+  for turns of the author of the moment shown.
+- strata-machine-older-edit (,), strata-machine-newer-edit (.) :: One edit
+  back or on, and to the place of that edit.
+- strata-machine-day-back ((), strata-machine-day-forward ()) :: A day back
+  or on; with a number, so many days.
+- strata-machine-beginning (<), strata-machine-now (>) :: The oldest text of
+  the record, and the present.
+- strata-machine-to-time (t) :: To a time you type: =14:30=, =yesterday 9:00=,
+  =-2h=, =-3d=, =2026-12-24 10:00=.
+- strata-machine-search (/) :: Ask when a text came in or went.  If it is in
+  the text shown, you get the edit that brought it; if not, the last moment
+  it was there.  The region is offered.
+- strata-machine-place (TAB) :: To the next place the moment shown changed.
+- strata-machine-play (x) :: Play the edits from here on, one after the
+  other; again to stop.
+- strata-machine-mark (m) :: Mark the moment shown, to compare with another.
+- strata-machine-diff (=) :: What differs from the present, or from the
+  marked moment, as a diff.
+- strata-machine-restore (r) :: Make the region in the document what is
+  shown here, the rest staying as it is now; without a region the whole
+  document, after a question.  That is an edit like any other: undo and
+  strata's list take it back, and what was there before is in the record.
+- strata-machine-restore-section (s) :: The same for the section at point: a
+  heading with all below it, a function, or else a paragraph.
+- strata-machine-copy (w) :: Copy the region as it was, or the whole text.
+- strata-machine-here-now (RET) :: To the place in the present document that
+  is at point here.
+- strata-machine-timeline (T) :: The timeline of the document instead.
+- strata-machine-versions (v) :: Versions the backends keep, which may reach
+  further back than the record.
+- strata-machine-refresh (g) :: Read the record again.
+- strata-machine-menu (?) :: All of this as a menu.
+- strata-machine-quit (q) :: Back to the document as it is.
+
+Under Evil the text is read with Evil's own keys, =v= and =y= included, and
+the turns are on =J= and =K=, those of the same author on =gj= and =gk=, the
+search on =g/= and reading again on =gr=.
+
 * The past
 
 #+attr_texinfo: :table-type ftable :indic command
@@ -461,6 +524,10 @@ Who wrote a line:
 - strata-line-most :: How many steps are looked through at most.
 - strata-line-move-seconds :: How soon text that was taken out has to be put in
   again to count as moved.
+- strata-machine-rail-width :: Columns of the rail with the days in the time
+  machine; =nil= for none.
+- strata-machine-play-interval :: Seconds between two edits while the time
+  machine plays.
 
 * What it can't do
 

@@ -209,6 +209,7 @@ three times within a minute the rest stays out, and you are told."
 (map! :leader
       (:prefix ("v" . "versions, authors (strata)")
        :desc "Timeline: who changed what"     "v" #'strata-timeline
+       :desc "Time machine: as it was"        "t" #'strata-time-machine
        :desc "Undo by turn, as a list"        "u" #'strata
        :desc "Turns in all documents"         "a" #'+strata/timeline-of-all
        :desc "Who wrote this line, on/off"    "l" #'+strata/toggle-blame

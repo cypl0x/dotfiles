@@ -38,7 +38,7 @@
     ("TAB" . strata-next-place) ("<tab>" . strata-next-place) ("<backtab>" . strata-previous-place)
     ("U" . strata-take-back-since) ("x" . strata-take-back-place) ("s" . strata-take-back-section)
     ("t" . strata-as-it-was) ("d" . strata-diff) ("yy" . strata-mouse-copy)
-    ("a" . strata-everywhere) ("v" . strata-versions) ("c" . strata-list-commit) ("+" . strata-more)
+    ("M" . strata-time-machine) ("a" . strata-everywhere) ("v" . strata-versions) ("c" . strata-list-commit) ("+" . strata-more)
     ("?" . strata-help) ("g?" . strata-help) ("i" . strata-info)
     ("q" . strata-quit) ("ZZ" . strata-quit) ("ZQ" . strata-quit))
   "Keys of the list and of the timeline.")
@@ -63,6 +63,20 @@
                      ("/" . strata-timeline-search) ("f" . strata-timeline-filter)
                      ("za" . strata-timeline-zoom) ("zo" . strata-evil-cards) ("zc" . strata-evil-lines)
                      ("L" . strata-timeline-to-list) ("T" . strata-list-timeline))
+    ;; The text is there to be read: h, j, k, l, w, v and y stay Evil's.
+    (strata-machine strata-machine-mode strata-machine-mode-map
+                    ("J" . strata-machine-older) ("K" . strata-machine-newer)
+                    ("gj" . strata-machine-older-same) ("gk" . strata-machine-newer-same)
+                    ("," . strata-machine-older-edit) ("." . strata-machine-newer-edit)
+                    ("(" . strata-machine-day-back) (")" . strata-machine-day-forward)
+                    ("<" . strata-machine-beginning) (">" . strata-machine-now)
+                    ("t" . strata-machine-to-time) ("g/" . strata-machine-search)
+                    ("TAB" . strata-machine-place) ("<tab>" . strata-machine-place)
+                    ("x" . strata-machine-play) ("m" . strata-machine-mark) ("=" . strata-machine-diff)
+                    ("r" . strata-machine-restore) ("s" . strata-machine-restore-section)
+                    ("RET" . strata-machine-here-now) ("T" . strata-machine-timeline)
+                    ("gr" . strata-machine-refresh) ("?" . strata-machine-menu) ("g?" . strata-machine-menu)
+                    ("q" . strata-machine-quit) ("ZZ" . strata-machine-quit) ("ZQ" . strata-machine-quit))
     (strata-commit strata-commit-mode strata-commit-mode-map
                    ("TAB" . strata-commit-show) ("<tab>" . strata-commit-show) ("RET" . strata-commit-go)
                    ("gj" . strata-commit-next) ("gk" . strata-commit-previous)
@@ -85,8 +99,12 @@
     ;; It takes s, f and t.
     (with-eval-after-load 'evil-snipe
       (add-to-list 'evil-snipe-disabled-modes mode)))
+  ;; A region is restored with the same key as all of it.
+  (with-eval-after-load 'strata-machine
+    (evil-define-key* 'visual (symbol-value 'strata-machine-mode-map) "r" 'strata-machine-restore))
   ;; A minor mode's keys count only once Evil has looked again.
-  (add-hook 'strata-view-mode-hook #'evil-normalize-keymaps))
+  (add-hook 'strata-view-mode-hook #'evil-normalize-keymaps)
+  (add-hook 'strata-machine-mode-hook #'evil-normalize-keymaps))
 
 (defun strata-evil--spaced (key)
   "Return KEY, such as gr or <tab>, as `kbd' wants it."

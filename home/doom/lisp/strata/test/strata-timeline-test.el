@@ -178,20 +178,23 @@ Its buffer is bound to `document'."
   (require 'strata-blame)
   (require 'strata-evil)
   (require 'strata-menu)
+  (require 'strata-machine)
   (let ((text (with-temp-buffer
                 (insert-file-contents (expand-file-name "doc/strata.org" (file-name-directory (locate-library "strata"))))
                 (buffer-string)))
         told (start 0))
     ;; COMMAND (KEY) before the "::" of a list.
-    (while (string-match "\\_<\\(strata-[a-z-]+\\) (\\([^)\n ]+\\))" text start)
+    ;; A key may be the closing parenthesis itself.
+    (while (string-match "\\_<\\(strata-[a-z-]+\\) (\\()\\|[^)\n ]+\\))" text start)
       (setq start (match-end 0))
       (push (cons (intern (match-string 1 text)) (match-string 2 text)) told))
     (pcase-dolist (`(,command . ,key) told)
       (ert-info ((format "%s on %s" command key))
         (should (cl-some (lambda (map) (eq command (lookup-key map (kbd key))))
                          (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map
-                               strata-view-mode-map strata-blame-card-map)))))
-    (dolist (map (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map strata-view-mode-map strata-blame-card-map))
+                               strata-view-mode-map strata-blame-card-map strata-machine-mode-map)))))
+    (dolist (map (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map strata-view-mode-map strata-blame-card-map
+                       strata-machine-mode-map))
       (map-keymap (lambda (_ command)
                     (when (and (symbolp command) (string-prefix-p "strata-" (symbol-name command))
                                (not (string-prefix-p "strata-mouse-" (symbol-name command)))
@@ -214,6 +217,7 @@ Its buffer is bound to `document'."
 (ert-deftest strata-evil/keys-are-sound ()
   "Each key is given once, to a command there is, and hides none that begins with it."
   (require 'strata-evil) (require 'strata-commit) (require 'strata-timeline) (require 'strata-mouse)
+  (require 'strata-machine)
   (pcase-dolist (`(,_ ,mode ,map . ,keys) strata-evil-keys)
     (ert-info ((symbol-name mode))
       (should (keymapp (symbol-value map)))

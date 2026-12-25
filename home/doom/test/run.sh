@@ -39,7 +39,7 @@ tests() {
       -l "$lisp/well-formed/test/well-formed-test.el" -l "$lisp/strata/test/strata-test.el" \
       -l "$lisp/strata/test/strata-weave-test.el" -l "$lisp/strata/test/strata-turn-test.el" -l "$lisp/strata/test/strata-line-test.el" -l "$lisp/strata/test/strata-blame-test.el" \
       -l "$lisp/strata/test/strata-backend-test.el" -l "$lisp/strata/test/strata-commit-test.el" \
-      -l "$lisp/strata/test/strata-forget-test.el" -l "$lisp/strata/test/strata-timeline-test.el" \
+      -l "$lisp/strata/test/strata-forget-test.el" -l "$lisp/strata/test/strata-timeline-test.el" -l "$lisp/strata/test/strata-machine-test.el" \
       --eval "(ert-run-tests-batch-and-exit '(satisfies (lambda (test) (= $i (mod (sxhash-equal (symbol-name (ert-test-name test))) $parts)))))" \
       >"$out/$i" 2>&1 &
     pids+=($!)
