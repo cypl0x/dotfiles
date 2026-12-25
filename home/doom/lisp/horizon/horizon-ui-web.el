@@ -332,7 +332,9 @@ A cons of easel's shapes and the picture's map of places."
          (under (cl-find-if (lambda (name) (equal (plist-get context :hover) (cons id name))) names))
          (lit (or under
                   (cl-find-if (lambda (name) (and (horizon-ui-focused-p node context name)
-                                                  (not (equal name chosen))))
+                                                  (not (equal name chosen))
+                                                  ;; Just let go of: unlit until the keyboard moves.
+                                                  (not (equal name (funcall state (horizon-ui-web--name id "quiet"))))))
                               names)))
          ;; Nodes another part points at, while the mouse or the keyboard
          ;; is on that part.
@@ -414,9 +416,12 @@ A cons of easel's shapes and the picture's map of places."
                                            (list (cons "Let it go back to its place" (list 'web-free id name))))
                                       (list "--")
                                       (horizon-ui-web-menu node))
-                               :bar '(("+/-" "nearer, back" horizon-ui-web-zoom-in
+                               :bar `(("+/-" "nearer, back" horizon-ui-web-zoom-in
                                        "come nearer to the graph; - steps back")
-                                      ("=" "all of it" horizon-ui-web-fit "show the whole graph")))))
+                                      ("=" "all of it" horizon-ui-web-fit "show the whole graph")
+                                      ,@(and (stringp chosen)
+                                             '(("ESC" "choose none" horizon-ui-web-let-go
+                                                "no node is chosen any more")))))))
               (push (list (cons 'circle (cons (cons (round x) (round y)) (round (max 11 (+ r 4)))))
                           area '(pointer hand))
                     areas)))))
@@ -649,6 +654,7 @@ Without them, where its middle is."
 (horizon-ui-define-action web-go (id name)
   "[\"web-go\", ID, NAME]: the keyboard goes to the node NAME of the graph ID in the layout web."
   (setq horizon-ui--focus (cons id name))
+  (horizon-ui-hold (horizon-ui-web--name id "quiet") nil)
   (horizon-ui-web--into-sight (cons id name))
   (run-at-time 0 nil (lambda (buffer)
                        (when (buffer-live-p buffer)
@@ -666,6 +672,15 @@ Without them, where its middle is."
 
 (add-hook 'horizon-ui-focus-functions #'horizon-ui-web--into-sight)
 
+(horizon-ui-define-action web-let-go (id)
+  "[\"web-let-go\", ID]: no node of the graph ID is chosen any more; the
+keyboard stays where it was, unlit until it moves."
+  (let ((chosen (horizon-ui-held id)))
+    (when (stringp chosen)
+      (horizon-ui-hold id nil)
+      (horizon-ui-hold (horizon-ui-web--name id "quiet") chosen)
+      (setq horizon-ui--focus (cons id chosen)))))
+
 (horizon-ui-define-action web-settle (id)
   "[\"web-settle\", ID]: every node of the graph ID pulled somewhere by hand goes back to its place."
   (horizon-ui-hold (horizon-ui-web--name id "places") nil))
@@ -674,7 +689,9 @@ Without them, where its middle is."
   "What the menu offers anywhere on the graph NODE when it is a web."
   (when (horizon-ui-web-p node)
     (let ((id (horizon-ui-id node)))
-      (append (list (cons "Come nearer  (+)" (list 'web-zoom id 1.35))
+      (append (and horizon-ui--values (stringp (horizon-ui-held id))
+                   (list (cons "Choose none  (ESC)" (list 'web-let-go id)) "--"))
+              (list (cons "Come nearer  (+)" (list 'web-zoom id 1.35))
                     (cons "Step back  (-)" (list 'web-zoom id 0.74))
                     (cons "Show all of it  (=)" (list 'web-fit id)))
               (and horizon-ui--values (horizon-ui-held (horizon-ui-web--name id "places"))
@@ -699,6 +716,20 @@ ACTION is the name of an action and what it takes after the graph's id."
 (defun horizon-ui-web-zoom-in () "Come nearer to the graph." (interactive) (horizon-ui-web--do '(web-zoom 1.35)))
 (defun horizon-ui-web-zoom-out () "Step back from the graph." (interactive) (horizon-ui-web--do '(web-zoom 0.74)))
 (defun horizon-ui-web-fit () "Show the whole graph." (interactive) (horizon-ui-web--do '(web-fit)))
+
+(defun horizon-ui-web-let-go ()
+  "Choose no node of the graph any more."
+  (interactive)
+  (horizon-ui-web--do '(web-let-go))
+  (message "No node is chosen now"))
+
+(defun horizon-ui-web--when-chosen (command)
+  "COMMAND as a binding that is there only while a node of the web is chosen.
+Otherwise the key does what it does anywhere."
+  `(menu-item "" ,command
+              :filter ,(lambda (bound)
+                         (let ((id (horizon-ui-web--focused)))
+                           (and id (stringp (horizon-ui-held id)) bound)))))
 
 (defun horizon-ui-web--pan (dx dy)
   (if-let* ((id (horizon-ui-web--focused)))
@@ -792,6 +823,11 @@ does in the view."
           (cond ((and (not moved) (consp last) (horizon-ui--place-at last)) (horizon-ui-click last))
                 ;; Moved, or pressed on the ground: the graph is taken up,
                 ;; for the wheel and the keys.
+                ;; A click on the ground of a graph one is in: none is chosen.
+                ((and (not moved) (not name) (equal (car horizon-ui--focus) id)
+                      (stringp (horizon-ui-held id)))
+                 (horizon-ui-run (list 'web-let-go id))
+                 (horizon-ui--say (horizon-ui-focused)))
                 (t (unless (equal (car horizon-ui--focus) id)
                      (setq horizon-ui--focus
                            (let ((chosen (horizon-ui-held id)))
@@ -873,6 +909,9 @@ scrolls the page."
                                       ("S-<up>" . horizon-ui-web-pan-up)
                                       ("S-<down>" . horizon-ui-web-pan-down)))
     (define-key map (kbd key) (horizon-ui-web--when-focused command)))
+  ;; What one expects to take a choice back.
+  (dolist (key '("<escape>" "C-g"))
+    (define-key map (kbd key) (horizon-ui-web--when-chosen #'horizon-ui-web-let-go)))
   (let ((wheel '(wheel-up wheel-down wheel-left wheel-right C-wheel-up C-wheel-down)))
     (dolist (turn wheel) (define-key map (vector turn) #'horizon-ui-web-wheel))
     (define-key map [pinch] #'horizon-ui-web-pinch)

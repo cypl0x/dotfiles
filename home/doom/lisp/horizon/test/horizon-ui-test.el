@@ -530,6 +530,24 @@ and the view holds how near one is and where nodes were pulled to."
           (should (equal '(9.0 . 9.0) (cdr (assoc "leaf" (plist-get (funcall scene) :world)))))
           (horizon-ui-run '(web-free "g" "leaf"))
           (should (equal before (cdr (assoc "leaf" (plist-get (funcall scene) :world))))))
+        ;; A choice can be taken back: Escape and C-g choose none, and with
+        ;; none chosen they are the keys they are anywhere.
+        (horizon-ui-run '(set "g" "leaf"))
+        (setq horizon-ui--focus (cons "g" "leaf"))
+        (should (eq 'horizon-ui-web-let-go (key-binding (kbd "<escape>"))))
+        (should (eq 'horizon-ui-web-let-go (key-binding (kbd "C-g"))))
+        (should (assoc "Choose none  (ESC)" (horizon-ui-web-menu (gethash "g" horizon-ui--index))))
+        (horizon-ui-web-let-go)
+        (should-not (horizon-ui-held "g"))
+        ;; The keyboard stays on the node, which is unlit until it moves.
+        (should (equal '("g" . "leaf") horizon-ui--focus))
+        (should (equal "leaf" (horizon-ui-held "g/quiet")))
+        (should-not (assoc "Choose none  (ESC)" (horizon-ui-web-menu (gethash "g" horizon-ui--index))))
+        (should-not (eq 'horizon-ui-web-let-go (key-binding (kbd "C-g"))))
+        (should-not (eq 'horizon-ui-web-let-go (key-binding (kbd "<escape>"))))
+        (horizon-ui-run '(web-go "g" "root"))
+        (should-not (horizon-ui-held "g/quiet"))
+        (horizon-ui-run '(set "g" "root"))
         ;; The node the keyboard goes to says what it does on a card; the
         ;; chosen one does not say it twice.
         (should-not (string-match-p "What the root does" (funcall svg)))
