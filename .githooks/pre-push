@@ -6,6 +6,10 @@
 # Skip for one push:       git push --no-verify
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# In a worktree git hands the hook GIT_DIR.  The tests make repositories of
+# their own; with it set, their "git init" and "git commit" went to this one.
+# shellcheck disable=SC2046  # one name per word is meant
+unset $(git rev-parse --local-env-vars)
 
 # The checks read the working tree; a push of something else would be
 # judged by the wrong files.

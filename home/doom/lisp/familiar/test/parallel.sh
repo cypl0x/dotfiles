@@ -4,6 +4,10 @@
 # name hashes to its number.  A part that fails is shown whole, of the
 # others only the count.
 set -euo pipefail
+# From a git hook GIT_DIR may be set, and the tests' own repositories would
+# be the one it names.
+# shellcheck disable=SC2046  # one name per word is meant
+unset $(git rev-parse --local-env-vars 2>/dev/null)
 emacs=${EMACS:-emacs}
 parts=$(nproc 2>/dev/null || echo 1)
 ((parts > 4)) && parts=4

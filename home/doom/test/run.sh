@@ -5,6 +5,10 @@
 #   run.sh lint     lint only
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# From a git hook GIT_DIR may be set, and the tests' own repositories would
+# be the one it names.
+# shellcheck disable=SC2046  # one name per word is meant
+unset $(git rev-parse --local-env-vars 2>/dev/null)
 lisp=$here/../lisp
 emacs=${EMACS:-emacs}
 # Modules that stand on their own under the shims; the rest need Doom loaded.
