@@ -1357,6 +1357,7 @@ again and left out, one that is wanted now is not asked for twice."
                         :parts '(:instructions 3000 :about 200 :material 6000 :words 800))
                   (list :time (- now (* 2 day)) :what 'request :purpose "a lesson" :ok t :model 'large :course "garden"
                         :seconds 100.0 :input 10000 :output 5000 :cached 8000 :equivalent 1.0 :first-token 2.0
+                        :written 9000 :beside 1
                         :parts '(:instructions 9000 :about 200 :material 0 :words 800))
                   (list :time (- now (* 2 day)) :what 'composed :kind 'lesson :course "garden" :lesson "light")
                   (list :time (- now 3600) :what 'request :purpose "a lesson" :ok nil :model 'small :course "garden"
@@ -1384,6 +1385,14 @@ again and left out, one that is wanted now is not asked for twice."
       (should (= (/ 7500 170.0) (plist-get report :speed)))
       (should (= (/ 1.25 7.0) (plist-get report :a-day)))
       (should (= 1.0 (plist-get (car (plist-get report :largest)) :equivalent)))
+      ;; Where the time went: what took most first; one that failed is no time of an answer.
+      (let ((times (plist-get report :times)))
+        (should (equal '("a lesson" "the plan of a course" "an icon")
+                       (mapcar (lambda (entry) (plist-get entry :purpose)) times)))
+        (should (equal '(1 100.0 2.0 98.0 5000 9000 1.0)
+                       (mapcar (lambda (key) (plist-get (car times) key))
+                               '(:count :middle :first :writing :output :written :beside))))
+        (should-not (plist-get (cadr times) :written)))
       ;; A span leaves out what is older; today is its first day.
       (should (= 2 (plist-get (plist-get (horizon-usage-report events 1 now) :sum) :count)))
       (should (= 3 (plist-get (plist-get (horizon-usage-report events 7 now) :sum) :count)))
@@ -1409,6 +1418,7 @@ again and left out, one that is wanted now is not asked for twice."
         (let ((text (horizon-views-test--text)))
           (dolist (words '("What the model took" "By what it was for" "By model" "By course" "A garden"
                            "Of what the requests were made" "Instructions" "The largest requests"
+                           "Where the time goes" "Thinks" "9.0k"
                            "What is still to come" "$1.75" "Large"))
             (should (string-search words text))))
         (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'usage-span 1))

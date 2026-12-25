@@ -76,7 +76,8 @@ NOW is the time it is.  :sum is all of them as of `horizon-author-usage';
 :days is a list of (DAY . USAGE), oldest first, for every day of the span;
 :parts is a plist of the characters sent, by what they were; :largest the
 dearest requests; :first the middle time to the first word; :speed tokens
-written a second; :a-day what a day was worth over the last seven."
+written a second; :times where the time went (`horizon-usage-times');
+:a-day what a day was worth over the last seven."
   (let* ((now (or now (float-time)))
          (all (seq-filter (lambda (event) (eq (plist-get event :what) 'request)) events))
          (from (and days (- (float-time (encode-time (append '(0 0 0) (nthcdr 3 (decode-time now)))))
@@ -112,7 +113,39 @@ written a second; :a-day what a day was worth over the last seven."
                              8)
           :first (horizon-usage--middle (mapcar (lambda (event) (plist-get event :first-token)) ok))
           :speed (and (> seconds 0) (> written 0) (/ written seconds))
+          :times (horizon-usage-times requests)
           :a-day (/ (plist-get (horizon-author-usage (or week (list nil))) :equivalent) 7.0))))
+
+(defun horizon-usage-times (events)
+  "Where the time of the requests among EVENTS went, by what they were for.
+A list of plists, those that took most altogether first: :purpose, :count,
+:seconds (all of them together), :middle (one), :first (the middle time to
+the first word: the model thinks, nothing is seen), :writing (the middle
+time from then on), :output (the middle tokens written, thinking included),
+:written (the middle characters of the answer, where that was noted) and
+:beside (how many other requests were under way, on average)."
+  (let (groups)
+    (dolist (event events)
+      (when (and (eq (plist-get event :what) 'request) (plist-get event :ok) (plist-get event :seconds))
+        (push event (alist-get (plist-get event :purpose) groups nil nil #'equal))))
+    (sort (mapcar
+           (lambda (group)
+             (let* ((of (lambda (key) (delq nil (mapcar (lambda (event) (plist-get event key)) (cdr group)))))
+                    (beside (funcall of :beside)))
+               (list :purpose (car group) :count (length (cdr group))
+                     :seconds (apply #'+ (funcall of :seconds))
+                     :middle (horizon-usage--middle (funcall of :seconds))
+                     :first (horizon-usage--middle (funcall of :first-token))
+                     :writing (horizon-usage--middle
+                               (delq nil (mapcar (lambda (event)
+                                                   (and (plist-get event :first-token)
+                                                        (max 0 (- (plist-get event :seconds) (plist-get event :first-token)))))
+                                                 (cdr group))))
+                     :output (horizon-usage--middle (funcall of :output))
+                     :written (horizon-usage--middle (funcall of :written))
+                     :beside (and beside (/ (apply #'+ beside) (float (length beside)))))))
+           groups)
+          (lambda (a b) (> (plist-get a :seconds) (plist-get b :seconds))))))
 
 (defun horizon-usage-to-come (events)
   "What the lessons not composed yet will take, by what lessons took so far.
@@ -258,6 +291,28 @@ requests; and what the lessons not composed yet will take."
                                                                  (horizon--tokens (horizon-author-tokens size))
                                                                  (horizon-views--share size sent) (nth 2 part))))
                                                        horizon-usage--parts)))))
+             (:type heading :props (:level 2 :text "Where the time goes"))
+             ,@(let* ((times (plist-get report :times))
+                      (all (apply #'+ (mapcar (lambda (entry) (plist-get entry :seconds)) times)))
+                      (before (apply #'+ (mapcar (lambda (entry) (* (plist-get entry :count) (or (plist-get entry :first) 0))) times))))
+                 `((:type text
+                    :props (:tone dim
+                            :text ,(format "The model worked %s on what came back. About %s of that passed before its first word: it thinks, and nothing is seen. The rest it wrote; how long that takes goes by how much it writes. Thinks is the time to the first word of one request, Writes the time from then on, Answer what of the tokens was the answer itself, Beside it how many other requests were under way. Starting the agent for a request takes half a second of all that."
+                                           (horizon--span all) (horizon-views--share before all))))
+                   (:type table
+                    :props (:columns ("What" "Requests" "Together" "One takes" "Thinks" "Writes" "Tokens out" "Answer" "Beside it")
+                            :rows ,(mapcar (lambda (entry)
+                                             (list (format "%s" (plist-get entry :purpose)) (plist-get entry :count)
+                                                   (horizon--span (plist-get entry :seconds))
+                                                   (horizon--span (plist-get entry :middle))
+                                                   (if (plist-get entry :first) (horizon--span (plist-get entry :first)) "–")
+                                                   (if (plist-get entry :writing) (horizon--span (plist-get entry :writing)) "–")
+                                                   (horizon--tokens (plist-get entry :output))
+                                                   (if (plist-get entry :written)
+                                                       (format "%s chars" (horizon--tokens (plist-get entry :written)))
+                                                     "–")
+                                                   (if (plist-get entry :beside) (format "%.1f" (plist-get entry :beside)) "–")))
+                                           times)))))
              (:type heading :props (:level 2 :text "The largest requests"))
              (:type table
               :props (:columns ("When" "What" "Model" "Took" "In" "Out" "Worth" "")

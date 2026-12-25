@@ -206,7 +206,12 @@ The request is one of `horizon-author--requests'.")
   "Note that PROMPT with SYSTEM is sent now; return the request."
   (let ((request (list :what (horizon-author--purpose system) :state 'flying :started (float-time)
                        :model (horizon-model-id) :sent (+ (length prompt) (length system))
-                       :written 0 :first nil
+                       :written 0 :first nil :effort horizon-effort
+                       ;; How many others are under way: a model that serves
+                       ;; several at once may serve each more slowly.
+                       :beside (cl-count-if (lambda (other) (and (eq (plist-get other :state) 'flying)
+                                                                 (not (plist-get other :local))))
+                                            horizon-author--requests)
                        :parts (or horizon-author--parts (horizon-author-footprint prompt system))
                        :course horizon-author-course :lesson horizon-author-lesson-id)))
     (push request horizon-author--requests)
@@ -233,6 +238,8 @@ The request is one of `horizon-author--requests'.")
                  :input (plist-get request :input) :output (plist-get request :output)
                  :cached (plist-get request :cached) :equivalent (plist-get request :equivalent)
                  :first-token (plist-get request :first-token) :sent (plist-get request :sent)
+                 :written (plist-get request :written) :beside (plist-get request :beside)
+                 :effort (plist-get request :effort)
                  :parts (plist-get request :parts) :course (plist-get request :course)
                  :lesson (plist-get request :lesson))
     (run-hook-with-args 'horizon-author-request-functions request)))
