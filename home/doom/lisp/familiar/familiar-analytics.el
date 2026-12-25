@@ -121,10 +121,10 @@ reported (else the price list)."
 (defvar-local familiar-analytics--view nil
   "Whose answers are shown: `subscription', `api' or `all'; nil: decide.")
 
-(defun familiar-analytics--view (all)
-  "The view in force, ALL being every request."
+(defun familiar-analytics--view (requests)
+  "The view in force, REQUESTS being all of them."
   (or familiar-analytics--view
-      (let ((recent (last all 50)))
+      (let ((recent (last requests 50)))
         (if (> (* 2 (cl-count-if #'familiar-analytics--subscription-p recent)) (length recent))
             'subscription
           'all))))
@@ -468,8 +468,8 @@ goes on as so far, or nil, and full when that reaches 1, if before the reset."
   "TIME as day and hour, short."
   (format-time-string (if (< (- time (float-time)) 72000) "%R" "%a %R") time))
 
-(defun familiar-analytics--insert-limits (all)
-  "Insert the plan's limits, and what of ALL requests fell into each window."
+(defun familiar-analytics--insert-limits (requests)
+  "Insert the plan's limits, and what of REQUESTS fell into each window."
   (let ((limits (familiar-analytics-limits)) (notes (familiar-analytics--limit-notes)))
     (if (null limits)
         (insert "  Not known yet: an agent tells them with its answers.\n")
@@ -480,7 +480,7 @@ goes on as so far, or nil, and full when that reaches 1, if before the reset."
                      #'familiar-analytics--worth
                      (seq-filter (lambda (r) (and (familiar-analytics--subscription-p r)
                                                   (>= (float-time (familiar-analytics--req-time r)) began)))
-                                 all)))
+                                 requests)))
                (other (and familiar-analytics-other-work-function
                            (ignore-errors (funcall familiar-analytics-other-work-function began))))
                (history (cl-loop for (_ window used) in notes when (equal window (plist-get l :window)) collect used)))
@@ -506,9 +506,9 @@ goes on as so far, or nil, and full when that reaches 1, if before the reset."
             (insert (make-string 17 ?\s) (familiar-analytics--spark (last history 60))
                     (propertize "  as it was reported\n" 'face 'shadow))))))))
 
-(defun familiar-analytics-plan-insights (all reqs)
+(defun familiar-analytics-plan-insights (requests reqs)
   "What to do about the plan: like `familiar-analytics-insights', with a worth.
-ALL is every request, REQS the subscription's in the range."
+REQUESTS is every request, REQS the subscription's in the range."
   (let (out)
     (dolist (l (familiar-analytics-limits))
       (let ((used (plist-get l :used)) (left (- (plist-get l :resets) (float-time))))
@@ -533,7 +533,7 @@ ALL is every request, REQS the subscription's in the range."
                                               (time-less-p week (familiar-analytics--req-time r))
                                               ;; A task sent to the API by name is meant.
                                               (not (eq (alist-get (familiar-analytics--req-task r) (bound-and-true-p familiar-task-via)) 'api))))
-                             all))
+                             requests))
            (cost (familiar-analytics--sum #'familiar-analytics--req-cost paid)))
       (when (> cost 0.01)
         (push (list 'recommend (format "%s was still billed over the API this week" (familiar-analytics--usd cost))
