@@ -176,6 +176,8 @@ Its buffer is bound to `document'."
   "The manual names every command, key and option there is, and no other."
   (require 'strata-forget)
   (require 'strata-blame)
+  (require 'strata-evil)
+  (require 'strata-menu)
   (let ((text (with-temp-buffer
                 (insert-file-contents (expand-file-name "doc/strata.org" (file-name-directory (locate-library "strata"))))
                 (buffer-string)))
@@ -208,6 +210,32 @@ Its buffer is bound to `document'."
           (ert-info ((format "%s exists" symbol)) (should (or (fboundp symbol) (boundp symbol)))))))))
 
 ;;; strata-timeline-test.el ends here
+
+(ert-deftest strata-evil/keys-are-sound ()
+  "Each key is given once, to a command there is, and hides none that begins with it."
+  (require 'strata-evil) (require 'strata-commit) (require 'strata-timeline) (require 'strata-mouse)
+  (pcase-dolist (`(,_ ,mode ,map . ,keys) strata-evil-keys)
+    (ert-info ((symbol-name mode))
+      (should (keymapp (symbol-value map)))
+      (should (equal (mapcar #'car keys) (delete-dups (mapcar #'car keys))))
+      ;; Evil's prefixes stay prefixes.
+      (dolist (prefix '("g" "z" "Z" "[" "]" "y")) (should-not (assoc prefix keys)))
+      (dolist (evils '("gg" "G" "zz" "zt" "zb" ":")) (should-not (assoc evils keys)))
+      (let ((made (make-sparse-keymap)))
+        (pcase-dolist (`(,key . ,command) keys)
+          (ert-info (key)
+            (should (commandp command))
+            (define-key made (kbd (strata-evil--spaced key)) command)))))))
+
+(ert-deftest strata-menu/keys-are-those-of-the-views ()
+  "The menu teaches keys that work without it."
+  (require 'strata-menu) (require 'strata-timeline)
+  (dolist (suffix (transient-suffixes 'strata-menu))
+    (let ((key (oref suffix key)) (command (oref suffix command)))
+      (unless (or (member key '("h" "=" "Q" "u" "m")) (string-prefix-p "transient-" (symbol-name command)))
+        (ert-info ((format "%s %s" key command))
+          (should (cl-some (lambda (map) (eq command (lookup-key map (kbd key))))
+                           (list strata-list-mode-map strata-timeline-mode-map))))))))
 
 (ert-deftest strata-timeline/colours-stay-when-older-ones-come ()
   "An older agent gets a colour of its own, the others keep theirs."

@@ -65,12 +65,18 @@
 
 ;;;; The list
 
+(autoload 'strata-list-timeline "strata-timeline" nil t)
+(autoload 'strata-mouse-copy "strata-mouse" nil t)
+(declare-function strata-menu "strata-menu")
+
 (defvar strata-list-mode-map
   (let ((map (make-sparse-keymap)))
     (pcase-dolist (`(,key . ,command)
                    '(("u" . strata-take-back) ("U" . strata-take-back-since)
                      ("x" . strata-take-back-place) ("s" . strata-take-back-section)
-                     ("m" . strata-mark) ("n" . strata-next-place) ("p" . strata-previous-place)
+                     ("m" . strata-mark) ("n" . next-line) ("p" . previous-line)
+                     ("TAB" . strata-next-place) ("<backtab>" . strata-previous-place)
+                     ("w" . strata-mouse-copy) ("T" . strata-list-timeline)
                      ("t" . strata-as-it-was) ("d" . strata-diff) ("a" . strata-everywhere)
                      ("v" . strata-versions) ("c" . strata-list-commit)
                      ("g" . strata-refresh) ("+" . strata-more) ("?" . strata-help)
@@ -294,9 +300,10 @@ With a prefix argument EVERYWHERE, the turns in all documents."
   (info "(strata)"))
 
 (defun strata-help ()
-  "Explain the keys and the colours."
+  "Show what can be done, in groups, each with its key."
   (interactive nil strata-list-mode)
-  (describe-mode))
+  (require 'strata-menu)
+  (strata-menu))
 
 ;;;; The preview, in the text itself
 

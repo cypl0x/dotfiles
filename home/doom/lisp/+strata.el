@@ -176,10 +176,11 @@ three times within a minute the rest stays out, and you are told."
 
 (defvar strata-commit-projects)
 (defvar strata-commit-announce-function)
-(defvar strata-commit-mode-map)
 (defvar evil-snipe-disabled-modes)
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
 (declare-function evil-make-overriding-map "ext:evil-core" (keymap &optional state copy))
+(declare-function strata "strata")
+(declare-function strata-evil-setup "strata-evil")
 
 (defun +strata-commits-proposed (root _buffer)
   "Tell that commits for ROOT are proposed."
@@ -192,12 +193,58 @@ three times within a minute the rest stays out, and you are told."
 
 (map! :leader :desc "Sort all changes into commits" "g c s" #'strata-commit)
 
-(with-eval-after-load 'strata-commit
-  (when (fboundp 'evil-make-overriding-map)
-    (evil-set-initial-state 'strata-commit-mode 'normal)
-    (evil-make-overriding-map strata-commit-mode-map 'normal)
-    (with-eval-after-load 'evil-snipe
-      (add-to-list 'evil-snipe-disabled-modes 'strata-commit-mode))))
+;;;; Keys
+
+;; Evil's, as the package proposes them.
+(autoload 'strata-evil-setup "strata-evil")
+(autoload 'strata-menu-take-back "strata-menu" nil t)
+(with-eval-after-load 'evil (strata-evil-setup))
+
+(defun +strata/timeline-of-all ()
+  "Show the turns in all documents."
+  (interactive)
+  (strata t))
+
+;; From any buffer; V for versions.  SPC U is the short way to the list.
+(map! :leader
+      (:prefix ("v" . "versions, authors (strata)")
+       :desc "Timeline: who changed what"     "v" #'strata-timeline
+       :desc "Undo by turn, as a list"        "u" #'strata
+       :desc "Turns in all documents"         "a" #'+strata/timeline-of-all
+       :desc "Who wrote this line, on/off"    "l" #'+strata/toggle-blame
+       :desc "The story of this line"         "L" #'strata-blame
+       :desc "Versions of the project"        "p" #'strata-versions
+       :desc "Sort all changes into commits"  "c" #'strata-commit
+       :desc "Is the record right?"           "C" #'+strata/check
+       :desc "Recording on/off"               "R" #'strata-record-mode
+       :desc "Manual"                         "?" #'strata-info))
+
+;; In strata's own views SPC m has the same as their letters, named.
+(map! :map (strata-list-mode-map strata-timeline-mode-map) :localleader
+        :desc "Menu" "m" #'strata-help
+        (:prefix ("u" . "take back")
+         :desc "This turn, or the marked" "u" #'strata-menu-take-back
+         :desc "Only this place"          "p" #'strata-take-back-place
+         :desc "Only this section"        "s" #'strata-take-back-section
+         :desc "This author's since then" "a" #'strata-take-back-since)
+        (:prefix ("s" . "show")
+         :desc "All documents, or this"   "a" #'strata-everywhere
+         :desc "Look further back"        "m" #'strata-more
+         :desc "List, or timeline"        "l" #'strata-list-timeline)
+        :desc "Diff"                      "d" #'strata-diff
+        :desc "As it was then"            "t" #'strata-as-it-was
+        :desc "Copy what it wrote"        "y" #'strata-mouse-copy
+        :desc "Versions of the project"   "v" #'strata-versions
+        :desc "Sort into commits"         "c" #'strata-list-commit
+        :desc "Manual"                    "i" #'strata-info)
+
+(map! :map strata-timeline-mode-map :localleader
+      :desc "Conversation"            "o" #'strata-timeline-session
+      :desc "Play from here to now"   "P" #'strata-timeline-play
+      :desc "Make it like this again" "r" #'strata-timeline-restore
+      :desc "Whose turns"             "f" #'strata-timeline-filter
+      :desc "With these words"        "/" #'strata-timeline-search
+      :desc "Cards, or one line each" "z" #'strata-timeline-zoom)
 
 (defun +strata-agent-directories ()
   "Where agents are at work: they also write with tools of their own."
@@ -217,11 +264,7 @@ three times within a minute the rest stays out, and you are told."
 (defvar evil-normal-state-cursor)
 (defvar strata-timeline-session-function)
 (defvar strata-list-mode-map)
-(defvar strata-view-mode-map)
-(declare-function strata-view-quit "strata")
-(declare-function strata-view-restore "strata")
 (declare-function strata-backend-mode "strata-backend")
-(declare-function evil-normalize-keymaps "ext:evil-core" (&optional state))
 
 (defun +strata--no-cursor-p (&rest _)
   "Non-nil in the timeline, which has no cursor to hide or to bring back."
@@ -234,18 +277,7 @@ three times within a minute the rest stays out, and you are told."
     (when (fboundp f) (advice-add f :before-until #'+strata--no-cursor-p))))
 
 (with-eval-after-load 'strata
-  (+strata-compile)
-  (when (fboundp 'evil-make-overriding-map)
-    (evil-set-initial-state 'strata-list-mode 'normal)
-    ;; Its letters are its own; j, k and the like stay Evil's.
-    (evil-make-overriding-map strata-list-mode-map 'normal)
-    (define-key strata-list-mode-map "T" #'strata-list-timeline)
-    ;; There g is the beginning of other keys.
-    (map! :map strata-list-mode-map :n "gr" #'strata-refresh)
-    (map! :map strata-view-mode-map :n "q" #'strata-view-quit :n "r" #'strata-view-restore)
-    (add-hook 'strata-view-mode-hook #'evil-normalize-keymaps)
-    (with-eval-after-load 'evil-snipe
-      (add-to-list 'evil-snipe-disabled-modes 'strata-list-mode))))
+  (+strata-compile))
 
 (defun +strata--session-directory (session)
   "Where the conversation SESSION of Claude Code was held, or nil."
@@ -277,15 +309,9 @@ three times within a minute the rest stays out, and you are told."
 (with-eval-after-load 'strata-timeline
   (+strata-compile)
   (setq strata-timeline-session-function #'+strata-session)
-  (when (fboundp 'evil-make-overriding-map)
-    (evil-set-initial-state 'strata-timeline-mode 'normal)
-    (evil-make-overriding-map strata-timeline-mode-map 'normal)
-    (map! :map strata-timeline-mode-map :n "gr" #'strata-refresh)
-    ;; The chosen card is shown as such; a cursor would frame the picture.
-    (add-hook 'strata-timeline-mode-hook
-              (lambda () (setq-local evil-normal-state-cursor (list nil))))
-    (with-eval-after-load 'evil-snipe
-      (add-to-list 'evil-snipe-disabled-modes 'strata-timeline-mode))))
+  ;; The chosen card is shown as such; a cursor would frame the picture.
+  (add-hook 'strata-timeline-mode-hook
+            (lambda () (setq-local evil-normal-state-cursor (list nil)))))
 
 ;;;; Who wrote this line (strata-blame.el)
 

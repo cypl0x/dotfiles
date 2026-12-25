@@ -77,9 +77,12 @@ lists the turns in all documents.
   by itself when its end comes near, until the row "The record begins here".
 - strata-everywhere (a) :: Change between this document and all documents.
 - strata-go (RET) :: Go to the place shown.
-- strata-next-place (n), strata-previous-place (p) :: Show the next or the
+- strata-next-place (TAB), strata-previous-place (<backtab>) :: Show the next or the
   previous place this turn changed.
-- strata-help (?) :: Explain the keys.
+- strata-list-timeline (T) :: Show the timeline, or from there the list.
+- strata-mouse-copy (w) :: Copy what the turn wrote.
+- strata-help (?) :: Show all that can be done as a menu, each with its key;
+  the keys work without the menu too.
 - strata-info (i) :: Open this manual.
 - strata-quit (q) :: Close the list.  The preview goes as well.
 
@@ -154,7 +157,7 @@ but these closes the card:
 #+attr_texinfo: :table-type ftable :indic command
 - strata-take-back (u) :: Take back the turn, or all marked ones.  On a turn
   that is taken back: bring it back.
-- strata-take-back-place (x) :: Only the place shown.  =n= and =p= choose it.
+- strata-take-back-place (x) :: Only the place shown.  =TAB= and =S-TAB= choose it.
 - strata-take-back-section (s) :: Only what is in this section of an Org
   file, or in this function.
 - strata-take-back-since (U) :: All this author did here, from this turn on.
@@ -204,12 +207,12 @@ All keys of the list work here too, and these:
 
 #+attr_texinfo: :table-type ftable :indic command
 - strata-timeline :: Open the timeline of this document.
-- strata-timeline-next (j), strata-timeline-previous (k) :: The next older
-  or newer card.
+- strata-timeline-next (n), strata-timeline-previous (p) :: The next older
+  or newer card; =j= and =k= do the same.
 - strata-timeline-left (h), strata-timeline-right (l) :: Your side, or that
   of the agents.
-- strata-timeline-next-same (J), strata-timeline-previous-same (K) :: The
-  next older or newer turn of the same author.
+- strata-timeline-next-same (M-n), strata-timeline-previous-same (M-p) :: The
+  next older or newer turn of the same author; also =J= and =K=.
 - strata-timeline-take-back (u) :: Take back the card, or the marked ones.
 - strata-timeline-mark (m) :: Mark a card.
 - strata-timeline-restore (r) :: Make the document again what it was after
@@ -224,7 +227,32 @@ All keys of the list work here too, and these:
 - strata-timeline-larger (C-+), strata-timeline-smaller (C--) :: Larger or
   smaller cards; the smallest are one line for each turn.
 - strata-timeline-to-list (L) :: Back to the plain list; =T= does the same.
-- strata-list-timeline (T) :: In the list: show the timeline.
+
+** Evil
+
+Evil's keys are optional:
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'evil
+  (require 'strata-evil)
+  (strata-evil-setup))
+#+end_src
+
+The letters above work in normal state then.  What Evil begins with =g=, =z=,
+=Z=, =[= and =]= stays, so =gg=, =G=, =zz= and =C-d= move as everywhere.
+These differ from the list above, as in evil-collection:
+
+- =j=, =k=, =h=, =l= :: The next older or newer card, your side, theirs.
+- =gj=, =gk=, =]]=, =[[= :: The next older or newer turn of the same author.
+- =n=, =N=, =p=, =TAB=, =S-TAB= :: The next or previous place it changed.
+- =gr= :: Read again.
+- =za=, =zo=, =zc= :: Cards or lines; cards; lines.
+- =yy= :: Copy what the turn wrote.
+- =g?=, =ZZ=, =ZQ= :: The menu; close.
+
+- strata-evil-setup :: Bind these keys in all of strata's views.
+- strata-evil-cards, strata-evil-lines :: What =zo= and =zc= do.
+- strata-menu, strata-menu-take-back :: What =?= shows, and =u= in it.
 
 ** The mouse
 
