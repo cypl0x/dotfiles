@@ -9,6 +9,8 @@
 ;;
 ;;   SPC U                      who changed what here; u takes it back
 ;;                              (C-u: in all documents)
+;;                              T there: the same as a timeline, drawn
+;;   M-x strata-timeline        you and the agents side by side along the time
 ;;   M-x strata-record-mode     off and on again
 ;;   M-x strata-record-status   what is recorded, and what it costs
 ;;   M-x +strata/check          is the record right?  plays all of it back
@@ -181,6 +183,11 @@ Doom loads these files as source, which is three times as slow here."
 
 (map! :leader :desc "Undo by turn: who changed what" "U" #'strata)
 
+(autoload 'strata-timeline "strata-timeline" nil t)
+(autoload 'strata-list-timeline "strata-timeline" nil t)
+(defvar strata-timeline-mode-map)
+(defvar evil-normal-state-cursor)
+(defvar strata-timeline-session-function)
 (defvar strata-list-mode-map)
 (defvar strata-view-mode-map)
 (declare-function strata-view-quit "strata")
@@ -194,12 +201,37 @@ Doom loads these files as source, which is three times as slow here."
     (evil-set-initial-state 'strata-list-mode 'normal)
     ;; Its letters are its own; j, k and the like stay Evil's.
     (evil-make-overriding-map strata-list-mode-map 'normal)
+    (define-key strata-list-mode-map "T" #'strata-list-timeline)
     ;; There g is the beginning of other keys.
     (map! :map strata-list-mode-map :n "gr" #'strata-refresh)
     (map! :map strata-view-mode-map :n "q" #'strata-view-quit :n "r" #'strata-view-restore)
     (add-hook 'strata-view-mode-hook #'evil-normalize-keymaps)
     (with-eval-after-load 'evil-snipe
       (add-to-list 'evil-snipe-disabled-modes 'strata-list-mode))))
+
+(defun +strata-session (who time)
+  "Show the conversation of WHO, an author, or what it said at TIME."
+  (let* ((session (plist-get who :session))
+         (buffer (cl-find-if (lambda (buffer)
+                               (and (eq 'agent-shell-mode (buffer-local-value 'major-mode buffer))
+                                    (equal session (alist-get :id (alist-get :session (buffer-local-value 'agent-shell--state buffer))))))
+                             (buffer-list))))
+    (cond (buffer (pop-to-buffer buffer)
+                  (message "The turn was at %s" (format-time-string "%F %H:%M" time)))
+          (t (user-error "That conversation is not open; its session is %s" session)))))
+
+(with-eval-after-load 'strata-timeline
+  (+strata-compile)
+  (setq strata-timeline-session-function #'+strata-session)
+  (when (fboundp 'evil-make-overriding-map)
+    (evil-set-initial-state 'strata-timeline-mode 'normal)
+    (evil-make-overriding-map strata-timeline-mode-map 'normal)
+    (map! :map strata-timeline-mode-map :n "gr" #'strata-refresh)
+    ;; The chosen card is shown as such; a cursor would frame the picture.
+    (add-hook 'strata-timeline-mode-hook
+              (lambda () (setq-local evil-normal-state-cursor (list nil))))
+    (with-eval-after-load 'evil-snipe
+      (add-to-list 'evil-snipe-disabled-modes 'strata-timeline-mode))))
 
 (defun +strata/check ()
   "Play the whole record back in another Emacs and show whether it is right.

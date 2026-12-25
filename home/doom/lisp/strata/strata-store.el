@@ -367,6 +367,13 @@ beginning of the text."
                  "SELECT who, count(*) FROM step WHERE doc = ? AND seq > ? AND seq <= ? AND ins IS NOT NULL GROUP BY who"
                  (list doc from to)))
 
+(defun strata-store-moves (store doc most)
+  "The newest MOST edits of DOC in STORE, oldest first, without their text.
+Each is (SEQ POS DELETED INSERTED), the last two lengths."
+  (nreverse (sqlite-select (strata-store-handle store)
+                           "SELECT seq, pos, length(del), length(ins) FROM step WHERE doc = ? AND ins IS NOT NULL ORDER BY seq DESC LIMIT ?"
+                           (list doc most))))
+
 (defun strata-store-step-before (store doc time)
   "The number of the last step of DOC in STORE before TIME, or 0."
   (or (caar (sqlite-select (strata-store-handle store)

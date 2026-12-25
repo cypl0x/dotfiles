@@ -153,9 +153,23 @@
   "The document of BUFFER or the target."
   (with-current-buffer (or buffer strata--target) (strata-document)))
 
+(defvar-local strata--refresh-function #'strata--refresh-list
+  "Reads the turns again and shows them.")
+
+(defvar-local strata--newest-function (lambda () (goto-char (point-min)))
+  "Goes to the newest turn.")
+
 (defun strata-refresh ()
   "Read the turns again."
   (interactive nil strata-list-mode)
+  (funcall strata--refresh-function))
+
+(defun strata--window ()
+  "The window with the turns, as a list or a timeline."
+  (or (get-buffer-window "*strata*") (get-buffer-window "*strata timeline*")))
+
+(defun strata--refresh-list ()
+  "Read the turns again and list them."
   (let* ((store (strata--store)) (inhibit-read-only t)
          (doc (and (not strata--everywhere) (strata-doc-id (strata--document))))
          (pairs (and doc (strata--pairs store doc))) (line (line-number-at-pos)))
@@ -460,7 +474,7 @@ ACT non-nil: also if it was left out after something was taken back."
       (strata--count :taken-seconds (- (float-time) (car strata--opened))))
     (goto-char (point-min))
     (strata-refresh)
-    (goto-char (point-min))
+    (funcall strata--newest-function)
     ;; After a part, what is left of the turn is the first line: one goes
     ;; on there with the next place.  Else the preview would only confuse.
     (if part (strata--moved)
@@ -625,23 +639,26 @@ That is the Org heading, or the function."
       (goto-char (point-min))
       (pop-to-buffer (current-buffer) '((display-buffer-use-some-window) (inhibit-same-window . t))))))
 
+(defun strata--make-text (text)
+  "Make the current buffer's text TEXT, by changing only what differs."
+  (barf-if-buffer-read-only)
+  (save-restriction
+    (widen)
+    (let ((differences (strata-differences (buffer-substring-no-properties 1 (point-max)) text)))
+      (unless differences (user-error "The text is like this already"))
+      (undo-boundary)
+      (with-undo-amalgamate
+        (save-excursion
+          (pcase-dolist (`(,pos ,del ,ins) (reverse differences))
+            (goto-char pos) (insert ins) (delete-region (point) (+ (point) (length del))))))
+      (undo-boundary))))
+
 (defun strata-view-restore ()
   "Make the text what is shown here again; that is an edit like any other."
   (interactive nil strata-view-mode)
   (let ((text (buffer-substring-no-properties 1 (point-max))) (name (buffer-name)) (buffer strata--viewed))
     (unless (buffer-live-p buffer) (user-error "Its buffer is gone"))
-    (with-current-buffer buffer
-      (barf-if-buffer-read-only)
-      (save-restriction
-        (widen)
-        (let ((differences (strata-differences (buffer-substring-no-properties 1 (point-max)) text)))
-          (unless differences (user-error "The text is like this already"))
-          (undo-boundary)
-          (with-undo-amalgamate
-            (save-excursion
-              (pcase-dolist (`(,pos ,del ,ins) (reverse differences))
-                (goto-char pos) (insert ins) (delete-region (point) (+ (point) (length del))))))
-          (undo-boundary))))
+    (with-current-buffer buffer (strata--make-text text))
     (strata-view-quit)
     (message "%s is like %s again; u in SPC U or undo takes that back" (buffer-name buffer) name)))
 
@@ -705,7 +722,7 @@ write a version of the whole project into a directory you name."
   "Close the text as it was and go back to the list."
   (interactive nil strata-view-mode)
   (quit-window t)
-  (when-let* ((window (get-buffer-window "*strata*")))
+  (when-let* ((window (strata--window)))
     (select-window window)
     (strata-refresh)
     (strata--moved)))
