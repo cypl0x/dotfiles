@@ -33,6 +33,11 @@ in {
   # These are tools that Doom packages shell out to at runtime.
   # The Doom config itself lives in home/doom/ and is linked via home/doom.nix.
   home.packages = with pkgs; [
+    # strata (lisp/strata/): what holds a password is not sent to a model;
+    # an encrypted copy of the projects
+    gitleaks
+    restic
+
     # well-formed (lisp/well-formed/): offline synonyms at point (SPC P s), `wn`
     wordnet
 
