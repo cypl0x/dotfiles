@@ -478,9 +478,17 @@ A circle among them is cut somewhere."
          (names (mapcar (lambda (n) (plist-get n :id)) nodes))
          (pairs (mapcar (lambda (e) (cons (plist-get e :from) (plist-get e :to))) edges))
          (cell (horizon-ui--cell)) (cw (car cell)) (ch (cdr cell))
-         (box-h (round (* 1.9 ch)))
-         (box-w (lambda (item) (+ (* cw (string-width (or (plist-get item :label) (plist-get item :id)))) (* 2 cw))))
          (width (horizon-ui--pixels context))
+         (circle (eq (horizon-ui-prop node :layout 'layers) 'circle))
+         (layers (unless circle (horizon-ui--layers names pairs)))
+         ;; A label takes as many lines as its column leaves it room for, so
+         ;; that boxes neither run into each other nor out of the picture.
+         (room (if circle 22 (max 8 (- (floor (/ width (float (max 1 (length layers))) cw)) 5))))
+         (lines (lambda (item) (or (horizon-ui-wrap (or (plist-get item :label) (plist-get item :id) "") room)
+                                   (list ""))))
+         (box-w (lambda (item) (+ (* cw (apply #'max 1 (mapcar #'string-width (funcall lines item)))) (* 2 cw))))
+         (box-h (lambda (item) (round (* ch (+ 0.85 (* 1.05 (length (funcall lines item))))))))
+         (tall (apply #'max (round (* 1.9 ch)) (mapcar box-h nodes)))
          (place (make-hash-table :test #'equal))
          height parts areas
          (front (horizon-ui--front)) (back (horizon-ui--back)) (muted (horizon-ui--muted))
@@ -489,20 +497,19 @@ A circle among them is cut somewhere."
          (near (and lit (cons lit (cl-loop for (from . to) in pairs
                                            when (equal from lit) collect to
                                            when (equal to lit) collect from)))))
-    (if (eq (horizon-ui-prop node :layout 'layers) 'circle)
+    (if circle
         (let* ((count (max 1 (length nodes)))
                (radius (min (* 0.36 width) (max 90 (* count 0.42 (apply #'max (mapcar box-w nodes)))))))
-          (setq height (round (+ (* 2 radius) box-h 30)))
+          (setq height (round (+ (* 2 radius) tall 30)))
           (cl-loop for item in nodes for n from 0
                    do (let ((angle (- (* 2 float-pi (/ n (float count))) (/ float-pi 2))))
                         (puthash (plist-get item :id)
                                  (cons (+ (/ width 2.0) (* radius (cos angle)))
                                        (+ (/ height 2.0) (* radius (sin angle))))
                                  place))))
-      (let* ((layers (horizon-ui--layers names pairs))
-             (most (apply #'max 1 (mapcar #'length layers)))
-             (step-x (/ width (float (length layers))))
-             (step-y (* 2.6 ch)))
+      (let* ((most (apply #'max 1 (mapcar #'length layers)))
+             (step-x (/ width (float (max 1 (length layers)))))
+             (step-y (+ tall (* 0.7 ch))))
         (setq height (round (+ (* most step-y) 16)))
         (cl-loop for layer in layers for column from 0
                  do (cl-loop for name in layer for row from 0
@@ -517,9 +524,11 @@ A circle among them is cut somewhere."
       (dolist (edge edges)
         (when-let* ((from (gethash (plist-get edge :from) place))
                     (to (gethash (plist-get edge :to) place)))
-          (let* ((a (horizon-ui--clip (car from) (cdr from) (funcall box-w (item (plist-get edge :from))) box-h
+          (let* ((a (horizon-ui--clip (car from) (cdr from) (funcall box-w (item (plist-get edge :from)))
+                                      (funcall box-h (item (plist-get edge :from)))
                                       (car to) (cdr to)))
-                 (b (horizon-ui--clip (car to) (cdr to) (+ 6 (funcall box-w (item (plist-get edge :to)))) (+ 6 box-h)
+                 (b (horizon-ui--clip (car to) (cdr to) (+ 6 (funcall box-w (item (plist-get edge :to))))
+                                      (+ 6 (funcall box-h (item (plist-get edge :to))))
                                       (car from) (cdr from)))
                  (strong (and lit (or (equal lit (plist-get edge :from)) (equal lit (plist-get edge :to))))))
             (add (format "<line x1=\"%.1f\" y1=\"%.1f\" x2=\"%.1f\" y2=\"%.1f\" stroke=\"%s\" stroke-width=\"%s\" opacity=\"%s\"%s/>"
@@ -534,7 +543,10 @@ A circle among them is cut somewhere."
                      (horizon-ui--text mx (+ my (* 0.25 ch)) words muted "middle" (* 0.62 ch))))))))
       (dolist (entry nodes)
         (let* ((name (plist-get entry :id)) (at (gethash name place))
-               (w (funcall box-w entry)) (colour (horizon-ui--tone-colour (plist-get entry :tone)))
+               (w (funcall box-w entry)) (h (funcall box-h entry)) (words (funcall lines entry))
+               ;; Plain, said outright, is the quiet one among coloured nodes.
+               (colour (if (eq (plist-get entry :tone) 'plain) muted
+                         (horizon-ui--tone-colour (plist-get entry :tone))))
                (is-lit (horizon-ui-lit-p node context name)) (is-chosen (equal chosen name))
                (dim (and lit (not (member name near))))
                (area (horizon-ui-spot context node :sub name :act (list 'set id name)
@@ -544,15 +556,18 @@ A circle among them is cut somewhere."
                                                     (or (plist-get entry :info) ""))
                                       :does "choose it")))
           (add (format "<rect x=\"%.1f\" y=\"%.1f\" width=\"%d\" height=\"%d\" rx=\"7\" fill=\"%s\" stroke=\"%s\" stroke-width=\"%s\" opacity=\"%s\"/>"
-                       (- (car at) (/ w 2.0)) (- (cdr at) (/ box-h 2.0)) w box-h
+                       (- (car at) (/ w 2.0)) (- (cdr at) (/ h 2.0)) w h
                        (horizon-ui-mix back colour (cond (is-chosen 0.5) (is-lit 0.38) (t 0.18)))
                        (if (or is-lit is-chosen) front colour) (if (or is-lit is-chosen) "2.5" "1.5")
                        (if dim "0.4" "1"))
                (format "<g opacity=\"%s\">%s</g>" (if dim "0.5" "1")
-                       (horizon-ui--text (car at) (+ (cdr at) (* 0.26 ch)) (or (plist-get entry :label) name)
-                                         front "middle" nil (and is-chosen "bold"))))
-          (setq areas (nconc (horizon-ui--area (- (car at) (/ w 2.0)) (- (cdr at) (/ box-h 2.0))
-                                               (+ (car at) (/ w 2.0)) (+ (cdr at) (/ box-h 2.0)) area)
+                       (cl-loop for line in words for n from 0
+                                concat (horizon-ui--text
+                                        (car at)
+                                        (+ (cdr at) (* ch (+ 0.26 (* 1.05 (- n (/ (1- (length words)) 2.0))))))
+                                        line front "middle" nil (and is-chosen "bold")))))
+          (setq areas (nconc (horizon-ui--area (- (car at) (/ w 2.0)) (- (cdr at) (/ h 2.0))
+                                               (+ (car at) (/ w 2.0)) (+ (cdr at) (/ h 2.0)) area)
                              areas)))))
     (list (horizon-ui-picture (string-join (nreverse parts)) width height areas context))))
 
