@@ -697,9 +697,10 @@ while it is in sight."
                                (horizon-model-label)
                                (if horizon-effort (format ", thinking %s" horizon-effort) ""))))
        (:type text :props (:text ,(pcase (length flying)
-                                    (0 "*The model is asked for nothing right now*")
-                                    (1 "*The model is asked for one thing right now*")
-                                    (n (format "*The model is asked for %d things at once*" n)))))
+                                    ;; Not all of it is the model's: a PDF is set here.
+                                    (0 "*Nothing is being made right now*")
+                                    (1 "*One thing is being made right now*")
+                                    (n (format "*%d things are being made at once*" n)))))
        ;; Each moves by itself: the time, how far by what such a thing took
        ;; before, and what the model has written so far.
        ,@(mapcar (lambda (request)
@@ -708,7 +709,7 @@ while it is in sight."
                              ,@(when-let* ((usual (horizon-author-usual (plist-get request :what)))) (list :usual usual))
                              :tell ,(lambda () (horizon-author-telling request))
                              :info ,(format "%s characters were sent to %s" (horizon--tokens (plist-get request :sent))
-                                            (horizon-model-label (plist-get request :model))))))
+                                            (horizon-author-by request)))))
                  flying)
        (:type text :props (:text "*Courses that are not whole yet*"))
        ,@(if (null courses)
@@ -751,7 +752,7 @@ while it is in sight."
            `((:type table
               :props (:columns ("What" "Model" "Took" "First word" "In" "Out" "Cached" "")
                       :rows ,(mapcar (lambda (request)
-                                       (list (plist-get request :what) (horizon-model-label (plist-get request :model))
+                                       (list (plist-get request :what) (horizon-author-by request)
                                              (horizon--span (plist-get request :seconds))
                                              (if-let* ((first (plist-get request :first-token))) (horizon--span first) "")
                                              (horizon--tokens (plist-get request :input))

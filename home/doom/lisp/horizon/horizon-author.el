@@ -182,7 +182,9 @@ The request is one of `horizon-author--requests'.")
 :count, :flying, :failed, :seconds, :input, :output, :cached, :equivalent.
 A request may also be an event of the log."
   (let ((count 0) (flying 0) (failed 0) (seconds 0.0) (input 0) (output 0) (cached 0) (equivalent 0.0))
-    (dolist (request (or requests horizon-author--requests))
+    ;; Work of this machine is no request to the model: it is not counted here.
+    (dolist (request (seq-remove (lambda (request) (plist-get request :local))
+                                 (or requests horizon-author--requests)))
       (cl-incf count)
       (pcase (plist-get request :state)
         ('flying (cl-incf flying))
@@ -223,9 +225,33 @@ WHAT is a request's :what; the middle one of the last twenty that came back."
   "What the model does about REQUEST right now, in a few words."
   (let ((model (horizon-model-label (plist-get request :model)))
         (written (or (plist-get request :written) 0)))
-    (if (zerop written) (format "%s thinks" model)
+    (cond
+     ((plist-get request :local) "on this machine, without the model")
+     ((zerop written) (format "%s thinks" model))
+     (t
       (format "%s has written %s characters" model
-              (if (< written 1000) (number-to-string written) (format "%.1fk" (/ written 1000.0)))))))
+              (if (< written 1000) (number-to-string written) (format "%.1fk" (/ written 1000.0))))))))
+
+(defun horizon-author-by (request)
+  "Who does REQUEST, in words: the model's label, or this machine."
+  (if (plist-get request :local) "this machine" (horizon-model-label (plist-get request :model))))
+
+(defun horizon-author-work-began (what)
+  "Note that WHAT begins, work of this machine that takes a while; return it.
+It stands with the requests to the model, marked :local, so that whatever
+shows what is being made shows it too; it is no request and costs nothing."
+  (let ((work (list :what what :state 'flying :started (float-time) :local t
+                    :model nil :sent 0 :written 0 :first nil :seconds nil :why nil)))
+    (push work horizon-author--requests)
+    (run-hook-with-args 'horizon-author-request-functions work)
+    work))
+
+(defun horizon-author-work-ended (work ok &optional why)
+  "Note that WORK, begun by `horizon-author-work-began', ended, OK or not; WHY not."
+  (plist-put work :state (if ok 'done 'failed))
+  (plist-put work :seconds (- (float-time) (plist-get work :started)))
+  (plist-put work :why (and (not ok) (or why "it did not work")))
+  (run-hook-with-args 'horizon-author-request-functions work))
 
 (defun horizon-author--familiar (prompt system callback)
   "Send PROMPT with SYSTEM by familiar's agent backend; CALLBACK gets the answer."

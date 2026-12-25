@@ -1108,6 +1108,16 @@ THEN is called with the PDF's file, or with nil and why."
                      (funcall then (and ok pdf)
                               (and (not ok) "LaTeX did not make a PDF of it"))))))))
 
+(defun horizon--set-pdf (org then)
+  "Set the Org file ORG as a PDF by `horizon-pdf-function'; THEN as there.
+It is noted as work under way, so that what shows what is being made shows
+this too: LaTeX takes its time, and nothing else says so."
+  (let ((work (horizon-author-work-began "the PDF of what was written")))
+    (funcall horizon-pdf-function org
+             (lambda (pdf &optional why)
+               (horizon-author-work-ended work (and pdf t) why)
+               (funcall then pdf why)))))
+
 (defun horizon--write-reading (course kind &optional wish)
   "Have something written to read at length for COURSE, of the KIND named.
 It becomes an Org file of the learner's, set as a PDF where the kind asks
@@ -1153,7 +1163,7 @@ for one, and is listed with the course's introduction from then on."
                          (progn (horizon--open-reading one)
                                 (message "Horizon: written: %s" title))
                        (message "Horizon: written: %s; it is being set as a PDF" title)
-                       (funcall horizon-pdf-function file
+                       (horizon--set-pdf file
                                 (lambda (pdf why)
                                   (let ((one (if pdf (append one (list :pdf pdf)) one)))
                                     (when pdf (keep one))
@@ -1294,6 +1304,16 @@ answers that beforehand: `with' or `without'."
 Org, not Markdown: the first line is `#+title: …`; headings with stars; tables with bars; code in `#+begin_src LANGUAGE` blocks; lists with dashes; =verbatim= and ~code~ for keys and names; no bold for emphasis in running text. Say nothing you are not sure of; where the learner should check something on their own machine, say how. Return ONLY the document: no words before or after it, no fences around it."
   "What the model is told when it writes something to read.")
 
+(defconst horizon--material-pdf
+  "\n\nThis document is set as a PDF with LaTeX by itself as soon as you are done, and the PDF is what the learner opens: write nothing about how to export it or how to make the PDF, and no section that is left out of the export. Write for the page: a title, sections, tables where they say it shorter. Mathematical signs only inside formulas, as LaTeX commands between \\( and \\); in code blocks only ASCII characters (-> and forall, not arrows and signs), since the font of the code has no others."
+  "What the model is told in addition when what it writes is set as a PDF.")
+
+(defun horizon--asks-for-pdf-p (wish)
+  "Non-nil if WISH asks for what is written to be a PDF: \"as a PDF\".
+The word alone is not enough: a cheat sheet on reading PDF files is no PDF."
+  (let ((case-fold-search t))
+    (string-match-p "\\b\\(?:as\\|als\\|in\\|into\\|to\\)\\(?: an?\\| eine?[mns]?\\)? pdf\\b" wish)))
+
 (defvar horizon-session)
 
 (defun horizon--material-about ()
@@ -1317,22 +1337,27 @@ Org, not Markdown: the first line is `#+title: …`; headings with stars; tables
     (expand-file-name (concat name ".org") horizon-material-directory)))
 
 ;;;###autoload
-(defun horizon-write-material (wish &optional about)
+(defun horizon-write-material (wish &optional about pdf)
   "Have something to read written, as you ask for it in WISH.
 An article, a cheat sheet, snippets, a worked example, a glossary: say
 what, and on what.  It is an Org file of yours from then on, there
 without a model.  In a lesson it is written for that lesson unless you
-say otherwise; ABOUT is what is told about where you are."
-  (interactive (list (horizon-prompt-read "Something to read (what, on what): ")))
+say otherwise; ABOUT is what is told about where you are.
+With PDF non-nil, or when WISH asks for one (\"as a PDF\", or @pdf in the
+prompt), it is set as a PDF with LaTeX when it is written, and the PDF is
+what opens."
+  (interactive (let ((wish (horizon-prompt-read "Something to read (what, on what; @pdf for a PDF): ")))
+                 (list wish nil (plist-get horizon-prompt-said :pdf))))
   (when (string-blank-p wish) (user-error "Nothing asked for"))
   (let ((about (or about (horizon--material-about)))
-        (wishes (horizon-pref :wishes)))
+        (wishes (horizon-pref :wishes))
+        (pdf (or pdf (horizon--asks-for-pdf-p wish))))
     (horizon-author-send
              (string-join (delq nil (list (concat "Write for me: " wish)
                                           about
                                           (and wishes (format "How I learn best: %s" wishes))))
                           "\n\n")
-             horizon--material-system
+             (if pdf (concat horizon--material-system horizon--material-pdf) horizon--material-system)
              (lambda (text why)
                (if (not (and (stringp text) (not (string-blank-p text))))
                    (message "Horizon: nothing was written: %s" (or why "no answer"))
@@ -1348,10 +1373,21 @@ say otherwise; ABOUT is what is told about where you are."
                         (coding-system-for-write 'utf-8-unix))
                    (make-directory horizon-material-directory t)
                    (with-temp-file file (insert text "\n"))
-                   (horizon-log :what 'material :title title :chars (length text))
-                   (display-buffer (find-file-noselect file))
-                   (message "Horizon: written: %s (%s)" title (abbreviate-file-name file))))))
-    (message "Horizon: it is being written; it opens beside when it is there")))
+                   (horizon-log :what 'material :title title :chars (length text) :pdf (and pdf t))
+                   (if (not pdf)
+                       (progn (display-buffer (find-file-noselect file))
+                              (message "Horizon: written: %s (%s)" title (abbreviate-file-name file)))
+                     (message "Horizon: written: %s; it is being set as a PDF" title)
+                     (horizon--set-pdf
+                      file
+                      (lambda (made why)
+                        ;; No PDF: what was written is there all the same.
+                        (display-buffer (find-file-noselect (or made file)))
+                        (message (if made "Horizon: the PDF is there: %s"
+                                   "Horizon: no PDF (%s); the Org file is open instead")
+                                 (if made (abbreviate-file-name made) why)))))))))
+    (message (if pdf "Horizon: it is being written, then set as a PDF; it opens beside when it is there"
+               "Horizon: it is being written; it opens beside when it is there"))))
 
 ;;;###autoload
 (defun horizon-open-material ()

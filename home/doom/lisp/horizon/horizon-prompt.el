@@ -15,6 +15,7 @@
 ;;     @region          what is selected where you came from goes along
 ;;     @lang:LANGUAGE   the language everything is written in
 ;;     @scope:SIZE      how large a course is to be
+;;     @pdf             something to read is set as a PDF
 ;;   C-c m / e / f      pick a model, an effort, a file
 ;;   C-r        an earlier prompt;  M-p / M-n  through them
 ;;   C-c ?      all of this, said
@@ -36,7 +37,7 @@
 (defvar horizon-prompt-said nil
   "What the keywords of the prompt read last said, a plist.
 :model, :effort, :scope (names), :lang (a string), :files, :buffers,
-:region (non-nil: asked for) and :material (the text of all that goes
+:region and :pdf (non-nil: asked for) and :material (the text of all that goes
 along, or nil).")
 
 (defcustom horizon-prompt-file-limit 400000
@@ -59,7 +60,8 @@ along, or nil).")
     ("buffer" "a buffer goes along as material" horizon-prompt--buffers)
     ("region" "what is selected where you came from goes along" nil)
     ("lang" "the language everything is written in" horizon-prompt--languages)
-    ("scope" "how large a course is to be" horizon-prompt--scopes))
+    ("scope" "how large a course is to be" horizon-prompt--scopes)
+    ("pdf" "something to read is set as a PDF and opened when it is there" nil))
   "The keywords of a prompt: a name, what it does, and what can follow it.
 What follows is a function returning the candidates, `file', or nil when
 the word stands alone.")
@@ -114,7 +116,8 @@ no keyword stays where it is."
           ("buffer" (if (and value (not (string-empty-p value)))
                         (setq said (plist-put said :buffers (append (plist-get said :buffers) (list value))))
                       (user-error "@buffer: which buffer?")))
-          ("region" (setq said (plist-put said :region t))))
+          ("region" (setq said (plist-put said :region t)))
+          ("pdf" (setq said (plist-put said :pdf t))))
         (setq rest (concat (substring rest 0 from) (substring rest to))
               start (max 0 (1- from)))))
     (cons (string-trim (replace-regexp-in-string "[ \t]\\{2,\\}" " " rest)) said)))

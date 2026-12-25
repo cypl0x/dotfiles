@@ -586,7 +586,7 @@ none, one or several wait; the view shows all of it; a progress bar is a place."
         (horizon-author--familiar "p" horizon-author--outline-system #'ignore)
         (should (equal '(many . 2) (horizon-indicator-state)))
         (should (string-search " 2" (horizon-indicator-string)))
-        (should (string-search "2 things at once" (horizon-indicator-words)))
+        (should (string-search "2 things are being made at once" (horizon-indicator-words)))
         ;; Under the mouse: one line, however much there is, so that the echo
         ;; area does not grow and push the mode line away from the mouse.
         (let ((tooltip-mode nil))
@@ -607,7 +607,7 @@ none, one or several wait; the view shows all of it; a progress bar is a place."
         (should-not problems)
         (with-current-buffer horizon-home-buffer
           (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-            (dolist (words '("2 things at once" "an icon" "the plan of a course" "large" "Courses that are not whole yet" "Since the beginning"))
+            (dolist (words '("2 things are being made at once" "an icon" "the plan of a course" "large" "Courses that are not whole yet" "Since the beginning"))
               (should (string-search words text)))))
         ;; One comes back with what it took, the other fails.
         (funcall (nth 1 callbacks) "{}" (list :tokens '(:input 12400 :output 950 :cached 8000) :seconds 41.0
@@ -628,7 +628,7 @@ none, one or several wait; the view shows all of it; a progress bar is a place."
         (should-not problems)
         (with-current-buffer horizon-home-buffer
           (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-            (dolist (words '("asked for nothing right now" "12.4k" "950" "8.0k" "41 s" "failed: no" "$0.25"))
+            (dolist (words '("Nothing is being made right now" "12.4k" "950" "8.0k" "41 s" "failed: no" "$0.25"))
               (should (string-search words text)))))
         ;; Looked at: the mark of the failure goes.
         (cl-letf (((symbol-function 'horizon-progress) #'ignore)) (horizon-indicator-open))
@@ -1233,6 +1233,56 @@ again and left out, one that is wanted now is not asked for twice."
       (let ((part (horizon-author--material material "Hoisting the mainsail")))
         (should (string-search "mainsail" part))
         (should-not (string-search "anchor is" part))))))
+
+(ert-deftest horizon/something-to-read-is-a-pdf-when-asked ()
+  (require 'horizon-prompt)
+  (horizon-views-test--with
+    (let* ((sent nil) (set nil) (shown nil) (seen nil) (why-not nil)
+           (horizon-author--requests nil)
+           (horizon-author-request-functions
+            (list (lambda (request) (push (cons (plist-get request :state) (plist-get request :local)) seen))))
+           (horizon-material-directory (expand-file-name "read/" root))
+           (horizon-pdf-function (lambda (org then)
+                                   ;; While it is set, it stands with what is under way.
+                                   (let ((work (car horizon-author--requests)))
+                                     (should (plist-get work :local))
+                                     (should (eq 'flying (plist-get work :state)))
+                                     (should (equal "this machine" (horizon-author-by work)))
+                                     (should (string-search "without the model" (horizon-author-telling work))))
+                                   (push org set)
+                                   (if why-not (funcall then nil why-not)
+                                     (let ((pdf (concat (file-name-sans-extension org) ".pdf")))
+                                       (with-temp-file pdf (insert "%PDF"))
+                                       (funcall then pdf nil)))))
+           (horizon-author-function (lambda (prompt system callback)
+                                      (push (cons prompt system) sent)
+                                      (funcall callback "#+title: Knots at a glance\n\n* Bowline\nA loop.\n" nil))))
+      (cl-letf (((symbol-function 'display-buffer) (lambda (buffer &rest _) (push (buffer-file-name buffer) shown))))
+        ;; Asked for in the words, or by the keyword.
+        (should (horizon--asks-for-pdf-p "A cheat sheet on knots as a PDF"))
+        (should (horizon--asks-for-pdf-p "knots, als PDF"))
+        (should-not (horizon--asks-for-pdf-p "how to read PDF files"))
+        (should (plist-get (cdr (horizon-prompt-parse "knots @pdf")) :pdf))
+        (should (equal "knots" (car (horizon-prompt-parse "knots @pdf"))))
+        ;; Without it nothing is set and the Org file opens.
+        (horizon-write-material "A cheat sheet on knots" "")
+        (should-not set)
+        (should (string-suffix-p ".org" (car shown)))
+        (should-not (string-search "set as a PDF" (cdr (car sent))))
+        ;; With it the model is told, the PDF is set and is what opens.
+        (horizon-write-material "A cheat sheet on knots as a PDF" "")
+        (should (= 1 (length set)))
+        (should (string-search "set as a PDF" (cdr (car sent))))
+        (should (string-suffix-p ".pdf" (car shown)))
+        (should (equal '((done . t) (flying . t)) seen))
+        ;; It is no request to the model: nothing of it is counted.
+        (should (zerop (plist-get (horizon-author-usage) :count)))
+        ;; No PDF: what was written opens all the same, and the work is told as failed.
+        (setq why-not "no lualatex")
+        (horizon-write-material "knots" "" t)
+        (should (string-suffix-p ".org" (car shown)))
+        (should (eq 'failed (plist-get (car horizon-author--requests) :state)))
+        (should (equal "no lualatex" (plist-get (car horizon-author--requests) :why)))))))
 
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here
