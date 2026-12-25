@@ -646,6 +646,12 @@ first check; a goal shows the way there."
                                errors)
                        '((2 5 2 10) (4 4 5 4) (1 1 1 4))))))))
 
+(ert-deftest well-formed/a-text-without-a-paragraph-has-no-findings ()
+  ;; An Org file with only a title: every check of it failed.
+  (well-formed-test--with #'org-mode "#+title: Only a title\n"
+    (should-not (well-formed-check))
+    (should-not (plist-get (well-formed-report-data) :sentences))))
+
 (ert-deftest well-formed/a-large-buffer-waits-for-idle-time ()
   (well-formed-test--with #'text-mode well-formed-test--three-paragraphs
     (let ((well-formed-check-at-once-size 10))

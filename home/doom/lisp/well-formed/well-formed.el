@@ -757,7 +757,8 @@ next call goes on from there instead of starting over."
     ;; What needs the whole document, one function a slice at most (two of
     ;; them take about a second on a megabyte).  Kept with the paragraphs
     ;; they were found in, so the slice after a pause does not ask again.
-    (unless (eq (car well-formed--doc-found) paras)
+    ;; Without a paragraph PARAS is nil, and so is the car of nothing yet.
+    (unless (and well-formed--doc-found (eq (car well-formed--doc-found) paras))
       (setq well-formed--doc-found (list paras)))
     (dolist (fn well-formed-document-functions)
       (let ((known (assq fn (cdr well-formed--doc-found))))
