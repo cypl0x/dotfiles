@@ -83,9 +83,15 @@ nil leaves it to the agent.  `horizon-select-effort' sets and remembers it."
   (or horizon-model (cdr (car (last (bound-and-true-p familiar-models))))))
 
 (defun horizon-model-label (&optional model)
-  "MODEL, or the one Horizon asks now, in words for the learner."
-  (let ((id (or model (horizon-model-id))))
-    (or (nth 1 (assq id horizon-models)) (and id (symbol-name id)) "none")))
+  "MODEL, or the one Horizon asks now, in words for the learner.
+MODEL is a name as a symbol or, as the backend reports it, as a string,
+which may say more than the name (a date, a window)."
+  (let* ((id (or model (horizon-model-id)))
+         (name (and id (format "%s" id))))
+    (or (nth 1 (assq (and name (intern name)) horizon-models))
+        (and name (nth 1 (seq-find (lambda (entry) (string-prefix-p (symbol-name (car entry)) name))
+                                   horizon-models)))
+        name "none")))
 
 (defcustom horizon-author-lisp t
   "Non-nil: the model may put Emacs Lisp into lessons and define parts.
@@ -112,7 +118,9 @@ the answer as text, or nil and a word on why.")
 (defvar horizon-author--requests nil
   "What the model was asked in this Emacs, newest first.
 Each a plist: :what (in words), :state (`flying', `done' or `failed'),
-:started, :model, :sent (characters); once it ended also :seconds,
+:started, :model, :sent (characters), :written (characters of the answer
+that came so far) and :first (when the first of them came); once it ended
+also :seconds,
 :first-token, :input, :output and :cached (tokens), :equivalent (what it
 would cost at the prices of the paid interface), :why (it failed).")
 
@@ -142,7 +150,8 @@ The request is one of `horizon-author--requests'.")
 (defun horizon-author--began (prompt system)
   "Note that PROMPT with SYSTEM is sent now; return the request."
   (let ((request (list :what (horizon-author--purpose system) :state 'flying :started (float-time)
-                       :model (horizon-model-id) :sent (+ (length prompt) (length system)))))
+                       :model (horizon-model-id) :sent (+ (length prompt) (length system))
+                       :written 0 :first nil)))
     (push request horizon-author--requests)
     (when-let* ((rest (nthcdr 199 horizon-author--requests))) (setcdr rest nil))
     (run-hook-with-args 'horizon-author-request-functions request)
@@ -187,6 +196,37 @@ A request may also be an event of the log."
     (list :count count :flying flying :failed failed :seconds seconds
           :input input :output output :cached cached :equivalent equivalent)))
 
+(defun horizon-author-usual (what)
+  "How many seconds the model usually takes for WHAT, or nil if none came yet.
+WHAT is a request's :what; the middle one of the last twenty that came back."
+  (let ((took (append
+               (cl-loop for request in horizon-author--requests
+                        when (and (equal what (plist-get request :what)) (eq (plist-get request :state) 'done)
+                                  (numberp (plist-get request :seconds)))
+                        collect (plist-get request :seconds))
+               (cl-loop for event in (reverse (ignore-errors (horizon-log-events)))
+                        when (and (eq (plist-get event :what) 'request) (equal what (plist-get event :purpose))
+                                  (plist-get event :ok) (numberp (plist-get event :seconds)))
+                        collect (plist-get event :seconds)))))
+    (when took
+      (let ((sorted (sort (seq-take took 20) #'<)))
+        (nth (/ (length sorted) 2) sorted)))))
+
+(defun horizon-author-waiting (&optional what)
+  "The requests that wait for the model, oldest first; with WHAT, those for it."
+  (reverse (seq-filter (lambda (request)
+                         (and (eq (plist-get request :state) 'flying)
+                              (or (null what) (equal what (plist-get request :what)))))
+                       horizon-author--requests)))
+
+(defun horizon-author-telling (request)
+  "What the model does about REQUEST right now, in a few words."
+  (let ((model (horizon-model-label (plist-get request :model)))
+        (written (or (plist-get request :written) 0)))
+    (if (zerop written) (format "%s thinks" model)
+      (format "%s has written %s characters" model
+              (if (< written 1000) (number-to-string written) (format "%.1fk" (/ written 1000.0)))))))
+
 (defun horizon-author--familiar (prompt system callback)
   "Send PROMPT with SYSTEM by familiar's agent backend; CALLBACK gets the answer."
   (unless (or (fboundp 'familiar-request) (require 'familiar nil t))
@@ -194,14 +234,21 @@ A request may also be an event of the log."
   (unless (fboundp 'familiar-agent-available-p) (require 'familiar-agent nil t))
   (unless (and (fboundp 'familiar-agent-available-p) (familiar-agent-available-p))
     (user-error "The agent backend of familiar is not available; nothing was sent"))
-  (let ((request (horizon-author--began prompt system)))
+  (let ((request (horizon-author--began prompt system)) pieces)
     (condition-case err
-        (familiar-request prompt :task 'horizon :via 'agent :system system :silent t
+        ;; In pieces, so that one sees it being written while one waits.
+        (familiar-request prompt :task 'horizon :via 'agent :system system :silent t :stream t
                           :model (horizon-model-id) :effort horizon-effort
                           :callback (lambda (response info)
-                                      (cond ((stringp response)
+                                      (cond ((and (stringp response) (not (plist-member info :tokens)))
+                                             (push response pieces)
+                                             (unless (plist-get request :first) (plist-put request :first (float-time)))
+                                             (plist-put request :written (+ (plist-get request :written) (length response))))
+                                            ;; The end; or all of it at once, from a backend that does not write in pieces.
+                                            ((or (eq response t) (stringp response))
+                                             (when (stringp response) (push response pieces))
                                              (horizon-author--ended request t info)
-                                             (funcall callback response nil))
+                                             (funcall callback (apply #'concat (nreverse pieces)) nil))
                                             ((null response)
                                              (horizon-author--ended request nil info)
                                              (funcall callback nil (format "%s" (or (plist-get info :status)

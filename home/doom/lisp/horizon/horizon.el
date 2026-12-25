@@ -309,6 +309,11 @@ For what arrives from the model while the learner is somewhere else.")
 (defvar-local horizon--waiting nil
   "What the home buffer waits for while it shows \"One moment\"; else nil.")
 
+(defvar-local horizon--overview nil
+  "The function that drew the overview the home buffer shows; else nil.
+So that an overview that keeps itself up to date never draws itself over
+what was shown after it: a wait, an introduction, the home view.")
+
 (defun horizon--show (tree &optional host keep)
   "Show TREE in the home buffer with HOST.
 It is shown from its top, unless KEEP says that it is the view that was
@@ -319,7 +324,7 @@ there, drawn again."
       (setq horizon-ui-host
             (or host (list :emit #'horizon--home-emit :bar #'horizon--home-bar
                            :menu #'horizon-ask-menu))
-            horizon--waiting nil)
+            horizon--waiting nil horizon--overview nil)
       (unless horizon--in-place (pop-to-buffer-same-window buffer))
       (horizon-ui-set-tree tree))
     (unless keep (horizon--to-top))
@@ -442,16 +447,33 @@ model.  It goes on beside your work; you are told when it is done."
              (message "Horizon: composing the %d lessons of \"%s\" that are missing; you are told when they are there"
                       (- (plist-get outlook :all) (plist-get outlook :ready)) (plist-get course :title))))))
 
-(defun horizon--waiting-tree (title words)
-  `(:type stack :children
-    ((:type heading :props (:text ,title))
-     (:type callout :props (:tone note :title "One moment" :text ,words)))))
+(defun horizon--waiting-tree (title words &optional what)
+  "The view of a wait for TITLE, with WORDS on what happens.
+WHAT is what the model is asked for, as a request's :what says it: the wait
+then shows the time, how long such a thing usually takes, and what the
+model does at the moment."
+  (let ((since (float-time)))
+    `(:type stack :children
+      ((:type heading :props (:text ,title))
+       (:type callout :props (:tone note :title "One moment" :text ,words))
+       (:type activity
+        :props (:label ,(if what (concat "Making " what) "Working")
+                :since ,since
+                ,@(when-let* ((usual (and what (horizon-author-usual what)))) (list :usual usual))
+                ;; The request is sent after the wait is shown: looked for each time.
+                :tell ,(lambda ()
+                         (when-let* ((request (car (last (seq-filter (lambda (request) (>= (plist-get request :started) (- since 1)))
+                                                                    (horizon-author-waiting what))))))
+                           (horizon-author-telling request)))
+                :info "It goes on while you do something else here; it opens by itself when it is there"
+                :action (emit progress) :does "every request, its time and its tokens"))))))
 
-(defun horizon--wait (title words)
+(defun horizon--wait (title words &optional what)
   "Show that TITLE is being made, with WORDS; return what stands for the wait.
-`horizon--arrived' takes that when the thing is there."
+WHAT as for `horizon--waiting-tree'.  `horizon--arrived' takes what is
+returned when the thing is there."
   (let ((token (list title)))
-    (horizon--show (horizon--waiting-tree title words))
+    (horizon--show (horizon--waiting-tree title words what))
     (with-current-buffer horizon-home-buffer
       (setq-local horizon--home-shown nil horizon--waiting token))
     token))
@@ -485,7 +507,8 @@ A wait never stays behind as if something were still being made."
            (horizon-session-start course lesson))
           (t (let ((token (horizon--wait
                            (plist-get lesson :title)
-                           "This lesson is being composed for you. That takes a minute or two; it opens by itself.")))
+                           "This lesson is being composed for you. That takes a minute or two; it opens by itself."
+                           "a lesson")))
                ;; Ahead of the others, and not twice if it is on its way.
                (horizon-author-want
                 course lesson
@@ -598,7 +621,8 @@ Whoever writes a question tends to write the right option first."
     (puthash (plist-get intake :topic) answers (plist-get (horizon-state) :profile))
     (horizon-save)
     (setq token (horizon--wait (plist-get intake :topic)
-                               "Your course is being planned. Then all of its lessons are composed, so that nothing waits while you learn: you can begin as soon as the first is ready, and are told when the whole course is there."))
+                               "Your course is being planned. Then all of its lessons are composed, so that nothing waits while you learn: you can begin as soon as the first is ready, and are told when the whole course is there."
+                               "the plan of a course"))
     (horizon-author-outline
      request answers scope wishes
      (lambda (course why)
@@ -630,7 +654,7 @@ package as they are in this Emacs."
                            (plist-get (horizon-state) :profile))
                   (string-join (seq-take lines 3) "\n\n"))))
     (when (string-blank-p request) (user-error "Nothing to learn"))
-    (let ((token (horizon--wait request "Thinking about what to ask you…")))
+    (let ((token (horizon--wait request "Thinking about what to ask you…" "the questions before a course")))
       (horizon-author-intake
        request known
        (lambda (intake why)

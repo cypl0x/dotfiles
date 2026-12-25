@@ -795,6 +795,86 @@ together decide a third, or for a pattern over rows and columns."
                         (when-let* ((note (horizon-ui-value node :note context)))
                           (propertize (format "%s" note) 'face 'horizon-ui-dim)))))))
 
+;;;; activity: something that is being made right now
+
+(defun horizon-ui-span (seconds)
+  "SECONDS as one says them while watching: 41 s, 2 min 5 s, 14 min."
+  (let ((seconds (max 0 (round seconds))))
+    (cond ((< seconds 60) (format "%d s" seconds))
+          ((< seconds 600) (format "%d min %d s" (/ seconds 60) (mod seconds 60)))
+          (t (format "%d min" (round seconds 60.0))))))
+
+(defun horizon-ui-activity-line (label since usual width now)
+  "One line that says LABEL is being made since SINCE, as it stands at NOW.
+A sign that turns, a bar, and the time.  With USUAL, the seconds such a
+thing takes, the bar fills up to there (never quite: only the thing itself
+ends it); without, a piece of it walks to and fro.
+The line is WIDTH columns wide, whatever it says."
+  (let* ((beat (floor (* 5 now)))
+         (elapsed (max 0 (- now since)))
+         (about (and (numberp usual) (> usual 0)
+                     (if (< usual 90) (format "%d s" (round usual)) (format "%d min" (round usual 60.0)))))
+         (cells (max 8 (min 30 (- width (string-width label) 34))))
+         (bar (if (and (numberp usual) (> usual 0))
+                  (let ((full (round (* cells (min 0.95 (/ elapsed (float usual)))))))
+                    (concat (propertize (make-string full ?━) 'face 'horizon-ui-good)
+                            (propertize (make-string (- cells full) ?─) 'face 'horizon-ui-dim)))
+                (let* ((piece 4) (room (max 1 (- cells piece)))
+                       (step (mod beat (* 2 room)))
+                       (at (if (< step room) step (- (* 2 room) step))))
+                  (concat (propertize (make-string at ?─) 'face 'horizon-ui-dim)
+                          (propertize (make-string piece ?━) 'face 'horizon-ui-accent)
+                          (propertize (make-string (- cells piece at) ?─) 'face 'horizon-ui-dim)))))
+         (time (cond ((not about) (horizon-ui-span elapsed))
+                     ((<= elapsed usual) (format "%s of about %s" (horizon-ui-span elapsed) about))
+                     (t (format "%s, usually %s" (horizon-ui-span elapsed) about))))
+         (line (concat (propertize (string (aref "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" (mod beat 10))) 'face 'horizon-ui-accent)
+                       " " label "  " bar "  "
+                       (propertize time 'face 'horizon-ui-dim))))
+    (truncate-string-to-width line width nil ?\s "…")))
+
+(horizon-ui-define activity
+    "Something that is being made right now: a sign that turns, a bar and
+the time since it began, all moving while it is in sight.  For a wait, so
+that nothing looks as if it stood still."
+  :group figure
+  :props ((label string "What is being made, in a few words." :required t)
+          (since number "When it began, in seconds since 1970; without it, when this was drawn.")
+          (usual number "How many seconds such a thing usually takes, if that is known.")
+          (tell any "For views that know more: a function of no arguments returning words to add now.")
+          (info string "Words for the echo area under the mouse: more about it.")
+          (action action "What a click on it does, if anything.")
+          (does string "Words for what a click does.")
+          (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
+  :draw (lambda (node context)
+          (let* ((label (format "%s" (horizon-ui-prop node :label "")))
+                 (since (let ((s (horizon-ui-prop node :since))) (if (numberp s) s (float-time))))
+                 (usual (horizon-ui-prop node :usual))
+                 (tell (horizon-ui-prop node :tell))
+                 (width (max 30 (plist-get context :width)))
+                 (info (horizon-ui-prop node :info))
+                 (action (horizon-ui-prop node :action))
+                 (now (lambda () (horizon-ui-activity-line label since usual width (float-time))))
+                 ;; A line of its own for what a view knows beside: it comes and changes.
+                 (more (and (functionp tell)
+                            (lambda ()
+                              (truncate-string-to-width
+                               (propertize (concat "  " (or (ignore-errors (funcall tell)) "")) 'face 'horizon-ui-dim)
+                               width nil ?\s "…"))))
+                 (line (funcall now)))
+            (horizon-ui-animate)
+            ;; What stands in the buffer is the line as it was drawn; the
+            ;; timer shows the line of the moment in its place.
+            (delq nil
+                  (list (propertize (if (or info action)
+                                        (horizon-ui-live line node :act action :plain t :title label
+                                                         :info (and info (format "%s" info))
+                                                         :does (horizon-ui-prop node :does)
+                                                         :menu (horizon-ui-prop node :menu))
+                                      line)
+                                    'horizon-ui-moving now)
+                        (and more (propertize (funcall more) 'horizon-ui-moving more)))))))
+
 ;;;; drawing: a picture drawn freely, still or moving
 
 (defvar horizon-ui--animation nil "The timer that moves the drawings, while one is in sight.")
@@ -804,7 +884,9 @@ together decide a third, or for a pattern over rows and columns."
 (defun horizon-ui-animate ()
   "Let what has frames move from now on, while it is in sight.
 A line with the property `horizon-ui-frames', a list of images, shows one
-after the other, each for `horizon-ui-every' seconds (0.6 without)."
+after the other, each for `horizon-ui-every' seconds (0.6 without).  A line
+with the property `horizon-ui-moving', a function, shows what that returns,
+asked five times a second."
   (unless (or horizon-ui--animation noninteractive)
     (setq horizon-ui--animation (run-with-timer 0.1 0.1 #'horizon-ui--animate))))
 
@@ -829,6 +911,16 @@ after the other, each for `horizon-ui-every' seconds (0.6 without)."
                   (with-silent-modifications
                     (put-text-property at stop 'horizon-ui-frame n)
                     (put-text-property at stop 'display (nth n frames))))
+                (setq at stop)))
+            ;; What says itself anew: the words of the moment in place of the line.
+            (setq at (window-start window))
+            (while (and at (< at end)
+                        (setq at (text-property-not-all at end 'horizon-ui-moving nil)))
+              (let ((stop (or (next-single-property-change at 'horizon-ui-moving nil end) end)))
+                (setq found t)
+                (when (cl-evenp horizon-ui--tick)
+                  (when-let* ((words (ignore-errors (funcall (get-text-property at 'horizon-ui-moving)))))
+                    (with-silent-modifications (put-text-property at stop 'display words))))
                 (setq at stop)))
             (set-buffer-modified-p modified)))))
     (unless found

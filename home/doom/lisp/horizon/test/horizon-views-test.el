@@ -1066,5 +1066,79 @@ again and left out, one that is wanted now is not asked for twice."
       (should-not (horizon--composing-nodes (horizon-course "garden")))
       (should (cl-every #'horizon-lesson-ready-p (horizon-course-lessons (horizon-course "garden")))))))
 
+(ert-deftest horizon/a-wait-moves-and-says-how-far ()
+  ;; "One moment" stood still for minutes and looked like a freeze.
+  ;; The line of an activity: it differs from moment to moment and keeps its width.
+  (let ((one (horizon-ui-activity-line "Making a lesson" 100.0 120 80 141.0))
+        (two (horizon-ui-activity-line "Making a lesson" 100.0 120 80 141.4))
+        (late (horizon-ui-activity-line "Making a lesson" 100.0 120 80 300.0))
+        (unknown (horizon-ui-activity-line "Working" 100.0 nil 80 141.0))
+        (unknown-later (horizon-ui-activity-line "Working" 100.0 nil 80 142.0)))
+    (should (string-search "41 s of about 2 min" one))
+    (should-not (equal one two))
+    (should (string-search "3 min 20 s, usually 2 min" late))
+    ;; It never looks finished before it is.
+    (should (string-search "─" late))
+    (should (string-search "41 s" unknown))
+    (should-not (string-search "about" unknown))
+    (should-not (equal (substring unknown 2) (substring unknown-later 2)))
+    (dolist (line (list one two late unknown)) (should (= 80 (string-width line)))))
+  (horizon-views-test--with
+    (let ((horizon-author--requests nil) (horizon-model nil) (horizon-effort nil)
+          (horizon-author-function #'horizon-author--familiar)
+          callbacks heard)
+      (defvar familiar-models)
+      (cl-letf (((symbol-function 'familiar-agent-available-p) (lambda (&rest _) t))
+                ((symbol-function 'familiar-request)
+                 (lambda (_prompt &rest keys)
+                   (should (plist-get keys :stream))
+                   (push (plist-get keys :callback) callbacks))))
+        (let ((familiar-models '((deep . large))))
+          ;; Nothing came back yet: no usual time, the model thinks.
+          (should-not (horizon-author-usual "an icon"))
+          (horizon-author--familiar "p" horizon-author--icon-system (lambda (answer _why) (setq heard answer)))
+          (let ((request (car (horizon-author-waiting "an icon"))))
+            (should request)
+            (should (equal "large thinks" (horizon-author-telling request)))
+            ;; The backend names the model as text, sometimes with more behind the name.
+            (let ((horizon-models '((some-model "Some" ""))))
+              (should (equal "Some" (horizon-model-label "some-model")))
+              (should (equal "Some" (horizon-model-label "some-model-20260101")))
+              (should (equal "other" (horizon-model-label "other"))))
+            ;; It arrives in pieces: how much is there is known while it flies.
+            (funcall (car callbacks) "{\"a\":" '(:backend agent))
+            (funcall (car callbacks) " 1}" '(:backend agent))
+            (should-not heard)
+            (should (= 8 (plist-get request :written)))
+            (should (equal "large has written 8 characters" (horizon-author-telling request)))
+            (funcall (car callbacks) t (list :tokens '(:input 10 :output 4 :cached 0) :seconds 30.0))
+            (should (equal "{\"a\": 1}" heard))
+            (should-not (horizon-author-waiting)))
+          ;; What it took is what the next one of its kind is measured by.
+          (should (= 30.0 (horizon-author-usual "an icon")))
+          ;; The wait shows it, and moves: a line that says itself anew.
+          (horizon-progress)
+          (horizon--wait "Beds" "The course is being planned." "an icon")
+          (should-not problems)
+          (with-current-buffer horizon-home-buffer
+            (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+              (dolist (words '("One moment" "Making an icon" "of about 30 s"))
+                (should (string-search words text)))
+              ;; No request of its kind flies yet: the second line is there and empty.
+              (should-not (string-search "thinks" text))
+              (dolist (words '("One moment"))
+                (should (string-search words text))))
+            (let ((at (text-property-not-all (point-min) (point-max) 'horizon-ui-moving nil)))
+              (should at)
+              (should (stringp (funcall (get-text-property at 'horizon-ui-moving))))
+              ;; The timer puts the words of the moment in the line's place.
+              (set-window-buffer (selected-window) (current-buffer))
+              ;; The overview that was there before does not draw itself over the wait.
+              (horizon--progress-refresh)
+              (should (string-search "One moment" (buffer-substring-no-properties (point-min) (point-max))))
+              (setq at (text-property-not-all (point-min) (point-max) 'horizon-ui-moving nil))
+              (let ((horizon-ui--tick 1)) (horizon-ui--animate))
+              (should (stringp (get-text-property at 'display))))))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

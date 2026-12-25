@@ -42,6 +42,7 @@
 (declare-function horizon-ask-menu "horizon-ask")
 (defvar horizon-home-buffer)
 (defvar horizon--home-shown)
+(defvar horizon--overview)
 
 (defvar horizon-views--current nil "The function that draws the overview shown.")
 
@@ -120,7 +121,7 @@
          :menu #'horizon-ask-menu)
    ;; Another overview starts at its top; the same one drawn again stays.
    (not new))
-  (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))))
+  (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil horizon--overview draw))))
 
 ;;;; The map of concepts
 
@@ -543,6 +544,8 @@ NAMES is an alist of what KEY holds to the words shown for it."
           :props (:title "Answers by day and hour" :columns ("morning" "noon" "evening") :rows ("Mon" "Tue" "Wed")
                   :values ((2 0 5) (1 3 0) (0 4 6))))
     (progress :type progress :props (:label "Lessons done" :value 3 :max 8))
+    (activity :type activity :props (:label "Making a lesson" :usual 120
+                                     :info "While something is made: it moves, and says how long such a thing takes"))
     (stat :type stat :props (:label "Right at the first try" :value "80 %" :note "8 of 10"))
     (type :type type
           :props (:prompt "Which function gives the first element of a list in Emacs Lisp?" :accept ("car") :code t
@@ -658,8 +661,7 @@ The examples in the descriptions are also sent to the model; these are not.")
 (defun horizon--progress-refresh (&rest _)
   "Draw the view of what is being made again, if it is in sight; else rest."
   (let ((buffer (get-buffer horizon-home-buffer)))
-    (if (and buffer (eq horizon-views--current #'horizon-progress)
-             (not (buffer-local-value 'horizon--home-shown buffer))
+    (if (and buffer (eq (buffer-local-value 'horizon--overview buffer) #'horizon-progress)
              (get-buffer-window buffer t))
         (unless (minibufferp (window-buffer (selected-window)))
           (let ((horizon--in-place t)) (with-current-buffer buffer (horizon-progress))))
@@ -697,14 +699,16 @@ while it is in sight."
                                     (0 "*The model is asked for nothing right now*")
                                     (1 "*The model is asked for one thing right now*")
                                     (n (format "*The model is asked for %d things at once*" n)))))
-       ,@(when flying
-           `((:type table
-              :props (:columns ("What" "Model" "Since" "Sent")
-                      :rows ,(mapcar (lambda (request)
-                                       (list (plist-get request :what) (horizon-model-label (plist-get request :model))
-                                             (horizon--span (- (float-time) (plist-get request :started)))
-                                             (format "%s characters" (horizon--tokens (plist-get request :sent)))))
-                                     flying)))))
+       ;; Each moves by itself: the time, how far by what such a thing took
+       ;; before, and what the model has written so far.
+       ,@(mapcar (lambda (request)
+                   `(:type activity
+                     :props (:label ,(plist-get request :what) :since ,(plist-get request :started)
+                             ,@(when-let* ((usual (horizon-author-usual (plist-get request :what)))) (list :usual usual))
+                             :tell ,(lambda () (horizon-author-telling request))
+                             :info ,(format "%s characters were sent to %s" (horizon--tokens (plist-get request :sent))
+                                            (horizon-model-label (plist-get request :model))))))
+                 flying)
        (:type text :props (:text "*Courses that are not whole yet*"))
        ,@(if (null courses)
              '((:type text :props (:tone dim :text "Every lesson of every course is composed: all of them work without the model.")))
