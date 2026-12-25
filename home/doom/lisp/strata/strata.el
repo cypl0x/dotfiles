@@ -74,7 +74,9 @@
                      ("t" . strata-as-it-was) ("d" . strata-diff) ("a" . strata-everywhere)
                      ("v" . strata-versions) ("c" . strata-list-commit)
                      ("g" . strata-refresh) ("+" . strata-more) ("?" . strata-help)
-                     ("q" . strata-quit) ("RET" . strata-go)))
+                     ("q" . strata-quit) ("RET" . strata-go)
+                     ;; Evil and others have a q of their own.
+                     ("<remap> <quit-window>" . strata-quit)))
       (define-key map (kbd key) command))
     map)
   "Keys in the list of turns.")
@@ -287,6 +289,15 @@ With a prefix argument EVERYWHERE, the turns in all documents."
   (mapc #'delete-overlay (plist-get strata--shown :overlays))
   (setq strata--shown nil))
 
+(defun strata--out-of-sight ()
+  "Remove previews whose list is in no window any more."
+  (let (left)
+    (dolist (buffer (buffer-list))
+      (when (buffer-local-value 'strata--shown buffer)
+        (if (get-buffer-window buffer t) (setq left t)
+          (with-current-buffer buffer (strata--clear)))))
+    (unless left (remove-hook 'window-configuration-change-hook #'strata--out-of-sight))))
+
 (defun strata--chosen ()
   "The turns to act on: the marked ones, or the one at point."
   (or strata--marked (list (strata--turn))))
@@ -340,6 +351,7 @@ A plist: :differences, :stays (places in the buffer) and :takes."
 (defun strata--show (buffer computed turns)
   "Show in BUFFER what was COMPUTED for TURNS."
   (strata--clear)
+  (add-hook 'window-configuration-change-hook #'strata--out-of-sight)
   (let* ((differences (plist-get computed :differences)) overlays
          (gone (mapcar #'cadr differences)) (back (mapcar #'caddr differences)))
     (with-current-buffer buffer

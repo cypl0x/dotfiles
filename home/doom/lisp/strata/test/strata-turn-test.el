@@ -221,6 +221,24 @@
         (set-buffer "*strata*") (strata-quit))
       (want before))))
 
+(ert-deftest strata/turn-preview-gone ()
+  "The preview goes with the list, however that is closed."
+  (strata-turn-test--in
+    (strata-turn-test--as "a" (change "body of one" "one, by a"))
+    (let ((text (current-buffer)))
+      (cl-flet ((shown () (with-current-buffer text (overlays-in (point-min) (point-max)))))
+        (dolist (close (list (lambda () (call-interactively (key-binding [remap quit-window])))
+                             (lambda () (delete-window) (run-hooks 'window-configuration-change-hook))
+                             (lambda () (kill-buffer))))
+          (save-window-excursion
+            (switch-to-buffer text)
+            (strata)
+            (should (shown))
+            (funcall close)
+            (should-not (shown))))
+        (run-hooks 'window-configuration-change-hook)
+        (should-not (memq #'strata--out-of-sight window-configuration-change-hook))))))
+
 (ert-deftest strata/turn-moved-shown ()
   "Text that only moves is not shown as if it were lost."
   (strata-turn-test--in
