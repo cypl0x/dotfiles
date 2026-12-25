@@ -187,6 +187,26 @@
                       (:text "The south bed" :right t :why "Yes.")
                       (:text "The cellar" :why "No sun there at all.")))))
 
+(ert-deftest horizon/pick-options-are-mixed ()
+  "The place of the right option says nothing: it moves with the salt."
+  (let ((firsts nil))
+    (dotimes (salt 12)
+      (horizon-ui-test--with-view (copy-tree horizon-ui-test--pick)
+        (setq horizon-ui-salt salt)
+        (horizon-ui-render)
+        (push (cdr (horizon-ui--key (cddr (cl-find-if (lambda (entry) (eql 1 (plist-get (cddr entry) :digit)))
+                                                      (horizon-ui--places)))))
+              firsts)))
+    (should (> (length (delete-dups firsts)) 1)))
+  ;; A scale keeps the order written.
+  (let ((tree (copy-tree horizon-ui-test--pick)))
+    (horizon-ui-walk tree (lambda (node)
+                            (when (eq (horizon-ui-type node) 'pick)
+                              (plist-put (plist-get node :props) :fixed t))))
+    (horizon-ui-test--with-view tree
+      (should (equal 1 (plist-get (cddr (horizon-ui--place '("q" . 0))) :digit)))
+      (should (equal 3 (plist-get (cddr (horizon-ui--place '("q" . 2))) :digit))))))
+
 (ert-deftest horizon/exercise-pick-by-keys ()
   (let (graded)
     (horizon-ui-test--with-view (copy-tree horizon-ui-test--pick)
@@ -195,7 +215,10 @@
       (horizon-ui-run '(hint "q"))
       (should (string-match-p "Hint 1 of 2" (horizon-ui-test--text)))
       ;; The digit chooses and puts the keyboard on the check; RET checks.
-      (let ((last-command-event ?1)) (horizon-ui-digit))
+      ;; Options are mixed, so the digit is the one shown beside the option.
+      (let ((last-command-event
+             (+ ?0 (plist-get (cddr (horizon-ui--place '("q" . 0))) :digit))))
+        (horizon-ui-digit))
       (should (equal 0 (horizon-ui-held "q")))
       (should (equal '("q" . "check") horizon-ui--focus))
       (horizon-ui-activate)

@@ -53,11 +53,14 @@ PLIST: :chosen, a function of an index, non-nil when that one is chosen;
 :act, a function of an index, the action of a click (nil: none, it is
 locked); :mark, a function of an index: nil, `good' or `bad'; :multi,
 non-nil for boxes instead of rings; :note, a function of an index: words
-shown under the option; :does, words for what a click does."
-  (let ((width (plist-get context :width)) (n -1) block)
-    (dolist (label labels)
-      (cl-incf n)
-      (let* ((chosen (funcall (plist-get plist :chosen) n))
+shown under the option; :does, words for what a click does; :order, the
+indices in the order to show them (the functions above are still given
+the index a label has in LABELS)."
+  (let ((width (plist-get context :width)) (shown -1) block)
+    (dolist (n (or (plist-get plist :order) (number-sequence 0 (1- (length labels)))))
+      (cl-incf shown)
+      (let* ((label (nth n labels))
+             (chosen (funcall (plist-get plist :chosen) n))
              (mark (and (plist-get plist :mark) (funcall (plist-get plist :mark) n)))
              (action (and (plist-get plist :act) (funcall (plist-get plist :act) n)))
              (sign (cond ((eq mark 'good) "✓") ((eq mark 'bad) "✗")
@@ -69,15 +72,15 @@ shown under the option; :does, words for what a click does."
              (first t))
         (dolist (line lines)
           (let ((text (concat (if first
-                                  (concat (if (< n 9) (horizon-ui-key (number-to-string (1+ n))) " ")
+                                  (concat (if (< shown 9) (horizon-ui-key (number-to-string (1+ shown))) " ")
                                           " " sign " ")
                                 "    ")
                               line)))
             (when face (add-face-text-property 0 (length text) face t text))
             (push (if action
                       (horizon-ui-live text node :sub n :act action :plain t
-                                       :digit (and (< n 9) (1+ n))
-                                       :title (format "Option %d" (1+ n))
+                                       :digit (and (< shown 9) (1+ shown))
+                                       :title (format "Option %d" (1+ shown))
                                        :info (substring-no-properties (string-join lines " "))
                                        :text (substring-no-properties label)
                                        :does (or (plist-get plist :does) "choose"))
@@ -553,8 +556,7 @@ depends on another."
                                              (format " %s " (horizon-ui-prop node :placeholder "type here")))
                                            node :act (list 'ask id label)
                                            :face (if (and (stringp held) (not (string-empty-p held)))
-                                                     'horizon-ui-chosen
-                                                   '(horizon-ui-dim horizon-ui-chosen))
+                                                     'horizon-ui-chosen 'horizon-ui-slot)
                                            :title label :info (and (stringp held) held) :does "type"))))))
 
 (horizon-ui-define link

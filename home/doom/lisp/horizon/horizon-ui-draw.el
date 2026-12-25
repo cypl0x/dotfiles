@@ -41,6 +41,10 @@
 (defface horizon-ui-focus '((t :box (:line-width (-2 . -2)) :weight bold))
   "What the keyboard is on.")
 (defface horizon-ui-chosen '((t :inherit (bold highlight))) "What is chosen.")
+;; Quiet, with a line around it: dim words on the colour of what is
+;; chosen could not be read.
+(defface horizon-ui-slot '((t :inherit shadow :box (:line-width (-1 . -1))))
+  "A place that waits to be filled, a button that cannot be pressed yet.")
 (defface horizon-ui-good '((t :inherit success :weight bold)) "Right, done, good.")
 (defface horizon-ui-bad '((t :inherit error :weight bold)) "Wrong, missing.")
 (defface horizon-ui-accent '((t :inherit font-lock-keyword-face)) "What stands out.")

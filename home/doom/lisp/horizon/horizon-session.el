@@ -100,15 +100,27 @@ done), :timer.")
   (if-let* ((entry (horizon-session--entry)))
       (progn
         (clrhash horizon-ui--values)
+        ;; A step that comes once more is mixed anew.
+        (setq horizon-ui-salt (horizon-session--get :shown))
         (horizon-session--set :changed (float-time))
         (horizon-session--set :step-started (float-time))
         (horizon-ui-set-tree (horizon-session--wrap entry))
         (goto-char (point-min))
         (when-let* ((window (get-buffer-window (current-buffer)))) (set-window-start window (point-min)))
-        ;; The keyboard starts on what there is to do.
+        ;; The keyboard starts on what there is to do, when that is in
+        ;; sight.  A step is read from its top: where the first thing to
+        ;; do is further down, the keyboard waits for the first key.
         (setq horizon-ui--focus nil)
         (horizon-ui--step 1 t)
         (when (equal (car horizon-ui--focus) "horizon-progress") (horizon-ui--step 1 t))
+        (when-let* ((window (get-buffer-window (current-buffer)))
+                    ((> (count-lines (point-min) (point)) (- (window-body-height window) 5))))
+          (setq horizon-ui--focus nil)
+          (horizon-ui--show-focus)
+          (horizon-ui--set-header)
+          (goto-char (point-min))
+          (set-window-start window (point-min))
+          (message nil))
         (horizon-session--arm-timer))
     (horizon-session--finish)))
 

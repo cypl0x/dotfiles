@@ -117,6 +117,13 @@ answer to check; :solution, a function of the node that says the answer."
       (when-let* ((graded (plist-get horizon-ui-host :graded)))
         (funcall graded node credit)))))
 
+(horizon-ui-define-action settle (id value)
+  "[\"settle\", ID, VALUE]: the exercise ID holds VALUE and is judged at once.
+For an answer that leaves nothing to think over again, like saying how
+well one knew something."
+  (horizon-ui-hold id value)
+  (funcall (plist-get (alist-get 'check horizon-ui-actions) :run) id))
+
 (horizon-ui-define-action hint (id)
   "[\"hint\", ID]: one more hint of the exercise ID is shown."
   (let ((key (horizon-ui--sub id "hints")))
@@ -205,7 +212,7 @@ answer to check; :solution, a function of the node that says the answer."
          (list (concat
                 (if ready
                     (horizon-ui--button "Check" node "check" (list 'check id) "see how it went")
-                  (propertize " Check " 'face '(horizon-ui-dim horizon-ui-chosen)))
+                  (propertize " Check " 'face 'horizon-ui-slot))
                 (when (< shown (length hints))
                   (concat "  " (horizon-ui--button (if (= shown 0) "Hint" "Another hint") node "hint"
                                                    (list 'hint id) "show a hint"
@@ -236,16 +243,23 @@ Unless EXACT, case and spaces do not matter."
          (cl-flet ((plain (s) (downcase (string-trim (replace-regexp-in-string "[ \t\n]+" " " s)))))
            (string= (plain given) (plain wanted))))))
 
-(defun horizon-ui-shuffled (count seed)
-  "The numbers below COUNT in an order that is always the same for SEED."
-  (let ((state (logand (sxhash-equal seed) #xffffff))
+(defvar-local horizon-ui-salt nil
+  "What a view adds to the seed of every mixing, so that the same
+exercise shown a second time is not mixed the same way.")
+
+(defun horizon-ui-shuffled (count seed &optional plain)
+  "The numbers below COUNT in an order that is always the same for SEED.
+The order written is never the result, unless PLAIN is non-nil: for
+things to put in order it would give the answer away, for options to
+choose from it is as good as any."
+  (let ((state (logand (sxhash-equal (if horizon-ui-salt (list seed horizon-ui-salt) seed)) #xffffff))
         (order (number-sequence 0 (1- count))))
     (cl-loop for n from (1- count) downto 1
              do (setq state (logand (+ (* state 1103515245) 12345) #x7fffffff))
              (let ((other (mod (/ state 65536) (1+ n))))
                (cl-rotatef (nth n order) (nth other order))))
     ;; An order that gives the answer away is no question.
-    (if (and (> count 1) (equal order (number-sequence 0 (1- count))))
+    (if (and (not plain) (> count 1) (equal order (number-sequence 0 (1- count))))
         (append (cdr order) (list (car order)))
       order)))
 
@@ -266,6 +280,8 @@ did not teach."
                                  (why text "Shown to who chose it: the mistake behind it, or why it holds.")))
                    "The options, two to five." :required t)
           (many boolean "Several are right and all of them are to be chosen." :default nil)
+          (fixed boolean "The options are shown in the order written: for a scale or a sequence.
+Otherwise they are mixed each time, so the place of the right one says nothing." :default nil)
           (code boolean "The options are code: set letter by letter." :default nil))
   :example (:type pick :props (:prompt "What does `(car '(a b c))` return?" :concept "car-cdr"
                                :options ((:text "`a`" :right t :why "The first element.")
@@ -298,6 +314,9 @@ did not teach."
              node context
              (mapcar (lambda (option) (plist-get option :text)) (horizon-ui-prop node :options))
              :multi many :chosen chosen
+             ;; Measured: the model wrote the right option first in 27 of 30.
+             :order (unless (horizon-ui-prop node :fixed)
+                      (horizon-ui-shuffled (length (horizon-ui-prop node :options)) id t))
              :act (and (not locked)
                        (lambda (n) (if many (list 'flip id n) (list 'answer id n))))
              :mark (and locked
@@ -366,7 +385,8 @@ for code with a missing piece and for the exact word of a definition."
                                         :act (if (and bank filled) (list 'empty id n)
                                                (if bank (list 'say "Choose a word below")
                                                  (list 'fill id n (format "Gap %d" (1+ n)))))
-                                        :face 'horizon-ui-chosen :title (format "Gap %d" (1+ n))
+                                        :face (if filled 'horizon-ui-chosen 'horizon-ui-slot)
+                                        :title (format "Gap %d" (1+ n))
                                         :info (and filled given)
                                         :does (cond ((and bank filled) "empty it") (bank "choose a word below")
                                                     (t "type what goes here"))))))))
@@ -386,7 +406,7 @@ for code with a missing piece and for the exact word of a definition."
                                                              :act (list 'fill-word id word count)
                                                              :digit (and (<= k 9) k)
                                                              :face (if (member word value)
-                                                                       '(horizon-ui-dim horizon-ui-chosen)
+                                                                       'horizon-ui-slot
                                                                      'horizon-ui-chosen)
                                                              :title "Word" :info word
                                                              :does "put it into the first empty gap")))
@@ -418,8 +438,7 @@ choosing, because nothing is there to recognise."
                                          "type your answer"))))
             (list (if locked (propertize shown 'face 'horizon-ui-chosen)
                     (horizon-ui-live shown node :act (list 'ask id "Your answer")
-                                     :face (if (stringp value) 'horizon-ui-chosen
-                                             '(horizon-ui-dim horizon-ui-chosen))
+                                     :face (if (stringp value) 'horizon-ui-chosen 'horizon-ui-slot)
                                      :title "Your answer" :info (and (stringp value) value)
                                      :does "type"))))))
 
@@ -443,8 +462,7 @@ choosing, because nothing is there to recognise."
                  (shown (format " %s " (if (numberp value) (horizon-ui-number value) "type a number"))))
             (list (concat (if locked (propertize shown 'face 'horizon-ui-chosen)
                             (horizon-ui-live shown node :act (list 'ask-number id "Your answer")
-                                             :face (if (numberp value) 'horizon-ui-chosen
-                                                     '(horizon-ui-dim horizon-ui-chosen))
+                                             :face (if (numberp value) 'horizon-ui-chosen 'horizon-ui-slot)
                                              :title "Your answer"
                                              :info (and (numberp value) (horizon-ui-number value))
                                              :does "type a number"))
@@ -522,8 +540,7 @@ is how the choices are numbered for the learner."
                                                       'face 'horizon-ui-dim)))))
                              (t (horizon-ui-live shown node :sub n :keys keys
                                                  :act (list 'assign id n count 1)
-                                                 :face (if choice 'horizon-ui-chosen
-                                                         '(horizon-ui-dim horizon-ui-chosen))
+                                                 :face (if choice 'horizon-ui-chosen 'horizon-ui-slot)
                                                  :title (substring-no-properties row) :info choice
                                                  :does "take the next one"))))))))
 
@@ -609,7 +626,7 @@ intervals."
                              (concat (horizon-ui-key (number-to-string (car grade))) " "
                                      (horizon-ui-live (format " %s " (cadr grade)) node
                                                       :sub (format "grade-%d" (car grade))
-                                                      :act (list 'answer id (car grade)) :digit (car grade)
+                                                      :act (list 'settle id (car grade)) :digit (car grade)
                                                       :face (if (eql value (car grade)) 'horizon-ui-chosen
                                                               'horizon-ui-live)
                                                       :title (cadr grade) :info (nth 2 grade)

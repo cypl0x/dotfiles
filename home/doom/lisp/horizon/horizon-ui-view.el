@@ -143,7 +143,10 @@ Arguments that are expressions are worked out first."
   (cond ((null what) nil)
         ((commandp what) (call-interactively what))
         ((functionp what) (funcall what) (horizon-ui-render))
-        ((consp what) (horizon-ui-run what))))
+        ((consp what)
+         (horizon-ui-run what)
+         ;; What the place is now, unless the action said something itself.
+         (unless (current-message) (horizon-ui--say (horizon-ui-focused) t)))))
 
 ;;;; Drawing into the buffer
 
@@ -250,8 +253,8 @@ A place inside a picture has the position of the picture."
          (info (plist-get place :info))
          (does (plist-get place :does))
          (keys (plist-get place :keys)))
-    (concat (propertize title 'face 'bold)
-            (and info (not (string-empty-p info)) (concat ": " info))
+    (concat (propertize (horizon-ui-markup title) 'face 'bold)
+            (and info (not (string-empty-p info)) (concat ": " (horizon-ui-markup info)))
             (propertize (concat (and does (format "   %s: %s" (if keyboard "RET" "click") does))
                                 (and keyboard keys "   ←/→: change")
                                 (format "   %s: menu" (if keyboard "m" "right click")))
@@ -320,7 +323,7 @@ A place inside a picture has the position of the picture."
 
 (defun horizon-ui--arrow (direction fallback)
   (let ((action (alist-get direction (plist-get (horizon-ui-focused) :keys))))
-    (if action (horizon-ui-run action) (funcall fallback))))
+    (if action (horizon-ui--do action) (funcall fallback))))
 
 (defun horizon-ui-left () "Less, or the place before." (interactive)
        (horizon-ui--arrow 'left #'horizon-ui-previous-place))
