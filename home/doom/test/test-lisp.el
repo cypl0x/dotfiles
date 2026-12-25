@@ -6056,9 +6056,11 @@ out, a rewritten or stopped one is put right."
           ;; The same by a command, in an Emacs of its own.
           (funcall append-to (funcall line "k"))
           (with-temp-buffer
-            (let ((command (+agent-logs-jq-command log ".message.content")))
-              (should (eq 0 (apply #'call-process (car command) nil '(t nil) nil (cdr command)))))
-            (should (string-suffix-p "\"j\"\n\"k\"\n" (buffer-string))))
+            (let ((command (append (+agent-logs-emacs (expand-file-name "+agent-logs.el" test-lisp-dir) '+agent-logs-batch)
+                                   (list log))))
+              (should (eq 0 (apply #'call-process (car command) nil nil nil (cdr command)))))
+            (insert-file-contents (+agent-logs-slim-file log))
+            (should (string-match-p "\"j\".*\n.*\"k\".*\n\\'" (buffer-string))))
           (should (equal (+agent-logs-project log) "x"))
           (should (equal (+agent-logs-project "/elsewhere/-home-me/s.jsonl") "~"))
           ;; Writing the file does not let the next Emacs in.

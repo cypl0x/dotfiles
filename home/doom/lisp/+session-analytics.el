@@ -23,8 +23,8 @@
 ;; and the paths of the transcript and may search it itself; T asks for the
 ;; one tip.
 ;;
-;; jq takes what is needed out of the transcript's extract, in a process of
-;; its own, while Emacs goes on.
+;; A batch Emacs reads the transcript's extract and works out what the page
+;; shows; only that is read here, however large the transcript is.
 ;;
 ;;; Code:
 
@@ -186,22 +186,40 @@ answer, C a compaction, N the session's title.")
 
 (defvar +session-analytics--read nil "(FILE SIZE . DATA): the transcript read last.")
 
+(defconst +session-analytics--library
+  (expand-file-name "+session-analytics.el"
+                    (file-name-directory (or load-file-name (bound-and-true-p byte-compile-current-file)
+                                             buffer-file-name default-directory)))
+  "This file, for the batch Emacs.")
+
+(defun +session-analytics-batch ()
+  "Print the data of the transcript named on the command line."
+  (let ((data (with-temp-buffer
+                (+agent-logs-jq (pop command-line-args-left) +session-analytics--jq)
+                (+session-analytics-digest-rows (+session-analytics--rows (current-buffer)))))
+        ;; Plain ASCII: the locale has no say in it.
+        (print-escape-nonascii t) (print-escape-newlines t) (print-length nil) (print-level nil))
+    (prin1 data)))
+
 (defun +session-analytics--read (file then)
   "Read the transcript FILE in the background, call THEN with its data."
   (let ((size (file-attribute-size (file-attributes file))))
     (if (and (equal (car +session-analytics--read) file) (eql (cadr +session-analytics--read) size))
         (funcall then (cddr +session-analytics--read))
       (unless (executable-find "jq") (user-error "The transcript is read with jq, which is not installed"))
-      (let ((buffer (generate-new-buffer " *session jq*" t)))
+      (let ((buffer (generate-new-buffer " *session data*" t)))
         (make-process
          :name "session-analytics" :buffer buffer :noquery t :connection-type 'pipe
-         :stderr (get-buffer-create " *session jq errors*")
-         :command (+agent-logs-jq-command file +session-analytics--jq)
+         :stderr (get-buffer-create " *session data errors*")
+         :command (append (+agent-logs-emacs +session-analytics--library '+session-analytics-batch)
+                          (list (expand-file-name file)))
          :sentinel
          (lambda (process _)
            (unless (process-live-p process)
              (unwind-protect
-                 (let ((data (+session-analytics-digest-rows (+session-analytics--rows buffer))))
+                 (let ((data (if (eq 0 (process-exit-status process))
+                                 (with-current-buffer buffer (goto-char (point-min)) (read buffer))
+                               (error "The transcript could not be read; see the buffer  *session data errors*"))))
                    (setq data (plist-put data :file file)
                          +session-analytics--read (cons file (cons size data)))
                    (funcall then data))
@@ -246,23 +264,36 @@ answer, C a compaction, N the session's title.")
 (defun +session-analytics--repeated (prompts)
   "What PROMPTS ask for again and again: (((PROMPT . SENTENCE) …) …).
 Each group is one sentence and those that say the same in other prompts, the
-largest group first; a sentence is in one group only."
-  (let ((left (cl-loop for p in prompts append
-                       (mapcar (lambda (s) (cons p s)) (+session-analytics--sentences (plist-get p :text)))))
-        (going t) groups)
+largest group first; a sentence is in one group only.  Which are alike (see
+`+session-analytics--alike-p') is counted once, by word, and not anew for
+every pair and group: a long session has hundreds of sentences."
+  (let* ((all (vconcat (cl-loop for p in prompts append
+                                (mapcar (lambda (s) (cons p s)) (+session-analytics--sentences (plist-get p :text))))))
+         (by-word (make-hash-table :test #'equal)) (alike (make-vector (length all) nil))
+         (taken (make-bool-vector (length all) nil)) (going t) groups)
+    (dotimes (i (length all))
+      (dolist (word (cddr (aref all i))) (push i (gethash word by-word))))
+    (dotimes (i (length all))
+      (let ((shared (make-hash-table)) (mine (length (cddr (aref all i)))))
+        (dolist (word (cddr (aref all i)))
+          (dolist (j (gethash word by-word)) (cl-incf (gethash j shared 0))))
+        (maphash (lambda (j n)
+                   (when (>= n (* 0.66 (max 4 (min mine (length (cddr (aref all j))))))) (push j (aref alike i))))
+                 shared)
+        (cl-callf sort (aref alike i) #'<)))
     (while going
       (let (best)
-        (dolist (one left)
-          (let (group)
-            (dolist (other left)
-              (when (and (not (assq (car other) group))
-                         (+session-analytics--alike-p (cddr one) (cddr other)))
-                (push other group)))
-            (when (> (length group) (max 1 (length best))) (setq best (nreverse group)))))
+        (dotimes (i (length all))
+          (unless (aref taken i)
+            (let (group)
+              (dolist (j (aref alike i))
+                (unless (or (aref taken j) (cl-find (car (aref all j)) group :key (lambda (g) (car (aref all g))) :test #'eq))
+                  (push j group)))
+              (when (> (length group) (max 1 (length best))) (setq best (nreverse group))))))
         (if (not best) (setq going nil)
-          (push (mapcar (lambda (o) (cons (car o) (cadr o))) best) groups)
-          (setq left (seq-difference left best #'eq)
-                going (not (nthcdr 3 groups))))))
+          (push (mapcar (lambda (j) (cons (car (aref all j)) (cadr (aref all j)))) best) groups)
+          (dolist (j best) (aset taken j t))
+          (setq going (not (nthcdr 3 groups))))))
     (nreverse groups)))
 
 (defun +session-analytics--requests (text)

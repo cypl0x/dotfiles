@@ -212,12 +212,6 @@ The first time this reads all of LOG, 50 MB a second: for a batch Emacs."
   (unless (eq 0 (call-process "jq" nil '(t nil) nil (or option "-c") program (+agent-logs-slim log)))
     (error "Cannot read the extract of %s" log)))
 
-(defconst +agent-logs--library
-  (expand-file-name "+agent-logs.el"
-                    (file-name-directory (or load-file-name (bound-and-true-p byte-compile-current-file)
-                                             buffer-file-name default-directory)))
-  "This file, for a batch Emacs.")
-
 (defun +agent-logs-emacs (library function &rest settings)
   "The command that calls FUNCTION of LIBRARY in a batch Emacs.
 SETTINGS are variables that shall have the value they have here."
@@ -229,14 +223,9 @@ SETTINGS are variables that shall have the value they have here."
                                     (append '(+agent-logs-roots +agent-logs-directory) settings))))
                   "-f" (symbol-name function)))))
 
-(defun +agent-logs-jq-command (log program)
-  "A command that prints what the jq PROGRAM makes of the transcript LOG."
-  (append (list "sh" "-c" "log=$1 program=$2; shift 2; \"$@\" \"$log\" && exec jq -c \"$program\" \"$0\""
-                (+agent-logs-slim-file log) (expand-file-name log) program)
-          (+agent-logs-emacs +agent-logs--library '+agent-logs-batch)))
-
 (defun +agent-logs-batch ()
-  "Make the extracts of the transcripts named on the command line."
+  "Make the extracts of the transcripts named on the command line.
+For many at once, several of these side by side."
   (mapc #'+agent-logs-slim command-line-args-left)
   (setq command-line-args-left nil))
 
