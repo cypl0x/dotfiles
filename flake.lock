@@ -800,6 +800,22 @@
         "type": "github"
       }
     },
+    "nixpkgs-lean_2": {
+      "locked": {
+        "lastModified": 1798063308,
+        "narHash": "sha256-U5EKYC5Cr3lJGEBAazuyKwwnJyO6YJXmNw5IK+rdNvs=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "623fa923d2dd99177c30c5e256ca54cceb82f32e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "623fa923d2dd99177c30c5e256ca54cceb82f32e",
+        "type": "github"
+      }
+    },
     "nixpkgs-lib": {
       "locked": {
         "lastModified": 1782614948,
@@ -1166,16 +1182,16 @@
     "ref-lean4": {
       "flake": false,
       "locked": {
-        "lastModified": 1791820275,
-        "narHash": "sha256-WjyIRo2BvfnNq13r+YSnTc6VaYupKJIsgfQhFBMa0aU=",
+        "lastModified": 1797506816,
+        "narHash": "sha256-hQrGbXoGd6/j2taKTGeY3XQ+clK5YFHYPHoQhDgBZms=",
         "owner": "leanprover",
         "repo": "lean4",
-        "rev": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+        "rev": "6be762c4573d467cf3159beda61a8e74cc269a36",
         "type": "github"
       },
       "original": {
         "owner": "leanprover",
-        "ref": "v4.35.0",
+        "ref": "v4.37.1",
         "repo": "lean4",
         "type": "github"
       }
@@ -1310,6 +1326,7 @@
         "doom-modules": "doom-modules",
         "doomemacs": "doomemacs",
         "nixpkgs": "nixpkgs_8",
+        "nixpkgs-lean": "nixpkgs-lean",
         "ref-agda": "ref-agda",
         "ref-company-coq": "ref-company-coq",
         "ref-idris-mode": "ref-idris-mode",
@@ -1320,11 +1337,11 @@
         "ref-vscode-lean4": "ref-vscode-lean4"
       },
       "locked": {
-        "lastModified": 1796418529,
-        "narHash": "sha256-elh1yB/3vVbpUjuvr0S47MkX4Ku/8WYw8jW3idB+QfQ=",
+        "lastModified": 1798188635,
+        "narHash": "sha256-7fNFeqTTtw5UqeO3LraxCKt72y8eFqOz61dLEGYKC+E=",
         "owner": "cypl0x",
         "repo": "slender",
-        "rev": "e6e872527c6d0b27a61504d74063472948e2e589",
+        "rev": "80810411759409c1e35ea10a4383128209dce3d1",
         "type": "github"
       },
       "original": {
@@ -1485,7 +1502,7 @@
         "lean-cli": "lean-cli",
         "nixpkgs": "nixpkgs_12",
         "nixpkgs-2205": "nixpkgs-2205",
-        "nixpkgs-lean": "nixpkgs-lean"
+        "nixpkgs-lean": "nixpkgs-lean_2"
       },
       "locked": {
         "lastModified": 1798112922,
