@@ -5554,7 +5554,8 @@ instead of going to the desktop, and `watching' saying whether you look."
          (+datapass--error nil)
          (+datapass-history-file (expand-file-name "history.eld" dir)))
     (unwind-protect
-        (progn
+        ;; Whatever network the tests run on.
+        (cl-letf (((symbol-function '+datapass-network) (lambda () 'unknown)))
           (with-temp-file (expand-file-name "datapass" dir)
             (insert "#!/bin/sh\necho 'Error: Data not found in HTML: Could not find data usage information' >&2\nexit 1\n"))
           (set-file-modes (expand-file-name "datapass" dir) #o755)
@@ -5572,7 +5573,17 @@ instead of going to the desktop, and `watching' saying whether you look."
           (+datapass--refresh)
           (with-timeout (5 (error "datapass stub didn't finish"))
             (while +datapass--error (accept-process-output nil 0.05)))
-          (should (equal (substring-no-properties (+datapass-modeline)) " 5GB")))
+          (should (equal (substring-no-properties (+datapass-modeline)) " 5GB"))
+          ;; From another network nothing is asked, and the figure stays good.
+          (cl-letf (((symbol-function '+datapass-network) (lambda () "Elsewhere"))
+                    ((symbol-function 'start-process) (lambda (&rest _) (error "Asked"))))
+            (+datapass--refresh)
+            (should-not +datapass--error))
+          ;; A new session starts with the last reading.
+          (setq +datapass--cache nil +datapass--fetched nil)
+          (+datapass--recall)
+          (should (equal (alist-get 'remaining_gb +datapass--cache) 5.0))
+          (should (time-less-p (time-subtract nil +datapass--fetched) 60)))
       (delete-directory dir t))))
 
 ;;; +perf: undo history written when idle
@@ -7992,3 +8003,96 @@ neither is one that is too large."
     (+agent-replay--known-buffer-h)
     (should (+agent-replay--wanted-p :namespace-id 9 :block-id "z"))
     (should-not (+agent-replay--wanted-p :namespace-id 9 :block-id "y"))))
+
+;;;; +datapass-traffic ─────────────────────────────────────────────────────
+
+(ert-deftest test-datapass-traffic/counts-only-the-network-that-costs ()
+  ;; inbox 2026-12-25: datapass analytics only measures on the phone's WiFi.
+  (load (expand-file-name "+desktop" test-lisp-dir) nil t)
+  (let* ((dir (make-temp-file "traffic" t))
+         (+datapass-traffic-file (expand-file-name "t.eld" dir))
+         (+datapass-networks '("Phone"))
+         (+datapass-traffic--hours nil) (+datapass-traffic--last nil)
+         (+datapass-traffic-since nil)
+         (network "Phone") (bytes '(1000 . 100)) (boot "a"))
+    (unwind-protect
+        (cl-letf (((symbol-function '+datapass-network) (lambda () network))
+                  ((symbol-function '+datapass--net-bytes) (lambda () bytes))
+                  ((symbol-function '+datapass-traffic--boot) (lambda () boot)))
+          (cl-flet ((sample (net rx tx) (setq network net bytes (cons rx tx))
+                      (+datapass-traffic-sample) (+datapass-traffic-total)))
+            ;; Nothing known of before: only from now on.
+            (setq +datapass-traffic--last (list "a" "Phone" 1000 100))
+            (should (equal (sample "Phone" 1500 200) '(500 . 100)))
+            ;; What came until the change still was the phone's...
+            (should (equal (sample "Home" 1600 200) '(600 . 100)))
+            ;; ...what came at home is nobody's, up to the change back.
+            (should (equal (sample "Home" 9000 900) '(600 . 100)))
+            (should (equal (sample "Phone" 9100 900) '(600 . 100)))
+            (should (equal (sample "Phone" 9110 900) '(610 . 100)))
+            ;; NetworkManager silent: not counted from there on.
+            (sample 'unknown 9120 900)
+            (should (equal (sample 'unknown 9999 999) '(620 . 100)))
+            ;; Another boot, counters from 0: of the network in use now.
+            (setq boot "b")
+            (should (equal (sample "Phone" 50 5) '(670 . 105)))
+            (setq boot "c")
+            (should (equal (sample "Home" 70 5) '(670 . 105))))
+          ;; It is on disk, and read back the same.
+          (setq +datapass-traffic--hours nil)
+          (should (equal (+datapass-traffic-total) '(670 . 105)))
+          (should (equal (+datapass-traffic-days 0)
+                         (list (list (format-time-string "%F") 670 105))))
+          (should (string-search "now on Home, not counted" (+datapass-traffic-note))))
+      (delete-directory dir t))))
+
+(ert-deftest test-datapass/forecast-of-the-current-plan ()
+  ;; The readings came oldest first though said to be newest first, and the
+  ;; forecast ran over a change of the plan.
+  (load (expand-file-name "+desktop" test-lisp-dir) nil t)
+  (let ((+datapass-history-file (make-temp-file "readings")))
+    (unwind-protect
+        (progn
+          (with-temp-file +datapass-history-file
+            (pcase-dolist (`(,time ,left ,until) '(("2026-12-01T10:00:00" 80.0 "17. December 2026")
+                                                  ("2026-12-10T10:00:00" 1.0 "17. December 2026")
+                                                  ("2026-12-20T10:00:00" 20.0 "17. January 2027")
+                                                  ("2026-12-22T10:00:00" 16.0 "17. January 2027")))
+              (prin1 `(,time (remaining_gb . ,left) (valid_until . ,until)) (current-buffer))
+              (insert "\n")))
+          (let ((history (+datapass--history)))
+            (should (equal (caar history) "2026-12-22T10:00:00"))
+            (should (equal (+datapass--forecast history)
+                           '(:rate 2.0 :left 16.0 :days 8.0 :over 2.0 :readings 2)))
+            (should-not (+datapass--forecast (last history)))
+            (should-not (+datapass--forecast nil))))
+      (delete-file +datapass-history-file))))
+
+(ert-deftest test-completion/a-dead-mount-does-not-end-the-completion ()
+  ;; inbox 2026-12-25: ~/.gvfs/, "Transport endpoint is not connected".
+  (load (expand-file-name "+completion" test-lisp-dir) nil t)
+  (let ((+completion--mtimes nil) (real (symbol-function 'file-attributes)))
+    (cl-letf (((symbol-function '+completion--file-dir) (lambda () temporary-file-directory))
+              ((symbol-function 'file-attributes)
+               (lambda (file &rest args)
+                 (if (string-search ".gvfs" file)
+                     (signal 'file-error (list "Getting attributes" "Transport endpoint is not connected" file))
+                   (if (string-search "sub" file)
+                       '(t 1 0 0 (0 0) (26000 0) (26000 0) 0 "drwx" t 1 1)
+                     (apply real file args))))))
+      (should (equal (+completion-sort-files-newest '(".gvfs/" "sub/")) '("sub/" ".gvfs/"))))))
+
+(ert-deftest test-usage/ask-reads-a-question-first ()
+  ;; inbox 2026-12-25: `a' on the usage page sent a question of its own.
+  (load (expand-file-name "+analytics-ask" test-lisp-dir) nil t)
+  (load (expand-file-name "+usage" test-lisp-dir) nil t)
+  (let ((typed "why so many M-x?") asked)
+    (cl-letf (((symbol-function '+analytics-ask-read) (lambda (&rest _) typed))
+              ((symbol-function '+usage-evidence) (lambda () "figures"))
+              ((symbol-function '+analytics-ask)
+               (lambda (&rest args) (push (plist-get args :question) asked))))
+      (+usage/ask)
+      (should (equal asked '("why so many M-x?")))
+      (setq typed " ")
+      (+usage/ask)
+      (should (string-prefix-p "Suggest concrete improvements" (car asked))))))

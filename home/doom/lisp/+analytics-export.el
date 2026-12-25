@@ -39,7 +39,7 @@
 (declare-function +usage-analytics--events "+usage-analytics" ())
 (declare-function +usage-analytics-suggestions "+usage-analytics" (events &optional cancelled))
 (declare-function +datapass--history "+desktop" ())
-(declare-function +datapass-analytics--vnstat-days "+datapass-analytics" ())
+(declare-function +datapass-traffic-days "+datapass-traffic" (&optional days))
 (declare-function +prompt-analytics-turns-shown "+prompt-analytics" ())
 (declare-function +prompt-analytics--effectiveness "+prompt-analytics" (turn))
 (declare-function +prompt-analytics-turn-time "+prompt-analytics" (turn))
@@ -119,7 +119,7 @@ the page's suggestions (the dismissed ones too)."
                       (+datapass--history)))
         (list "traffic" '("date" "rx_bytes" "tx_bytes")
               (mapcar (lambda (day) (list (nth 0 day) (nth 1 day) (nth 2 day)))
-                      (+datapass-analytics--vnstat-days)))))
+                      (+datapass-traffic-days)))))
 
 (defun +analytics-export-prompts-tables ()
   "The prompts page's data: every turn in its range and of its projects."

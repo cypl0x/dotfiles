@@ -5,10 +5,10 @@
 ;;
 ;; Data sources:
 ;;   - datapass (mobile plan from datapass.de, JSON)
-;;   - /sys/class/net/ (interface rx/tx bytes)
+;;   - +datapass-traffic.el (sent and received over the phone's network only,
+;;     by the hour; it reads /sys/class/net/)
 ;;   - /proc/net/dev (all interfaces, packets, errors)
 ;;   - /proc/net/wireless (wifi signal strength)
-;;   - vnstat (persistent per-interface daily/hourly/monthly stats, JSON)
 ;;   - ss (active TCP/UDP connections)
 ;;   - nmcli (NetworkManager: SSIDs, signal, connection history)
 ;;   - datapass-history.eld (our own append-only readings log)
@@ -45,10 +45,14 @@
 (declare-function +datapass--insert-svg "ext:+desktop" (svg alt))
 (declare-function +datapass--spark "ext:+desktop" (values))
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
+(declare-function +analytics-ask-read "+analytics-ask" (prompt))
 (unless (fboundp '+analytics-ask)
   (autoload '+analytics-ask
     (expand-file-name "+analytics-ask"
                       (file-name-directory (or load-file-name buffer-file-name default-directory)))))
+(declare-function +datapass--svg-check "+desktop" ())
+(declare-function +datapass--forecast "+desktop" (history))
+(declare-function +datapass--forecast-text "+desktop" (forecast))
 (declare-function +datapass--bar "ext:+desktop" (fraction width &optional face))
 (declare-function +datapass--usage-strip "ext:+desktop" (data))
 (declare-function +datapass--net-strip "ext:+desktop" (net baseline))
@@ -57,7 +61,12 @@
 (declare-function +datapass/dashboard "ext:+desktop" ())
 
 (defvar +datapass--cache)
-(defvar +datapass--net-baseline)
+(defvar +datapass--fetched)
+(declare-function +datapass-traffic-days "+datapass-traffic" (&optional days))
+(declare-function +datapass-traffic-hours "+datapass-traffic" (&optional days))
+(declare-function +datapass-traffic-total "+datapass-traffic" (&optional days))
+(declare-function +datapass-traffic-note "+datapass-traffic" ())
+(declare-function +datapass--refresh "+desktop" (&optional then))
 (defvar +datapass-net-interface)
 (defvar +datapass-history-file)
 (defvar +datapass-svg-p)
@@ -66,41 +75,6 @@
   "Range: nil (all), 0 (today), or N days.")
 
 ;;;; Data collection ──────────────────────────────────────────────────────────
-
-(defun +datapass-analytics--vnstat-json (period)
-  "vnstat JSON for PERIOD (\"d\" daily, \"h\" hourly, \"m\" monthly), or nil."
-  (when (executable-find "vnstat")
-    (condition-case nil
-        (json-parse-string
-         (shell-command-to-string (format "vnstat -i %s --json %s" +datapass-net-interface period))
-         :object-type 'alist)
-      (error nil))))
-
-(defun +datapass-analytics--vnstat-days ()
-  "Daily traffic from vnstat → list of (DATE-STRING RX-BYTES TX-BYTES), newest first."
-  (when-let* ((json (+datapass-analytics--vnstat-json "d"))
-              (ifaces (alist-get 'interfaces json))
-              (iface (seq-find (lambda (i) (equal (alist-get 'name i) +datapass-net-interface)) ifaces))
-              (days (alist-get 'day (alist-get 'traffic iface))))
-    (nreverse
-     (mapcar (lambda (d)
-               (let-alist d
-                 (list (format "%04d-%02d-%02d" .date.year .date.month .date.day)
-                       .rx .tx)))
-             (append days nil)))))
-
-(defun +datapass-analytics--vnstat-hours ()
-  "Hourly traffic from vnstat → list of (DATE-STRING HOUR RX TX), newest first."
-  (when-let* ((json (+datapass-analytics--vnstat-json "h"))
-              (ifaces (alist-get 'interfaces json))
-              (iface (seq-find (lambda (i) (equal (alist-get 'name i) +datapass-net-interface)) ifaces))
-              (hours (alist-get 'hour (alist-get 'traffic iface))))
-    (nreverse
-     (mapcar (lambda (h)
-               (let-alist h
-                 (list (format "%04d-%02d-%02d" .date.year .date.month .date.day)
-                       .time.hour .rx .tx)))
-             (append hours nil)))))
 
 (defun +datapass-analytics--proc-net-dev ()
   "All interfaces from /proc/net/dev → alist (NAME . (RX-BYTES TX-BYTES PACKETS-RX PACKETS-TX))."
@@ -156,10 +130,11 @@
 ;;;; Charts ───────────────────────────────────────────────────────────────────
 
 (defun +datapass-analytics--daily-chart (days)
-  "SVG chart: RX+TX per day from vnstat DAYS, with cumulative line."
+  "SVG chart: RX+TX per day from DAYS, with cumulative line."
   (when (and +datapass-svg-p (>= (length days) 2))
     (let* ((p (+datapass--palette))
            (w (+datapass--chart-width)) (h 200) (left 56) (bottom 22) (top 26)
+           (days (reverse days))        ; they come newest first
            (totals (mapcar (lambda (d) (+ (nth 1 d) (nth 2 d))) days))
            (cum (let ((s 0)) (mapcar (lambda (c) (setq s (+ s c))) totals)))
            (n (length days))
@@ -197,6 +172,7 @@
   (when (and +datapass-svg-p (>= (length days) 2))
     (let* ((p (+datapass--palette))
            (w (+datapass--chart-width)) (h 160) (left 56) (mid (/ h 2)) (margin 16)
+           (days (reverse days))        ; they come newest first
            (rxs (mapcar #'cadr days))
            (txs (mapcar #'caddr days))
            (mx (max 1 (apply #'max (append rxs txs))))
@@ -217,13 +193,13 @@
                     (svg-rectangle svg (+ left (* i bw) 1) mid (max 1 (- bw 2)) bh
                                    :fill (plist-get p :d) :fill-opacity 0.8)))
       ;; Labels
-      (svg-text svg (format "↓ RX %s" (+datapass--human-bytes (car rxs))) :x 2 :y 12 :fill (plist-get p :b) :font-size 11)
+      (svg-text svg (format "↓ RX %s" (+datapass--human-bytes (car (last rxs)))) :x 2 :y 12 :fill (plist-get p :b) :font-size 11)
       (svg-text svg (format "↑ TX" ) :x 2 :y (- h 4) :fill (plist-get p :d) :font-size 11)
       (svg-text svg (+datapass--human-bytes mx) :x 2 :y (- mid half -4) :fill (plist-get p :dim) :font-size 10)
       (+datapass--insert-svg svg "[RX up / TX down per day]"))))
 
 (defun +datapass-analytics--heatmap (hours)
-  "Weekday × hour heatmap from vnstat HOURS data."
+  "Weekday × hour heatmap from HOURS data."
   (when +datapass-svg-p
     (let ((grid (make-vector 168 0))
           (names '("Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun")))
@@ -285,41 +261,26 @@
 ;;;; Insights ─────────────────────────────────────────────────────────────────
 
 (defun +datapass-analytics--insights (data history days-data)
-  "Insights from DATA (current), HISTORY (readings), DAYS-DATA (vnstat daily)."
+  "Insights from DATA (current), HISTORY (readings), DAYS-DATA (traffic by day)."
   (let (out)
     ;; Depletion forecast
-    (when data
-      (let-alist data
-        (when (and (not .is_unlimited) (> (length history) 1))
-          (let* ((entries (reverse history))
-                 (r0 (or (alist-get 'remaining_gb (cdar entries)) 0))
-                 (r1 .remaining_gb)
-                 (t0 (car (car entries)))
-                 (t1 (car (car (last entries))))
-                 (elapsed (max 0.01 (/ (float-time
-                                         (time-subtract (date-to-time (concat t1 "+00:00"))
-                                                        (date-to-time (concat t0 "+00:00"))))
-                                        86400.0)))
-                 (rate (/ (- r0 r1) elapsed))
-                 (days-left (if (> rate 0.01) (/ r1 rate) 999)))
-            (push (list (cond ((< days-left 7) 'warning)
-                              ((< days-left 14) 'recommend)
-                              (t 'info))
-                        "Depletion forecast"
-                        (format "%.1f GB remaining, consuming %.2f GB/day (%.0f MB/hr). At this rate: ~%.0f days left (until %s). Plan renews %s."
-                                r1 rate (* 1000 (/ rate 24.0)) days-left
-                                (format-time-string "%F" (time-add nil (* days-left 86400)))
-                                (or .valid_until "?")))
-                  out)))))
+    (when-let* (((and data (not (eq (alist-get 'is_unlimited data) t))))
+                (forecast (+datapass--forecast history)))
+      (let ((days (plist-get forecast :days)))
+        (push (list (cond ((null days) 'info) ((< days 7) 'warning) ((< days 14) 'recommend) (t 'info))
+                    "Depletion forecast"
+                    (concat (string-trim (+datapass--forecast-text forecast))
+                            (format ".  Plan renews %s." (or (alist-get 'valid_until data) "?"))))
+              out)))
     ;; TX >> RX anomaly (upload-heavy, possible backup/sync)
-    (when-let* ((net (+datapass--net-bytes)))
+    (when-let* ((net (+datapass-traffic-total 7)))
       (let ((rx (car net)) (tx (cdr net)))
         (when (> tx (* 2 rx))
           (push (list 'recommend "Upload exceeds download 2:1"
-                      (format "TX %s vs RX %s. Heavy upload — a sync, backup, or upload in progress? This consumes mobile data fast."
+                      (format "TX %s vs RX %s in the last 7 days. Heavy upload — a sync, backup, or upload in progress? This consumes mobile data fast."
                               (+datapass--human-bytes tx) (+datapass--human-bytes rx)))
                 out))))
-    ;; High consumption day from vnstat
+    ;; High consumption day
     (when (and days-data (>= (length days-data) 3))
       (let* ((totals (mapcar (lambda (d) (+ (nth 1 d) (nth 2 d))) days-data))
              (avg (/ (float (apply #'+ totals)) (length totals)))
@@ -357,8 +318,10 @@
   "Ask an agent to assess the mobile data figures; it may read the data behind them."
   (interactive)
   (let* ((data +datapass--cache)
+         (question (progn (autoload-do-load (symbol-function '+analytics-ask))
+                          (+analytics-ask-read "Ask about your mobile data (empty: assess it): ")))
          (history (+datapass--history))
-         (days-data (+datapass-analytics--vnstat-days))
+         (days-data (+datapass-traffic-days))
          (prompt (format "Plan: %s, %s used of %s (%.1f%%), %s remaining, valid until %s.\n\n%s\n\n%s"
                          (alist-get 'plan_name data)
                          (+datapass--human-bytes (round (* (alist-get 'used_gb data) 1024 1024 1024)))
@@ -373,29 +336,32 @@
                                                                     (+datapass--human-bytes (nth 1 d))
                                                                     (+datapass--human-bytes (nth 2 d))))
                                                 (seq-take days-data 14) "\n"))
-                           "No vnstat daily data yet.")
+                           "No traffic counted yet.")
                          (format "%d datapass readings in history." (length history)))))
     (+analytics-ask
      :title "my mobile data plan and what the machine sent and received"
-     :question (concat "Assess the trend, name anomalies, say what would save data, and whether "
-                       "the forecast in the buffer holds.  Be concise.")
+     :question (if (string-blank-p question)
+                   (concat "Assess the trend, name anomalies, say what would save data, and whether "
+                           "the forecast in the buffer holds.  Be concise.")
+                 question)
      :buffer (get-buffer "*datapass analytics*")
      :digest prompt
      :sources
      (delq nil (list (and (bound-and-true-p +datapass-history-file)
                           (cons "every reading of the plan, one Lisp form a line" +datapass-history-file))))
      :elisp
-     '(("(+datapass-analytics--vnstat-days)" . "traffic by day from vnstat: (DAY RX TX) in bytes")
+     '(("(+datapass-traffic-days)" . "traffic by day over the mobile connection only: (DAY RX TX) in bytes")
+       ("(+datapass-traffic-hours 7)" . "the same by hour, the last 7 days: (DAY HOUR RX TX)")
        ("(+datapass--history)" . "the plan's readings over time")
        ("(+datapass-analytics--connections)" . "the TCP connections open now, with their processes")))))
 
 ;;;; Export ────────────────────────────────────────────────────────────────────
 
 (defun +datapass-analytics--export-csv (file)
-  "Export datapass history + vnstat data to CSV FILE."
+  "Export datapass history + traffic by day to CSV FILE."
   (interactive (list (read-file-name "CSV file: " nil nil nil "datapass-analytics.csv")))
   (let ((history (+datapass--history))
-        (days (+datapass-analytics--vnstat-days)))
+        (days (+datapass-traffic-days)))
     (with-temp-file file
       (insert "source,timestamp,used_gb,remaining_gb,percentage,rx_bytes,tx_bytes\n")
       (dolist (entry history)
@@ -403,8 +369,8 @@
           (insert (format "datapass,%s,%.2f,%.2f,%.1f,,\n"
                           (car entry) (or .used_gb 0) (or .remaining_gb 0) (or .percentage 0)))))
       (dolist (d days)
-        (insert (format "vnstat,%s,,,,%d,%d\n" (car d) (nth 1 d) (nth 2 d)))))
-    (message "Exported to %s (%d datapass readings, %d vnstat days)"
+        (insert (format "traffic,%s,,,,%d,%d\n" (car d) (nth 1 d) (nth 2 d)))))
+    (message "Exported to %s (%d datapass readings, %d days of traffic)"
              file (length history) (length days))))
 
 ;;;; The analytics buffer ─────────────────────────────────────────────────────
@@ -415,13 +381,14 @@
 
 (defun +datapass-analytics--render ()
   "Full datapass analytics."
+  (+datapass--svg-check)
   (let* ((inhibit-read-only t)
          (data +datapass--cache)
          (history (+datapass--history))
-         (net (+datapass--net-bytes))
-         (baseline +datapass--net-baseline)
-         (days-data (+datapass-analytics--vnstat-days))
-         (hours-data (+datapass-analytics--vnstat-hours))
+         (net (+datapass-traffic-total +datapass-analytics--days))
+         (today (+datapass-traffic-total 0))
+         (days-data (+datapass-traffic-days +datapass-analytics--days))
+         (hours-data (+datapass-traffic-hours +datapass-analytics--days))
          (wifi (+datapass-analytics--wifi-info))
          (conns (+datapass-analytics--connections)))
     (erase-buffer)
@@ -433,7 +400,7 @@
                         'face 'shadow))
 
     (if (null data)
-        (insert "\nNo data yet. Run datapass first.\n")
+        (insert "\nNo reading of the plan yet; it is fetched over the mobile connection.\n")
 
       ;; 2. Figures
       (+datapass-analytics--heading "Figures")
@@ -445,18 +412,15 @@
                                         ((> .percentage 75) 'warning)
                                         (t 'success)))
                 (format "  ·  valid until %s\n" (or .valid_until "?")))
-        (when net
-          (insert (format "  Network: %s total (%s ↓  %s ↑)"
-                          (+datapass--human-bytes (+ (car net) (cdr net)))
-                          (+datapass--human-bytes (car net))
-                          (+datapass--human-bytes (cdr net))))
-          (when baseline
-            (let ((dt (max 1 (- (float-time) (car baseline)))))
-              (insert (format "  ·  session: %s/s ↓  %s/s ↑ (%.0f min)"
-                              (+datapass--human-bytes (round (/ (- (car net) (nth 1 baseline)) dt)))
-                              (+datapass--human-bytes (round (/ (- (cdr net) (nth 2 baseline)) dt)))
-                              (/ dt 60.0)))))
-          (insert "\n"))
+        (when +datapass--fetched
+          (insert (propertize (format-time-string "  Read from datapass.de: %F %H:%M\n" +datapass--fetched)
+                              'face 'shadow)))
+        (insert (format "  Traffic: %s (%s ↓  %s ↑)  ·  today %s\n"
+                        (+datapass--human-bytes (+ (car net) (cdr net)))
+                        (+datapass--human-bytes (car net))
+                        (+datapass--human-bytes (cdr net))
+                        (+datapass--human-bytes (+ (car today) (cdr today))))
+                (propertize (format "  Counted: %s\n" (+datapass-traffic-note)) 'face 'shadow))
         (when wifi
           (insert (format "  Wifi: %s  signal %d dBm (link %d/70)  %s  %s\n"
                           (nth 0 wifi) (nth 1 wifi) (nth 2 wifi) (nth 3 wifi) (nth 4 wifi)))))
@@ -481,13 +445,13 @@
         (+datapass-analytics--heatmap hours-data))
 
       ;; 7. Interface breakdown
-      (+datapass-analytics--heading "Traffic per interface")
+      (+datapass-analytics--heading "Traffic per interface since boot, every network")
       (+datapass-analytics--interface-bars)
 
       ;; 8. Network strip
       (when net
         (+datapass-analytics--heading "Download vs upload")
-        (+datapass--net-strip net baseline))
+        (+datapass--net-strip net nil))
 
       ;; 9. Wifi signal
       (when wifi
@@ -505,48 +469,25 @@
       ;; 10. Daily stats table
       (when (and days-data (>= (length days-data) 1))
         (+datapass-analytics--heading "Daily statistics")
-        (insert "  Date         Download      Upload        Total         Spark\n")
-        (insert "  ──────────   ──────────    ──────────    ──────────    ─────\n")
+        (insert "  Date         Download      Upload        Total\n")
+        (insert "  ──────────   ──────────    ──────────    ──────────\n")
         (let ((totals (mapcar (lambda (d) (+ (nth 1 d) (nth 2 d))) (seq-take days-data 14))))
-          (cl-loop for d in (seq-take days-data 14) for total in totals for i from 0
-                   do (insert (format "  %-10s   %10s    %10s    %10s    %s\n"
+          (cl-loop for d in (seq-take days-data 14) for total in totals
+                   do (insert (format "  %-10s   %10s    %10s    %10s\n"
                                       (car d)
                                       (+datapass--human-bytes (nth 1 d))
                                       (+datapass--human-bytes (nth 2 d))
-                                      (+datapass--human-bytes total)
-                                      (if (= i 0) "" ""))))))
+                                      (+datapass--human-bytes total))))))
 
       ;; 11. Projections
-      (when (> (length history) 1)
+      (when-let* ((forecast (+datapass--forecast history)))
         (+datapass-analytics--heading "Projections")
-        (let-alist data
-          (let* ((entries (reverse history))
-                 (r0 (or (alist-get 'remaining_gb (cdar entries)) 0))
-                 (r1 .remaining_gb)
-                 (t0 (car (car entries)))
-                 (t1 (car (car (last entries))))
-                 (elapsed (max 0.01 (/ (float-time
-                                         (time-subtract (date-to-time (concat t1 "+00:00"))
-                                                        (date-to-time (concat t0 "+00:00"))))
-                                        86400.0)))
-                 (rate (/ (- r0 r1) elapsed))
-                 (days-left (if (> rate 0.01) (/ r1 rate) 999)))
-            (insert (format "  Consumption rate:  %.2f GB/day  ·  %.0f MB/hour  ·  %.0f MB/min\n"
-                            rate (* 1000 (/ rate 24.0)) (* 1000 (/ rate 1440.0))))
-            (insert (format "  Data remaining:    %.1f GB\n" r1))
-            (insert (format "  Estimated depletion: ")
-                    (propertize (format "~%.0f days" days-left)
-                                'face (cond ((< days-left 7) 'error)
-                                            ((< days-left 14) 'warning)
-                                            (t 'success)))
-                    (format " (%s)\n" (format-time-string "%F" (time-add nil (* days-left 86400)))))
-            (insert (format "  Plan renews:       %s\n" (or .valid_until "?")))
-            (insert (format "  Tracking period:   %.0f days, %d readings\n" elapsed (length entries)))
-            ;; Sparkline of remaining
-            (when (>= (length entries) 3)
-              (let ((vals (mapcar (lambda (e) (or (alist-get 'remaining_gb (cdr e)) 0)) entries)))
-                (insert "  Trend:             " (+datapass--spark vals)
-                        (format "  (%.1f → %.1f GB)\n" (car vals) (car (last vals)))))))))
+        (insert (+datapass--forecast-text forecast)
+                (format "  Plan renews: %s\n" (or (alist-get 'valid_until data) "?")))
+        (let ((vals (mapcar (lambda (e) (or (alist-get 'remaining_gb (cdr e)) 0))
+                            (reverse (seq-take history (min 40 (plist-get forecast :readings)))))))
+          (insert "  Trend: " (+datapass--spark vals)
+                  (format "  (%.1f → %.1f GB)\n" (car vals) (car (last vals))))))
 
       ;; 12. Insights
       (let ((insights (+datapass-analytics--insights data history days-data)))
@@ -594,10 +535,23 @@
   :interactive nil
   (setq buffer-read-only t))
 
+(defun +datapass-analytics--redraw ()
+  "Draw the page anew where it is shown, the reader's place kept."
+  (when-let* ((buffer (get-buffer "*datapass analytics*")))
+    (with-current-buffer buffer
+      (let ((line (line-number-at-pos))
+            (window (get-buffer-window buffer t)))
+        (if window (with-selected-window window (+datapass-analytics--render))
+          (+datapass-analytics--render))
+        (goto-char (point-min))
+        (forward-line (1- line))
+        (when window (set-window-point window (point)))))))
+
 (defun +datapass-analytics-refresh ()
-  "Draw the page anew."
+  "Draw the page anew: with what is known, and again when datapass.de has answered."
   (interactive)
-  (+datapass-analytics--render))
+  (+datapass-analytics--redraw)
+  (+datapass--refresh #'+datapass-analytics--redraw))
 
 (when (fboundp 'evil-set-initial-state)
   (evil-set-initial-state '+datapass-analytics-mode 'normal)
@@ -613,13 +567,14 @@
   "Datapass analytics: charts, heatmap, figures (like familiar-analytics)."
   (interactive)
   (require '+desktop)
-  (+datapass--refresh)
-  (run-at-time 2 nil
-    (lambda ()
-      (with-current-buffer (get-buffer-create "*datapass analytics*")
-        (+datapass-analytics--render)
-        (+datapass-analytics-mode)
-        (pop-to-buffer (current-buffer))))))
+  ;; At once, with the last figures: waiting for the fetch, the page came
+  ;; two seconds later and in another window than the key was pressed in.
+  (let ((buffer (get-buffer-create "*datapass analytics*")))
+    (with-current-buffer buffer
+      (unless (derived-mode-p '+datapass-analytics-mode) (+datapass-analytics-mode)))
+    (pop-to-buffer buffer)
+    (+datapass-analytics--render)
+    (+datapass--refresh #'+datapass-analytics--redraw)))
 
 (defun +datapass-analytics--range ()
   "Choose the time range."

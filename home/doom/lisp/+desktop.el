@@ -331,14 +331,17 @@ function), and KEYS: (KEY COMMAND) pairs."
 (defvar +datapass--last-remaining nil "Previous remaining GB, for jump detection.")
 (defvar +datapass--error nil "(TIME . REASON) of the last failed fetch; nil after a good one.")
 (defvar +datapass--fetched nil "When `+datapass--cache' was fetched.")
-(defvar +datapass--net-baseline nil "(TIME RX TX) at the start of this Emacs session.")
-
 (defvar +datapass-history-file
   (expand-file-name "datapass-history.eld" (or (bound-and-true-p doom-cache-dir) user-emacs-directory))
   "Append-only history: one (TIMESTAMP . JSON-ALIST) per line.")
 
 (defvar +datapass-net-interface "wlp2s0"
   "Network interface to read rx/tx bytes from /sys/class/net/.")
+
+(require '+datapass-traffic
+         (expand-file-name "+datapass-traffic"
+                           (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
+                                                    buffer-file-name default-directory))))
 
 (defun +datapass--parse (output)
   "Parse `datapass' JSON OUTPUT → alist or nil."
@@ -359,21 +362,67 @@ function), and KEYS: (KEY COMMAND) pairs."
 (defun +datapass--history ()
   "Read history → list of (TIMESTAMP . ALIST), newest first."
   (when (file-readable-p +datapass-history-file)
-    (nreverse
-     (with-temp-buffer
-       (insert-file-contents +datapass-history-file)
-       (let (out)
-         (goto-char (point-min))
-         (condition-case nil
-             (while t (push (read (current-buffer)) out))
-           (end-of-file nil))
-         out)))))
+    (with-temp-buffer
+      (insert-file-contents +datapass-history-file)
+      (let (out)
+        (goto-char (point-min))
+        (condition-case nil
+            (while t (push (read (current-buffer)) out))
+          (end-of-file nil))
+        out))))
 
-(defun +datapass--refresh ()
+(defun +datapass--forecast (history)
+  "How fast the plan in use is used up, from its readings in HISTORY.
+A plist: :rate in GB a day, :left in GB, :days until nothing is left (nil:
+not in sight), :over how many days of how many :readings.  Nil when there
+is too little to say.  Readings of an earlier plan don't count."
+  (let* ((until (alist-get 'valid_until (cdar history)))
+         (plan (seq-take-while (lambda (e) (equal (alist-get 'valid_until (cdr e)) until)) history))
+         (time (lambda (e) (float-time (encode-time (parse-time-string
+                                                     (string-replace "T" " " (car e))))))))
+    (when (cdr plan)
+      (let* ((new (car plan)) (old (car (last plan)))
+             (over (/ (- (funcall time new) (funcall time old)) 86400.0))
+             (left (or (alist-get 'remaining_gb (cdr new)) 0)))
+        (when (> over 0.01)
+          (let ((rate (/ (- (or (alist-get 'remaining_gb (cdr old)) 0) left) over)))
+            (list :rate rate :left left :days (and (> rate 0.01) (/ left rate))
+                  :over over :readings (length plan))))))))
+
+(defun +datapass--recall ()
+  "Without a fetch in this session, take the last reading of an earlier one."
+  (unless +datapass--cache
+    (when-let* ((last (car (+datapass--history))))
+      (setq +datapass--cache (cdr last)
+            +datapass--fetched (ignore-errors (encode-time (parse-time-string
+                                                            (string-replace "T" " " (car last)))))))))
+
+(defun +datapass--forecast-text (forecast)
+  "FORECAST (see `+datapass--forecast') as a line of text."
+  (let ((rate (plist-get forecast :rate)) (days (plist-get forecast :days)))
+    (concat (format "  %.2f GB/day  ·  %.0f MB/hour  ·  " rate (* 1000 (/ rate 24.0)))
+            (if days
+                (propertize (format "%.1f GB last ~%.0f more days (%s)" (plist-get forecast :left) days
+                                    (format-time-string "%F" (time-add nil (* days 86400))))
+                            'face (cond ((< days 7) 'error) ((< days 14) 'warning) (t 'success)))
+              (format "%.1f GB left, hardly any used" (plist-get forecast :left)))
+            (format "  ·  %d readings over %.0f days\n"
+                    (plist-get forecast :readings) (plist-get forecast :over)))))
+
+(defun +datapass--reachable-p ()
+  "Non-nil unless the connection in use is known not to be the mobile one.
+datapass.de answers for the connection that asks: from another network it
+knows nothing of the plan, and the failure would mark good figures stale."
+  (let ((network (+datapass-network)))
+    (or (eq network 'unknown) (+datapass-costs-p network))))
+
+(defun +datapass--refresh (&optional then)
   "Fetch data usage asynchronously and update cache + history.
 A failed fetch (datapass exits with an error, or prints no data) keeps the
-last good numbers but marks them stale: see `+datapass--error'."
-  (when (executable-find "datapass")
+last good numbers but marks them stale: see `+datapass--error'.
+THEN is called without arguments when the fetch is over.  On another
+network than the mobile one nothing is fetched and THEN isn't called."
+  (when (and (executable-find "datapass") (+datapass--reachable-p))
     (let ((buf (generate-new-buffer " *datapass*")))
       (set-process-sentinel
        (start-process "datapass" buf "datapass" "-f" "json")
@@ -399,7 +448,8 @@ last good numbers but marks them stale: see `+datapass--error'."
                        +datapass--cache data
                        +datapass--fetched (current-time))
                  (+datapass--save data)))
-             (force-mode-line-update t))))))))
+             (force-mode-line-update t)
+             (when then (funcall then)))))))))
 
 (defun +datapass--failed (output)
   "Remember that the last fetch failed, with OUTPUT's first line as the reason."
@@ -425,7 +475,7 @@ datapass then fails, so the old number would otherwise claim data left."
                       (concat (format "Mobile data: %.1f%% used, %.1f GB remaining"
                                       .percentage .remaining_gb)
                               (when +datapass--fetched
-                                (format-time-string " (as of %H:%M)" +datapass--fetched))
+                                (format-time-string " (as of %F %H:%M)" +datapass--fetched))
                               (when err
                                 (format "\nStale: the fetch at %s failed: %s"
                                         (format-time-string "%H:%M" (car err)) (cdr err))))))))
@@ -437,9 +487,13 @@ datapass then fails, so the old number would otherwise claim data left."
 (defun +datapass/show ()
   "Show data usage in echo area."
   (interactive)
-  (+datapass--refresh)
-  (run-at-time 2 nil
-    (lambda ()
+  (if (not (+datapass--reachable-p))
+      (+datapass--say)
+    (message "Asking datapass.de…")
+    (+datapass--refresh #'+datapass--say)))
+
+(defun +datapass--say ()
+  "The last figures of the plan in the echo area."
       (cond
        (+datapass--error
         (message "datapass failed: %s%s" (cdr +datapass--error)
@@ -449,9 +503,12 @@ datapass then fails, so the old number would otherwise claim data left."
                    "")))
        (+datapass--cache
         (let-alist +datapass--cache
-          (message "Mobile data: %.1f%% used, %.1f GB remaining (%s, valid until %s)"
-                   .percentage .remaining_gb .plan_name .valid_until)))
-       (t (message "datapass: no data yet"))))))
+          (message "Mobile data: %.1f%% used, %.1f GB remaining (%s, valid until %s)%s"
+                   .percentage .remaining_gb .plan_name .valid_until
+                   (if (and +datapass--fetched (not (+datapass--reachable-p)))
+                       (format-time-string ", as of %F %H:%M" +datapass--fetched)
+                     ""))))
+       (t (message "datapass: no data yet"))))
 
 ;;;; Network interface stats ──────────────────────────────────────────────────
 
@@ -473,10 +530,6 @@ datapass then fails, so the old number would otherwise claim data left."
         ((>= bytes 1024)               (format "%.1f KB" (/ bytes 1024.0)))
         (t                             (format "%d B" bytes))))
 
-(unless +datapass--net-baseline
-  (when-let* ((b (+datapass--net-bytes)))
-    (setq +datapass--net-baseline (list (float-time) (car b) (cdr b)))))
-
 ;;;; Sparklines and bars ──────────────────────────────────────────────────────
 
 (defun +datapass--spark (values)
@@ -497,8 +550,14 @@ datapass then fails, so the old number would otherwise claim data left."
 ;;;; The dashboard ────────────────────────────────────────────────────────────
 
 (require 'svg)
-(defvar +datapass-svg-p (and (display-graphic-p) (image-type-available-p 'svg))
-  "Whether SVG charts can be rendered.")
+(defvar +datapass-svg-p nil
+  "Whether SVG charts can be rendered, as of the page being drawn.")
+
+(defun +datapass--svg-check ()
+  "Find out whether charts can be drawn here.
+Not while this file loads: a daemon has no frame then, and the pages had no
+charts for as long as it ran."
+  (setq +datapass-svg-p (and (display-graphic-p) (image-type-available-p 'svg))))
 
 (defun +datapass--chart-width ()
   "Width for SVG charts, based on window."
@@ -526,7 +585,7 @@ datapass then fails, so the old number would otherwise claim data left."
   (when (and +datapass-svg-p (>= (length history) 2))
     (let* ((p (+datapass--palette))
            (w (+datapass--chart-width)) (h 180) (left 50) (bottom 24) (top 20)
-           (entries (seq-take (reverse history) 60))
+           (entries (reverse (seq-take history 60)))
            (vals (mapcar (lambda (e) (or (alist-get 'remaining_gb (cdr e)) 0)) entries))
            (total (or (alist-get 'total_gb (cdar history)) 80))
            (plot-h (- h top bottom))
@@ -561,7 +620,7 @@ datapass then fails, so the old number would otherwise claim data left."
   (when (and +datapass-svg-p (>= (length history) 3))
     (let* ((p (+datapass--palette))
            (w (+datapass--chart-width)) (h 140) (left 50) (bottom 24) (top 20)
-           (entries (seq-take (reverse history) 60))
+           (entries (reverse (seq-take history 60)))
            (deltas (cl-loop for (a b) on entries while b
                             collect (let ((ra (or (alist-get 'remaining_gb (cdr a)) 0))
                                          (rb (or (alist-get 'remaining_gb (cdr b)) 0)))
@@ -585,8 +644,10 @@ datapass then fails, so the old number would otherwise claim data left."
 (defun +datapass/dashboard ()
   "Full data usage dashboard: plan, charts, projections, network stats."
   (interactive)
-  (+datapass--refresh)
-  (run-at-time 2 nil #'+datapass--render-dashboard))
+  (+datapass--render-dashboard)
+  (pop-to-buffer "*datapass*")
+  (+datapass--refresh (lambda ()
+                        (when (get-buffer "*datapass*") (+datapass--render-dashboard)))))
 
 (defun +datapass--usage-strip (data)
   "SVG strip: used (left, colored) vs remaining (right, dim)."
@@ -659,10 +720,10 @@ datapass then fails, so the old number would otherwise claim data left."
 
 (defun +datapass--render-dashboard ()
   "Render the datapass dashboard buffer."
+  (+datapass--svg-check)
   (let* ((data +datapass--cache)
          (history (+datapass--history))
-         (net (+datapass--net-bytes))
-         (baseline +datapass--net-baseline))
+         (net (+datapass-traffic-total)))
     (with-current-buffer (get-buffer-create "*datapass*")
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -688,44 +749,16 @@ datapass then fails, so the old number would otherwise claim data left."
               (+datapass--usage-strip data)
 
               ;; ── Projections ──
-              (when (and (not .is_unlimited) (> (length history) 1))
-                (let* ((entries (reverse history))
-                       (first-entry (car entries))
-                       (last-entry (car (last entries)))
-                       (t0 (car first-entry))
-                       (t1 (car last-entry))
-                       (r0 (or (alist-get 'remaining_gb (cdr first-entry)) 0))
-                       (r1 .remaining_gb)
-                       (days-elapsed (max 0.01 (/ (float-time
-                                                    (time-subtract (date-to-time (concat t1 "+00:00"))
-                                                                   (date-to-time (concat t0 "+00:00"))))
-                                                   86400.0)))
-                       (daily-rate (/ (- r0 r1) days-elapsed))
-                       (days-left (if (> daily-rate 0.01) (/ r1 daily-rate) 999)))
-                  (insert "\n" (propertize "Projections\n" 'face '(:weight bold :height 1.2)))
-                  (insert (format "  %.2f GB/day  ·  %.0f MB/hour  ·  "
-                                  daily-rate (* 1000 (/ daily-rate 24.0))))
-                  (insert (propertize (format "~%.0f days left" days-left)
-                                      'face (cond ((< days-left 7) 'error)
-                                                  ((< days-left 14) 'warning)
-                                                  (t 'success))))
-                  (insert (format " (%s)  ·  %d readings over %.0f days\n"
-                                  (format-time-string "%F" (time-add nil (* days-left 86400)))
-                                  (length entries) days-elapsed)))))
+              (when-let* (((not (eq .is_unlimited t)))
+                          (forecast (+datapass--forecast history)))
+                (insert "\n" (propertize "Projections\n" 'face '(:weight bold :height 1.2))
+                        (+datapass--forecast-text forecast))))
           (insert "  No data yet. Waiting for datapass...\n"))
 
         ;; ── Network ──
-        (insert "\n" (propertize "Network interface" 'face '(:weight bold :height 1.2))
-                (propertize (format "  %s" +datapass-net-interface) 'face 'shadow) "\n")
-        (if net
-            (progn
-              (+datapass--net-strip net baseline)
-              (let* ((rx (car net)) (tx (cdr net)))
-                (insert (format "  total since boot: %s  (%s ↓  %s ↑)\n"
-                                (+datapass--human-bytes (+ rx tx))
-                                (+datapass--human-bytes rx)
-                                (+datapass--human-bytes tx)))))
-          (insert (format "  interface %s not found\n" +datapass-net-interface)))
+        (insert "\n" (propertize "Traffic over the mobile connection" 'face '(:weight bold :height 1.2))
+                (propertize (concat "  " (+datapass-traffic-note)) 'face 'shadow) "\n")
+        (+datapass--net-strip net nil)
 
         ;; ── Charts ──
         (when (>= (length history) 2)
@@ -738,7 +771,7 @@ datapass then fails, so the old number would otherwise claim data left."
         ;; ── Sparkline ──
         (when (>= (length history) 3)
           (let ((vals (mapcar (lambda (e) (or (alist-get 'remaining_gb (cdr e)) 0))
-                              (seq-take (reverse history) 40))))
+                              (reverse (seq-take history 40)))))
             (insert "\n  remaining: " (+datapass--spark vals)
                     (format "  (%.1f → %.1f GB, %d readings)\n"
                             (car vals) (car (last vals)) (length vals)))))
@@ -753,8 +786,7 @@ datapass then fails, so the old number would otherwise claim data left."
               (insert (format "  %-19s  %7.2f   %7.2f   %5.1f%%\n"
                               (car entry) (or .used_gb 0) (or .remaining_gb 0) (or .percentage 0)))))))
       (goto-char (point-min))
-      (+datapass-dashboard-mode))
-    (pop-to-buffer "*datapass*")))
+      (+datapass-dashboard-mode))))
 
 (defvar +datapass-dashboard-mode-map (make-sparse-keymap))
 
@@ -774,8 +806,12 @@ datapass then fails, so the old number would otherwise claim data left."
 ;; the real fetch went out to the network from there, and when it came back
 ;; with figures it cleared the error a test had just provoked (the test
 ;; then failed on machines where datapass works, and only there).
+(when (daemonp)
+  ;; One Emacs counts: a second one would count the same bytes again.
+  (run-with-idle-timer 5 nil #'+datapass-traffic-start))
 (when (and (not noninteractive) (executable-find "datapass"))
   (when (timerp +datapass--timer) (cancel-timer +datapass--timer))
+  (+datapass--recall)
   (+datapass--refresh)
   (setq +datapass--timer (run-with-timer 1800 1800 #'+datapass--refresh))
   (unless (member '(:eval (+datapass-modeline)) global-mode-string)

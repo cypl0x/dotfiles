@@ -79,6 +79,9 @@ EOF
        ;; A configuration's own recorders of slow commands and freezes: the
        ;; lab's are not yours, and a freeze here must not be announced on
        ;; your desktop.
+       (when (boundp '+datapass-traffic-file)
+         (setq +datapass-traffic-file \"$LAB/state/datapass-traffic.eld\"
+               +datapass-history-file \"$LAB/state/datapass-history.eld\"))
        (when (boundp '+perf-slow-file)
          (setq +perf-slow-file \"$LAB/state/slow-commands.eld\"
                +perf-freeze-dir \"$LAB/state/freezes/\"
