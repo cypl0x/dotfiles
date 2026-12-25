@@ -383,7 +383,7 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
       (should (equal (funcall ids) '("definitions" "references" "outline"))))
     (let ((familiar-mcp-powers '(buffers eval edit)))
       (should (equal (funcall ids) '("definitions" "references" "outline" "buffer_text"
-                                     "messages" "eval_elisp" "edit_file"))))))
+                                     "messages" "eval_elisp" "load_files" "edit_file"))))))
 
 (ert-deftest familiar-mcp/eval-elisp ()
   (cl-letf (((symbol-function 'mcp-server-lib-tool-throw) (lambda (msg) (error "%s" msg))))

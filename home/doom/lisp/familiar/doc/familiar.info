@@ -67,6 +67,7 @@ The agent
 
 Bridges
 
+* Org headings::
 * The socket and the bridge::
 
 
@@ -846,10 +847,51 @@ File                    What
 ‘references’, ‘outline’).  ‘familiar-mcp-powers’ adds more for every
 agent that starts with the server: ‘buffers’ (‘buffer_text’,
 ‘messages’), ‘eval’ (‘eval_elisp’; a question in the minibuffer fails
-the call, it doesn't wait) and ‘edit’ (‘edit_file’: one exact
+the call, it doesn't wait; ‘load_files’), ‘edit’ (‘edit_file’: one exact
 replacement through the file's buffer; unsaved edits there are kept and
-then nothing is saved).  ‘familiar-mcp-edit-function’ can merge with
-them instead.  None is on by default.
+then nothing is saved) and ‘org’ (below).  ‘familiar-mcp-edit-function’
+can merge with unsaved edits instead.  None is on by default.
+
+   ‘M-x familiar-mcp-menu’ (‘z’ in ‘M-x familiar-menu’) shows whether
+Emacs listens, how many agents are connected and what they may do, and
+changes it: for this session, or with ‘w’ for later ones.  Its ‘t’, ‘M-x
+familiar-mcp-tools’, lists every tool: offered or not (‘t’ changes that:
+‘familiar-mcp-disabled-tools’), how often it was called and how often
+that failed since Emacs started, how long its answers were, and about
+how many tokens its description costs a model that loads it.  ‘RET’
+shows what the model reads.
+
+* Menu:
+
+* Org headings::
+* The socket and the bridge::
+
+
+File: familiar.info,  Node: Org headings,  Next: The socket and the bridge,  Up: Bridges
+
+12.1 Org headings
+=================
+
+An agent that keeps tasks in Org can do so with ‘eval_elisp’, but every
+step is then a request of its own, and each request reads the whole
+conversation again.  With ‘org’ in ‘familiar-mcp-powers’ a step is one
+call:
+
+Tool           What
+-------------------------------------------------------------------------------
+‘org_query’    headings by tags, state and words, one line each
+‘org_read’     a heading with everything under it
+‘org_update’   state, tags, dates and a note with the time, all in one call
+‘org_add’      a new heading, stamped with the time, under another if wanted
+‘org_refile’   a heading moved, within a file or to another
+
+   A file is absolute or under ‘org-directory’; ‘org_query’ without one
+looks through the agenda files.  A heading goes by its title, a part of
+the title no other has, or its line.  ‘match’ is Org's own
+(‘emacs-draft/!TODO’), and in ‘text’ a word with a minus must not occur.
+Changes go through the buffer: unsaved edits are kept, undo works, a
+state that would ask for a note asks nothing.  No tool folds or unfolds:
+that is your view, not the agent's.
 
    ‘familiar-mcp-http-start’ serves on 127.0.0.1:39391, or on a free
 port when that one is taken.  All share one bearer token, kept in
@@ -861,14 +903,10 @@ none.  Listening for tool changes, and a call that asked for progress,
 are answered with an event stream.  A client that goes away cancels its
 call.  HTTP agents show in ‘familiar-mcp-connections’ as ‘http’.
 
-* Menu:
-
-* The socket and the bridge::
-
 
-File: familiar.info,  Node: The socket and the bridge,  Up: Bridges
+File: familiar.info,  Node: The socket and the bridge,  Prev: Org headings,  Up: Bridges
 
-12.1 The socket and the bridge
+12.2 The socket and the bridge
 ==============================
 
 An agent starts its MCP servers as programs and talks to them on stdin
@@ -891,8 +929,8 @@ changes, connected agents that asked to be told get the new tool list.
 
    ‘familiar-mcp-connections’ lists the agents connected: which program,
 its process, the directory it works in, the protocol, calls, open calls,
-errors and the last tool.  ‘k’ closes a connection (its bridge connects
-again), ‘l’ shows the traffic (‘familiar-mcp-rpc-log’).
+errors and the last tool.  ‘K’ closes a connection (its bridge connects
+again), ‘L’ shows the traffic (‘familiar-mcp-rpc-log’).
 
    ‘familiar-mcp’ (in ‘lean/’, written in Lean 4) is the bridge:
 
@@ -984,41 +1022,42 @@ work, without touching your session.  See ‘test/lab/README.org’.
 
 Tag Table:
 Node: Top215
-Node: Overview1469
-Node: Installation3029
-Node: Vanilla Emacs3836
-Node: Doom Emacs4611
-Node: Asking5060
-Node: What goes along5610
-Node: Words in the prompt6511
-Node: The conversation8098
-Node: While an answer is written10331
-Node: An answer that waits to be read11184
-Node: What an answer took and how it is answered11879
-Node: Earlier conversations12639
-Node: Tools13754
-Node: The agent15117
-Node: What it is15481
-Node: Choosing who answers16347
-Node: Models and effort16992
-Node: Emacs' tools for the agent17674
-Node: Starting ahead18651
-Node: Processes nobody waits for19081
-Node: The subscription's limits20100
-Node: Billing20556
-Node: Running a particular Claude Code21238
-Node: Another agent over ACP21678
-Node: Tasks22497
-Node: Completion23480
-Node: Org source blocks24584
-Node: Magit26029
-Node: The menu29112
-Node: Cost and analytics30683
-Node: History and prompts31434
-Node: Bridges33997
-Node: The socket and the bridge36046
-Node: Writing a transport39558
-Node: Development41322
+Node: Overview1486
+Node: Installation3046
+Node: Vanilla Emacs3853
+Node: Doom Emacs4628
+Node: Asking5077
+Node: What goes along5627
+Node: Words in the prompt6528
+Node: The conversation8115
+Node: While an answer is written10348
+Node: An answer that waits to be read11201
+Node: What an answer took and how it is answered11896
+Node: Earlier conversations12656
+Node: Tools13771
+Node: The agent15134
+Node: What it is15498
+Node: Choosing who answers16364
+Node: Models and effort17009
+Node: Emacs' tools for the agent17691
+Node: Starting ahead18668
+Node: Processes nobody waits for19098
+Node: The subscription's limits20117
+Node: Billing20573
+Node: Running a particular Claude Code21255
+Node: Another agent over ACP21695
+Node: Tasks22514
+Node: Completion23497
+Node: Org source blocks24601
+Node: Magit26046
+Node: The menu29129
+Node: Cost and analytics30700
+Node: History and prompts31451
+Node: Bridges34014
+Node: Org headings36016
+Node: The socket and the bridge37968
+Node: Writing a transport41501
+Node: Development43265
 
 End Tag Table
 

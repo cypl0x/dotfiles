@@ -68,6 +68,7 @@
                   familiar-trace-next familiar-trace-previous familiar-trace-list
                   familiar-trace-tint familiar-trace-forget)
                  ("familiar-rate" familiar-rate-prompts)
+                 ("familiar-mcp-menu" familiar-mcp-menu)
                  ("familiar-mcp-http" familiar-mcp-http-start familiar-mcp-http-stop)
                  ("familiar-acp" familiar-acp-start familiar-acp-stop)
                  ("familiar-mcp-sampling" familiar-mcp-sampling-mode)))
@@ -312,6 +313,7 @@ Their conversations stay and are resumed when you follow one up."
 
 (transient-define-group familiar-menu-bridges-group
   ["Bridges (for agents)"
+   ("z" "Emacs' MCP server: tools, agents…" familiar-mcp-menu)
    ("h" "MCP over HTTP: start" familiar-mcp-http-start)
    ("k" "MCP over HTTP: stop" familiar-mcp-http-stop)
    ("i" "ACP server: start" familiar-acp-start)

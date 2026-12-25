@@ -30,6 +30,8 @@ The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
 | =familiar-analytics.el=  | spend, speed and recommendations, per backend                        |
 | =familiar-history.el=    | every turn in one Org history, searchable with agent transcripts    |
 | =familiar-mcp.el=        | Emacs' code knowledge (xref, imenu) as MCP tools for agents          |
+| =familiar-mcp-org.el=    | Org headings for them: find, read, change a task in one call           |
+| =familiar-mcp-menu.el=   | that server's menu, and the list of its tools with use and cost       |
 | =familiar-mcp-http.el=   | that MCP server over Streamable HTTP, inside Emacs (=familiar-mcp-rpc=) |
 | =familiar-mcp-rpc.el=    | the MCP protocol, both eras (2026-07-28 and initialize), for any transport |
 | =familiar-mcp-socket.el= | that server on a Unix socket beside emacsclient's: =NAME.mcp=         |

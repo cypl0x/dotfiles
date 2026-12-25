@@ -31,7 +31,9 @@
 ;; a change made through the file's buffer, next to unsaved edits).  An
 ;; agent then needs no emacsclient in a shell, whose quoting breaks and
 ;; whose call hangs on a question in the minibuffer; here a question fails
-;; the call instead.
+;; the call instead.  `org' (familiar-mcp-org.el) reads and changes Org
+;; headings, a whole step in one call.  `familiar-mcp-menu' shows and
+;; changes what is offered.
 ;;
 ;;; Code:
 
@@ -41,6 +43,7 @@
 (require 'imenu)
 (require 'familiar-mcp-rpc)
 
+(defvar familiar-mcp-org-tools)
 (declare-function familiar-trace-seen "familiar-trace" (buffer &optional line))
 (declare-function mcp-server-lib-register-server "ext:mcp-server-lib" (&rest properties))
 (declare-function mcp-server-lib-unregister-server "ext:mcp-server-lib" (server-id))
@@ -57,12 +60,21 @@
 (defcustom familiar-mcp-powers nil
   "What agents may do through the MCP server besides reading code.
 A list of: `buffers' (read any buffer and *Messages*), `eval' (evaluate
-Emacs Lisp), `edit' (change files through their buffers).  Every agent
-started on this machine with the server registered gets them, so the
-default is none.  Read when the server starts (with an agent's session)."
+Emacs Lisp, load files of it), `edit' (change files through their
+buffers), `org' (find, read and change Org headings).  Every agent started
+on this machine with the server registered gets them, so the default is
+none.  Agents on the socket hear of a change at once, those on
+mcp-server-lib's script with their next session."
   :type '(set (const :tag "Read buffers and *Messages*" buffers)
               (const :tag "Evaluate Emacs Lisp" eval)
-              (const :tag "Edit files through their buffers" edit)))
+              (const :tag "Edit files through their buffers" edit)
+              (const :tag "Find, read and change Org headings" org)))
+
+(defcustom familiar-mcp-disabled-tools nil
+  "Names of tools not offered, whatever `familiar-mcp-powers' allows.
+For instance \"messages\".  Each tool offered costs the model its
+description, so one no agent uses may go."
+  :type '(repeat string))
 
 (defcustom familiar-mcp-max-chars 40000
   "Characters a buffer_text, messages or eval_elisp call returns at most."
@@ -282,6 +294,26 @@ MCP Parameters:
     (let ((print-length 200) (print-level 12) (print-escape-newlines nil))
       (familiar-mcp--cut (prin1-to-string value)))))
 
+(defun familiar-mcp-load-files (files)
+  "Load the Emacs Lisp FILES, one a line, in order.
+The first that fails ends it.
+
+MCP Parameters:
+  files - Absolute paths of .el files, one per line"
+  (let ((paths (split-string files "\n" t "[ \t]+")) done)
+    (unless paths (familiar-mcp--throw "No files"))
+    (dolist (path paths)
+      (unless (and (file-name-absolute-p path) (file-readable-p path))
+        (familiar-mcp--throw "Cannot read %s; nothing loaded" path)))
+    (dolist (path paths)
+      (condition-case err
+          (let ((inhibit-interaction t)) (load path nil t t))
+        (error (familiar-mcp--throw "%s: %s%s" path (error-message-string err)
+                                    (if done (format " (loaded before: %d)" (length done))
+                                      ""))))
+      (push path done))
+    (format "Loaded %d file%s" (length done) (if (cdr done) "s" ""))))
+
 (defun familiar-mcp--edit-in-buffer (file fn)
   "Call FN in FILE's buffer; save unless it had unsaved edits.
 Return `saved' or `in-buffer'.  A buffer behind the disk is reverted
@@ -349,21 +381,39 @@ MCP Parameters:
     (eval
      (familiar-mcp-eval-elisp
       :id "eval_elisp" :read-only nil
-      :description "Evaluate Emacs Lisp in the user's running Emacs and get the printed value. Questions in the minibuffer fail instead of waiting. Don't signal or kill Emacs."))
+      :description "Evaluate Emacs Lisp in the user's running Emacs and get the printed value. Questions in the minibuffer fail instead of waiting. Don't signal or kill Emacs.")
+     (familiar-mcp-load-files
+      :id "load_files" :read-only nil
+      :description "Load Emacs Lisp files into the user's running Emacs, in order, e.g. after editing them."))
+    (org . familiar-mcp-org-tools)
     (edit
      (familiar-mcp-edit-file
       :id "edit_file" :read-only nil
       :description "Replace one exact occurrence of text in a file through its buffer in the user's Emacs. Use this, not a disk write, for files the user may have open (Org notes): their unsaved edits are kept.")))
-  "Tools of each of `familiar-mcp-powers'.")
+  "Tools of each of `familiar-mcp-powers', or the variable that holds them.")
 
 (defvar familiar-mcp--tools)
 
+(defun familiar-mcp--tools-of (power)
+  "The specs of the tools POWER gives; those of `code' are always there."
+  (pcase (if (eq power 'code) familiar-mcp--tools
+           (alist-get power familiar-mcp--power-tools))
+    ((and (pred symbolp) (pred identity) variable)
+     ;; Org itself is loaded only when an agent may use it.
+     (require 'familiar-mcp-org)
+     (symbol-value variable))
+    (tools tools)))
+
 (defun familiar-mcp--tool-specs ()
   "Return the tools to register.
-The code tools, and those of `familiar-mcp-powers'."
-  (append familiar-mcp--tools
-          (cl-loop for (power . tools) in familiar-mcp--power-tools
-                   when (memq power familiar-mcp-powers) append tools)))
+The code tools and those of `familiar-mcp-powers', without
+`familiar-mcp-disabled-tools'."
+  (seq-remove
+   (lambda (spec) (member (plist-get (cdr spec) :id) familiar-mcp-disabled-tools))
+   (append (familiar-mcp--tools-of 'code)
+           (cl-loop for (power . _) in familiar-mcp--power-tools
+                    when (memq power familiar-mcp-powers)
+                    append (familiar-mcp--tools-of power)))))
 
 (defconst familiar-mcp--tools
   '((familiar-mcp-definitions
@@ -380,7 +430,8 @@ The code tools, and those of `familiar-mcp-powers'."
 ;;;; The tools for familiar's own protocol engine (`familiar-mcp-rpc')
 
 (defconst familiar-mcp--param-types
-  '((line . integer) (start . integer) (end . integer) (lines . integer))
+  '((line . integer) (start . integer) (end . integer) (lines . integer)
+    (limit . integer))
   "The JSON type of each parameter that is not a string.")
 
 (defun familiar-mcp--param-descriptions (fn)
@@ -414,7 +465,9 @@ The code tools, and those of `familiar-mcp-powers'."
   "What the model is told about the tools offered now."
   (concat "Code navigation from the user's running Emacs. Prefer `definitions'/`references' over grep for symbols; pass the absolute file, the 1-based line and the symbol text."
           (when familiar-mcp-powers
-            " Use buffer_text, messages, eval_elisp and edit_file (those offered) instead of emacsclient in a shell.")))
+            " Use buffer_text, messages, eval_elisp and edit_file (those offered) instead of emacsclient in a shell.")
+          (when (memq 'org familiar-mcp-powers)
+            " For Org tasks and notes use the org_* tools rather than eval_elisp: each does a whole step (state, tags and dated note together) in one call.")))
 
 (defun familiar-mcp--powers-changed (_symbol _new operation _where)
   "Tell connected agents their tools changed (OPERATION `set' or `makunbound')."
@@ -428,7 +481,8 @@ The code tools, and those of `familiar-mcp-powers'."
   (setq familiar-mcp-rpc-tools-function
         (lambda () (mapcar #'familiar-mcp--rpc-tool (familiar-mcp--tool-specs)))
         familiar-mcp-rpc-instructions-function #'familiar-mcp--instructions)
-  (add-variable-watcher 'familiar-mcp-powers #'familiar-mcp--powers-changed))
+  (dolist (variable '(familiar-mcp-powers familiar-mcp-disabled-tools))
+    (add-variable-watcher variable #'familiar-mcp--powers-changed)))
 
 ;;;###autoload
 (defun familiar-mcp-start ()

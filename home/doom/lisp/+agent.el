@@ -635,7 +635,8 @@ A started shell lives until you kill its buffer."
       ("E" "Explain build error" familiar-explain-compilation-error)
       ("v" "Review diff"        familiar-review)
       ("H" "Hand off to agent"  familiar-handoff)
-      ("$" "Spend"              familiar-spend)]
+      ("$" "Spend"              familiar-spend)
+      ("M" "Emacs' MCP server…" familiar-mcp-menu)]
      ["Tools"
       ("t" "ACP traffic"      agent-shell-view-acp-logs)
       ("T" "Transcript"       agent-shell-open-transcript)
@@ -645,6 +646,17 @@ A started shell lives until you kill its buffer."
       ("/" "Search transcripts"  agent-recall-search-live)
       ("X" "Reindex transcripts" agent-recall-reindex)]])
 (define-obsolete-function-alias '+agent/transient #'+agent/menu "2026-12-24")
+
+;; familiar's lists have keys of their own (RET, t, g, …) that evil's normal
+;; state hid: t was "find a character" in the list of MCP tools.
+(pcase-dolist (`(,file . ,map)
+               '((familiar-mcp-menu . familiar-mcp-tools-mode-map)
+                 (familiar-mcp-rpc . familiar-mcp-connections-mode-map)
+                 (familiar-footprint . familiar-footprint-mode-map)
+                 (familiar-peers . familiar-peers-mode-map)))
+  (with-eval-after-load file
+    (with-eval-after-load 'evil
+      (evil-make-overriding-map (symbol-value map) 'normal))))
 
 ;;;; monet + agent-shell bridge ──────────────────────────────────────────────
 

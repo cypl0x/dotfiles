@@ -82,6 +82,7 @@ The agent
 
 Bridges
 
+* Org headings::
 * The socket and the bridge::
 
 @end detailmenu
@@ -885,10 +886,54 @@ For other programs to reach Emacs:
 @samp{outline}).  @samp{familiar-mcp-powers} adds more for every agent that starts
 with the server: @samp{buffers} (@samp{buffer_text}@comma{} @samp{messages})@comma{} @samp{eval}
 (@samp{eval_elisp}; a question in the minibuffer fails the call@comma{} it doesn't
-wait) and @samp{edit} (@samp{edit_file}: one exact replacement through the file's
-buffer; unsaved edits there are kept and then nothing is saved).
-@samp{familiar-mcp-edit-function} can merge with them instead.  None is on by
-default.
+wait; @samp{load_files})@comma{} @samp{edit} (@samp{edit_file}: one exact replacement through the
+file's buffer; unsaved edits there are kept and then nothing is saved) and
+@samp{org} (below).  @samp{familiar-mcp-edit-function} can merge with unsaved edits
+instead.  None is on by default.
+
+@samp{M-x familiar-mcp-menu} (@samp{z} in @samp{M-x familiar-menu}) shows whether Emacs
+listens@comma{} how many agents are connected and what they may do@comma{} and changes it:
+for this session@comma{} or with @samp{w} for later ones.  Its @samp{t}@comma{} @samp{M-x
+familiar-mcp-tools}@comma{} lists every tool: offered or not (@samp{t} changes that:
+@samp{familiar-mcp-disabled-tools})@comma{} how often it was called and how often that
+failed since Emacs started@comma{} how long its answers were@comma{} and about how many
+tokens its description costs a model that loads it.  @samp{RET} shows what the
+model reads.
+
+@menu
+* Org headings::
+* The socket and the bridge::
+@end menu
+
+@node Org headings
+@section Org headings
+
+An agent that keeps tasks in Org can do so with @samp{eval_elisp}@comma{} but every step
+is then a request of its own@comma{} and each request reads the whole conversation
+again.  With @samp{org} in @samp{familiar-mcp-powers} a step is one call:
+
+@multitable {aaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem Tool
+@tab What
+@item @samp{org_query}
+@tab headings by tags@comma{} state and words@comma{} one line each
+@item @samp{org_read}
+@tab a heading with everything under it
+@item @samp{org_update}
+@tab state@comma{} tags@comma{} dates and a note with the time@comma{} all in one call
+@item @samp{org_add}
+@tab a new heading@comma{} stamped with the time@comma{} under another if wanted
+@item @samp{org_refile}
+@tab a heading moved@comma{} within a file or to another
+@end multitable
+
+A file is absolute or under @samp{org-directory}; @samp{org_query} without one looks
+through the agenda files.  A heading goes by its title@comma{} a part of the title
+no other has@comma{} or its line.  @samp{match} is Org's own (@samp{emacs-draft/!TODO})@comma{} and
+in @samp{text} a word with a minus must not occur.  Changes go through the
+buffer: unsaved edits are kept@comma{} undo works@comma{} a state that would ask for a
+note asks nothing.  No tool folds or unfolds: that is your view@comma{} not the
+agent's.
 
 @samp{familiar-mcp-http-start} serves on 127.0.0.1:39391@comma{} or on a free port
 when that one is taken.  All share one bearer token@comma{} kept in
@@ -899,10 +944,6 @@ ended by @samp{DELETE}); one that sends the 2026-07-28 version metadata needs
 none.  Listening for tool changes@comma{} and a call that asked for progress@comma{}
 are answered with an event stream.  A client that goes away cancels its
 call.  HTTP agents show in @samp{familiar-mcp-connections} as @samp{http}.
-
-@menu
-* The socket and the bridge::
-@end menu
 
 @node The socket and the bridge
 @section The socket and the bridge
@@ -927,8 +968,8 @@ connected agents that asked to be told get the new tool list.
 
 @samp{familiar-mcp-connections} lists the agents connected: which program@comma{} its
 process@comma{} the directory it works in@comma{} the protocol@comma{} calls@comma{} open calls@comma{}
-errors and the last tool.  @samp{k} closes a connection (its bridge connects
-again)@comma{} @samp{l} shows the traffic (@samp{familiar-mcp-rpc-log}).
+errors and the last tool.  @samp{K} closes a connection (its bridge connects
+again)@comma{} @samp{L} shows the traffic (@samp{familiar-mcp-rpc-log}).
 
 @samp{familiar-mcp} (in @samp{lean/}@comma{} written in Lean 4) is the bridge:
 

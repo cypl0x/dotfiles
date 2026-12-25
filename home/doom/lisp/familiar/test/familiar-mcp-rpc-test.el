@@ -305,6 +305,33 @@ Received while a call runs: answered after it, in order."
     (let ((familiar-mcp-socket-file "/tmp/x.mcp"))
       (should (equal (familiar-mcp-socket-file) "/tmp/x.mcp")))))
 
+(defvar familiar-mcp-rpc-test--loaded nil)
+(ert-deftest familiar-mcp-rpc-test-load-files ()
+  "In order, until one fails; nothing if one can't be read."
+  (require 'familiar-mcp)
+  (let* ((dir (make-temp-file "familiar-load" t))
+         (file (lambda (name text)
+                 (let ((path (expand-file-name name dir)))
+                   (write-region (concat ";;; -*- lexical-binding: t; -*-\n" text) nil path nil 'silent)
+                   path)))
+         (a (funcall file "a.el" "(push 'a familiar-mcp-rpc-test--loaded)"))
+         (bad (funcall file "bad.el" "(error \"Broken\")"))
+         (b (funcall file "b.el" "(push 'b familiar-mcp-rpc-test--loaded)")))
+    (unwind-protect
+        (progn
+          (setq familiar-mcp-rpc-test--loaded nil)
+          (should (equal (familiar-mcp-load-files (format "%s\n %s\n" a b)) "Loaded 2 files"))
+          (should (equal familiar-mcp-rpc-test--loaded '(b a)))
+          (setq familiar-mcp-rpc-test--loaded nil)
+          (should (string-match-p "bad.el: Broken (loaded before: 1)"
+                                  (cadr (should-error (familiar-mcp-load-files (string-join (list a bad b) "\n"))
+                                                      :type 'familiar-mcp-tool-error))))
+          (should (equal familiar-mcp-rpc-test--loaded '(a)))
+          (setq familiar-mcp-rpc-test--loaded nil)
+          (should-error (familiar-mcp-load-files (concat a "\n/no/such.el")) :type 'familiar-mcp-tool-error)
+          (should-not familiar-mcp-rpc-test--loaded))
+      (delete-directory dir t))))
+
 (ert-deftest familiar-mcp-rpc-test-familiar-tools ()
   "familiar's tools: parameters from the arglist and docstring, powers decide."
   (require 'familiar-mcp)
@@ -320,9 +347,12 @@ Received while a call runs: answered after it, in order."
     (setq familiar-mcp-powers '(eval edit))
     (let ((tools (familiar-mcp-rpc-tools)))
       (should (equal (mapcar (lambda (tl) (plist-get tl :name)) tools)
-                     '("definitions" "references" "outline" "eval_elisp" "edit_file")))
+                     '("definitions" "references" "outline" "eval_elisp" "load_files" "edit_file")))
       (should (plist-get (nth 3 tools) :destructive)))
     (should (string-match-p "eval_elisp" (funcall familiar-mcp-rpc-instructions-function)))
+    (let ((familiar-mcp-disabled-tools '("outline" "eval_elisp")))
+      (should (equal (mapcar (lambda (tl) (plist-get tl :name)) (familiar-mcp-rpc-tools))
+                     '("definitions" "references" "load_files" "edit_file"))))
     ;; A tool's error is an isError result, mcp-server-lib loaded or not.
     (let ((out nil) (familiar-mcp-rpc--conns nil))
       (familiar-mcp-rpc-handle (familiar-mcp-rpc-connect (lambda (b) (push b out)))

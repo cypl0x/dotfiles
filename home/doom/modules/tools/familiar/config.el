@@ -172,10 +172,13 @@
 ;; the server instead of emacsclient in a shell.  Edits go through
 ;; +merge-edit-file: next to your unsaved edits, saved only without them.
 (after! familiar-mcp
-  (setq familiar-mcp-powers '(buffers eval edit))
+  (setq familiar-mcp-powers '(buffers eval edit org))
   (when (fboundp '+merge-edit-file)
     (setq familiar-mcp-edit-function #'+merge-edit-file)))
 (autoload 'familiar-mcp-stop "familiar-mcp")
+(autoload 'familiar-mcp-menu "familiar-mcp-menu" nil t)
+(autoload 'familiar-mcp-tools "familiar-mcp-menu" nil t)
+(autoload 'familiar-mcp-connections "familiar-mcp-rpc" nil t)
 
 ;; The same tools on a Unix socket beside emacsclient's,
 ;; $XDG_RUNTIME_DIR/emacs/NAME.mcp (familiar-mcp-socket.el), for the

@@ -567,16 +567,32 @@ first redisplays its frames, a millisecond or more for every message."
         ((and (consp value) (consp (car value))) (vconcat value))
         (t (vector `((type . "text") (text . ,(prin1-to-string value)))))))
 
+(defvar familiar-mcp-rpc-usage (make-hash-table :test #'equal)
+  "Tool name to a plist (:calls :errors :chars) since Emacs started.")
+
+(defun familiar-mcp-rpc--count (tool content error-p)
+  "Count a call of TOOL that answered CONTENT, an error if ERROR-P."
+  (let ((use (gethash tool familiar-mcp-rpc-usage))
+        (chars (cl-loop for item across content
+                        for text = (alist-get 'text item)
+                        when (stringp text) sum (length text))))
+    (puthash tool (list :calls (1+ (or (plist-get use :calls) 0))
+                        :errors (+ (or (plist-get use :errors) 0) (if error-p 1 0))
+                        :chars (+ (or (plist-get use :chars) 0) chars))
+             familiar-mcp-rpc-usage)))
+
 (defun familiar-mcp-rpc--finish (call value &optional error-p)
   "End CALL with VALUE, a tool error when ERROR-P."
-  (let ((conn (familiar-mcp-rpc-call-conn call)))
+  (let ((conn (familiar-mcp-rpc-call-conn call))
+        (content (familiar-mcp-rpc--content value)))
     (unless (or (familiar-mcp-rpc-call-done call) (familiar-mcp-rpc-call-cancelled call)
                 (familiar-mcp-rpc-conn-closed conn))
       (setf (familiar-mcp-rpc-call-done call) t)
       (remhash (familiar-mcp-rpc-call-id call) (familiar-mcp-rpc-conn-inflight conn))
       (when error-p (cl-incf (familiar-mcp-rpc-conn-errors conn)))
+      (familiar-mcp-rpc--count (familiar-mcp-rpc-call-tool call) content error-p)
       (familiar-mcp-rpc--respond conn (familiar-mcp-rpc-call-id call)
-                                 `((content . ,(familiar-mcp-rpc--content value))
+                                 `((content . ,content)
                                    (isError . ,(if error-p t :false)))
                                  (familiar-mcp-rpc-call-modern call))
       (familiar-mcp-rpc--refresh-list))))
@@ -690,8 +706,9 @@ Sent only if the client asked (a progress token) and PROGRESS grew."
 
 (defvar-keymap familiar-mcp-connections-mode-map
   :doc "Keys of the connections list."
-  "k" #'familiar-mcp-connections-close
-  "l" #'familiar-mcp-connections-log)
+  ;; Not k and l: those move the cursor for who uses evil.
+  "K" #'familiar-mcp-connections-close
+  "L" #'familiar-mcp-connections-log)
 
 (define-derived-mode familiar-mcp-connections-mode tabulated-list-mode "MCP connections"
   "The agents connected to Emacs's MCP server.
