@@ -19,6 +19,7 @@
 ;;   d  as a diff              a  in all documents        q  close
 ;;   v  versions of the file, as git or restic keep them, also of what other
 ;;      programs wrote (with a prefix argument: of the whole project)
+;;   c  sort all that changed in the project into commits
 ;;
 ;; Everything others wrote since stays, also inside text that had been moved.
 ;;
@@ -31,6 +32,7 @@
 (require 'hl-line)
 (require 'strata-turn)
 (require 'strata-backend)
+(require 'strata-commit)
 
 (defface strata-gone '((t :inherit diff-removed :strike-through t))
   "Text that taking back removes." :group 'strata)
@@ -70,7 +72,7 @@
                      ("x" . strata-take-back-place) ("s" . strata-take-back-section)
                      ("m" . strata-mark) ("n" . strata-next-place) ("p" . strata-previous-place)
                      ("t" . strata-as-it-was) ("d" . strata-diff) ("a" . strata-everywhere)
-                     ("v" . strata-versions)
+                     ("v" . strata-versions) ("c" . strata-list-commit)
                      ("g" . strata-refresh) ("+" . strata-more) ("?" . strata-help)
                      ("q" . strata-quit) ("RET" . strata-go)))
       (define-key map (kbd key) command))
@@ -84,7 +86,7 @@
   (setq truncate-lines t
         header-line-format
         (substitute-command-keys
-         " \\<strata-list-mode-map>\\[strata-take-back] take back  \\[strata-take-back-place] this place  \\[strata-take-back-section] this section  \\[strata-next-place]/\\[strata-previous-place] places  \\[strata-mark] mark  \\[strata-as-it-was] as it was  \\[strata-diff] diff  \\[strata-everywhere] everywhere  \\[strata-versions] versions  \\[strata-help] help  \\[strata-quit] close"))
+         " \\<strata-list-mode-map>\\[strata-take-back] take back  \\[strata-take-back-place] this place  \\[strata-take-back-section] this section  \\[strata-next-place]/\\[strata-previous-place] places  \\[strata-mark] mark  \\[strata-as-it-was] then  \\[strata-diff] diff  \\[strata-everywhere] everywhere  \\[strata-versions] versions  \\[strata-list-commit] commit  \\[strata-help] help  \\[strata-quit] close"))
   (hl-line-mode)
   (add-hook 'post-command-hook #'strata--moved nil t)
   (add-hook 'kill-buffer-hook #'strata--clear nil t))
@@ -641,6 +643,13 @@ That is the Org heading, or the function."
           (undo-boundary))))
     (strata-view-quit)
     (message "%s is like %s again; u in SPC U or undo takes that back" (buffer-name buffer) name)))
+
+(defun strata-list-commit ()
+  "Propose commits for all that changed in the project of this document."
+  (interactive nil strata-list-mode)
+  (let ((target strata--target))
+    (strata-quit)
+    (with-current-buffer target (call-interactively #'strata-commit))))
 
 (defun strata-versions (&optional all)
   "Look at a former version of this file, as the backends keep them.

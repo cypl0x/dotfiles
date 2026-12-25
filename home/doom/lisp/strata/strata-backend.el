@@ -60,13 +60,15 @@
 (defvar strata-backend-roots-functions nil
   "Functions that return directories in which other programs are at work.")
 
+(defvar strata-backend-look-hook nil "Run after the regular look at the projects.")
+
 (cl-defstruct (strata-job (:constructor strata-job--make) (:copier nil))
   "How far a backend is with a project."
   backend root
   process                               ; the one that saves now
   again                                 ; non-nil: once more when it is done
   (time 0.0)                            ; when it last began
-  version                               ; the last one made
+  version made                          ; the last one made, and when
   (count 0) (spent 0.0)
   error                                 ; why the last one failed
   refused)                              ; non-nil: too large, not kept
@@ -383,7 +385,7 @@ ANYWAY non-nil: also to those that paused, failed or refused."
       (kill-buffer output) (kill-buffer errors)
       (cl-incf (strata-job-spent job) (- (float-time) (strata-job-time job)))
       (unless (equal version "")
-        (setf (strata-job-version job) version)
+        (setf (strata-job-version job) version (strata-job-made job) (float-time))
         (cl-incf (strata-job-count job)))
       (pcase status
         (0 (setf (strata-job-error job) nil (strata-job-refused job) nil))
@@ -421,7 +423,8 @@ ANYWAY non-nil: also to those that paused, failed or refused."
       (cl-pushnew root strata-backend--roots :test #'equal)))
   (dolist (root strata-backend--roots)
     (if (file-directory-p root) (strata-backend-save root)
-      (setq strata-backend--roots (remove root strata-backend--roots)))))
+      (setq strata-backend--roots (remove root strata-backend--roots))))
+  (run-hooks 'strata-backend-look-hook))
 
 ;;;###autoload
 (define-minor-mode strata-backend-mode

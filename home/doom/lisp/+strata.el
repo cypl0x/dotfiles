@@ -19,6 +19,7 @@
              (expand-file-name "strata" (file-name-directory (or load-file-name buffer-file-name))))
 
 (autoload 'strata "strata" nil t)
+(autoload 'strata-commit "strata-commit" nil t)
 (autoload 'strata-versions "strata" nil t)
 (autoload 'strata-backend-save "strata-backend" nil t)
 (autoload 'strata-backend-status "strata-backend" nil t)
@@ -75,6 +76,31 @@ Doom loads these files as source, which is three times as slow here."
   (add-hook 'strata-backend-roots-functions #'+strata-agent-directories)
   (strata-backend-mode 1))
 
+(defvar strata-commit-projects)
+(defvar strata-commit-announce-function)
+(defvar strata-commit-mode-map)
+(defvar evil-snipe-disabled-modes)
+(declare-function evil-set-initial-state "ext:evil-core" (mode state))
+(declare-function evil-make-overriding-map "ext:evil-core" (keymap &optional state copy))
+
+(defun +strata-commits-proposed (root _buffer)
+  "Tell that commits for ROOT are proposed."
+  (start-process "strata-notify" nil "notify-send" "-t" "0" "-a" "strata" "Commits are proposed"
+                 (format "For %s\nSPC g c s there shows them;\nnothing is committed until you say so."
+                         (abbreviate-file-name root))))
+
+(setq strata-commit-projects '("~/vault/")
+      strata-commit-announce-function #'+strata-commits-proposed)
+
+(map! :leader :desc "Sort all changes into commits" "g c s" #'strata-commit)
+
+(with-eval-after-load 'strata-commit
+  (when (fboundp 'evil-make-overriding-map)
+    (evil-set-initial-state 'strata-commit-mode 'normal)
+    (evil-make-overriding-map strata-commit-mode-map 'normal)
+    (with-eval-after-load 'evil-snipe
+      (add-to-list 'evil-snipe-disabled-modes 'strata-commit-mode))))
+
 (defun +strata-agent-directories ()
   "Where agents are at work: they also write with tools of their own."
   (cl-loop for buffer in (buffer-list)
@@ -93,9 +119,6 @@ Doom loads these files as source, which is three times as slow here."
 (declare-function strata-view-restore "strata")
 (declare-function strata-backend-mode "strata-backend")
 (declare-function evil-normalize-keymaps "ext:evil-core" (&optional state))
-(defvar evil-snipe-disabled-modes)
-(declare-function evil-set-initial-state "ext:evil-core" (mode state))
-(declare-function evil-make-overriding-map "ext:evil-core" (keymap &optional state copy))
 
 (with-eval-after-load 'strata
   (+strata-compile)

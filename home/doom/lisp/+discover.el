@@ -180,6 +180,7 @@ styles still match the word itself."
     ("undo history, undo tree" (undo-tree-visualize vundo))
     ("undo what an agent did, revert a change of Claude, who changed this, history with authors" (strata) "SPC U, then u")
     ("former version of a file, get back a deleted file, whole project as it was, time machine" (strata-versions) "SPC U, then v")
+    ("split changes into commits, write commit messages with AI, commit everything sensibly" (strata-commit) "SPC g c s")
     ("command palette" (execute-extended-command) "M-x")
     ("quick open, go to a file in the project" (projectile-find-file project-find-file))
     ("open a file" (find-file))
