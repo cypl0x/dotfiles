@@ -100,6 +100,14 @@ from the list, and say only what those prompts show.")
   (let ((n (max 0 (min 5 (if (numberp score) (round score) 0)))))
     (concat (make-string n ?★) (make-string (- 5 n) ?☆))))
 
+(defun familiar-rate--cursor-taken-p ()
+  "Non-nil if another string shown at the end of the prompt has the cursor."
+  (seq-some (lambda (ov)
+              (and (not (eq ov familiar-rate--overlay))
+                   (let ((s (overlay-get ov 'after-string)))
+                     (and (stringp s) (not (string-empty-p s)) (get-text-property 0 'cursor s)))))
+            (overlays-in (point-max) (point-max))))
+
 (defun familiar-rate--show (text)
   "Show TEXT after the prompt (nil: nothing)."
   (unless familiar-rate--overlay
@@ -107,9 +115,11 @@ from the list, and say only what those prompts show.")
   (move-overlay familiar-rate--overlay (point-max) (point-max))
   (overlay-put familiar-rate--overlay 'after-string
                (and text
-                    ;; The cursor stays before it, at the end of the input.
+                    ;; The cursor stays before it, at the end of the input:
+                    ;; also before a suggestion shown there, which asks for
+                    ;; it itself (of two that do, the last one got it).
                     (let ((s (concat "   " (propertize text 'face 'shadow))))
-                      (put-text-property 0 1 'cursor t s)
+                      (put-text-property 0 1 'cursor (not (familiar-rate--cursor-taken-p)) s)
                       s))))
 
 (defun familiar-rate--changed (&rest _)
