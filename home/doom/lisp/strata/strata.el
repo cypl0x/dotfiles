@@ -74,7 +74,7 @@
                      ("t" . strata-as-it-was) ("d" . strata-diff) ("a" . strata-everywhere)
                      ("v" . strata-versions) ("c" . strata-list-commit)
                      ("g" . strata-refresh) ("+" . strata-more) ("?" . strata-help)
-                     ("q" . strata-quit) ("RET" . strata-go)
+                     ("q" . strata-quit) ("RET" . strata-go) ("i" . strata-info)
                      ;; Evil and others have a q of their own.
                      ("<remap> <quit-window>" . strata-quit)))
       (define-key map (kbd key) command))
@@ -276,6 +276,14 @@ With a prefix argument EVERYWHERE, the turns in all documents."
       (insert (propertize (if (memq turn strata--marked) "*" " ")
                           'face 'warning 'strata-turn turn)))
     (forward-line 1)))
+
+(declare-function info "info" (&optional file-or-node buffer))
+
+;;;###autoload
+(defun strata-info ()
+  "Open the manual."
+  (interactive)
+  (info "(strata)"))
 
 (defun strata-help ()
   "Explain the keys and the colours."

@@ -84,5 +84,39 @@ Its buffer is bound to `document'."
       (dotimes (n 30)
         (should (string-match-p "\\`#[0-9a-f]\\{6\\}\\'" (strata-timeline--colour n)))))))
 
+(ert-deftest strata/manual ()
+  "The manual names every command, key and option there is, and no other."
+  (require 'strata-forget)
+  (let ((text (with-temp-buffer
+                (insert-file-contents (expand-file-name "doc/strata.org" (file-name-directory (locate-library "strata"))))
+                (buffer-string)))
+        told (start 0))
+    ;; COMMAND (KEY) before the "::" of a list.
+    (while (string-match "\\_<\\(strata-[a-z-]+\\) (\\([^)\n ]+\\))" text start)
+      (setq start (match-end 0))
+      (push (cons (intern (match-string 1 text)) (match-string 2 text)) told))
+    (pcase-dolist (`(,command . ,key) told)
+      (ert-info ((format "%s on %s" command key))
+        (should (cl-some (lambda (map) (eq command (lookup-key map (kbd key))))
+                         (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map
+                               strata-view-mode-map)))))
+    (dolist (map (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map strata-view-mode-map))
+      (map-keymap (lambda (_ command)
+                    (when (and (symbolp command) (string-prefix-p "strata-" (symbol-name command))
+                               (not (memq command '(strata-timeline-hover strata-timeline-menu strata-timeline-click
+                                                    strata-timeline-click-go strata-timeline-head-click))))
+                      (ert-info ((format "%s has a key" command)) (should (assq command told)))))
+                  map))
+    (mapatoms (lambda (symbol)
+                (when (and (string-prefix-p "strata-" (symbol-name symbol)) (custom-variable-p symbol)
+                           (not (string-match-p "-mode\\(-hook\\)?\\'" (symbol-name symbol))))
+                  (ert-info ((format "The option %s" symbol))
+                    (should (string-match-p (format "^- %s ::" symbol) text))))))
+    (with-temp-buffer
+      (insert text) (goto-char (point-min))
+      (while (re-search-forward "[= ]\\(strata-[a-z-]+[a-z]\\)[= ]" nil t)
+        (let ((symbol (intern (match-string 1))))
+          (ert-info ((format "%s exists" symbol)) (should (or (fboundp symbol) (boundp symbol)))))))))
+
 (provide 'strata-timeline-test)
 ;;; strata-timeline-test.el ends here

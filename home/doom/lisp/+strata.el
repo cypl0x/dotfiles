@@ -16,6 +16,7 @@
 ;;   M-x +strata/check          is the record right?  plays all of it back
 ;;   M-x strata-forget          remove a text (the region, a password) from
 ;;                              the record and from every version
+;;   M-x strata-info            the manual (strata/doc/strata.org)
 ;;
 ;;; Code:
 
@@ -23,6 +24,7 @@
              (expand-file-name "strata" (file-name-directory (or load-file-name buffer-file-name))))
 
 (autoload 'strata "strata" nil t)
+(autoload 'strata-info "strata" nil t)
 (autoload 'strata-commit "strata-commit" nil t)
 (autoload 'strata-versions "strata" nil t)
 (autoload 'strata-forget "strata-forget" nil t)

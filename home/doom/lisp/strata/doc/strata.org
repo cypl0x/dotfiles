@@ -1,0 +1,377 @@
+#+title: strata
+#+subtitle: Every edit, with its author, and the way back
+#+author: Wolfhard Prell
+#+language: en
+#+options: toc:t num:t H:3 ':t
+#+texinfo_filename: strata.info
+#+texinfo_dir_category: Emacs
+#+texinfo_dir_title: strata: (strata)
+#+texinfo_dir_desc: See who changed what, and take it back
+
+strata writes down every edit of every document in Emacs, with its author
+and time.  It shows who changed what, you or which agent, and takes back
+what you don't want while everything others wrote stays.  This manual is
+for version 0.1; its source is =doc/strata.org=.  =M-x strata-info= opens
+it.
+
+* First steps
+
+An agent has tidied up your notes and went too far.  Three keys undo that:
+
+1. =M-x strata= (=SPC U= in this configuration) in the document.  A list of
+   turns opens below it, newest first, with point on the last thing an
+   agent did.
+2. The document itself shows what taking that turn back would do: what goes
+   is struck out, what comes back is green.  =j= and =k= go to other turns.
+3. =u= takes the turn back.  =q= closes the list.
+
+Pressed the wrong key?  =u= on the same line brings it back.  Nothing in
+strata is final except =strata-forget= ([[*Removing a text for good]]).
+
+What you wrote since then stays, also inside text the agent had moved
+elsewhere: your words go back along with it.
+
+If you'd rather see the whole history as a picture, press =T=
+([[*The timeline]]).
+
+* The ideas behind it
+
+** Steps, turns, authors
+
+A /step/ is one change of the text: where, what went, what came, when, and
+by whom.  A /turn/ is what one author did in one go: all steps of one call
+of an agent's tool, or what you typed without a longer pause
+(=strata-turn-pauses=).  You always act on turns, or on parts of one.
+
+The author is one of these:
+
+- you :: a command you gave was running.  The name shown is yours
+  (=strata-user-name=).
+- an agent :: with its name, and, if known, its model and version.
+- a program :: a package that writes by itself.
+- file on disk :: the file was changed outside Emacs and read again.
+- unknown :: something changed the text and strata can't tell who.  It
+  doesn't guess.  =strata-author-functions= and =strata-program-authors=
+  teach it more ([[*Telling strata who is writing]]).
+
+** Three layers
+
+- The record :: every edit made in Emacs, also in buffers that were never
+  saved.  It is written while you type.
+- Versions :: whole projects, a few seconds after each save and every few
+  minutes.  They also have what other programs wrote and files that were
+  deleted ([[*Versions of files and projects]]).
+- Commits :: real commits in the project's own git, only when you say so
+  ([[*Commits out of what changed]]).
+
+* The list of turns
+
+=M-x strata= opens it for the document at hand.  With a prefix argument it
+lists the turns in all documents.
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata :: Show the turns of this document.
+- strata-refresh (g) :: Read them again.  With Evil: =g r=.
+- strata-more (+) :: Look further back.
+- strata-everywhere (a) :: Change between this document and all documents.
+- strata-go (RET) :: Go to the place shown.
+- strata-next-place (n), strata-previous-place (p) :: Show the next or the
+  previous place this turn changed.
+- strata-help (?) :: Explain the keys.
+- strata-info (i) :: Open this manual.
+- strata-quit (q) :: Close the list.  The preview goes as well.
+
+** The colours in the text
+
+While the list is open the document shows what taking back the chosen turn
+would do.  Nothing has changed yet.
+
+- struck out :: goes.
+- green :: comes back.
+- one colour of its own, at two places :: only moves: struck out where it is
+  now, shown where it goes to.
+- yellow :: stays, although it is a part of the turn, because somebody else
+  wrote in the same words; or its place was a choice.
+
+* Taking back
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-take-back (u) :: Take back the turn, or all marked ones.  On a turn
+  that is taken back: bring it back.
+- strata-take-back-place (x) :: Only the place shown.  =n= and =p= choose it.
+- strata-take-back-section (s) :: Only what is in this section of an Org
+  file, or in this function.
+- strata-take-back-since (U) :: All this author did here, from this turn on.
+- strata-mark (m) :: Mark a turn; =u= then takes back all marked ones.
+- strata-diff (d) :: Show the same as a diff.
+
+What was taken back is an edit like any other.  It is recorded, has an
+author (you), and can be taken back itself, tomorrow as well as now.  You
+still have to save.
+
+** Where both of you wrote
+
+If somebody else changed the very words that should go, there is no text
+that is right for both.  strata then keeps what is there now, marks it
+yellow and says how many places stay.
+
+New lines are looked at one by one.  Say an agent added a heading with ten
+lines and you completed one of them: the heading and nine lines go, yours
+stays.  Where the agent /replaced/ lines, all of the place stays, because
+half of the old and half of the new would be neither text.
+
+** Text that was moved
+
+A heading an agent moved to another place is recognised there.  Taking the
+move back carries along what was written in it since.  Text shorter than
+=strata-weave-least= characters is not taken for moved by itself.
+
+* The timeline
+
+=M-x strata-timeline=, or =T= in the list, draws the turns along one line of
+time, newest first: yours on the left, those of agents on the right.  What
+was done at the same time stands side by side.
+
+- Each agent has its colour.  The legend at the top names it with its model
+  and version; a click there hides or shows that author.
+- The strip above the legend is the activity over the whole time.  A click
+  goes to that moment.
+- The narrow strip at the edge of a card is the document from top to
+  bottom, with a mark where the turn wrote.
+- A line beside the time runs for as long as a turn lasted.  A dashed line
+  leads from a turn that took something back to what it took.
+
+The card under the mouse, and the chosen one, show what can be done as
+buttons, each with its key.  A double click goes to the place, the right
+mouse button offers everything.  In a terminal the same is shown as text.
+
+All keys of the list work here too, and these:
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-timeline :: Open the timeline of this document.
+- strata-timeline-next (j), strata-timeline-previous (k) :: The next older
+  or newer card.
+- strata-timeline-left (h), strata-timeline-right (l) :: Your side, or that
+  of the agents.
+- strata-timeline-next-same (J), strata-timeline-previous-same (K) :: The
+  next older or newer turn of the same author.
+- strata-timeline-take-back (u) :: Take back the card, or the marked ones.
+- strata-timeline-mark (m) :: Mark a card.
+- strata-timeline-restore (r) :: Make the document again what it was after
+  this turn.
+- strata-timeline-play (P) :: Play how the document came to be, from this
+  turn to now.  =SPC= pauses, any other key ends.
+- strata-timeline-session (o) :: Show the conversation the agent had.
+- strata-timeline-search (/) :: Only turns with these words in their text,
+  author, model, command or file.
+- strata-timeline-filter (f) :: Choose whose turns are shown.
+- strata-timeline-zoom (z) :: Change between cards and one line for each.
+- strata-timeline-to-list (L) :: Back to the plain list; =T= does the same.
+- strata-list-timeline (T) :: In the list: show the timeline.
+
+* The past
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-as-it-was (t) :: Show the whole text as it was after this turn, in
+  a buffer of its own.
+- strata-view-restore (r) :: There: make the document what is shown.  That
+  is an edit like any other; what was there before is still in the record.
+- strata-view-quit (q) :: There: back to the list.
+
+** Versions of files and projects
+:PROPERTIES:
+:CUSTOM_ID: versions
+:END:
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-versions (v) :: Look at a former version of this file, also of what
+  other programs wrote.  With a prefix argument: write a version of the
+  whole project into a directory you name.
+- strata-backend-save :: Make a version of this project now, also of one
+  that is larger than =strata-backend-most= allows.
+- strata-backend-status :: Say what was kept, and what failed.
+
+Versions are kept by other tools, the /backends/ (=strata-backends=).
+Several can work side by side; a slow one holds up no other.
+
+- git :: a repository of strata's own for each project.  The project's own
+  index, branches and objects are not touched, nothing of it goes along
+  with a push, and a project without git has versions too.
+- restic :: encrypted, and if you like on another machine.  It needs a
+  repository made with =restic init=, its place in =strata-restic-repository=
+  and a command that prints the password in
+  =strata-restic-password-command=:
+
+#+begin_src emacs-lisp
+(setq strata-backends '(git restic)
+      strata-restic-repository "sftp:HOST:backups/strata"
+      strata-restic-password-command "pass show strata")
+#+end_src
+
+Files that git ignores are not kept.
+
+* Commits out of what changed
+
+=M-x strata-commit= (=c= in the list, =SPC g c s= in this configuration)
+sorts all that changed since the last commit into commits with messages.
+A model proposes, you decide: nothing is committed before =c=.
+
+Whoever sorts only sees numbered pieces and gives numbers back.  The commits
+are made from the pieces themselves, and together they must give exactly
+the files as they are; otherwise nothing is committed.  With
+=strata-commit-ask-function= nil, a rule sorts by file and section and
+nothing is sent anywhere.  Pieces in which =gitleaks= sees a password are
+not sent; without =gitleaks= nothing is.
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-commit :: Propose commits for this project.
+- strata-list-commit (c) :: The same from the list of turns.
+- strata-commit-do (c) :: Make the commits as they are shown.
+- strata-commit-next (n), strata-commit-previous (p) :: Go to the next or
+  previous commit.
+- strata-commit-show (TAB) :: Show or hide the text of a piece.
+- strata-commit-go (RET) :: Go to its place in the file.
+- strata-commit-edit-message (e) :: Edit the message.
+- strata-commit-move (m) :: Move the piece to another commit.
+- strata-commit-split (s) :: Make a commit of its own of the piece.
+- strata-commit-join (J) :: Join the commit with the next one.
+- strata-commit-leave-out (x) :: Leave it for another time.
+- strata-commit-by-rule (f) :: Sort by file and section, without a model.
+
+For the projects in =strata-commit-projects= a proposal is made unasked once
+enough has changed and the project is at rest.  It is only a proposal.
+
+* Removing a text for good
+
+The record keeps everything, so also a password pasted by mistake.
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-forget :: Remove a text everywhere strata keeps it: the region,
+  something =gitleaks= marked, or typed unseen.
+- strata-watch-mode :: Have =gitleaks= read what each version brought and
+  tell you when that looks like a password or a key.
+
+Each letter becomes an x, so every other place stays where it was.  The
+text is removed from every step, also when it was typed letter by letter;
+strata's git repositories are written anew; restic's snapshots since it
+first appeared are deleted, because a snapshot can't be changed.
+
+This can't be undone.  It does not touch the project's own git (you are told
+if the text is in there), the kill ring, or what other programs keep.  A
+password that was already pushed or sent has to be changed.
+
+* Setting it up
+
+** Turning it on and off
+
+#+begin_src emacs-lisp
+(strata-record-mode 1)    ; write down every edit
+(strata-backend-mode 1)   ; make versions of projects
+(strata-watch-mode 1)     ; look out for passwords
+#+end_src
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-record-mode :: Record, or stop at once.  What is recorded stays.
+- strata-record-status :: Say what is recorded and what it costs.
+- strata-backend-mode :: Make versions of the projects you work in.
+
+An error in strata never blocks an edit or a save: it is counted and noted,
+and the edit goes on.
+
+** Telling strata who is writing
+
+A package through which an agent edits buffers says so with a function in
+=strata-author-functions=:
+
+#+begin_src emacs-lisp
+(add-hook 'strata-author-functions
+          (lambda ()
+            (when my-agent-at-work
+              (list :author 'agent :name "Tidy up" :model "some-model"
+                    :version "1.2" :session "an-id" :command "edit_file"))))
+#+end_src
+
+Everything but =:author= and =:name= may be left out.  A package that writes
+by itself, from a timer or a process, is told by the name of its functions:
+
+#+begin_src emacs-lisp
+(setq strata-program-authors
+      '(("\\`my-dictionary-" :author program :name "dictionary")))
+#+end_src
+
+** Options
+
+#+attr_texinfo: :table-type vtable :indic code
+- strata-user-name :: What you are called.  =t= takes your name from Emacs,
+  else from git, else your login name.  =nil= shows just "you".
+- strata-directory :: Where the record is kept.
+- strata-stores :: What the steps are written to: =sqlite=, plain =files=, or
+  both.
+- strata-store-log-size :: The database's log is moved into it beyond this
+  many bytes.
+- strata-exclude-files :: Files that are not recorded; at first those that
+  hold secrets.
+- strata-exclude-modes :: Modes whose buffers are not recorded.
+- strata-author-functions :: Functions that say who is writing.
+- strata-program-authors :: Whose work it is when a program writes by itself.
+- strata-file-authors :: Who writes in a file when nothing else tells.
+- strata-turn-pauses :: Seconds without a step after which a turn ends.
+- strata-weave-least :: Characters a text must have to be taken for moved.
+- strata-list-height :: Lines of the list at most.
+- strata-timeline-colours :: The agents' colours, in the order they appear.
+- strata-timeline-gap :: Seconds after which a pause is shown as one.
+- strata-timeline-interval :: Seconds between looks for new edits.
+- strata-timeline-pace :: Seconds each turn is shown when the past is played.
+- strata-timeline-session-function :: Shows the conversation of an agent; it
+  is called with the author and the time.
+- strata-backends :: Which tools keep versions, the first one leading.
+- strata-backend-delay :: Seconds after a save until a version is made.
+- strata-backend-interval :: Seconds between looks for what others wrote.
+- strata-backend-most :: Megabytes up to which a project is kept unasked.
+- strata-backend-pauses :: Seconds between two versions, for slow backends.
+- strata-backend-exclude :: Directories below which nothing is kept.
+- strata-restic-repository :: Where restic keeps the projects.
+- strata-restic-password-command :: A command that prints its password.
+- strata-commit-ask-function :: Asks a model for the commits, or =nil=.
+- strata-commit-model :: Which model.
+- strata-commit-excerpt :: Characters of each piece the model gets to see.
+- strata-commit-projects :: Projects for which commits are proposed unasked.
+- strata-commit-enough :: How much must have changed for that.
+- strata-commit-quiet :: Seconds without a change before that.
+- strata-commit-announce-function :: Tells you about such a proposal.
+- strata-forget-shortest :: Texts shorter than this are not removed.
+
+* What it can't do
+
+- What other programs write is seen when Emacs reads the file again, as one
+  change by "file on disk", or at the next version.  Who it was is not
+  known then.
+- Two equal lines can't be told apart.  If you change one of them after an
+  agent rewrote everything around them in a single step, the change may go to
+  the other one when that step is taken back.
+- After dozens of edits by several authors in the same places, more is
+  reported as unsure.  Have a look at the yellow places before you save.
+- Buffers without a file are recorded only if they are for writing, and
+  those of the modes in =strata-exclude-modes= are not.
+
+* Where everything is kept
+
+In =strata-directory=, by default =~/.local/state/strata/=, readable by you
+only:
+
+- =strata.sqlite= :: the record, as a database.
+- =DATE.eld=, =texts= :: the same as plain files, one step a line.
+- =git= :: the repositories with the versions.
+
+The record holds the text of all you write.  Never put it in a repository
+that others can read, and encrypt it wherever it leaves the machine.
+
+* Index of commands
+:PROPERTIES:
+:INDEX: fn
+:END:
+
+* Index of options
+:PROPERTIES:
+:INDEX: vr
+:END:

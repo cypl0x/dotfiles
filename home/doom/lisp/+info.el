@@ -229,6 +229,7 @@
 (defvar +info-own-manuals
   '(("doom-config" "lisp/README.org" "This Doom Emacs configuration: what it adds and how to learn it")
     ("org-roam-here" "docs/org-roam-here.org" "Org-roam as configured here")
+    ("strata" "lisp/strata/doc/strata.org" "strata: who changed what, and how to take it back")
     ("well-formed" "docs/well-formed.org" "well-formed, the writing assistant")
     ("agent-shell-here" "docs/agent-shell.org" "agent-shell as set up here, every command and option"))
   "(NAME ORG-FILE (from home/doom) DESCRIPTION) of the manuals built for C-h i.")
