@@ -108,6 +108,7 @@
 (declare-function strata-machine-versions "strata-machine")
 (declare-function strata-machine-refresh "strata-machine")
 (declare-function strata-machine-quit "strata-machine")
+(declare-function strata-machine-folder "strata-machine")
 
 ;;;###autoload (autoload 'strata-machine-menu "strata-menu" nil t)
 (transient-define-prefix strata-machine-menu ()
@@ -140,6 +141,7 @@
     ""
     "More"
     ("T" "timeline: who changed what" strata-machine-timeline)
+    ("d" "the folder at this moment" strata-machine-folder)
     ("v" "versions the backends keep" strata-machine-versions)
     ("g" "read the record again" strata-machine-refresh)
     ("q" "back to the present" strata-machine-quit)]])

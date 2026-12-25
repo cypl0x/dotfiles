@@ -326,6 +326,8 @@ bring back just a part.
 - strata-machine-here-now (RET) :: To the place in the present document that
   is at point here.
 - strata-machine-timeline (T) :: The timeline of the document instead.
+- strata-machine-folder (d) :: The folder of the document at the moment shown;
+  see below.
 - strata-machine-versions (v) :: Versions the backends keep, which may reach
   further back than the record.
 - strata-machine-refresh (g) :: Read the record again.
@@ -334,7 +336,30 @@ bring back just a part.
 
 Under Evil the text is read with Evil's own keys, =v= and =y= included, and
 the turns are on =J= and =K=, those of the same author on =gj= and =gk=, the
-search on =g/= and reading again on =gr=.
+search on =g/=, the folder on =gd= and reading again on =gr=.
+
+** A folder as it was
+
+=M-x strata-machine-folder= (=SPC v d= in this configuration) lists the
+files of the project as the record had them at a moment: now, or in the time
+machine the moment shown there.  With a prefix argument it asks for the
+folder.  Each line says whether the file is as it was then, how many edits
+were made since, or that it is gone; then when it was last changed before
+that moment, and by whom.  Files that came later are listed below the others.
+Only files that were open in Emacs while strata recorded are known.
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-machine-folder-open (RET) :: The file at point in the time machine,
+  at that moment.  A file that is gone is shown as a text to read.
+- strata-machine-folder-restore (r) :: Write a file that is gone again.  A
+  file that is there is made what it was in its buffer, by an edit that undo
+  takes back, and is left for you to save.  Both after a question.
+- strata-machine-folder-diff (=) :: What differs between the file then and now.
+- strata-machine-folder-day-back ((), strata-machine-folder-day-forward ()) :: A
+  day back or on; with a number, so many days.
+- strata-machine-folder-to-time (t) :: To a time you type, as in the time machine.
+- strata-machine-folder-now (>) :: The present.
+- strata-machine-folder-refresh (g) :: Read the record again.
 
 * The past
 

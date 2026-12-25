@@ -76,7 +76,15 @@
                     ("r" . strata-machine-restore) ("s" . strata-machine-restore-section)
                     ("RET" . strata-machine-here-now) ("T" . strata-machine-timeline)
                     ("gr" . strata-machine-refresh) ("?" . strata-machine-menu) ("g?" . strata-machine-menu)
+                    ("gd" . strata-machine-folder)
                     ("q" . strata-machine-quit) ("ZZ" . strata-machine-quit) ("ZQ" . strata-machine-quit))
+    (strata-machine strata-machine-folder-mode strata-machine-folder-mode-map
+                    ("RET" . strata-machine-folder-open) ("r" . strata-machine-folder-restore)
+                    ("=" . strata-machine-folder-diff)
+                    ("(" . strata-machine-folder-day-back) (")" . strata-machine-folder-day-forward)
+                    ("t" . strata-machine-folder-to-time) (">" . strata-machine-folder-now)
+                    ("gr" . strata-machine-folder-refresh)
+                    ("q" . quit-window) ("ZZ" . quit-window) ("ZQ" . quit-window))
     (strata-commit strata-commit-mode strata-commit-mode-map
                    ("TAB" . strata-commit-show) ("<tab>" . strata-commit-show) ("RET" . strata-commit-go)
                    ("gj" . strata-commit-next) ("gk" . strata-commit-previous)

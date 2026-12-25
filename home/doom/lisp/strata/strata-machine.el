@@ -33,6 +33,7 @@
 (declare-function outline-back-to-heading "outline" (&optional invisible-ok))
 (declare-function outline-end-of-subtree "outline" ())
 (declare-function strata-versions "strata" (&optional all))
+(declare-function project-root "project" (project))
 
 (defgroup strata-machine nil
   "Travel through a document's past."
@@ -383,14 +384,36 @@ EVENT is the click."
   "Show the rail beside the current buffer."
   (when strata-machine-rail-width
     (let ((machine (current-buffer)))
-      (setq strata-machine--rail (generate-new-buffer (format " *days of %s*" (buffer-name strata-machine--target))))
-      (with-current-buffer strata-machine--rail
-        (strata-machine-rail-mode)
-        (setq strata-machine--of machine))
+      (unless (buffer-live-p strata-machine--rail)
+        (setq strata-machine--rail (generate-new-buffer (format " *days of %s*" (buffer-name strata-machine--target))))
+        (with-current-buffer strata-machine--rail
+          (strata-machine-rail-mode)
+          (setq strata-machine--of machine)))
       (display-buffer strata-machine--rail
                       `((display-buffer-in-side-window) (side . right) (slot . 0)
                         (window-width . ,strata-machine-rail-width)
                         (window-parameters (no-other-window . t) (no-delete-other-windows . t)))))))
+
+(defvar strata-machine--tidying nil "Non-nil while the rails are put right.")
+
+(defun strata-machine--tidy (&rest _)
+  "Take the rail of a time machine that is not shown away, and back with it."
+  (unless strata-machine--tidying
+    (let ((strata-machine--tidying t))
+      (dolist (window (window-list nil 'no-minibuffer))
+        (when (window-live-p window)
+          (let* ((buffer (window-buffer window)) (machine (buffer-local-value 'strata-machine--of buffer)))
+            (cond
+             ;; A rail whose machine is gone from the frame.
+             ((and machine (not (buffer-local-value 'strata-machine-mode buffer)))
+              (unless (and (buffer-live-p machine) (get-buffer-window machine))
+                (ignore-errors (delete-window window))))
+             ;; A machine that is shown again without its rail.
+             ((and (buffer-local-value 'strata-machine-mode buffer) strata-machine-rail-width
+                   (buffer-live-p (buffer-local-value 'strata-machine--rail buffer))
+                   (not (get-buffer-window (buffer-local-value 'strata-machine--rail buffer))))
+              (ignore-errors
+                (with-current-buffer buffer (strata-machine--rail-open) (strata-machine--rail-draw)))))))))))
 
 ;;;; Moving
 
@@ -882,7 +905,9 @@ that one is replaced, also what came to its end since."
     (when (and window (buffer-live-p target))
       (select-window window)
       (set-window-buffer window target))
-    (kill-buffer buffer)))
+    (kill-buffer buffer)
+    (unless (cl-some (lambda (other) (buffer-local-value 'strata-machine-mode other)) (buffer-list))
+      (remove-hook 'window-buffer-change-functions #'strata-machine--tidy))))
 
 ;;;; The mode
 
@@ -910,6 +935,7 @@ that one is replaced, also what came to its end since."
     (define-key map (kbd "RET") #'strata-machine-here-now)
     (define-key map "T" #'strata-machine-timeline)
     (define-key map "v" #'strata-machine-versions)
+    (define-key map "d" #'strata-machine-folder)
     (define-key map "g" #'strata-machine-refresh)
     (define-key map "?" #'strata-machine-menu)
     (define-key map "q" #'strata-machine-quit)
@@ -970,12 +996,258 @@ From the list of turns or the timeline: beginning after the turn at point."
       (goto-char (min point (point-max))))
     (pop-to-buffer-same-window buffer)
     (when start (set-window-start (selected-window) (min start (point-max)) t))
+    (add-hook 'window-buffer-change-functions #'strata-machine--tidy)
     (strata-machine--rail-open)
     ;; What the turn that led here changed is marked, as at any moment.
     (let ((seq (or begin strata-machine--seq)))
       (strata-machine--show-turn seq))
     (message "%s" (substitute-command-keys
                    "The time machine: \\[strata-machine-older] the turn before, \\[strata-machine-menu] all keys, \\[strata-machine-quit] back to the present"))))
+
+;;;; A folder in time
+
+(defface strata-machine-gone '((t :inherit error))
+  "A file that was there at the moment shown and is not there now." :group 'strata-machine)
+
+(defvar-local strata-machine-folder--directory nil "The folder shown.")
+(defvar-local strata-machine-folder--time nil "The moment shown, in milliseconds; nil for now.")
+
+(defun strata-machine-folder-rows (store directory ms)
+  "What STORE knows of the files under DIRECTORY at the time MS, in milliseconds.
+A list of plists in the order of the names, one for each file: :file, :doc,
+:seq its last step up to then (nil if the file came later), :time and :who
+of that step, :since the edits made after it, and :gone if the file is not
+there now."
+  (let* ((directory (file-name-as-directory (expand-file-name directory)))
+         (handle (strata-store-handle store)) (files (make-hash-table :test #'equal)) rows)
+    (pcase-dolist (`(,doc ,file) (sqlite-select handle "SELECT id, file FROM doc WHERE file IS NOT NULL ORDER BY id"))
+      (let ((file (expand-file-name (strata-store--text file))))
+        (when (string-prefix-p directory file)
+          (pcase-let* ((`(,seq ,time ,who)
+                        (car (sqlite-select handle "SELECT seq, time, who FROM step WHERE doc = ? AND time <= ? ORDER BY seq DESC LIMIT 1"
+                                            (list doc ms))))
+                       (since (caar (sqlite-select handle "SELECT count(*) FROM step WHERE doc = ? AND time > ? AND ins IS NOT NULL"
+                                                   (list doc ms))))
+                       (old (gethash file files)))
+            ;; A file begun more than once: what was changed last counts.
+            (when (or (null old) (> (or time 0) (or (plist-get old :time) 0)))
+              (puthash file (list :file file :doc doc :seq seq :time time :who who
+                                  :since (+ (or since 0) (if old (plist-get old :since) 0))
+                                  :gone (not (file-exists-p file)))
+                       files))))))
+    (maphash (lambda (_ row) (push row rows)) files)
+    (sort rows (lambda (a b) (string< (plist-get a :file) (plist-get b :file))))))
+
+(defun strata-machine-folder--moment ()
+  "The moment shown, in milliseconds."
+  (or strata-machine-folder--time (strata--now)))
+
+(defun strata-machine-folder--draw ()
+  "Draw the folder as it was at the moment shown."
+  (dolist (store strata--open) (strata-store-flush store t))
+  (let* ((store (strata--store)) (who (strata-store-who store)) (directory strata-machine-folder--directory)
+         (ms (strata-machine-folder--moment))
+         (rows (strata-machine-folder-rows store directory ms))
+         (there (cl-remove-if-not (lambda (row) (plist-get row :seq)) rows))
+         (later (cl-remove-if (lambda (row) (plist-get row :seq)) rows))
+         (width (min 48 (max 12 (cl-loop for row in rows maximize (string-width (file-relative-name (plist-get row :file) directory))))))
+         (line (line-number-at-pos)) (inhibit-read-only t) (system-time-locale "C"))
+    (erase-buffer)
+    (dolist (row there)
+      (let* ((author (gethash (plist-get row :who) who)) (gone (plist-get row :gone)) (since (plist-get row :since)))
+        (insert (propertize
+                 (concat (if gone (propertize " ✗ " 'face 'strata-machine-gone) (if (> since 0) (propertize " ● " 'face 'warning) "   "))
+                         (propertize (truncate-string-to-width (file-relative-name (plist-get row :file) directory) width nil ?\s "…")
+                                     'face (if gone 'strata-machine-gone 'default))
+                         "  "
+                         (propertize (format "%-22s" (cond (gone "gone since")
+                                                           ((> since 0) (format "%d edit%s since" since (if (= since 1) "" "s")))
+                                                           (t "as it is now")))
+                                     'face (cond (gone 'strata-machine-gone) ((> since 0) 'warning) (t 'shadow)))
+                         (propertize (format-time-string "%a %-d %b %H:%M  " (/ (plist-get row :time) 1000)) 'face 'shadow)
+                         (if author (propertize (strata--name author)
+                                                'face (list :foreground (let ((strata-machine--who who)) (strata-machine--colour author))))
+                           ""))
+                 'strata-machine-row row)
+                "\n")))
+    (when later
+      (insert "\n" (propertize (format "Not there yet (%d)\n" (length later)) 'face 'shadow))
+      (dolist (row later)
+        (insert (propertize (concat "   " (file-relative-name (plist-get row :file) directory)) 'face 'shadow 'strata-machine-row row) "\n")))
+    (when (null rows) (insert (propertize "\n  The record has no file of this folder.\n" 'face 'shadow)))
+    (goto-char (point-min)) (forward-line (1- line))
+    (unless (get-text-property (line-beginning-position) 'strata-machine-row) (goto-char (point-min)))
+    (set-buffer-modified-p nil)
+    (setq header-line-format
+          (concat " " (propertize (abbreviate-file-name directory) 'face 'bold)
+                  (propertize " · " 'face 'shadow)
+                  (if strata-machine-folder--time
+                      (concat (propertize (format-time-string "%a %-d %b %Y %H:%M" (/ ms 1000)) 'face 'bold)
+                              (propertize (format " · %s" (strata-machine--ago ms)) 'face 'shadow))
+                    (propertize "Now" 'face 'bold))
+                  (propertize (format " · %d file%s, %d gone since, %d changed since   │  "
+                                      (length there) (if (= 1 (length there)) "" "s")
+                                      (cl-count-if (lambda (row) (plist-get row :gone)) there)
+                                      (cl-count-if (lambda (row) (and (not (plist-get row :gone)) (> (plist-get row :since) 0))) there))
+                              'face 'shadow)
+                  (substitute-command-keys
+                   "\\[strata-machine-folder-open] open · \\[strata-machine-folder-restore] bring back · \\[strata-machine-folder-diff] diff · \\[strata-machine-folder-day-back] \\[strata-machine-folder-day-forward] day · \\[strata-machine-folder-to-time] time · \\[quit-window] close")))))
+
+(defun strata-machine-folder--row ()
+  "The file of the line at point, as `strata-machine-folder-rows' gives it."
+  (or (get-text-property (line-beginning-position) 'strata-machine-row) (user-error "No file on this line")))
+
+(defun strata-machine-folder--text (row)
+  "The text of the file of ROW at the moment shown."
+  (unless (plist-get row :seq) (user-error "This file was not there yet"))
+  (strata-text-at (strata--store) (plist-get row :doc) (plist-get row :seq)))
+
+(defun strata-machine-folder-open ()
+  "Show the file at point as it was at the moment shown.
+A file that is still there in the time machine, one that is gone as a text
+to read."
+  (interactive nil strata-machine-folder-mode)
+  (let* ((row (strata-machine-folder--row)) (file (plist-get row :file)) (time strata-machine-folder--time)
+         (text (strata-machine-folder--text row)))
+    (if (plist-get row :gone)
+        (let ((buffer (get-buffer-create (format "*%s as it was*" (file-name-nondirectory file))))
+              (mode (nth 2 (strata-store-doc (strata--store) (plist-get row :doc))))
+              (key (substitute-command-keys "\\[strata-machine-folder-restore]")))
+          (with-current-buffer buffer
+            (let ((inhibit-read-only t) (strata--busy t)) (erase-buffer) (insert text))
+            (let ((mode (if (stringp mode) (intern mode) mode)))
+              (when (and mode (symbolp mode) (fboundp mode)) (delay-mode-hooks (funcall mode)) (font-lock-mode 1)))
+            (setq buffer-read-only t)
+            (set-buffer-modified-p nil)
+            (goto-char (point-min)))
+          (pop-to-buffer buffer)
+          (message "%s is gone; this is its text of then.  In the folder, %s writes the file again"
+                   (file-name-nondirectory file) key))
+      (pop-to-buffer-same-window (find-file-noselect file))
+      (strata-time-machine)
+      (when time (strata-machine--go-to-time time)))))
+
+(defun strata-machine-folder-restore ()
+  "Make the file at point what it was at the moment shown.
+A file that is gone is written again.  One that is there is changed in its
+buffer, by an edit that can be undone, and not saved."
+  (interactive nil strata-machine-folder-mode)
+  (let* ((row (strata-machine-folder--row)) (file (plist-get row :file)) (name (file-name-nondirectory file))
+         (text (strata-machine-folder--text row)))
+    (cond ((file-exists-p file)
+           (let ((buffer (find-file-noselect file)))
+             (when (equal text (with-current-buffer buffer (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))))
+               (user-error "%s is like this now" name))
+             (when (y-or-n-p (format "Make all of %s as it was then? " name))
+               (with-current-buffer buffer (strata--make-text text))
+               (strata-machine-folder--draw)
+               (message "%s is as it was then; it is not saved, and undo there takes that back" name))))
+          ((y-or-n-p (format "Write %s again, as it was then? " name))
+           (make-directory (file-name-directory file) t)
+           ;; Never over a file that has come to be there meanwhile.
+           (let ((coding-system-for-write 'utf-8-emacs-unix)) (write-region text nil file nil 'silent nil 'excl))
+           (strata-machine-folder--draw)
+           (message "%s is there again" name)))))
+
+(defun strata-machine-folder-diff ()
+  "Show what differs between the file at point then and now."
+  (interactive nil strata-machine-folder-mode)
+  (let* ((row (strata-machine-folder--row)) (file (plist-get row :file)) (text (strata-machine-folder--text row))
+         (now (cond ((get-file-buffer file)
+                     (with-current-buffer (get-file-buffer file)
+                       (save-restriction (widen) (buffer-substring-no-properties (point-min) (point-max)))))
+                    ((file-exists-p file) (with-temp-buffer (insert-file-contents file) (buffer-string)))
+                    (t "")))
+         (old (generate-new-buffer " *then*")) (new (generate-new-buffer " *now*")))
+    (unwind-protect
+        (progn
+          (when (equal text now) (user-error "The two are the same"))
+          (with-current-buffer old (insert text))
+          (with-current-buffer new (insert now))
+          (require 'diff)
+          (pop-to-buffer (diff-no-select old new "-u" t (get-buffer-create "*strata diff*")))
+          (let ((inhibit-read-only t))
+            (save-excursion
+              (goto-char (point-min))
+              (when (looking-at-p "diff ") (delete-region (point) (line-beginning-position 2)))
+              (while (re-search-forward "^\\(---\\|\\+\\+\\+\\) #<buffer +\\*\\(.*\\)\\*>$" nil t)
+                (replace-match (concat "\\1 " (file-name-nondirectory file) ", \\2"))))
+            (set-buffer-modified-p nil)))
+      (kill-buffer old) (kill-buffer new))))
+
+(defun strata-machine-folder--go (ms)
+  "Show the folder as it was at the time MS; the present if that is not past."
+  (setq strata-machine-folder--time (and ms (< ms (strata--now)) ms))
+  (strata-machine-folder--draw))
+
+(defun strata-machine-folder-day-back (&optional days)
+  "Show the folder as it was a day before the moment shown, or DAYS days."
+  (interactive "p" strata-machine-folder-mode)
+  (strata-machine-folder--go (- (strata-machine-folder--moment) (* 86400000 (or days 1)))))
+
+(defun strata-machine-folder-day-forward (&optional days)
+  "Show the folder as it was a day after the moment shown, or DAYS days."
+  (interactive "p" strata-machine-folder-mode)
+  (strata-machine-folder-day-back (- (or days 1))))
+
+(defun strata-machine-folder-to-time (input)
+  "Show the folder as it was at the time INPUT names.
+See `strata-machine-read-time'."
+  (interactive (list (read-string "As it was at (14:30, yesterday 9:00, -2h, 2026-12-24 10:00): ")) strata-machine-folder-mode)
+  (strata-machine-folder--go (truncate (* 1000 (strata-machine-read-time input)))))
+
+(defun strata-machine-folder-now ()
+  "Show the folder as it is in the record now."
+  (interactive nil strata-machine-folder-mode)
+  (strata-machine-folder--go nil))
+
+(defun strata-machine-folder-refresh ()
+  "Read the record again."
+  (interactive nil strata-machine-folder-mode)
+  (strata-machine-folder--draw))
+
+(defvar strata-machine-folder-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "RET") #'strata-machine-folder-open)
+    (define-key map "r" #'strata-machine-folder-restore)
+    (define-key map "=" #'strata-machine-folder-diff)
+    (define-key map "(" #'strata-machine-folder-day-back)
+    (define-key map ")" #'strata-machine-folder-day-forward)
+    (define-key map "t" #'strata-machine-folder-to-time)
+    (define-key map ">" #'strata-machine-folder-now)
+    (define-key map "g" #'strata-machine-folder-refresh)
+    map)
+  "Keys in a folder shown as it was.")
+
+(define-derived-mode strata-machine-folder-mode special-mode "Strata-Folder"
+  "The files of a folder as the record had them at a moment that you move.
+\\{strata-machine-folder-mode-map}"
+  (setq truncate-lines t)
+  (buffer-disable-undo))
+
+;;;###autoload
+(defun strata-machine-folder (directory &optional ms)
+  "Show the files of DIRECTORY as the record had them at the time MS.
+MS is in milliseconds; nil is now.  Called from a key: the project of the
+current file, or with a prefix argument a folder that is asked for; in the
+time machine at the moment shown there.  Files that are gone since are
+there to be read and to be written again."
+  (interactive
+   (let* ((machine (and (bound-and-true-p strata-machine-mode) (buffer-live-p strata-machine--target)))
+          (default-directory (if machine (buffer-local-value 'default-directory strata-machine--target) default-directory)))
+     (list (if current-prefix-arg (read-directory-name "Folder as it was: ")
+             (or (when-let* ((project (project-current nil))) (project-root project)) default-directory))
+           (and machine (< strata-machine--seq strata-machine--last) (plist-get strata-machine--step :time)))))
+  (let* ((directory (file-name-as-directory (expand-file-name directory)))
+         (buffer (get-buffer-create (format "*%s in time*" (file-name-nondirectory (directory-file-name directory))))))
+    (strata--store)
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'strata-machine-folder-mode) (strata-machine-folder-mode))
+      (setq strata-machine-folder--directory directory default-directory directory
+            strata-machine-folder--time (and ms (< ms (strata--now)) ms))
+      (strata-machine-folder--draw)
+      (goto-char (point-min)))
+    (pop-to-buffer-same-window buffer)))
 
 (provide 'strata-machine)
 ;;; strata-machine.el ends here
