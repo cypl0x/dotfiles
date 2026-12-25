@@ -294,7 +294,7 @@
     (should (string-match-p "Now watch" (horizon-ui-test--text)))))
 
 (defconst horizon-ui-test--banned
-  '("player" "gamer" "student" "pupil" "lecture" "quest\\b" "\\bcard-review" "\\bplay\\b")
+  '("player" "gamer" "student" "pupil" "lecture" "\\bquests?\\b" "\\bcard-review" "\\bplay\\b")
   "Words Horizon does not use: the one who learns is the learner; a course
 has units, a unit has lessons, a lesson has steps.")
 
