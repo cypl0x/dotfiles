@@ -73,7 +73,7 @@ asks before every request)."
 
 (defconst +suggest-reasoning-opening
   (concat "\\`[ \t\n]*\\(?:Looking at\\|Based on\\|Given\\|I'll\\|I will\\|I need\\|"
-          "I see\\|Let me\\|Okay\\|OK,\\|Sure\\|Here's\\|Here is\\|The user\\|The cursor\\|"
+          "I see\\|Let me\\|Okay\\|OK,\\|Sure\\|Here's\\|Here is\\|Note that\\|The user\\|The writer\\|The cursor\\|"
           "It looks like\\|It seems\\|This \\(?:is\\|looks\\|appears\\)\\)")
   "How a completion that talks about the task begins.")
 
@@ -86,9 +86,18 @@ asks before every request)."
                (string-match-p "\\<\\(?:cursor\\|context\\|completion\\|continu\\w*\\)\\>"
                                (substring item 0 (min 300 (length item)))))))))
 
+(defvar +suggest--asked-by-key nil
+  "Non-nil when a key asked for the suggestion that is coming.")
+
 (defun +suggest-drop-reasoning-a (items)
-  "Filter for minuet's parsed completion ITEMS: without remarks about the task."
-  (seq-remove (lambda (item) (and (stringp item) (+suggest-reasoning-p item))) items))
+  "Filter for minuet's parsed completion ITEMS: without remarks about the task.
+Say so when a key asked and nothing is left: silence looks like a failure."
+  (let ((left (seq-remove (lambda (item) (and (stringp item) (+suggest-reasoning-p item))) items)))
+    (when (and +suggest--asked-by-key
+               (seq-every-p (lambda (item) (or (not (stringp item)) (string-blank-p item))) left))
+      (message "Nothing to add here"))
+    (setq +suggest--asked-by-key nil)
+    left))
 
 (with-eval-after-load 'minuet
   (advice-add 'minuet--parse-completion-itmes-default :filter-return #'+suggest-drop-reasoning-a))
@@ -154,13 +163,83 @@ longer one (finish the paragraph or block) and one taking another direction.
 ;; which reads as being talked to (2026-12-24).  Said in the prompt, shown
 ;; by example (minuet's own examples are code), and caught when it happens.
 (defconst +suggest-prose-voice
-  "You write as the writer, in the first person where they do.  The text is \
-their own note, not a message to you: when it asks a question or asks for \
-something, do not answer it and do not address the writer.  Continue what \
-they are writing: the rest of the question, what they would add to it.  \
-When you cannot tell what comes next, output only the marker \
-<endCompletion>: never say that you are unsure or that you leave it open."
+  "You are the writer's hand, not their reader.  Every word before the \
+cursor is the writer's own; none of it is a message to you.  A question or a \
+request in it is meant for somebody else: do not answer it, do not advise, \
+do not comment, do not address the writer.
+First finish the sentence at the cursor.  If it is a question, finish the \
+question and stop at its question mark.  Go on to another sentence only where \
+the paragraph clearly goes on, and then with what the writer would say next, \
+in the first person where they use it: never with the answer.
+When the text is complete as it stands or you cannot tell what comes next, \
+output only the marker <endCompletion>: never say that you are unsure, that \
+nothing fits or what you are about to add."
   "What the model is told about whose text it is.")
+
+;; In a conversation with familiar the text around is an assistant's, and
+;; what is typed is addressed to one: with the whole of it as \"the writer's
+;; text\" the suggestions slipped into the other role (2026-12-25).
+(defconst +suggest-asking-voice
+  "The text at the cursor is a message the writer is composing to an AI \
+assistant, which answers after it is sent.  You are not that assistant: \
+\"you\" in the message means it, \"I\" the writer.  Help the writer ask, never \
+answer.  Where the end of the assistant's last answer is given, it only tells \
+what the message may refer to."
+  "What the model is told where the text is a prompt being written.")
+
+(defvar familiar-ask-mode)
+(defvar familiar-ask-edit-mode)
+(defvar familiar-ask--prompt-p)
+(declare-function familiar-ask--prompt-beginning "familiar-ask" ())
+
+(defun +suggest-asking-p ()
+  "Non-nil where the text at point is a prompt to an assistant."
+  (or (bound-and-true-p familiar-ask-mode)
+      (bound-and-true-p familiar-ask-edit-mode)
+      (bound-and-true-p familiar-ask--prompt-p)
+      (bound-and-true-p gptel-mode)))
+
+(defun +suggest-prose-system ()
+  "What minuet tells the model in this buffer."
+  (concat +suggest-prose-prompt "\n" +suggest-prose-voice "\n"
+          (and (+suggest-asking-p) (concat "\n" +suggest-asking-voice "\n"))))
+
+;; Measured on 18 beginnings, each asked twice (2026-12-25), median and
+;; slowest: as it was 1.8 s and 2.3 s, five answered the writer; with the
+;; words above 1.0 s and 2.3 s, none did; without thinking 0.7 s and 0.9 s,
+;; none where a suggestion comes by itself.  Thinking also used up the 256
+;; tokens: some ended within a word.  Right after a question, where only a
+;; key asks, two of six were answers without it: there it thinks.  So it does
+;; after a whole sentence to an assistant, where it took the other role once
+;; (\"I'm not sure which repo you mean\").
+(defun +suggest-prose-request (request)
+  "minuet's REQUEST, a plist with :body, without thinking where that is safe."
+  (let ((body (plist-get request :body)))
+    (plist-put request :body
+               (if (or (+suggest-after-question-p)
+                       (and (+suggest-asking-p)
+                            (save-excursion (skip-chars-backward " \t\n")
+                                            (memq (char-before) '(?. ?! ?:)))))
+                   (plist-put body :max_tokens 1024)
+                 (append '(:thinking (:type "disabled")) body)))))
+
+(defvar +suggest-asking-excerpt 1500
+  "How much of an assistant's last answer goes along with a prompt after it.")
+
+(defun +suggest--asking-before (before)
+  "BEFORE, the text up to point in a conversation, with the roles marked.
+Only the prompt being written counts as the writer's."
+  (if-let* (((bound-and-true-p familiar-ask-mode))
+            (start (and (fboundp 'familiar-ask--prompt-beginning) (familiar-ask--prompt-beginning)))
+            ((>= (point) start))
+            (typed (buffer-substring-no-properties start (point)))
+            (said (string-trim (string-remove-suffix typed before))))
+      (concat "[The assistant's last answer ended so:]\n"
+              (string-trim-right
+               (substring said (max 0 (- (length said) +suggest-asking-excerpt))) "[* \t\n]+")
+              "\n[End.  The writer's new message to the assistant:]\n"
+              typed)
+    before))
 
 (defconst +suggest-prose-fewshots
   '((:role "user"
@@ -171,7 +250,17 @@ When you cannot tell what comes next, output only the marker \
 <contextBeforeCursor>
 * TODO Is it possible to limit the backup to the home directory? <cursorPosition>")
     (:role "assistant"
-     :content "The system files can be rebuilt, so only my own files need it.
+     :content "Or does it need the system files as well?
+<endCompletion>
+")
+    (:role "user"
+     :content "# language: org
+<contextAfterCursor>
+
+<contextBeforeCursor>
+How do I replace the filter in the <cursorPosition>")
+    (:role "assistant"
+     :content "kitchen hood?
 <endCompletion>
 ")
     (:role "user"
@@ -193,17 +282,48 @@ When you cannot tell what comes next, output only the marker \
           "\\(?:Good\\|Great\\) question\\|It depends\\|That depends\\|"
           "You \\(?:can\\|could\\|should\\|might\\|may\\|need\\|would\\)\\|"
           "Du \\(?:kannst\\|könntest\\|solltest\\|musst\\)\\|Sie können\\|"
-          "I \\(?:would\\|'d\\) \\(?:recommend\\|suggest\\)\\|To answer\\)\\b")
+          "I\\(?: would\\|'d\\|’d\\) \\(?:recommend\\|suggest\\|say\\|start\\|go\\)\\|"
+          "Ich würde\\|I think\\|In my opinion\\|The \\(?:best\\|short\\) \\(?:way\\|answer\\)\\|"
+          "Consider\\|Try\\|Start \\(?:with\\|by\\)\\|To answer\\)\\b")
   "How a suggestion begins that answers the writer instead of writing on.")
 
-(defun +suggest-answering-p (suggestion)
-  "Non-nil if SUGGESTION answers a question the text before point asks."
-  (and (derived-mode-p 'text-mode)
+(defun +suggest-after-question-p ()
+  "Non-nil if the text before point ends with a question.
+There a pause brings no suggestion: what follows a question is most often
+its answer, which is not the writer's to write (\\[+suggest/next] still asks)."
+  (and (or (derived-mode-p 'text-mode) (minibufferp))
        (save-excursion
          (skip-chars-backward " \t\n")
-         (eq (char-before) ??))
-       (let ((case-fold-search nil))
-         (string-match-p +suggest-answer-re suggestion))))
+         (skip-chars-backward "\"'”’)*/_=~")
+         (memq (char-before) '(?? ?？)))
+       (not (and (derived-mode-p 'org-mode) (org-in-src-block-p)))))
+
+(defconst +suggest-assistant-re
+  (concat "\\<you\\(?:'re\\| are\\)? \\(?:mean\\|referring to\\)\\>"
+          "\\|\\<\\(?:could\\|can\\) you \\(?:share\\|clarify\\|provide\\|specify\\|paste\\|tell me more\\)\\>"
+          "\\|\\<I \\(?:can't\\|can’t\\|cannot\\|don't have\\|don’t have\\) \\(?:open\\|access\\|see\\|any access\\|access to\\)\\>"
+          "\\|\\<\\(?:let me know\\|happy to help\\|you'd like me to\\|you’d like me to\\)\\>")
+  "What an assistant says to the one who asks, not the other way round.")
+
+(defun +suggest-answering-p (suggestion)
+  "Non-nil if SUGGESTION answers the writer instead of writing on.
+After a question by how it begins, in a prompt also by what only the
+assistant would say."
+  (or (and (+suggest-after-question-p)
+           (let ((case-fold-search nil))
+             (string-match-p +suggest-answer-re suggestion)))
+      (and (+suggest-asking-p)
+           (let ((case-fold-search t))
+             (string-match-p +suggest-assistant-re suggestion)))))
+
+(defun +suggest-only-question (suggestion)
+  "SUGGESTION up to its first question mark, if it finishes a question.
+\"the server? Running this should do it.\" asks and answers in one."
+  (if (and (or (derived-mode-p 'text-mode) (minibufferp))
+           (not (and (derived-mode-p 'org-mode) (org-in-src-block-p)))
+           (string-match "\\`[^.!?\n]*[?？]+[\"'”’)*/_=~]*\\(?:[ \t\n]\\)" suggestion))
+      (string-trim-right (match-string 0 suggestion))
+    suggestion))
 
 (defun +suggest-prose-h ()
   "Inline suggestions in this prose buffer, asked for prose."
@@ -211,7 +331,9 @@ When you cannot tell what comes next, output only the marker \
     (setq-local minuet-claude-options
                 (plist-put (copy-tree minuet-claude-options) :system
                            (list :template 'minuet-default-system-template
-                                 :prompt (concat +suggest-prose-prompt "\n" +suggest-prose-voice "\n")
+                                 ;; Asked for each time: whether this is a
+                                 ;; conversation is known only later.
+                                 :prompt #'+suggest-prose-system
                                  ;; Which markup: said outright, since the
                                  ;; model wrote `backticks` into Org
                                  ;; (2026-12-24) when it only read "keep the
@@ -222,9 +344,11 @@ When you cannot tell what comes next, output only the marker \
                                                        +suggest-markdown-markup-rule))
                                  :n-completions-template 'minuet-default-n-completion-template)))
     (setq-local minuet-claude-options
-                (plist-put minuet-claude-options :fewshots '+suggest-prose-fewshots))
+                (plist-put (plist-put minuet-claude-options :fewshots '+suggest-prose-fewshots)
+                           :transform '(+suggest-prose-request)))
     (setq-local minuet-auto-suggestion-block-predicates
-                (cons #'+suggest-prose-mid-line-p (default-value 'minuet-auto-suggestion-block-predicates)))
+                (append '(+suggest-prose-mid-line-p +suggest-after-question-p)
+                        (default-value 'minuet-auto-suggestion-block-predicates)))
     (minuet-auto-suggestion-mode 1)))
 
 (add-hook! '(org-mode-hook markdown-mode-hook) #'+suggest-prose-h)
@@ -281,10 +405,14 @@ When you cannot tell what comes next, output only the marker \
 nil for \"cannot tell\" is read as a word.")
 
 (defun +suggest--jinx-word-p (word)
-  "Whether WORD is spelled right here; t where no dictionary can say."
-  (or (not (and (bound-and-true-p jinx-mode) (bound-and-true-p jinx--dicts)
-                (fboundp 'jinx--word-valid-p)))
-      (and (jinx--word-valid-p word) t)))
+  "Whether WORD is spelled right here; t where no dictionary can say.
+The minibuffer has none of its own: a buffer's that has one is asked."
+  (cl-flet ((dict-p () (and (bound-and-true-p jinx-mode) (bound-and-true-p jinx--dicts))))
+    (with-current-buffer (or (and (minibufferp) (not (dict-p))
+                                  (seq-find (lambda (b) (with-current-buffer b (dict-p))) (buffer-list)))
+                             (current-buffer))
+      (or (not (and (dict-p) (fboundp 'jinx--word-valid-p)))
+          (and (jinx--word-valid-p word) t)))))
 
 (defun +suggest--finishes-word-p (before suggestion)
   "Whether SUGGESTION continues BEFORE, the letters right before point,
@@ -305,7 +433,7 @@ inside one word."
 
 (defun +suggest-prose-space-a (args)
   "Filter for `minuet--display-suggestion' ARGS: spaces before prose."
-  (if (and (derived-mode-p 'text-mode)
+  (if (and (or (derived-mode-p 'text-mode) (minibufferp))
            (memq (char-syntax (or (char-before) ?\s)) '(?w ?_ ?.))
            (not (memq (char-before) '(?\( ?\[ ?\" ?' ?/ ?- ?~ ?=))))
       (let ((before (+suggest--letters-before-point)))
@@ -404,10 +532,12 @@ One brought back (`+suggest/again') was checked when it first came."
   (if +suggest--recalling args
     (setq +suggest--recalled nil)       ; a fresh one: M-n/M-p cycle it
     (let* ((all (seq-filter #'stringp (car args)))
-           (items (mapcar #'+suggest-org-markup
+           (items (mapcar (lambda (s) (+suggest-org-markup (+suggest-only-question s)))
                           (seq-remove (lambda (s) (or (string-match-p +suggest-meta-re s)
                                                       (string-match-p +suggest-shrug-re s)
                                                       (+suggest-garbled-p s)
+                                                      ;; One line is read there.
+                                                      (and (minibufferp) (string-search "\n" (string-trim s)))
                                                       (+suggest-answering-p s)))
                                       all)))
            (stale (and +suggest--asked (eq (point) (car +suggest--asked))
@@ -549,7 +679,8 @@ Showing one brought back (\\[+suggest/previous]): the newer kept one."
          (unless (+suggest--recall-show (1- +suggest--recalled) -1)
            (message "No newer one kept")))
         ((bound-and-true-p minuet-active-mode) (minuet-next-suggestion))
-        (t (minuet-show-suggestion))))
+        (t (setq +suggest--asked-by-key t)
+           (minuet-show-suggestion))))
 
 (defun +suggest/previous ()
   "The previous inline suggestion.  None showing: bring back the last that
@@ -569,18 +700,22 @@ Showing one brought back: the one kept before it."
     (advice-add take :around #'+suggest--taking-a)))
 
 
-;;;; Minibuffer + ex-mode inline suggestions ──────────────────────────────────
+;;;; Inline suggestions in the minibuffer ────────────────────────────────────
 
-;; In the minibuffer (M-x, rename-buffer, eval-expression, ex-mode :),
-;; ghost text suggests the rest after a short idle.  The model sees what
-;; command opened the prompt, the current buffer name and mode, and the
-;; text typed so far.
+;; Where free text is read in the minibuffer (rename-buffer, a question to
+;; familiar), ghost text suggests the rest after a short idle.  The model
+;; sees what command opened the prompt, the current buffer name and mode,
+;; and the text typed so far.  Not where a list of candidates completes
+;; (M-x, a file), nor at `:' and `/'; and never where a password is typed,
+;; which would be sent along.
 
 (defconst +suggest-minibuffer-prompt
   "You complete a minibuffer prompt in Emacs, like inline suggestions in an \
 editor.  The user is typing a command argument; suggest the most likely \
 continuation.  You are told which command opened the prompt, the buffer name \
-and major mode.  Reply with only the text to insert, nothing else.
+and major mode.  Reply with only the text to insert, on one line: the rest \
+of the word or name being typed, a few words at most.  Never explain, never \
+say what you will do.  When you cannot tell, reply with only <endCompletion>.
 
 Input markers:
 - `<contextAfterCursor>`: Context after cursor (usually empty)
@@ -588,15 +723,77 @@ Input markers:
 - `<contextBeforeCursor>`: Context before cursor (includes the prompt text)"
   "System prompt for minibuffer inline suggestions.")
 
+(defconst +suggest-minibuffer-fewshots
+  '((:role "user"
+     :content "<contextAfterCursor>
+
+<contextBeforeCursor>
+Rename buffer (to new name): garden pl<cursorPosition>")
+    (:role "assistant" :content "an
+<endCompletion>
+")
+    (:role "user"
+     :content "<contextAfterCursor>
+
+<contextBeforeCursor>
+Commit summary: fix the <cursorPosition>")
+    (:role "assistant" :content "typo in the README
+<endCompletion>
+"))
+  "Examples for the minibuffer: only the rest, no word about it.")
+
+(defvar minuet--current-overlay)
+(defun +suggest-minibuffer-first-h ()
+  "The suggestion before what else is shown at the end of the minibuffer.
+A prompt's rating stood between the words and their continuation.  The
+cursor stays at the words: of several strings that ask for it (`cursor')
+the last one got it."
+  (when (minibufferp)
+    (when (and minuet-active-mode (overlayp minuet--current-overlay))
+      (overlay-put minuet--current-overlay 'priority 1000))
+    (dolist (ov (overlays-in (point-max) (point-max)))
+      (when-let* (((not (overlay-get ov 'minuet)))
+                  (text (overlay-get ov 'after-string))
+                  ((not (string-empty-p text))))
+        (setq text (copy-sequence text))
+        (put-text-property 0 1 'cursor (not minuet-active-mode) text)
+        (overlay-put ov 'after-string text)))))
+(add-hook 'minuet-active-mode-hook #'+suggest-minibuffer-first-h)
+
 (defvar +suggest-minibuffer-idle-delay 0.6
   "Seconds idle in the minibuffer before showing a suggestion.")
 
-(defvar +suggest--minibuffer-timer nil)
+(defvar read-passwd-map)
+
+(defun +suggest-secret-p ()
+  "Non-nil if what is typed in this minibuffer may be a secret."
+  (or (bound-and-true-p read-passwd-mode)
+      (memq 'read-passwd--hide-password post-command-hook)
+      (memq 'read-passwd--hide-password after-change-functions)
+      (and (boundp 'read-passwd-map)
+           (memq read-passwd-map (list (current-local-map)
+                                       (and (current-local-map) (keymap-parent (current-local-map))))))
+      (let ((case-fold-search t))
+        (string-match-p "passw\\|passphrase\\|passcode\\|\\<pin\\>\\|secret\\|token\\|\\<key\\>\\|kennwort"
+                        (or (minibuffer-prompt) "")))))
+
+(defun +suggest-minibuffer-empty-p ()
+  "Non-nil while nothing is typed: a request then only delays the next."
+  (string-blank-p (minibuffer-contents-no-properties)))
+
+(defun +suggest-minibuffer-p ()
+  "Non-nil if this minibuffer reads free text to suggest the rest of."
+  (and (minibufferp)
+       (= (minibuffer-depth) 1)
+       (not minibuffer-completion-table)
+       (not (memq (bound-and-true-p evil-ex-current-buffer) (list (window-buffer (minibuffer-selected-window)))))
+       (not (string-match-p "\\`[:/?]\\'" (string-trim (or (minibuffer-prompt) ""))))
+       (not (+suggest-secret-p))))
 
 (defun +suggest-minibuffer-setup-h ()
   "Enable inline suggestions in this minibuffer after a brief idle."
-  (when (and (require 'minuet nil t)
-             (not (minibufferp nil t))   ; not recursive
+  (when (and (+suggest-minibuffer-p)
+             (require 'minuet nil t)
              (boundp 'minuet-claude-options))
     (let ((cmd (or current-minibuffer-command this-command))
           (buf (and (minibuffer-selected-window)
@@ -609,11 +806,25 @@ Input markers:
                    (plist-put (copy-tree minuet-claude-options) :system
                               (list :template 'minuet-default-system-template
                                     :prompt (format "%s\n\nContext: command=%s buffer=%s mode=%s"
-                                                    +suggest-minibuffer-prompt
+                                                    ;; A question is prose, not an argument.
+                                                    (if (+suggest-asking-p) (+suggest-prose-system)
+                                                      +suggest-minibuffer-prompt)
                                                     cmd (and buf (buffer-name buf)) mode)
                                     :guidelines ""
                                     :n-completions-template 'minuet-default-n-completion-template))
                    :api-key #'+suggest-api-key))
+      (setq-local minuet-claude-options
+                  (plist-put (plist-put minuet-claude-options :transform '(+suggest-prose-request))
+                             :fewshots (if (+suggest-asking-p) '+suggest-prose-fewshots
+                                         '+suggest-minibuffer-fewshots)))
+      (when (+suggest-asking-p)
+        (setq-local minuet-auto-suggestion-block-predicates
+                    (cons #'+suggest-after-question-p
+                          (default-value 'minuet-auto-suggestion-block-predicates))))
+      ;; Asked again each time: what is set up later may hide what is typed.
+      (setq-local minuet-auto-suggestion-block-predicates
+                  (append '(+suggest-secret-p +suggest-minibuffer-empty-p)
+                          minuet-auto-suggestion-block-predicates))
       (setq-local minuet-context-window 2000)
       (setq-local minuet-auto-suggestion-debounce-delay +suggest-minibuffer-idle-delay)
       (minuet-auto-suggestion-mode 1))))
@@ -660,7 +871,7 @@ Input markers:
                    before-start (+ (point-min)
                                    (max 0 (- n-chars-before
                                              (floor (* minuet-context-window minuet-context-ratio)))))))))
-    `(:before-cursor ,(buffer-substring-no-properties before-start point)
+    `(:before-cursor ,(+suggest--asking-before (buffer-substring-no-properties before-start point))
       :after-cursor ,(buffer-substring-no-properties point after-end)
       :language-and-tab ,(format "%s\n%s" (minuet--add-language-comment) (minuet--add-tab-comment))
       :is-incomplete-before ,is-incomplete-before

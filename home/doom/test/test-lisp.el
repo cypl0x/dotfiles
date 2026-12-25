@@ -3400,6 +3400,105 @@ one that writes on is kept, and so is the same opening anywhere else."
   (should (cl-evenp (length +suggest-prose-fewshots)))
   (should (string-match-p "<cursorPosition>" (plist-get (car +suggest-prose-fewshots) :content))))
 
+(ert-deftest suggest/a-question-is-finished-not-answered ()
+  "Nothing comes by itself after a question; one that finishes it stops there."
+  (load (expand-file-name "+suggest" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (org-mode)
+    (insert "* How do I renew the certificate on the ")
+    (should-not (+suggest-after-question-p))
+    (let ((+suggest--asked nil) (+suggest--recalling nil))
+      (should (equal (car (+suggest-sane-a
+                           (list (list "web server? Running =certbot renew= should do it."
+                                       "mail server?"
+                                       "old server. Does that work?  Yes."))))
+                     '("web server?" "mail server?" "old server. Does that work?  Yes."))))
+    (should (equal (plist-get (plist-get (+suggest-prose-request '(:body (:max_tokens 256))) :body)
+                              :thinking)
+                   '(:type "disabled")))
+    (insert "server?")
+    (should (+suggest-after-question-p))
+    (should-not (plist-get (plist-get (+suggest-prose-request '(:body (:max_tokens 256))) :body)
+                           :thinking))
+    (insert "\n\n")
+    (should (+suggest-after-question-p))
+    (insert "The old one")
+    (should-not (+suggest-after-question-p))
+    (insert "\n#+begin_src c\nx = a ?")
+    (save-excursion (insert "\n#+end_src\n"))
+    (should-not (+suggest-after-question-p))))
+
+(ert-deftest suggest/the-minibuffer-suggests-only-where-text-is-free ()
+  "Never at a password, not among candidates, nothing before something is typed."
+  (load (expand-file-name "+suggest" test-lisp-dir) nil t)
+  (cl-flet ((free (prompt &optional table hook)
+              (cl-letf (((symbol-function 'minibufferp) (lambda (&rest _) t))
+                        ((symbol-function 'minibuffer-depth) (lambda () 1))
+                        ((symbol-function 'minibuffer-prompt) (lambda () prompt)))
+                (let ((minibuffer-completion-table table)
+                      (post-command-hook hook))
+                  (+suggest-minibuffer-p)))))
+    (should (free "Rename buffer (to new name): "))
+    (should (free "Ask (a model): "))
+    (should-not (free "M-x " '("a")))
+    (should-not (free ":"))
+    (should-not (free "/"))
+    (dolist (prompt '("Password for x: " "[sudo] Passwort: " "API key: " "Access token: " "PIN: "))
+      (should-not (free prompt)))
+    (should-not (free "Enter it: " nil '(read-passwd--hide-password)))
+    (should (free "Pinned heading: ")))
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'minibuffer-contents-no-properties) #'buffer-string))
+      (should (+suggest-minibuffer-empty-p))
+      (insert "a")
+      (should-not (+suggest-minibuffer-empty-p)))))
+
+(defvar jinx-mode)
+(defvar jinx--dicts)
+(ert-deftest suggest/the-minibuffer-borrows-a-dictionary ()
+  "\"garden\" and \"for\" are two words, \"min\" and \"utes\" one, also in a prompt."
+  (load (expand-file-name "+suggest" test-lisp-dir) nil t)
+  (let ((prose (generate-new-buffer "prose")))
+    (unwind-protect
+        (progn
+          (with-current-buffer prose
+            (setq-local jinx-mode t jinx--dicts '(a)))
+          (with-temp-buffer
+            (cl-letf (((symbol-function 'minibufferp) (lambda (&rest _) t))
+                      ((symbol-function 'jinx--word-valid-p)
+                       (lambda (w) (and (eq (current-buffer) prose)
+                                        (member w '("garden" "for" "min" "minutes"))))))
+              (insert "plan the garden")
+              (should (equal (+suggest-prose-space-a '(("for next spring") 0)) '((" for next spring") 0)))
+              (insert " min")
+              (should (equal (+suggest-prose-space-a '(("utes") 0)) '(("utes") 0))))))
+      (kill-buffer prose))))
+
+(defvar familiar-ask-mode)
+(ert-deftest suggest/in-a-conversation-the-roles-are-told ()
+  "The assistant's answers are not the writer's text, and only the last goes along."
+  (load (expand-file-name "+suggest" test-lisp-dir) nil t)
+  (let (start)
+    (cl-letf (((symbol-function 'familiar-ask--prompt-beginning) (lambda () start)))
+      (with-temp-buffer
+        (org-mode)
+        (insert "** Which?\n\n" (make-string 3000 ?x) " I'd take the first.\n\n** ")
+        (setq start (point))
+        (insert "And how ")
+        (should-not (string-search +suggest-asking-voice (+suggest-prose-system)))
+        (should (equal (+suggest--asking-before (buffer-string)) (buffer-string)))
+        (should-not (+suggest-answering-p "I'm not sure which repo you mean."))
+        (setq-local familiar-ask-mode t)
+        (should (+suggest-answering-p "I'm not sure which repo you mean."))
+        (should-not (+suggest-answering-p "can you explain the second one?"))
+        (should (string-search +suggest-asking-voice (+suggest-prose-system)))
+        (let ((before (+suggest--asking-before (buffer-string))))
+          (should (length< before 1700))
+          (should-not (string-search "Which?" before))
+          (should (string-suffix-p
+                   "I'd take the first.\n[End.  The writer's new message to the assistant:]\nAnd how "
+                   before)))))))
+
 (ert-deftest suggest/drops-garbled-ones-and-writes-org-markup ()
   "One word over and over is no suggestion; Markdown in Org is put right."
   (should (+suggest-garbled-p "the the the the the the"))
