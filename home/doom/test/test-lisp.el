@@ -7862,3 +7862,133 @@ neither is one that is too large."
       (insert (make-string 1000 ?x))
       (should-not (+org-lint-wanted-p))))
   (should (memq 'familiar-ask-mode (default-value '+org-lint-not-in-modes))))
+
+;;;; +agent-replay ───────────────────────────────────────────────────────────
+
+(defun test-replay--note (kind &rest fields)
+  "A notification that updates KIND, with FIELDS (an alist) in it."
+  `((method . "session/update")
+    (params . ((update . ((sessionUpdate . ,kind) ,@fields))))))
+
+(defun test-replay--text (kind text &optional id)
+  "A chunk of KIND with TEXT, of the message ID."
+  (test-replay--note kind (cons 'messageId id) `(content . ((type . "text") (text . ,text)))))
+
+(defun test-replay--call (id) "The tool call ID." (test-replay--note "tool_call" (cons 'toolCallId id)))
+(defun test-replay--done (id) "The end of the tool call ID."
+       (test-replay--note "tool_call_update" (cons 'toolCallId id)))
+
+(ert-deftest test-agent-replay/cuts-where-a-part-stands-alone ()
+  ;; inbox 2026-12-25: replaying the full transcript might freeze Emacs.
+  (load (expand-file-name "+agent-replay" test-lisp-dir) nil t)
+  (let* ((q1 (test-replay--text "user_message_chunk" "q1"))
+         (a1 (test-replay--text "agent_message_chunk" "a" "m1"))
+         (a2 (test-replay--text "agent_message_chunk" "b" "m1"))
+         (b1 (test-replay--text "agent_message_chunk" "c" "m2"))
+         (t1 (test-replay--call "t1")) (d1 (test-replay--done "t1"))
+         (q2 (test-replay--text "user_message_chunk" "q2")))
+    ;; Not between a prompt and its answer, not inside one message.
+    (should (equal (+agent-replay--cuts (list q1 a1 a2 t1 d1 b1 q2 t1))
+                   (list (list q1 a1 a2 t1 d1) (list b1) (list q2 t1))))
+    ;; An update long after its call goes back to the call's part.
+    (should (equal (+agent-replay--home-updates (list q1 t1 b1 q2 d1))
+                   (list q1 t1 d1 b1 q2)))
+    ;; An update of an unknown call stays where it is.
+    (should (equal (+agent-replay--home-updates (list q1 b1 d1)) (list q1 b1 d1)))
+    (should-not (+agent-replay--cuts nil))
+    ;; At least one piece, however large; the order is the session's.
+    (should (equal (+agent-replay--take (list (list q2) (list b1) (list q1 a1)) 1)
+                   (cons (list q2) (list (list b1) (list q1 a1)))))
+    (should (equal (+agent-replay--take (list (list q2) (list q1 a1)) 1000000)
+                   (cons (list q1 a1 q2) nil)))))
+
+(ert-deftest test-agent-replay/keeps-the-newest-and-the-last-state ()
+  (load (expand-file-name "+agent-replay" test-lisp-dir) nil t)
+  (defvar agent-shell-session-restore-verbosity)
+  (with-temp-buffer
+    (let* ((agent-shell-session-restore-verbosity 'full)
+           (+agent-replay-first-size 100)
+           (u1 (test-replay--note "usage_update" '(used . 1)))
+           (u2 (test-replay--note "usage_update" '(used . 2)))
+           (old (list (test-replay--text "user_message_chunk" (make-string 300 ?x)) u1
+                      (test-replay--text "agent_message_chunk" "old answer" "m1")))
+           (new (list (test-replay--text "user_message_chunk" (make-string 120 ?y)) u2
+                      (test-replay--text "agent_message_chunk" "new answer" "m2")))
+           (kept (+agent-replay--trim-a (list old new))))
+      (should (equal kept (list (list u2) (delq u2 (copy-sequence new)))))
+      (should (equal (apply #'append +agent-replay--older) (delq u1 (copy-sequence old))))
+      (should (string-match-p "1 prompt, 0 tool calls" (+agent-replay--label)))
+      ;; A short session is drawn whole, as are the other verbosities.
+      (let ((+agent-replay-first-size 100000))
+        (should (equal (+agent-replay--trim-a (list old new)) (list old new)))
+        (should-not +agent-replay--older))
+      (let ((agent-shell-session-restore-verbosity 'last))
+        (should (equal (+agent-replay--trim-a (list old new)) (list old new)))))))
+
+(ert-deftest test-agent-replay/an-older-part-goes-above ()
+  (load (expand-file-name "+agent-replay" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (let ((agent-shell--state (list (cons :active-requests nil) (cons :last-entry-type "tool_call")
+                                    (cons :last-agent-message-id "live") (cons :chunked-group-count 7)
+                                    (cons :activity-group-count 5) (cons :expanded-activity-group 'live)
+                                    (cons :last-activity-time 1)))
+          (counts nil))
+      (setq-local agent-shell--state agent-shell--state)
+      (insert "head\n")
+      (setq +agent-replay--older
+            (list (list (test-replay--text "agent_message_chunk" "two"))
+                  (list (test-replay--text "user_message_chunk" "one"))))
+      (+agent-replay--mark-top)
+      (goto-char (point-max))
+      (insert "\n\nnewest")
+      (cl-letf (((symbol-function 'agent-shell--on-notification)
+                 (lambda (&rest args)
+                   (push (map-elt agent-shell--state :chunked-group-count) counts)
+                   (map-put! agent-shell--state :last-entry-type "x")
+                   (goto-char (point-max))
+                   (insert "\n\n" (map-nested-elt (plist-get args :acp-notification)
+                                                  '(params update content text)))))
+                ((symbol-function 'agent-shell--flush-stream-render) #'ignore)
+                ((symbol-function 'agent-shell--collapse-expanded-activity-group) #'ignore)
+                ((symbol-function 'agent-shell--emit-event) #'error)
+                ((symbol-function 'agent-shell--cancel-idle-timer) #'error)
+                ((symbol-function 'agent-shell-viewport--buffer) #'error)
+                ((symbol-function 'agent-shell--render-deferred-markup) #'ignore))
+        (goto-char (- (point-max) 3))
+        (+agent-replay-more 1)
+        (should (looking-at-p "est"))
+        (should (equal (buffer-string) "head\n\n\n\ntwo\n\nnewest"))
+        (should +agent-replay--line)
+        (+agent-replay-more 1)
+        (should (looking-at-p "est"))
+        (should (equal (buffer-string) "head\n\n\none\n\ntwo\n\nnewest"))
+        (should-not +agent-replay--line)
+        (should-error (+agent-replay-more) :type 'user-error))
+      ;; Numbers no live block has, and the live end as it was.
+      (should (equal counts '(2000000 1000000)))
+      (should (equal (mapcar (lambda (k) (map-elt agent-shell--state k))
+                             '(:last-entry-type :last-agent-message-id :chunked-group-count
+                               :activity-group-count :expanded-activity-group :active-requests))
+                     '("tool_call" "live" 7 5 live nil))))))
+
+(ert-deftest test-agent-replay/a-block-never-drawn-is-not-looked-for ()
+  (load (expand-file-name "+agent-replay" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (let ((model '((:namespace-id . 1) (:block-id . "a"))))
+      ;; A buffer not watched from the start: always search.
+      (should (equal (+agent-replay--update-a (list model :append t)) (list model :append t)))
+      (should (+agent-replay--wanted-p :namespace-id 1 :block-id "a"))
+      (+agent-replay--known-buffer-h)
+      (should (plist-get (cdr (+agent-replay--update-a (list model :append t))) :create-new))
+      (should-not (+agent-replay--wanted-p :namespace-id 1 :block-id "a"))
+      (should-not (+agent-replay--header-wanted-p "1-a"))
+      (+agent-replay--note-fragment-a model "1-a")
+      (should-not (plist-get (cdr (+agent-replay--update-a (list model :append t))) :create-new))
+      (should (+agent-replay--wanted-p :namespace-id 1 :block-id "a"))
+      (+agent-replay--note-text-a :namespace-id 1 :block-id "b")
+      (should (+agent-replay--wanted-p :namespace-id 1 :block-id "b")))
+    ;; What is in the buffer already is known too.
+    (insert "x" (propertize "y" 'agent-shell-ui-state '((:qualified-id . "9-z"))) "x")
+    (+agent-replay--known-buffer-h)
+    (should (+agent-replay--wanted-p :namespace-id 9 :block-id "z"))
+    (should-not (+agent-replay--wanted-p :namespace-id 9 :block-id "y"))))

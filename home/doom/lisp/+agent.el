@@ -5,6 +5,8 @@
 ;;
 ;;; Code:
 
+(load! "+agent-replay") ;; long sessions: the newest part at once, older on scrolling up
+
 ;;;; Permission auto-allow ───────────────────────────────────────────────────
 
 (after! agent-shell
@@ -14,8 +16,8 @@
   (setq agent-shell-permission-responder-function
         #'agent-shell-permission-allow-always)
   ;; A resumed session shows its whole conversation (session/load), not only
-  ;; its title: otherwise they all look alike.  Fast enough: a 7.8 MB session
-  ;; rendered in under 10 s (938 KB of buffer).
+  ;; its title: otherwise they all look alike.  Of a long one the newest part
+  ;; at first, the rest on scrolling up (+agent-replay.el).
   (setq agent-shell-session-restore-verbosity 'full)
   ;; agent-shell derives from comint-mode → evil insert state.  In insert
   ;; state SPC is literal, not the leader; SPC w w, SPC g g etc. don't work.

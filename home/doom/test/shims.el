@@ -11,6 +11,8 @@
 
 (unless (fboundp 'map!)
   (defmacro map! (&rest _) "Ignore keybindings in tests." nil))
+(unless (fboundp 'load!)
+  (defmacro load! (&rest _) "Ignore Doom's loading of further files in tests." nil))
 (unless (fboundp 'use-package!)
   (defmacro use-package! (&rest _) "Ignore package setup in tests." nil))
 (unless (fboundp 'add-hook!)
