@@ -553,6 +553,55 @@ It is up to date with the buffer."
                    (puthash (current-buffer) doc strata--docs)
                    doc)))))))
 
+(defun strata-record-file (file &optional author)
+  "Enter the text FILE holds now into the record; non-nil if it is there.
+For a file a program writes without a buffer and is about to change or to
+remove: what it held can be had back from the record afterwards, see
+`strata-file-texts'.  AUTHOR, a plist such as (:author user), is whose
+doing the text is called; without it, who is acting now.  A file a buffer
+visits is that buffer's document and is brought up to date instead."
+  (when (and strata-record-mode (file-regular-p file) (file-readable-p file))
+    (let* ((file (expand-file-name (file-truename file)))
+           (buffer (find-buffer-visiting file)))
+      (cond
+       ((string-match-p strata-exclude-files file) nil)
+       (buffer (with-current-buffer buffer (and (strata-document) t)))
+       (t
+        (strata--safely 'file
+          (let ((author (or author (strata--signed)))
+                (holder (generate-new-buffer (concat " " (file-name-nondirectory file)) t)))
+            (unwind-protect
+                (with-current-buffer holder
+                  (insert-file-contents file)
+                  ;; Only while the text is entered is this the file's buffer.
+                  (let* ((buffer-file-name file) (buffer-file-truename file)
+                         (doc (strata-doc--make :buffer holder)))
+                    (unwind-protect
+                        (progn (strata--base doc author)
+                               (strata--step doc 'mark author :hash (buffer-hash))
+                               t)
+                      (when (buffer-live-p (strata-doc-mirror doc))
+                        (kill-buffer (strata-doc-mirror doc))))))
+              (kill-buffer holder)))))))))
+
+(defun strata-file-texts (file)
+  "The whole texts the record has of FILE, newest first: (TIME . HASH)…
+TIME in seconds.  `strata-file-text' gives the text of a HASH."
+  (when-let* ((store (cl-find 'sqlite strata--open :key #'strata-store-type)))
+    (strata-store-flush store t)
+    (strata-store-texts store (expand-file-name file))))
+
+(defun strata-file-text (hash)
+  "The text the record keeps under HASH, or nil."
+  (when-let* ((store (cl-find 'sqlite strata--open :key #'strata-store-type)))
+    (strata-store-body store hash)))
+
+(defun strata-files-under (directory)
+  "The files in DIRECTORY the record has texts of, also those that are gone."
+  (when-let* ((store (cl-find 'sqlite strata--open :key #'strata-store-type)))
+    (strata-store-flush store t)
+    (strata-store-files store (file-name-as-directory (expand-file-name directory)))))
+
 (defun strata-record-compare ()
   "Compare the current buffer with the record, after steps were entered by hand."
   (strata--safely 'compare

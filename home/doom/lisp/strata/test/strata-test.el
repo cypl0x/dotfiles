@@ -430,5 +430,36 @@
     (dolist (file (directory-files-recursively dir "" t))
       (should (= 0 (logand #o077 (file-modes file)))))))
 
+(ert-deftest strata/a-file-no-buffer-visits-is-kept ()
+  "A file a program writes is entered whole and had back when it is gone."
+  (strata-test--recording
+    (let ((file (expand-file-name "course.org" work))
+          (other (expand-file-name "sub/else.org" work)))
+      (make-directory (file-name-directory other) t)
+      (with-temp-file file (insert "* One\nthe first text\n"))
+      (with-temp-file other (insert "elsewhere\n"))
+      (should (strata-record-file file '(:author user)))
+      (should-not (find-buffer-visiting file))
+      ;; The same text again adds no text; another one does.
+      (should (strata-record-file file '(:author user)))
+      (should (= 1 (length (strata-file-texts file))))
+      (with-temp-file file (insert "* One\nthe second text, with ü\n"))
+      (should (strata-record-file file '(:author agent :name "horizon")))
+      (should (strata-record-file other))
+      (delete-file file)
+      (let ((texts (strata-file-texts file)))
+        (should (= 2 (length texts)))
+        (should (equal "* One\nthe second text, with ü\n" (strata-file-text (cdr (car texts)))))
+        (should (equal "* One\nthe first text\n" (strata-file-text (cdr (cadr texts))))))
+      ;; Only what lies right in the directory, also what is gone.
+      (should (equal (list file) (strata-files-under work)))
+      (should-not (strata-record-file file))
+      (should-not strata-record-errors)
+      ;; Both stores play it back.
+      (strata-record-mode -1)
+      (dolist (check (mapcar #'strata-test--check '(sqlite files)))
+        (dolist (key '(:bad :misfit :holes :broken :errors))
+          (should (equal (list key 0) (list key (plist-get check key)))))))))
+
 (provide 'strata-test)
 ;;; strata-test.el ends here

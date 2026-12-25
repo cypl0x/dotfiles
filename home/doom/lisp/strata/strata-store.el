@@ -428,5 +428,25 @@ SEQ is the newest step after which the text had HASH, or nil."
                        db "SELECT seq FROM step WHERE doc = ? AND hash = ? ORDER BY seq DESC LIMIT 1"
                        (list doc hash)))))))
 
+(defun strata-store-texts (store file)
+  "The whole texts STORE has of FILE, newest first: (SECONDS . HASH)…"
+  (when-let* ((db (and (eq (strata-store-type store) 'sqlite) (strata-store-handle store))))
+    (let (seen list)
+      (dolist (row (sqlite-select
+                    db "SELECT step.time, step.hash FROM step JOIN doc ON doc.id = step.doc WHERE doc.file = ? AND step.hash IS NOT NULL ORDER BY step.time DESC, step.seq DESC"
+                    (list file)))
+        (unless (member (cadr row) seen)
+          (push (cadr row) seen)
+          (push (cons (/ (car row) 1000.0) (cadr row)) list)))
+      (nreverse list))))
+
+(defun strata-store-files (store directory)
+  "The files right in DIRECTORY that STORE has documents of."
+  (when-let* ((db (and (eq (strata-store-type store) 'sqlite) (strata-store-handle store))))
+    (seq-filter (lambda (file) (equal (file-name-directory file) directory))
+                (mapcar #'car (sqlite-select
+                               db "SELECT DISTINCT file FROM doc WHERE substr(file, 1, ?) = ?"
+                               (list (length directory) directory))))))
+
 (provide 'strata-store)
 ;;; strata-store.el ends here
