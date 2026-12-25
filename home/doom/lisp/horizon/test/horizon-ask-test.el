@@ -9,7 +9,9 @@
 
 (require 'ert)
 (add-to-list 'load-path (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))
-(load (expand-file-name "horizon-session-test.el" (file-name-directory (or load-file-name buffer-file-name))) nil t)
+;; The session tests bring the garden course and the fresh state.
+(require 'horizon-session-test
+         (expand-file-name "horizon-session-test.el" (file-name-directory (or load-file-name buffer-file-name))))
 (require 'horizon-ask)
 
 (defmacro horizon-ask-test--with (answers &rest body)

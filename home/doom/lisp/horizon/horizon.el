@@ -26,6 +26,9 @@
 
 (declare-function evil-make-overriding-map "ext:evil-core")
 (declare-function evil-set-initial-state "ext:evil-core")
+;; Asking about what is on screen is loaded when it is first used.
+(autoload 'horizon-ask "horizon-ask" nil t)
+(autoload 'horizon-ask-menu "horizon-ask")
 (declare-function horizon-map "horizon-views")
 (declare-function horizon-timeline "horizon-views")
 (declare-function horizon-analytics "horizon-views")
@@ -136,6 +139,9 @@
     (set-keymap-parent map horizon-ui-view-mode-map)
     (define-key map (kbd "n") #'horizon-new-course)
     (define-key map (kbd "r") #'horizon-session-review)
+    (define-key map (kbd "b") #'horizon)
+    (define-key map (kbd "a") #'horizon-ask)
+    (define-key map (kbd "g") #'horizon-again)
     map)
   "Keys of Horizon's home view.")
 
@@ -152,23 +158,52 @@
   (let ((buffer (get-buffer-create horizon-home-buffer)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'horizon-home-mode) (horizon-home-mode))
-      (setq horizon-ui-host (or host (list :emit #'horizon--home-emit :bar #'horizon--home-bar)))
+      (setq horizon-ui-host
+            (or host (list :emit #'horizon--home-emit :bar #'horizon--home-bar
+                           :menu #'horizon-ask-menu)))
       (pop-to-buffer-same-window buffer)
       (horizon-ui-set-tree tree))
     buffer))
 
 (defvar horizon--home-shown nil "Non-nil while the home buffer shows the home view itself.")
 
+(defun horizon--to-top ()
+  "Show the home buffer from its top: for a view that was not there before."
+  (when-let* ((buffer (get-buffer horizon-home-buffer)))
+    (with-current-buffer buffer (goto-char (point-min)))
+    (dolist (window (get-buffer-window-list buffer nil t))
+      (set-window-point window (point-min))
+      (set-window-start window (point-min)))))
+
+(defun horizon-apply-prefs ()
+  "Let what the learner chose in the settings take effect.
+What was never chosen there stays as the options say."
+  (setq horizon-gamification (horizon-pref :gamification horizon-gamification)
+        horizon-ui-frontend (horizon-pref :frontend horizon-ui-frontend)
+        horizon-author-lisp (horizon-pref :lisp horizon-author-lisp)))
+
 ;;;###autoload
 (defun horizon ()
   "Show Horizon: your courses, what is due, and the way to a new course."
   (interactive)
-  (let ((buffer (get-buffer horizon-home-buffer)) focus)
-    (when buffer (with-current-buffer buffer (setq focus (and horizon--home-shown horizon-ui--focus))))
+  (horizon-apply-prefs)
+  (let* ((buffer (get-buffer horizon-home-buffer))
+         (was (and buffer (buffer-local-value 'horizon--home-shown buffer)))
+         (focus (and was (buffer-local-value 'horizon-ui--focus buffer))))
     (horizon--show (horizon--home-tree))
     (with-current-buffer horizon-home-buffer
       (setq-local horizon--home-shown t)
-      (when focus (setq horizon-ui--focus focus) (horizon-ui-render)))))
+      (when focus (setq horizon-ui--focus focus) (horizon-ui-render)))
+    ;; Coming back from an overview, the home view starts at its top.
+    (unless was (horizon--to-top))))
+
+(declare-function horizon-views-refresh "horizon-views")
+
+(defun horizon-again ()
+  "Read and draw again what the home buffer shows: the home view or an overview."
+  (interactive)
+  (if (or horizon--home-shown (not (fboundp 'horizon-views-refresh))) (horizon)
+    (horizon-views-refresh)))
 
 (defun horizon--refresh-home (&rest _)
   "Draw the home view again if it is on screen."

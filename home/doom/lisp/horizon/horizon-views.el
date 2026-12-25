@@ -1,0 +1,566 @@
+;;; horizon-views.el --- Overviews: concepts, time, numbers, parts, settings  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; What the home view leads to, each made of the same parts as lessons:
+;;
+;; - the map of concepts: what is learned, what is due, what can come
+;;   next, and what the model suggests beyond the courses there are;
+;; - the timeline: what was done, day by day;
+;; - the analytics: how learning goes, and how well the model composes
+;;   (whether lessons were valid at once, how much they differ);
+;; - the gallery: every part there is, live, to try out;
+;; - the settings.
+;;
+;; All of them are read from the learner's state, the log and the course
+;; files, so they work without a model.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'horizon-ui)
+(require 'horizon-ui-view)
+(require 'horizon-ui-parts)
+(require 'horizon-ui-figure)
+(require 'horizon-ui-exercise)
+(require 'horizon-learner)
+(require 'horizon-course)
+(require 'horizon-session)
+(require 'horizon-author)
+
+(declare-function horizon "horizon")
+(declare-function horizon--show "horizon")
+(declare-function horizon--to-top "horizon")
+(declare-function horizon-apply-prefs "horizon")
+(declare-function horizon-new-course "horizon")
+(declare-function horizon-open-lesson "horizon")
+(declare-function horizon-want "horizon")
+(declare-function horizon-ask-menu "horizon-ask")
+(defvar horizon-home-buffer)
+(defvar horizon--home-shown)
+
+(defvar horizon-views--current nil "The function that draws the overview shown.")
+
+(defun horizon-views--bar ()
+  (list (list "b" "back" #'horizon "back to the home view")
+        (list "g" "again" #'horizon-views-refresh "read everything again")))
+
+(defun horizon-views-refresh ()
+  "Read and draw the overview shown again."
+  (interactive)
+  (when horizon-views--current (funcall horizon-views--current)))
+
+(defun horizon-views--emit (name &rest arguments)
+  (pcase name
+    ('home (horizon))
+    ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
+    ('new (horizon-new-course (car arguments)))
+    ('want (horizon-want (car arguments)) (message "Noted for later: %s" (car arguments)))
+    ('suggest (horizon-views-suggest))
+    ('pref (horizon-set-pref (nth 0 arguments) (nth 1 arguments)) (horizon-save)
+           (horizon-apply-prefs) (horizon-views-refresh))
+    ('tutor (let ((words (read-string "How should the tutor be? (empty: as it is) "
+                                      (horizon-pref :tutor))))
+              (horizon-set-pref :tutor (unless (string-blank-p words) words))
+              (horizon-save) (horizon-views-refresh)))))
+
+(defun horizon-views--show (title draw children)
+  "Show the overview TITLE made of CHILDREN; DRAW draws it again."
+  (let ((new (not (and (eq horizon-views--current draw)
+                       (when-let* ((buffer (get-buffer horizon-home-buffer)))
+                         (not (buffer-local-value 'horizon--home-shown buffer)))))))
+  (setq horizon-views--current draw)
+  (horizon--show
+   `(:type stack :props (:gap 1)
+     :children ((:type heading :props (:text ,title)) ,@children))
+   (list :emit #'horizon-views--emit :bar #'horizon-views--bar
+         :menu #'horizon-ask-menu))
+  (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
+  ;; Another overview starts at its top; the same one drawn again stays.
+  (when new (horizon--to-top))))
+
+;;;; The map of concepts
+
+(defun horizon-views-concepts ()
+  "Every concept of every course, each a plist.
+:id :name :summary :needs :course :lessons (that teach it) :state, which
+is `learned', `due', `next' (what it builds on is there) or `later'."
+  (let ((known (horizon-concepts)) all)
+    (dolist (course (horizon-courses))
+      (dolist (concept (plist-get course :concepts))
+        (let* ((id (plist-get concept :id))
+               (lessons (cl-remove-if-not (lambda (lesson) (member id (plist-get lesson :concepts)))
+                                          (horizon-course-lessons course)))
+               (memory (cdr (assoc id known)))
+               (met (cl-some (lambda (lesson) (horizon-lesson-done-p course lesson)) lessons)))
+          (unless (cl-find id all :key (lambda (c) (plist-get c :id)) :test #'equal)
+            (push (list :id id :name (or (plist-get concept :name) id)
+                        :summary (plist-get concept :summary) :needs (plist-get concept :needs)
+                        :course course :lessons lessons :memory memory
+                        :state (cond ((and memory (> (plist-get memory :due) 0)) 'due)
+                                     ((or memory met) 'learned)))
+                  all)))))
+    (setq all (nreverse all))
+    ;; What is not met yet comes next when all it builds on is there.
+    (dolist (concept all)
+      (unless (plist-get concept :state)
+        (plist-put concept :state
+                   (if (cl-every (lambda (need)
+                                   (let ((other (cl-find need all :key (lambda (c) (plist-get c :id))
+                                                         :test #'equal)))
+                                     (or (null other) (memq (plist-get other :state) '(learned due)))))
+                                 (plist-get concept :needs))
+                       'next 'later))))
+    all))
+
+(defconst horizon-views--states
+  '((learned good "learned") (due warning "due for review") (next note "can come next") (later plain "later"))
+  "A concept's state, its tone and its words.")
+
+(defun horizon-views--concept-card (concept all)
+  "The details of CONCEPT, shown while it is the one chosen on the map of ALL."
+  (let* ((id (plist-get concept :id)) (course (plist-get concept :course))
+         (memory (plist-get concept :memory)) (state (plist-get concept :state))
+         ;; One filled button: the first lesson on it that is still to do.
+         (open (cl-find-if-not (lambda (lesson) (horizon-lesson-done-p course lesson))
+                               (plist-get concept :lessons))))
+    `(:type card :id ,(concat "about-" id)
+      :props (:when (:expr (= (state "map") ,id)) :title ,(plist-get concept :name)
+              :tone ,(nth 1 (assq state horizon-views--states)))
+      :children
+      ((:type text :props (:text ,(or (plist-get concept :summary) "No words about it yet.")))
+       (:type text
+        :props (:tone dim
+                :text ,(concat
+                        (let ((words (nth 2 (assq state horizon-views--states))))
+                          (concat (upcase (substring words 0 1)) (substring words 1)))
+                        (if memory
+                            (format " · %d exercises remembered, %d due%s"
+                                    (plist-get memory :memories) (plist-get memory :due)
+                                    (if-let* ((s (plist-get memory :stability)))
+                                        (if (< s 1.5) ", holds about a day"
+                                          (format ", holds about %d days" (round s)))
+                                      ""))
+                          "")
+                        (if-let* ((needs (plist-get concept :needs)))
+                            (format " · builds on %s"
+                                    (mapconcat
+                                     (lambda (need)
+                                       (or (plist-get (cl-find need all :key (lambda (c) (plist-get c :id))
+                                                               :test #'equal)
+                                                      :name)
+                                           need))
+                                     needs ", "))
+                          "")
+                        (format " · from \"%s\"" (plist-get course :title)))))
+       (:type row
+        :children
+        ,(mapcar (lambda (lesson)
+                   `(:type button
+                     :props (:label ,(concat (if (horizon-lesson-done-p course lesson) "✓ " "▸ ")
+                                             (plist-get lesson :title))
+                             :tone ,(if (and (eq lesson open) (memq state '(next due))) 'good 'plain)
+                             :action (emit lesson ,(plist-get course :id) ,(plist-get lesson :id))
+                             :info ,(or (plist-get lesson :objective) "Open this lesson"))))
+                 (plist-get concept :lessons)))))))
+
+(defun horizon-views-suggest ()
+  "Ask the model what could be learned beyond the courses there are."
+  (interactive)
+  (let ((concepts (horizon-views-concepts)))
+    (message "Horizon: asking what could come next…")
+    (horizon-author-ask
+     (concat "What the learner has courses on:\n"
+             (mapconcat (lambda (course)
+                          (format "- %s (%s)" (plist-get course :title) (or (plist-get course :topic) "")))
+                        (horizon-courses) "\n")
+             "\n\nTheir concepts and how far they are:\n"
+             (mapconcat (lambda (concept)
+                          (format "- %s: %s" (plist-get concept :name) (plist-get concept :state)))
+                        concepts "\n"))
+     (concat "You advise one learner in Horizon, a learning environment, on what to learn next. From what they learn already, suggest six topics for new courses: two broader (the field around it), two narrower (one thing in depth), two related (a neighbouring field that uses the same ideas). Each is a topic one could ask a course for, in a few words, with one sentence on why it fits this learner now.\n\nJSON: {\"suggestions\": [{\"topic\": \"…\", \"kind\": \"broader\", \"why\": \"…\"}]}\n\n"
+             horizon-author--json-only)
+     (lambda (json why)
+       (if (null json) (message "Horizon: no suggestions came (%s)" why)
+         (horizon-set-pref
+          :suggested
+          (delq nil (mapcar (lambda (entry)
+                              (when-let* ((topic (horizon-author--get entry 'topic)))
+                                (list :topic (format "%s" topic)
+                                      :kind (format "%s" (or (horizon-author--get entry 'kind) "related"))
+                                      :why (format "%s" (or (horizon-author--get entry 'why) "")))))
+                            (horizon-author--get json 'suggestions))))
+         (horizon-save)
+         (when (eq horizon-views--current #'horizon-map) (horizon-map))
+         (message "Horizon: suggestions are on the map"))))))
+
+;;;###autoload
+(defun horizon-map ()
+  "Show the concepts of all courses: learned, due, next, and what lies beyond."
+  (interactive)
+  (let* ((concepts (horizon-views-concepts))
+         (first (or (cl-find 'due concepts :key (lambda (c) (plist-get c :state)))
+                    (cl-find 'next concepts :key (lambda (c) (plist-get c :state)))
+                    (car concepts)))
+         (suggested (horizon-pref :suggested)))
+    (horizon-views--show
+     "Map of concepts" #'horizon-map
+     (append
+      (if (null concepts)
+          '((:type callout :props (:tone tip :title "No concepts yet"
+                                   :text "A course brings its concepts along. Make one from the home view.")))
+        `((:type row
+           :children ,(mapcar (lambda (state)
+                                `(:type badge
+                                  :props (:tone ,(nth 1 state)
+                                          :text ,(format "%s: %d" (nth 2 state)
+                                                         (cl-count (car state) concepts
+                                                                   :key (lambda (c) (plist-get c :state)))))))
+                              horizon-views--states))
+          (:type graph :id "map"
+           :props (:value ,(plist-get first :id)
+                   :nodes ,(mapcar (lambda (concept)
+                                     (list :id (plist-get concept :id) :label (plist-get concept :name)
+                                           :tone (nth 1 (assq (plist-get concept :state) horizon-views--states))
+                                           :info (format "%s. %s" (nth 2 (assq (plist-get concept :state)
+                                                                               horizon-views--states))
+                                                         (or (plist-get concept :summary) ""))))
+                                   concepts)
+                   :edges ,(cl-loop for concept in concepts
+                                    append (cl-loop for need in (plist-get concept :needs)
+                                                    when (cl-find need concepts :key (lambda (c) (plist-get c :id))
+                                                                  :test #'equal)
+                                                    collect (list :from need :to (plist-get concept :id))))))
+          ,@(mapcar (lambda (concept) (horizon-views--concept-card concept concepts)) concepts)))
+      `((:type heading :props (:level 2 :text "Beyond what you learn now"))
+        ,@(if suggested
+              (mapcar (lambda (entry)
+                        `(:type card :props (:title ,(format "%s · %s" (plist-get entry :topic) (plist-get entry :kind)))
+                          :children
+                          ((:type text :props (:text ,(plist-get entry :why)))
+                           (:type row :children
+                            ((:type button :props (:label "Make a course" :tone good
+                                                   :action (emit new ,(plist-get entry :topic))))
+                             (:type button :props (:label "Later" :action (emit want ,(plist-get entry :topic))
+                                                   :info "Keep it on the home view as something wanted")))))))
+                      suggested)
+            '((:type text :props (:tone dim :text "Nothing suggested yet."))))
+        (:type button :props (:label ,(if suggested "Suggest anew" "Suggest what to learn next")
+                              :action (emit suggest)
+                              :info "The model looks at your courses and names broader, narrower and related topics")))))))
+
+;;;; The timeline
+
+(defun horizon-views--by-day (events)
+  "EVENTS grouped by day: an alist of day to events, newest day first."
+  (let (days)
+    (dolist (event events)
+      (push event (alist-get (horizon-day (plist-get event :time)) days nil nil #'equal)))
+    (sort days (lambda (a b) (string> (car a) (car b))))))
+
+(defun horizon-views--title (course-id lesson-id)
+  (or (when-let* ((course (and course-id (horizon-course course-id)))
+                  (lesson (horizon-course-lesson course lesson-id)))
+        (plist-get lesson :title))
+      lesson-id "?"))
+
+;;;###autoload
+(defun horizon-timeline ()
+  "Show what was done, day by day."
+  (interactive)
+  (let* ((events (horizon-log-events))
+         (days (horizon-views--by-day events))
+         (last (cl-loop with day = (horizon-day) repeat 14
+                        collect day do (setq day (horizon--day-before day)))))
+    (horizon-views--show
+     "Timeline" #'horizon-timeline
+     (if (null events)
+         '((:type callout :props (:tone tip :title "Nothing yet" :text "What you do in lessons and reviews appears here.")))
+       `((:type chart
+          :props (:title "Answers a day, the last two weeks" :kind bar
+                  :labels ,(mapcar (lambda (day) (substring day 8)) (reverse last))
+                  :series ((:name "answers"
+                            :values ,(mapcar (lambda (day)
+                                               (cl-count 'answer (cdr (assoc day days))
+                                                         :key (lambda (e) (plist-get e :what))))
+                                             (reverse last))))))
+         (:type timeline
+          :props (:events
+                  ,(cl-loop
+                    for (day . entries) in (seq-take days 30)
+                    append
+                    (delq nil
+                          (mapcar
+                           (lambda (event)
+                             (pcase (plist-get event :what)
+                               ('lesson
+                                (list :when day
+                                      :label (format "Lesson: %s" (horizon-views--title (plist-get event :course)
+                                                                                         (plist-get event :lesson)))
+                                      :info (format "%s of %s right at the first try, %d min"
+                                                    (plist-get event :right) (plist-get event :exercises)
+                                                    (round (/ (or (plist-get event :seconds) 0) 60.0)))))
+                               ('review
+                                (list :when day :label (format "Review of %s exercises" (plist-get event :exercises))
+                                      :info (format "%s right at the first try" (plist-get event :right))))
+                               ('composed
+                                (when (eq (plist-get event :kind) 'outline)
+                                  (list :when day :label (format "Course made: %s" (plist-get event :course))
+                                        :info (format "%s lessons planned" (plist-get event :lessons)))))))
+                           (reverse entries))))))
+         (:type text :props (:tone dim :text ,(format "%s with something done, %d answers in all."
+                                                    (if (= (length days) 1) "One day"
+                                                      (format "%d days" (length days)))
+                                                    (cl-count 'answer events :key (lambda (e) (plist-get e :what)))))))))))
+
+;;;; The analytics
+
+(defun horizon-views--share (part whole)
+  (if (and whole (> whole 0)) (format "%d %%" (round (* 100.0 (/ (float part) whole)))) "–"))
+
+(defun horizon-views--rows (events key &optional names)
+  "First answers among EVENTS counted by KEY: rows of name, count, share right.
+NAMES is an alist of what KEY holds to the words shown for it."
+  (let (table)
+    (dolist (event events)
+      (when (and (eq (plist-get event :what) 'answer) (plist-get event :first) (plist-get event key))
+        (let ((cell (or (assoc (plist-get event key) table)
+                        (car (push (list (plist-get event key) 0 0) table)))))
+          (cl-incf (nth 1 cell))
+          (when (>= (or (plist-get event :credit) 0) 1) (cl-incf (nth 2 cell))))))
+    (mapcar (lambda (cell) (list (format "%s" (or (cdr (assoc (nth 0 cell) names)) (nth 0 cell)))
+                                 (nth 1 cell)
+                                 (horizon-views--share (nth 2 cell) (nth 1 cell))))
+            (sort table (lambda (a b) (> (nth 1 a) (nth 1 b)))))))
+
+;;;###autoload
+(defun horizon-analytics ()
+  "Show how learning goes, and how well lessons were composed."
+  (interactive)
+  (let* ((events (horizon-log-events))
+         (firsts (cl-remove-if-not (lambda (e) (and (eq (plist-get e :what) 'answer) (plist-get e :first))) events))
+         (right (cl-count-if (lambda (e) (>= (or (plist-get e :credit) 0) 1)) firsts))
+         (sessions (cl-remove-if-not (lambda (e) (memq (plist-get e :what) '(lesson review))) events))
+         (seconds (apply #'+ (mapcar (lambda (e) (or (plist-get e :seconds) 0)) sessions)))
+         (composed (cl-remove-if-not (lambda (e) (and (eq (plist-get e :what) 'composed)
+                                                      (eq (plist-get e :kind) 'lesson)))
+                                     events))
+         (asked (cl-remove-if-not (lambda (e) (eq (plist-get e :what) 'asked)) events))
+         (liked (let (rows)
+                  (maphash (lambda (_key entry)
+                             (push (list (pcase (plist-get entry :liked) (0 "more like this") (1 "fine") (_ "not my way"))
+                                         (or (plist-get entry :scheme) ""))
+                                   rows))
+                           (or (plist-get (horizon-state) :schemes) (make-hash-table)))
+                  rows)))
+    (horizon-views--show
+     "Analytics" #'horizon-analytics
+     `((:type row
+        :children
+        ((:type stat :props (:label "Right at the first try" :value ,(horizon-views--share right (length firsts))
+                             :note ,(format "%d of %d answers" right (length firsts))))
+         (:type stat :props (:label "Time in lessons" :value ,(format "%d min" (round (/ seconds 60.0)))
+                             :note ,(if (= (length sessions) 1) "one lesson or review"
+                                      (format "%d lessons and reviews" (length sessions)))))
+         (:type stat :props (:label "Remembered" :value ,(hash-table-count (plist-get (horizon-state) :memories))
+                             :note ,(format "%d due now" (length (horizon-memories-due)))))))
+       (:type heading :props (:level 2 :text "By kind of exercise"))
+       ,(if firsts `(:type table :props (:columns ("Exercise" "Answers" "Right at first")
+                                        :rows ,(horizon-views--rows events :part)))
+          '(:type text :props (:tone dim :text "No answers yet.")))
+       (:type heading :props (:level 2 :text "By concept"))
+       ,(if firsts `(:type table :props (:columns ("Concept" "Answers" "Right at first")
+                                        :rows ,(horizon-views--rows
+                                                events :concept
+                                                (mapcar (lambda (c) (cons (plist-get c :id) (plist-get c :name)))
+                                                        (horizon-views-concepts)))))
+          '(:type text :props (:tone dim :text "No answers yet.")))
+       (:type heading :props (:level 2 :text "How the model composed"))
+       ,@(if (null composed)
+             '((:type text :props (:tone dim :text "No lesson was composed on this machine yet.")))
+           `((:type row
+              :children
+              ((:type stat :props (:label "Valid at the first answer"
+                                   :value ,(horizon-views--share
+                                            (cl-count-if (lambda (e) (eql 0 (plist-get e :problems-first))) composed)
+                                            (length composed))
+                                   :note ,(format "%d lessons" (length composed))))
+               (:type stat :props (:label "Valid after one repair"
+                                   :value ,(horizon-views--share
+                                            (cl-count-if (lambda (e) (eql 0 (plist-get e :problems))) composed)
+                                            (length composed))))
+               (:type stat :props (:label "Used Emacs Lisp"
+                                   :value ,(cl-count-if (lambda (e) (plist-get e :used-lisp)) composed)))))
+             (:type table
+              :props (:columns ("Lesson" "Steps" "Faults at first" "After repair" "Unlike the others" "Seconds")
+                      :rows ,(mapcar (lambda (e)
+                                       (list (format "%s" (plist-get e :lesson)) (plist-get e :steps)
+                                             (plist-get e :problems-first) (plist-get e :problems)
+                                             (if (numberp (plist-get e :variety))
+                                                 (format "%.2f" (plist-get e :variety)) "–")
+                                             (plist-get e :seconds)))
+                                     (last composed 20))))
+             (:type text :props (:tone dim :text "Unlike the others: 1 means no step has the shape of a step in an earlier lesson of the course, 0 means all do."))))
+       (:type heading :props (:level 2 :text "What you said about lessons"))
+       ,(if liked `(:type table :props (:columns ("You said" "The shape of the lesson") :rows ,liked))
+          '(:type text :props (:tone dim :text "Nothing said yet; the question comes at the end of a lesson.")))
+       (:type heading :props (:level 2 :text "Questions to the tutor"))
+       ,(if asked
+            `(:type table
+              :props (:columns ("Kind" "How often")
+                      :rows ,(let (table)
+                               (dolist (e asked) (cl-incf (alist-get (plist-get e :kind) table 0)))
+                               (mapcar (lambda (cell) (list (format "%s" (car cell)) (cdr cell)))
+                                       (sort table (lambda (a b) (> (cdr a) (cdr b))))))))
+          '(:type text :props (:tone dim :text "None yet. Press a on anything in a lesson.")))))))
+
+;;;; The gallery of parts
+
+(defconst horizon-views--examples
+  '((stack :type stack :props (:gap 0)
+           :children ((:type text :props (:text "One thing.")) (:type text :props (:text "Under it, another."))))
+    (row :type row
+         :children ((:type badge :props (:text "left")) (:type badge :props (:text "middle" :tone good))
+                    (:type badge :props (:text "right" :tone warning))))
+    (columns :type columns :props (:weights (1 2))
+             :children ((:type text :props (:text "A narrow column."))
+                        (:type text :props (:text "A column twice as wide, for what needs the room: the longer text, the picture."))))
+    (card :type card :props (:title "Worth knowing" :tone tip)
+          :children ((:type text :props (:text "A card sets apart what belongs together."))))
+    (fold :type fold :props (:label "Why is that so?")
+          :children ((:type text :props (:text "Because the detail is here for who wants it, and out of the way for who does not."))))
+    (divider :type divider :props (:label "then"))
+    (heading :type heading :props (:text "A smaller heading" :level 2))
+    (text :type text :props (:text "Running text with *bold*, /italic/ and `code`.\n\n- a list\n- of two"))
+    (callout :type callout :props (:tone warning :title "Careful" :text "The last index is the length less one."))
+    (code :type code :props (:language "python" :title "halve.py" :text "def halve(n):\n    return n // 2"))
+    (quote :type quote :props (:text "Premature optimization is the root of all evil." :by "Donald Knuth"))
+    (keys :type keys :props (:keys "C-x C-s" :does "save the file"))
+    (badge :type badge :props (:text "new" :tone good))
+    (terms :type terms
+           :props (:items ((:term "buffer" :meaning "The text Emacs holds in memory.")
+                           (:term "window" :meaning "A view onto a buffer."))))
+    (steps :type steps :props (:items ("Read the question." "Predict the answer." "Check it.") :more "Next step"))
+    (choice :type choice :id "way" :props (:label "Which way?" :options ("left" "right" "straight on") :value 0))
+    (checks :type checks :props (:label "What do you know already?" :options ("loops" "functions" "recursion")))
+    (toggle :type toggle :props (:label "Show the solution" :value nil))
+    (field :type field :props (:label "Your name for it" :placeholder "type here"))
+    (link :type link :props (:text "The Emacs manual" :target "https://www.gnu.org/software/emacs/manual/"))
+    (flow :type flow
+          :props (:steps ((:label "read" :info "Text becomes a form.") (:label "eval" :info "The form becomes a value.")
+                          (:label "print" :info "The value becomes text again."))))
+    (timeline :type timeline
+              :props (:events ((:when "1958" :label "Lisp" :info "John McCarthy describes it.")
+                               (:when "1976" :label "Emacs" :info "A set of macros for the editor TECO.")
+                               (:when "1985" :label "GNU Emacs" :info "The first public release."))))
+    (heat :type heat
+          :props (:title "Answers by day and hour" :columns ("morning" "noon" "evening") :rows ("Mon" "Tue" "Wed")
+                  :values ((2 0 5) (1 3 0) (0 4 6))))
+    (progress :type progress :props (:label "Lessons done" :value 3 :max 8))
+    (stat :type stat :props (:label "Right at the first try" :value "80 %" :note "8 of 10"))
+    (type :type type
+          :props (:prompt "Which function gives the first element of a list in Emacs Lisp?" :accept ("car") :code t
+                  :hints ("Three letters.") :near ((:text "first" :why "That is the newer name from cl-lib; the old one has three letters."))
+                  :explain "`car` gives the first element, `cdr` the rest."))
+    (number :type number
+            :props (:prompt "How many comparisons does binary search need at most for 1000 sorted entries?"
+                    :answer 10 :within 0 :hints ("How often can 1000 be halved?") :explain "2 to the 10th is 1024."))
+    (order :type order
+           :props (:prompt "Put the steps in order." :items ("read" "eval" "print") :explain "Read, eval, print: the loop of a Lisp."))
+    (match :type match
+           :props (:prompt "What belongs together?"
+                   :pairs ((:left "car" :right "the first element") (:left "cdr" :right "the rest")
+                           (:left "cons" :right "puts both together"))))
+    (sort :type sort
+          :props (:prompt "Which of these change the buffer?" :groups ("changes it" "leaves it")
+                  :items ((:text "insert" :group 0) (:text "point" :group 1) (:text "delete-region" :group 0)
+                          (:text "buffer-string" :group 1))))
+    (recall :type recall
+            :props (:prompt "What is a closure? Say it to yourself, then look."
+                    :answer "A function together with the variables it saw where it was made."))
+    (press :type press :props (:prompt "Press the keys that save a file in Emacs." :keys ("C-x" "C-s"))))
+  "Examples for the gallery, for the parts whose description has none.
+The examples in the descriptions are also sent to the model; these are not.")
+
+(defun horizon-views--part (entry)
+  "The gallery's fold for the part ENTRY, a cons of its name and what it is."
+  (let* ((name (car entry)) (plist (cdr entry))
+         (doc (string-join (split-string (or (plist-get plist :doc) "") "[ \t\n]+" t) " "))
+         (example (copy-tree (or (plist-get plist :example) (cdr (assq name horizon-views--examples))))))
+    ;; Ids of its own, so that two examples do not share what they hold.
+    (when example
+      (horizon-ui-walk example
+                       (lambda (node)
+                         (when (stringp (plist-get node :id))
+                           (plist-put node :id (format "%s-%s" name (plist-get node :id)))))))
+    `(:type fold :id ,(format "gallery-%s" name)
+      ;; The line says what it is in a few words; all of it is inside.
+      :props (:label ,(format "%s: %s" name
+                              (truncate-string-to-width
+                               (or (car (split-string doc "\\. \\|: \\|\\.\\'" t)) "") 60 nil nil "…")))
+      :children ((:type text :props (:tone dim :text ,doc))
+                 ,@(and example (list example))))))
+
+;;;###autoload
+(defun horizon-gallery ()
+  "Show every part lessons are composed from, live, to try out."
+  (interactive)
+  (horizon-views--show
+   "Parts" #'horizon-gallery
+   (cons
+    `(:type text
+      :props (:tone dim
+              :text ,(format "%d parts. Lessons, answers of the tutor and these overviews are all composed from them. Everything here can be used: click, move, answer."
+                             (length horizon-ui-parts))))
+    (cl-loop
+     for group in '(layout text input action figure exercise)
+     for parts = (cl-remove-if-not (lambda (entry) (eq (plist-get (cdr entry) :group) group))
+                                   (reverse horizon-ui-parts))
+     when parts
+     append (list `(:type heading :props (:level 2 :text ,(capitalize (symbol-name group))))
+                  `(:type stack :props (:gap 0) :children ,(mapcar #'horizon-views--part parts)))))))
+
+;;;; The settings
+
+;;;###autoload
+(defun horizon-settings ()
+  "Show what can be set, and set it."
+  (interactive)
+  (cl-flet ((options (label key now choices)
+              `((:type text :props (:text ,(format "*%s*" label)))
+                (:type row
+                 :children ,(mapcar (lambda (choice)
+                                      `(:type button
+                                        :props (:label ,(nth 1 choice)
+                                                :tone ,(if (equal now (car choice)) 'good 'plain)
+                                                :action (emit pref ,key ,(car choice))
+                                                :info ,(nth 2 choice))))
+                                    choices)))))
+    (horizon-views--show
+     "Settings" #'horizon-settings
+     `(,@(options "How much of a game" :gamification (horizon-pref :gamification horizon-gamification)
+                  '((off "Nothing" "Nothing is counted for show")
+                    (minimal "Points and a level" "Shown quietly on the home view and at the end of a lesson")
+                    (full "Also days in a row" "Points, level, and the days in a row")))
+       ,@(options "Hints that come by themselves" :hint-delays (horizon-pref :hint-delays horizon-hint-delays)
+                  '((nil "Only when asked" "H shows a hint; none appears by itself")
+                    ((45 100) "After 45 s and 100 s" "The first hint after 45 seconds without an answer, the next after 100")
+                    ((20 50) "After 20 s and 50 s" "Sooner")))
+       ,@(options "Pictures" :frontend (horizon-pref :frontend horizon-ui-frontend)
+                  '((auto "As the frame can" "Pictures in a graphical frame, text in a terminal")
+                    (graphical "Pictures" "Charts and graphs as pictures")
+                    (terminal "Text only" "Everything as text, as in a terminal")))
+       ,@(options "Emacs Lisp in lessons" :lisp (horizon-pref :lisp horizon-author-lisp)
+                  '((t "Allowed" "The model may write Emacs Lisp where the parts do not reach")
+                    (nil "Parts only" "Lessons are composed from the parts and expressions only")))
+       (:type text :props (:text "*The tutor*"))
+       (:type text :props (:tone dim :text ,(or (horizon-pref :tutor)
+                                                "As it is: plain and direct. Say how it should be, in your words: patient, strict, with dry humour, in another language.")))
+       (:type button :props (:label "Say how the tutor should be" :action (emit tutor)))
+       (:type text :props (:tone dim :text ,(format "Courses are Org files in %s. What you learned is in %s."
+                                                    (abbreviate-file-name horizon-directory)
+                                                    (abbreviate-file-name horizon-state-directory))))))))
+
+(provide 'horizon-views)
+;;; horizon-views.el ends here

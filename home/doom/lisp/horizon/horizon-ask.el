@@ -203,9 +203,18 @@ non-nil while an exercise in sight is not answered."
                     "\n"))))
    ;; Another view made of parts: the home, an overview.
    ((derived-mode-p 'horizon-ui-view-mode)
-    (let ((answers (horizon-ask--answers horizon-ui--tree)))
-      (list :key (list 'view (buffer-name))
-            :title (buffer-name)
+    (let ((answers (horizon-ask--answers horizon-ui--tree))
+          ;; A view is named by its first heading: each overview has a
+          ;; conversation of its own.
+          (title (or (catch 'found
+                       (horizon-ui-walk horizon-ui--tree
+                                        (lambda (node)
+                                          (when (eq (horizon-ui-type node) 'heading)
+                                            (throw 'found (horizon-ui-prop node :text)))))
+                       nil)
+                     (buffer-name))))
+      (list :key (list 'view title)
+            :title title
             :about (or (horizon-ask--place-name place) "This view")
             :open (cdr answers)
             :where (string-join

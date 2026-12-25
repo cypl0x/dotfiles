@@ -1,0 +1,154 @@
+;;; horizon-views-test.el --- Tests for the overviews -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Run: emacs -Q --batch -l horizon-views-test.el -f ert-run-tests-batch-and-exit
+;; Everything in here is invented; no model is asked.
+
+;;; Code:
+
+(require 'ert)
+(add-to-list 'load-path (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))
+;; The session tests bring the garden course and the fresh state.
+(require 'horizon-session-test
+         (expand-file-name "horizon-session-test.el" (file-name-directory (or load-file-name buffer-file-name))))
+(require 'horizon)
+(require 'horizon-views)
+
+(defun horizon-views-test--course ()
+  "The garden course with a second concept that builds on the first."
+  (let ((course (horizon-test--course)))
+    (plist-put course :concepts
+               '((:id "sun" :name "Sun" :summary "Plants need light.")
+                 (:id "water" :name "Water" :summary "How much and when." :needs ("sun"))))))
+
+(defmacro horizon-views-test--with (&rest body)
+  "Run BODY with the garden course written; `problems' collects what a shown tree had wrong."
+  (declare (indent 0))
+  `(horizon-test--with-state
+     (let ((problems nil))
+       (horizon-course-write (horizon-views-test--course))
+       (cl-letf* ((set-tree (symbol-function 'horizon-ui-set-tree))
+                  ((symbol-function 'horizon-ui-set-tree)
+                   (lambda (tree) (setq problems (append problems (funcall set-tree tree))))))
+         (unwind-protect (progn ,@body)
+           (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer)))))))
+
+(defun horizon-views-test--text ()
+  (with-current-buffer horizon-home-buffer (buffer-substring-no-properties (point-min) (point-max))))
+
+(defun horizon-views-test--state (id)
+  (plist-get (cl-find id (horizon-views-concepts) :key (lambda (c) (plist-get c :id)) :test #'equal)
+             :state))
+
+(ert-deftest horizon/map-says-what-can-come-next ()
+  (horizon-views-test--with
+    ;; Nothing learned: what builds on nothing comes next, the rest later.
+    (should (eq (horizon-views-test--state "sun") 'next))
+    (should (eq (horizon-views-test--state "water") 'later))
+    ;; The lesson on the sun is done: water can come.
+    (let ((course (horizon-course "garden")))
+      (puthash (horizon-lesson-key course (horizon-course-lesson course "light")) (float-time)
+               (plist-get (horizon-state) :lessons)))
+    (should (eq (horizon-views-test--state "sun") 'learned))
+    (should (eq (horizon-views-test--state "water") 'next))
+    (horizon-map)
+    (should-not problems)
+    (let ((text (horizon-views-test--text)))
+      (should (string-match-p "Map of concepts" text))
+      (should (string-match-p "learned: 1" text))
+      (should (string-match-p "can come next: 1" text))
+      ;; The concept that can come next is the one whose details are open.
+      (should (string-match-p "How much and when" text))
+      (should-not (string-match-p "Plants need light\\.\n" text))
+      (should (string-match-p "builds on sun" text))
+      (should (string-match-p "Suggest what to learn next" text)))))
+
+(ert-deftest horizon/map-shows-what-the-model-suggests ()
+  (horizon-views-test--with
+    (let* ((sent nil)
+           (horizon-author-function
+            (lambda (prompt system callback)
+              (setq sent (cons prompt system))
+              (funcall callback
+                       "{\"suggestions\": [{\"topic\": \"Composting\", \"kind\": \"related\", \"why\": \"Feeds the beds.\"}]}"
+                       nil))))
+      (horizon-map)
+      (horizon-views-suggest)
+      (should (string-match-p "A garden" (car sent)))
+      (should (string-match-p "Sun: next" (car sent)))
+      (should-not problems)
+      (let ((text (horizon-views-test--text)))
+        (should (string-match-p "Composting · related" text))
+        (should (string-match-p "Feeds the beds" text))
+        (should (string-match-p "Make a course" text))))))
+
+(ert-deftest horizon/timeline-and-analytics-read-the-log ()
+  (horizon-views-test--with
+    (horizon-log :what 'answer :course "garden" :lesson "light" :part 'pick :concept "sun"
+                 :credit 1 :first t :hints 0 :seconds 9)
+    (horizon-log :what 'answer :course "garden" :lesson "light" :part 'number :concept "sun"
+                 :credit 0 :first t :hints 1 :seconds 20)
+    (horizon-log :what 'lesson :course "garden" :lesson "light" :exercises 2 :right 1 :seconds 120)
+    (horizon-log :what 'composed :kind 'lesson :course "garden" :lesson "light" :steps 3
+                 :problems-first 1 :problems 0 :repaired t :variety 0.5 :used-lisp nil :seconds 90)
+    (horizon-log :what 'asked :kind 'why :course "garden" :lesson "light" :ok t :seconds 12)
+    (horizon-timeline)
+    (should-not problems)
+    (let ((text (horizon-views-test--text)))
+      (should (string-match-p "Lesson: Light" text))
+      (should (string-match-p "2 answers in all" text)))
+    (horizon-analytics)
+    (should-not problems)
+    (let ((text (horizon-views-test--text)))
+      (should (string-match-p "50 %" text))
+      (should (string-match-p "1 of 2 answers" text))
+      (should (string-match-p "pick" text))
+      (should (string-match-p "Valid after one repair" text))
+      (should (string-match-p "why" text)))))
+
+(ert-deftest horizon/overviews-are-fine-with-nothing-there ()
+  (horizon-test--with-state
+    (let (problems)
+      (cl-letf* ((set-tree (symbol-function 'horizon-ui-set-tree))
+                 ((symbol-function 'horizon-ui-set-tree)
+                  (lambda (tree) (setq problems (append problems (funcall set-tree tree))))))
+        (unwind-protect
+            (dolist (view '(horizon-map horizon-timeline horizon-analytics horizon-settings))
+              (funcall view)
+              (should-not problems))
+          (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer)))))))
+
+(ert-deftest horizon/gallery-shows-every-part ()
+  (horizon-views-test--with
+    (horizon-gallery)
+    (should-not problems)
+    (let ((text (horizon-views-test--text)))
+      (dolist (entry horizon-ui-parts)
+        (should (string-match-p (format "^ *▸ %s: " (regexp-quote (symbol-name (car entry)))) text))))
+    ;; An example opens and is live.
+    (with-current-buffer horizon-home-buffer
+      (horizon-ui-run '(toggle "gallery-table"))
+      (should (string-match-p "(\\+ 1 2)" (horizon-views-test--text))))
+    ;; Every part can be tried: it has an example, and the example fits it.
+    (dolist (entry horizon-ui-parts)
+      (let ((example (or (plist-get (cdr entry) :example) (cdr (assq (car entry) horizon-views--examples)))))
+        (should example)
+        (should (eq (plist-get example :type) (car entry)))
+        (should-not (cdr (horizon-ui-check (copy-tree example))))))))
+
+(ert-deftest horizon/settings-are-kept ()
+  (horizon-views-test--with
+    (let ((horizon-gamification 'minimal) (horizon-ui-frontend 'auto) (horizon-author-lisp t))
+      (horizon-settings)
+      (should-not problems)
+      (with-current-buffer horizon-home-buffer
+        (horizon-views--emit 'pref :gamification 'off)
+        (horizon-views--emit 'pref :hint-delays nil))
+      (should (eq (horizon-pref :gamification) 'off))
+      (should (eq horizon-gamification 'off))
+      (should-not (horizon-pref :hint-delays '(45 100)))
+      (should-not problems))))
+
+(provide 'horizon-views-test)
+;;; horizon-views-test.el ends here
