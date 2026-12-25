@@ -1157,6 +1157,10 @@ again and left out, one that is wanted now is not asked for twice."
             (should (equal (list file) (plist-get said :files)))
             ;; The file goes along with its words.
             (should (string-search "Spring tides follow the new moon." (horizon-prompt-material said))))
+          ;; A link to a file is that file going along; its name stays in the words.
+          (pcase-let ((`(,words . ,said) (horizon-prompt-parse (format "Teach me [[file:%s][the tide notes]] and [[file:/no/such/file.org]]" file))))
+            (should (equal "Teach me the tide notes and [[file:/no/such/file.org]]" words))
+            (should (equal (list file) (plist-get said :files))))
           ;; What is no keyword stays: an address, a decorator.
           (should (equal "write to robin@example.org about @property"
                          (car (horizon-prompt-parse "write to robin@example.org about @property"))))
@@ -1195,6 +1199,34 @@ again and left out, one that is wanted now is not asked for twice."
                 (horizon-author-send "r" "s" #'ignore)
                 (should (eq 'big-one (car (car sent))))))))
       (delete-file file))))
+
+(ert-deftest horizon/material-is-read-whole-and-a-lesson-gets-its-passages ()
+  ;; A file handed over was cut after 30000 characters, for every request alike.
+  (let* ((filler (lambda (word) (mapconcat (lambda (_) (format "The %s is described at length here." word))
+                                           (number-sequence 1 60) " ")))
+         (material (mapconcat #'identity
+                              (list "A manual on boats, in four parts."
+                                    (funcall filler "rudder") (funcall filler "anchor")
+                                    (funcall filler "mainsail") (funcall filler "bilge pump"))
+                              "\n\n")))
+    ;; The plan and the questions get all of it, and are told to read all of it.
+    (let ((whole (horizon-author--material material)))
+      (dolist (word '("rudder" "anchor" "mainsail" "bilge pump" "from its beginning to its end" "ask it about what is in here"))
+        (should (string-search word whole))))
+    ;; Material that fits goes to a lesson whole.
+    (should (equal material (horizon-author-material-for "anchor" material 100000)))
+    ;; Longer: the passages that speak of the lesson, the beginning always, gaps marked.
+    (let ((part (horizon-author-material-for "Dropping the anchor" material 6000)))
+      (should (<= (length part) 6200))
+      (should (string-search "A manual on boats" part))
+      (should (string-search "anchor" part))
+      (should-not (string-search "mainsail" part))
+      (should (string-search "left out here" part)))
+    ;; A lesson's prompt is made that way.
+    (let ((horizon-author-lesson-material-limit 6000))
+      (let ((part (horizon-author--material material "Hoisting the mainsail")))
+        (should (string-search "mainsail" part))
+        (should-not (string-search "anchor is" part))))))
 
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

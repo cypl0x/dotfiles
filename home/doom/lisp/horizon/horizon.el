@@ -668,7 +668,12 @@ package as they are in this Emacs."
                            (plist-get (horizon-state) :profile))
                   (string-join (seq-take lines 3) "\n\n"))))
     (when (string-blank-p request) (user-error "Nothing to learn"))
-    (let ((token (horizon--wait request "Thinking about what to ask you…" "the questions before a course")))
+    (let ((token (horizon--wait request
+                              (if (and material (not (string-blank-p material)))
+                                  (format "What you handed over is read, all %s characters of it; then come the questions, about what is in it."
+                                          (horizon-indicator-count (length material)))
+                                "Thinking about what to ask you…")
+                              "the questions before a course")))
       (horizon-author-intake
        request known
        (lambda (intake why)

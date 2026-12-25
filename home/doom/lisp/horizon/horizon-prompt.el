@@ -9,7 +9,8 @@
 ;;   @          keywords, completed with TAB or C-SPC as you type:
 ;;     @model:NAME      who answers this, and what is made from it
 ;;     @effort:LEVEL    how hard it thinks
-;;     @file:PATH       a file goes along as material (a PDF as its text)
+;;     @file:PATH       a file goes along as material (a PDF as its text);
+;;                      a link to a file as Org writes it does the same
 ;;     @buffer:NAME     a buffer goes along
 ;;     @region          what is selected where you came from goes along
 ;;     @lang:LANGUAGE   the language everything is written in
@@ -38,7 +39,7 @@
 :region (non-nil: asked for) and :material (the text of all that goes
 along, or nil).")
 
-(defcustom horizon-prompt-file-limit 80000
+(defcustom horizon-prompt-file-limit 400000
   "How many characters of one file or buffer go along with a prompt at most."
   :type 'integer :group 'horizon)
 
@@ -86,6 +87,16 @@ VALUE may be a part of the name, if only one name has it."
 PLIST as `horizon-prompt-said', without :material.  A word with @ that is
 no keyword stays where it is."
   (let ((said nil) (rest text) (start 0))
+    ;; A link to a file, as Org writes it, is that file going along.
+    (while (string-match "\\[\\[\\(?:file:\\)?\\([~/.][^]\n]*?\\)\\(?:::[^]\n]*\\)?\\]\\(?:\\[\\([^]\n]*\\)\\]\\)?\\]" rest start)
+      (let ((file (match-string 1 rest)) (name (match-string 2 rest))
+            (from (match-beginning 0)) (to (match-end 0)))
+        (if (not (file-readable-p (expand-file-name file))) (setq start to)
+          (setq said (plist-put said :files (append (plist-get said :files) (list file))))
+          (let ((words (or name (file-name-nondirectory file))))
+            (setq rest (concat (substring rest 0 from) words (substring rest to))
+                  start (+ from (length words)))))))
+    (setq start 0)
     (while (string-match horizon-prompt--word rest start)
       (let* ((word (match-string 2 rest))
              (raw (match-string 3 rest))
@@ -120,7 +131,9 @@ no keyword stays where it is."
                 (user-error "@file: %s could not be read as a PDF" file))
             (user-error "@file: pdftotext is needed to read %s" file))
         (insert-file-contents path nil 0 (* 4 horizon-prompt-file-limit)))
-      (truncate-string-to-width (buffer-string) horizon-prompt-file-limit nil nil "\n[cut off here]"))))
+      (if (> (buffer-size) horizon-prompt-file-limit)
+          (concat (buffer-substring-no-properties 1 (1+ horizon-prompt-file-limit)) "\n[cut off here]")
+        (buffer-string)))))
 
 (defun horizon-prompt-material (said &optional region)
   "The text of all that goes along by SAID, a plist of the keywords, or nil.
@@ -134,8 +147,8 @@ REGION is what was selected where the prompt was asked for."
                       (with-current-buffer buffer
                         (save-restriction
                           (widen)
-                          (truncate-string-to-width (buffer-substring-no-properties (point-min) (point-max))
-                                                    horizon-prompt-file-limit nil nil "\n[cut off here]"))))
+                          (buffer-substring-no-properties
+                           (point-min) (min (point-max) (+ (point-min) horizon-prompt-file-limit))))))
               parts)))
     (when (plist-get said :region)
       (unless (and region (not (string-blank-p region))) (user-error "@region: nothing is selected"))

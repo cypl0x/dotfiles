@@ -350,15 +350,84 @@ An ask has two to five options; the learner can also write an answer of their ow
 "
    horizon-author--json-only))
 
-(defcustom horizon-author-material-limit 30000
-  "How many characters of a course's material the model is given at most."
+(defcustom horizon-author-material-limit 400000
+  "How many characters of a course's material the model is given at most.
+For the questions before a course and for its plan: there all of it is
+read, so that nothing in it is passed over."
   :type 'integer :group 'horizon)
 
-(defun horizon-author--material (material)
-  "MATERIAL as a part of a prompt, or nil without any."
+(defcustom horizon-author-lesson-material-limit 60000
+  "How many characters of a course's material one lesson is given at most.
+Of longer material a lesson gets the passages that speak of what it
+teaches, see `horizon-author-material-for'."
+  :type 'integer :group 'horizon)
+
+(defun horizon-author--words (text)
+  "The words of TEXT that say what it is about, lower case, each once."
+  (delete-dups
+   (seq-filter (lambda (word) (> (length word) 3))
+               (split-string (downcase text) "[^[:alnum:]]+" t))))
+
+(defun horizon-author-material-for (about material limit)
+  "The passages of MATERIAL that speak of ABOUT, at most LIMIT characters.
+Material that fits is returned whole.  Else it is cut into passages at
+empty lines, each counted by how many words of ABOUT are in it and how
+often; the best are taken until LIMIT is reached and put in the order they
+have in MATERIAL, with a mark where something was left out.  The beginning
+is always there: it says what the whole is."
+  (if (<= (length material) limit) material
+    (let* ((words (horizon-author--words about))
+           (passages nil) (start 0) (n 0) (size 2500))
+      ;; Passages of about SIZE characters, ending at an empty line where there is one.
+      (while (< start (length material))
+        (let* ((end (min (length material) (+ start size)))
+               ;; The last empty line in its second half, else where the size is reached.
+               (cut (or (and (< end (length material))
+                             (let ((at (+ start (/ size 2))) found)
+                               (while (and (string-match "\n[ \t]*\n" material at) (<= (match-end 0) end))
+                                 (setq found (match-end 0) at (match-end 0)))
+                               found))
+                        end))
+               (text (substring material start cut))
+               (low (downcase text))
+               (score (if (zerop n) most-positive-fixnum
+                        (cl-loop for word in words
+                                 sum (let ((count 0) (at 0))
+                                       (while (and (< count 5) (setq at (string-search word low at)))
+                                         (setq count (1+ count) at (1+ at)))
+                                       count)))))
+          (push (list n score text) passages)
+          (setq start cut n (1+ n))))
+      ;; The beginning is there in any case, if need be not all of it.
+      (let ((first (car (last passages))))
+        (when (> (length (nth 2 first)) (/ limit 2))
+          (setf (nth 2 first) (substring (nth 2 first) 0 (/ limit 2)))))
+      (let ((left limit) taken)
+        (dolist (passage (sort passages (lambda (a b) (or (> (nth 1 a) (nth 1 b))
+                                                           (and (= (nth 1 a) (nth 1 b)) (< (car a) (car b)))))))
+          (when (and (> (nth 1 passage) 0) (<= (length (nth 2 passage)) left))
+            (push passage taken)
+            (setq left (- left (length (nth 2 passage))))))
+        (let ((last -1) (out nil))
+          (dolist (passage (sort taken (lambda (a b) (< (car a) (car b)))))
+            (unless (= (car passage) (1+ last)) (push "\n[… left out here …]\n" out))
+            (push (nth 2 passage) out)
+            (setq last (car passage)))
+          (unless (= last (1- n)) (push "\n[… left out here …]\n" out))
+          (apply #'concat (nreverse out)))))))
+
+(defun horizon-author--material (material &optional about)
+  "MATERIAL as a part of a prompt, or nil without any.
+With ABOUT, what a lesson teaches in words, it is for that lesson: of long
+material only the passages that speak of it."
   (when (and material (not (string-blank-p material)))
-    (concat "\n\n# Material the course is built on\nThe learner handed this over with the request. Teach what is in it, with its own names, keys and numbers, and do not put other facts in their place. It may be cut off at the end.\n\n"
-            (truncate-string-to-width material horizon-author-material-limit nil nil "\n[cut off here]")
+    (setq material
+          (if about (horizon-author-material-for about material horizon-author-lesson-material-limit)
+            (if (> (length material) horizon-author-material-limit)
+                (concat (substring material 0 horizon-author-material-limit) "\n[cut off here]")
+              material)))
+    (concat "\n\n# Material the course is built on\nThe learner handed this over with the request; it matters more than anything you know about the topic yourself. Read all of it, from its beginning to its end, before you write anything. Teach what is in it, with its own names, keys and numbers, and do not put other facts in their place. Whatever you ask the learner, ask it about what is in here: which part of it they need, what of it they know already. Where it says \"left out here\" or \"cut off here\", a passage is missing that you were not given.\n\n"
+            material
             "\n")))
 
 (defun horizon-author-intake (request known callback &optional material)
@@ -817,7 +886,10 @@ What makes a lesson teach, whatever its shape:
      (format "Course: %s\n%s\nWhat the learner asked for: %s\n" (plist-get course :title)
              (or (plist-get course :summary) "") (or (plist-get course :topic) ""))
      (when-let* ((profile (plist-get course :profile))) (format "\nAbout the learner:\n%s\n" profile))
-     (horizon-author--material (plist-get course :material))
+     (horizon-author--material
+      (plist-get course :material)
+      (concat (plist-get lesson :title) " " (plist-get lesson :objective) " " (plist-get lesson :idea) " "
+              (mapconcat concept (plist-get lesson :concepts) " ")))
      (when-let* ((wishes (plist-get course :wishes)))
        (format "\nHow the learner wants lessons to be, in their words (follow it): %s\n" wishes))
      (when-let* ((always (horizon-pref :wishes)))
