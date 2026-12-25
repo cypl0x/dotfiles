@@ -211,7 +211,6 @@
    3 nil (lambda ()
            (condition-case err
                (progn (require 'familiar-openai)   ; /v1/: OpenAI-compatible, same server
-                      (require 'familiar-atuin)    ; /api/cli/: Atuin AI's server
                       (require 'familiar-a2a)      ; /a2a and its agent card
                       (familiar-mcp-http-start)
                       (familiar-acp-start))       ; ACP agent (familiar-acp command)
@@ -268,8 +267,7 @@
 
 ;; `ß' at an empty shell prompt asks familiar, as in zsh
 ;; (home/shell/zsh/familiar-ai.zsh; ghostel runs zsh itself, so it works
-;; there).  `?' is Atuin's AI, as in zsh too (lisp/+atuin-ai.el).  Elsewhere
-;; they are just typed.
+;; there).  Elsewhere it is just typed.
 (defun +familiar/shell-question-mark ()
   "At an empty eshell or shell prompt, `familiar-ask'; else type the key."
   (interactive)

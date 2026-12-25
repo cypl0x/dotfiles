@@ -964,7 +964,6 @@ File                    What
 ‘familiar-mcp-http’     that server over Streamable HTTP, inside Emacs
 ‘familiar-mcp-socket’   that server on a Unix socket, for ‘familiar-mcp’
 ‘familiar-openai’       an OpenAI-compatible endpoint (‘/v1/chat/completions’)
-‘familiar-atuin’        the server behind Atuin's AI
 ‘familiar-acp’          familiar as an ACP agent other editors launch
 ‘familiar-a2a’          an A2A agent, and a client
 
@@ -1188,10 +1187,10 @@ Node: The menu35613
 Node: Cost and analytics37184
 Node: History and prompts38459
 Node: Bridges41022
-Node: Org headings43102
-Node: The socket and the bridge45054
-Node: Writing a transport48587
-Node: Development50557
+Node: Org headings43045
+Node: The socket and the bridge44997
+Node: Writing a transport48530
+Node: Development50500
 
 End Tag Table
 

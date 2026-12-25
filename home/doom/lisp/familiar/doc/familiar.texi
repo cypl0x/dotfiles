@@ -1031,8 +1031,6 @@ For other programs to reach Emacs:
 @tab that server on a Unix socket@comma{} for @samp{familiar-mcp}
 @item @samp{familiar-openai}
 @tab an OpenAI-compatible endpoint (@samp{/v1/chat/completions})
-@item @samp{familiar-atuin}
-@tab the server behind Atuin's AI
 @item @samp{familiar-acp}
 @tab familiar as an ACP agent other editors launch
 @item @samp{familiar-a2a}

@@ -193,8 +193,8 @@ jobs:
         # installer's extra-conf; the runner user is trusted, so these apply.
         # Without them CI compiled codex (prebuilt on cache.numtide.com) and
         # the runner was shut down mid-build.
-        # --fallback: when a cached path needs one that no cache has (atuin-emacs,
-        # a runCommand; run 42077766270) or a download breaks off (HTTP 416),
+        # --fallback: when a cached path needs one that no cache has (a
+        # runCommand of ours; run 42077766270) or a download breaks off (HTTP 416),
         # build what is missing instead of giving up.
         run: >-
           nix build .#nixosConfigurations.thinkpad.config.system.build.toplevel -L --fallback

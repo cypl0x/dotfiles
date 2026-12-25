@@ -8,7 +8,7 @@
 ;;; Commentary:
 ;;
 ;; One record of what was asked and answered, wherever: M-ß, ß in the
-;; shell (the Atuin server), OpenAI-compatible clients, familiar's tasks
+;; shell and other OpenAI-compatible clients, familiar's tasks
 ;; (explain, review, commit messages...).  Monthly Org files under
 ;; `familiar-history-directory', one heading per turn:
 ;;
