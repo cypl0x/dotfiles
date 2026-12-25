@@ -7278,8 +7278,8 @@ suggestions; drawn again, point stays on its line."
           (should (equal (+overview--kept 'vault 'degree) `((,old . 50.0) (,today . 60.0))))
           (should (equal (seq-take (+overview--change 'vault '(:id degree :value 60.0 :points t :good up)) 2) '("+10 pt" success)))
           (should (equal (car (+overview--change 'usage '(:id n :value 10 :before 1 :floor 50))) "="))
-          ;; The alert first; the small change is not spoken of.
-          (should (equal (mapcar #'car (+overview--notable)) '(usage usage vault)))
+          ;; The alert first, no second word on its page; the small change is not spoken of.
+          (should (equal (mapcar #'car (+overview--notable)) '(usage vault)))
           ;; Three of one page at most, none dismissed on its page.
           (should (equal (mapcar (lambda (s) (plist-get s :id)) (+overview--suggestions)) '("vault/v" "usage/a" "usage/b" "usage/c")))
           ;; Failed later: the figures stay, with the reason.

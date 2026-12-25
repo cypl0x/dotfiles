@@ -274,9 +274,11 @@ SIZE is how much it stands out: 1 is worth a sentence."
                                    (if (string-prefix-p "×" text) (concat text " what it was in") (concat text " against"))
                                    +overview-days))
                      changes)))))))
-    ;; One change of a page: hours and commands rise together.
+    ;; One change of a page, as hours and commands rise together; none where an
+    ;; alert says it already.
     (seq-take (append (nreverse alerts)
-                      (seq-uniq (mapcar #'cdr (sort changes (lambda (a b) (> (car a) (car b)))))
+                      (seq-uniq (seq-remove (lambda (change) (assq (car change) alerts))
+                                            (mapcar #'cdr (sort changes (lambda (a b) (> (car a) (car b))))))
                                 (lambda (a b) (eq (car a) (car b)))))
               6)))
 
