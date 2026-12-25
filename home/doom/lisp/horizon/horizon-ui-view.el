@@ -216,8 +216,24 @@ A place inside a picture has the position of the picture."
   "The place the keyboard is on, a plist, or nil."
   (cddr (and horizon-ui--focus (horizon-ui--place horizon-ui--focus))))
 
+(defun horizon-ui-within-p (key id)
+  "Non-nil when the place KEY belongs to the part ID or to a part inside it."
+  (when-let* ((node (and key horizon-ui--index (gethash id horizon-ui--index))))
+    (let (found)
+      (horizon-ui-walk node (lambda (inner) (when (equal (horizon-ui-id inner) (car key)) (setq found t))))
+      found)))
+
+(defun horizon-ui--settle-focus ()
+  "A focus that names only a part goes to the first place inside that part."
+  (when (and horizon-ui--focus (not (horizon-ui--place horizon-ui--focus)))
+    (when-let* ((id (car horizon-ui--focus))
+                (entry (cl-find-if (lambda (entry) (horizon-ui-within-p (horizon-ui--key (cddr entry)) id))
+                                   (horizon-ui--places))))
+      (setq horizon-ui--focus (horizon-ui--key (cddr entry))))))
+
 (defun horizon-ui--show-focus ()
   "Mark the place the keyboard is on and put point there."
+  (horizon-ui--settle-focus)
   (when horizon-ui--focus-overlay (delete-overlay horizon-ui--focus-overlay))
   (when-let* ((entry (and horizon-ui--focus (horizon-ui--place horizon-ui--focus))))
     (unless (plist-get (cddr entry) :spot)
@@ -556,6 +572,8 @@ The part the keyboard is on comes first, then the first one in the view."
 (define-derived-mode horizon-ui-view-mode special-mode "Horizon"
   "A view made of Horizon's parts.
 \\{horizon-ui-view-mode-map}"
+  ;; The place the keyboard is on keeps some lines around it in sight.
+  (setq-local scroll-margin 4 scroll-conservatively 101)
   (setq-local truncate-lines t
               cursor-type nil
               cursor-in-non-selected-windows nil

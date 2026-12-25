@@ -171,8 +171,12 @@ done), :timer.")
              (at (min 3 (1- (length queue)))))
         (horizon-session--set :queue (append (cl-subseq queue 0 (1+ at)) (list again) (nthcdr (1+ at) queue)))
         (horizon-session--set :total (1+ (horizon-session--get :total)))))
-    (when (horizon-session-step-done-p)
-      (setq horizon-ui--focus (list "horizon-continue")))))
+    ;; The keyboard goes where the learner goes on: to the next exercise
+    ;; of the step, or to the way out of it.
+    (setq horizon-ui--focus
+          (if (horizon-session-step-done-p) (list "horizon-continue")
+            (if-let* ((next (horizon-session--open-exercise))) (list (horizon-ui-id next))
+              horizon-ui--focus)))))
 
 (defun horizon-session--changed ()
   (horizon-session--set :changed (float-time))
@@ -191,6 +195,9 @@ done), :timer.")
                   (value (horizon-ui-held (horizon-ui-id node))))
              (if (funcall (or (plist-get part :ready) (lambda (_node value) value)) node value)
                  (horizon-ui-run (list 'check (horizon-ui-id node)))
+               (unless (horizon-ui-within-p horizon-ui--focus (horizon-ui-id node))
+                 (setq horizon-ui--focus (list (horizon-ui-id node)))
+                 (horizon-ui--show-focus))
                (message "Answer first; H shows a hint, S skips the step"))))))
 
 (defun horizon-session-skip ()

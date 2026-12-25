@@ -145,7 +145,15 @@ answer to check; :solution, a function of the node that says the answer."
   (let ((value (copy-sequence (horizon-ui-held id))))
     (while (<= (length value) gap) (setq value (append value (list nil))))
     (setf (nth gap value) (read-string (concat prompt ": ") (nth gap value)))
-    (horizon-ui-hold id value)))
+    (horizon-ui-hold id value)
+    ;; On to the next gap that is still empty, or to the check.
+    (let* ((node (and horizon-ui--index (gethash id horizon-ui--index)))
+           (count (if node (cl-count-if #'listp (horizon-ui--gaps (horizon-ui-prop node :text "")))
+                    (length value)))
+           (next (cl-loop for n below count
+                          unless (let ((v (nth n value))) (and (stringp v) (not (string-empty-p v))))
+                          return n)))
+      (setq horizon-ui--focus (cons id (if next (format "gap-%d" next) "check"))))))
 
 (horizon-ui-define-action fill-word (id word gaps)
   "[\"fill-word\", ID, WORD, GAPS]: WORD goes into the first empty one of the GAPS of ID."

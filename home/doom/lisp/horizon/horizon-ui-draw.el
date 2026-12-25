@@ -36,7 +36,10 @@
 (defface horizon-ui-key '((t :inherit help-key-binding)) "A key to press.")
 (defface horizon-ui-live '((t :inherit link :underline nil)) "What can be clicked.")
 (defface horizon-ui-hover '((t :inherit highlight)) "What the mouse is over.")
-(defface horizon-ui-focus '((t :inherit region :extend nil)) "What the keyboard is on.")
+;; A ring, so that a button keeps its colour under the keyboard: a
+;; background of its own made the focused button the dullest one.
+(defface horizon-ui-focus '((t :box (:line-width (-2 . -2)) :weight bold))
+  "What the keyboard is on.")
 (defface horizon-ui-chosen '((t :inherit (bold highlight))) "What is chosen.")
 (defface horizon-ui-good '((t :inherit success :weight bold)) "Right, done, good.")
 (defface horizon-ui-bad '((t :inherit error :weight bold)) "Wrong, missing.")
