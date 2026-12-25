@@ -1663,6 +1663,95 @@ again and left out, one that is wanted now is not asked for twice."
       (horizon-views--emit 'mascot-back 0)
       (should (equal "Old" (plist-get (horizon-pref :mascot-own) :name))))))
 
+(ert-deftest horizon/a-mascot-is-chosen-among-all-there-ever-were ()
+  "Which one to wear or to change is chosen; strata's record has more of them."
+  (horizon-views-test--with
+    (let* ((frame "<circle cx='70' cy='55' r='%d' fill='#888'/>")
+           (moods (lambda (r) (list 'glad (list (format frame r)) 'waiting (list (format frame r))
+                                    'asleep (list (format frame r)))))
+           (reply (lambda (name r)
+                    (format "{\"name\": \"%s\", \"moods\": {\"glad\": [\"%s\"], \"waiting\": [\"%s\"], \"asleep\": [\"%s\"]}}"
+                            name (format frame r) (format frame r) (format frame r))))
+           (replies (list (funcall reply "Pip" 20) (funcall reply "Mo" 25) (funcall reply "Pip in red" 30)))
+           sent
+           (horizon-author-function (lambda (prompt _system callback)
+                                      (push prompt sent)
+                                      (funcall callback (pop replies) nil)))
+           (strata-record-mode nil))
+      (cl-letf (((symbol-function 'strata-record-file) #'ignore))
+        (horizon-mascot-make "a small owl")
+        (sleep-for 1.1)                 ; a file is named by its second
+        (horizon-mascot-make "a mole")
+        ;; The worn one first, each in a line of its own.
+        (let* ((all (horizon-mascot-all))
+               (lines (mapcar #'horizon-mascot--line all)))
+          (should (equal '("Mo" "Pip") (mapcar (lambda (one) (plist-get one :name)) all)))
+          (should (string-search "worn now" (car lines)))
+          (should (string-search "\"a small owl\"" (cadr lines)))
+          (should (= 2 (length (delete-dups (copy-sequence lines))))))
+        ;; Chosen by its line; the sun can be chosen where it is offered.
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt lines &rest _) (seq-find (lambda (line) (string-prefix-p "Pip" line)) lines))))
+          (should (equal "Pip" (plist-get (horizon-mascot-read "Which: ") :name)))
+          ;; Changed is the one chosen, not the one worn; what comes of it is worn.
+          (cl-letf (((symbol-function 'horizon-prompt-read) (lambda (&rest _) "make it red")))
+            (call-interactively #'horizon-mascot-change))
+          (should (string-search "r='20'" (car sent)))
+          (should (string-search "make it red" (car sent)))
+          (should (equal "Pip in red" (plist-get (horizon-pref :mascot-own) :name)))
+          (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :from)))
+          ;; From its own menu the worn one is changed without a question.
+          (let ((asked nil) (horizon-mascot-change-worn t))
+            (cl-letf (((symbol-function 'horizon-mascot-read) (lambda (&rest _) (setq asked t) nil))
+                      ((symbol-function 'horizon-prompt-read) (lambda (&rest _) "")))
+              (should-error (call-interactively #'horizon-mascot-change) :type 'user-error))
+            (should-not asked)))
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt lines &rest _) (seq-find (lambda (line) (string-prefix-p "The sun" line)) lines))))
+          (should (eq 'sun (horizon-mascot-read "Wear: " t)))
+          (call-interactively #'horizon-mascot-back)
+          (should-not (horizon-pref :mascot-own)))
+        ;; What only strata's record has: a state before a change by hand,
+        ;; and one whose file is gone.  What the files hold is not said twice.
+        (let* ((strata-record-mode t)
+               (there (car (directory-files (horizon-mascot-directory) t "\\.el\\'")))
+               (texts (list (cons "h-same" (with-temp-buffer (insert-file-contents there) (buffer-string)))
+                            (cons "h-before" (prin1-to-string (list :name "Pip, before" :moods (funcall moods 40)
+                                                                    :kept 100.0)))
+                            (cons "h-gone" (concat ";;; A mascot\n"
+                                                   (prin1-to-string (list :name "Ghost" :moods (funcall moods 50)
+                                                                          :kept 50.0)))))))
+          (cl-letf (((symbol-function 'strata-files-under) (lambda (_directory) (list there "/nowhere/ghost.el")))
+                    ((symbol-function 'strata-file-texts)
+                     (lambda (file) (if (equal file there) '((300.0 . "h-same") (200.0 . "h-before"))
+                                      '((60.0 . "h-gone")))))
+                    ((symbol-function 'strata-file-text) (lambda (hash) (cdr (assoc hash texts)))))
+            (let ((recorded (horizon-mascot-recorded)))
+              (should (equal '("Pip, before" "Ghost") (mapcar (lambda (one) (plist-get one :name)) recorded)))
+              (should-not (plist-get (car recorded) :gone))
+              (should (plist-get (cadr recorded) :gone))
+              (should (string-search "an earlier state" (horizon-mascot--line (car recorded))))
+              (should (string-search "removed" (horizon-mascot--line (cadr recorded))))
+              (should (= 5 (length (horizon-mascot-all))))
+              ;; Worn again, it has a file again.
+              (let ((files (length (horizon-mascot-kept))))
+                (horizon-mascot-back (cadr recorded))
+                (should (equal "Ghost" (plist-get (horizon-pref :mascot-own) :name)))
+                (should (= (1+ files) (length (horizon-mascot-kept))))
+                (should-not (plist-get (horizon-pref :mascot-own) :gone))))))
+        ;; What is shown of one while it is chosen: its three moods, and what is known of it.
+        (let ((tree (horizon-mascot--preview-tree (cadr (horizon-mascot-kept)))))
+          (should-not (cdr (horizon-ui-check tree)))
+          (should (string-search "translate(300 0)"
+                                 (car (plist-get (plist-get (nth 1 (plist-get tree :children)) :props) :frames)))))
+        (should-not (cdr (horizon-ui-check (horizon-mascot--preview-tree nil))))
+        ;; The settings offer to change any of them, and to choose among all.
+        (horizon-settings)
+        (should-not problems)
+        (should (string-search "Choose among all" (horizon-views-test--text)))
+        (cl-letf (((symbol-function 'horizon-prompt-read) (lambda (&rest _) "")))
+          (should-error (horizon-views--emit 'mascot-change-one 0) :type 'user-error))))))
+
 (ert-deftest horizon/what-is-noted-about-the-learner-lasts ()
   "Notes are written by the learner and by the model, go along, and are forgotten."
   (horizon-views-test--with

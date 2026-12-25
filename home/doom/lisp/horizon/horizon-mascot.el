@@ -217,7 +217,9 @@ its menu has what it can do."
                             '("Stand still" . (emit mascot-how still)))
                          ("Have one of my own drawn…" . (emit mascot-make))
                          ,@(when own '(("Change it, in my words…" . (emit mascot-change))))
-                         ,@(when (horizon-mascot-kept) '(("An earlier one…" . (emit mascot-earlier))))
+                         ,@(when (cdr (horizon-mascot-kept))
+                             '(("Change another one…" . (emit mascot-change-other))))
+                         ,@(when (horizon-mascot-kept) '(("Wear another one…" . (emit mascot-earlier))))
                          ,@(when own '(("The sun again" . (emit mascot-reset))))
                          ("Go away (the settings bring it back)" . (emit mascot-how nil))
                          "--")))
@@ -284,6 +286,140 @@ its menu has what it can do."
                           (directory-files directory t "\\.el\\'")))
             (lambda (a b) (> (or (plist-get a :kept) 0) (or (plist-get b :kept) 0)))))))
 
+;;;; Choosing among all there ever were
+
+(declare-function strata-files-under "strata-record")
+(declare-function strata-file-texts "strata-record")
+(declare-function strata-file-text "strata-record")
+(declare-function consult--read "ext:consult" (table &rest options))
+(declare-function horizon-ui-view-mode "horizon-ui-view")
+(declare-function horizon-ui-set-tree "horizon-ui-view")
+(defvar horizon-ui-host)
+(defvar strata-record-mode)
+
+(defun horizon-mascot--from-text (text)
+  "The mascot TEXT holds, written as a mascot's file is, or nil."
+  (let ((mascot (ignore-errors (car (read-from-string text)))))
+    (and (consp mascot) (plist-get mascot :moods) mascot)))
+
+(defun horizon-mascot-recorded ()
+  "The mascots only strata's record still has, newest first.
+Those are states of a mascot's file from before it was changed by hand,
+and mascots whose file is gone.  Each has :recorded, when the record took
+it, and :gone when its file is.  Nil where strata does not record."
+  (when (and (fboundp 'strata-files-under) (bound-and-true-p strata-record-mode))
+    (let ((have (mapcar (lambda (mascot) (plist-get mascot :moods)) (horizon-mascot-kept)))
+          found)
+      (dolist (file (ignore-errors (strata-files-under (file-truename (horizon-mascot-directory)))))
+        (dolist (entry (ignore-errors (strata-file-texts file)))
+          (when-let* ((text (ignore-errors (strata-file-text (cdr entry))))
+                      (mascot (horizon-mascot--from-text text))
+                      ((not (member (plist-get mascot :moods) have))))
+            (push (plist-get mascot :moods) have)
+            (push (append (list :recorded (car entry) :gone (not (file-exists-p file))) mascot) found))))
+      (sort found (lambda (a b) (> (plist-get a :recorded) (plist-get b :recorded)))))))
+
+(defun horizon-mascot-all ()
+  "Every mascot there is to choose from: the one worn first, then the kept
+ones, newest first, then those only strata's record has."
+  (let* ((worn (plist-get (horizon-pref :mascot-own) :moods))
+         (all (append (horizon-mascot-kept) (horizon-mascot-recorded)))
+         (is-worn (lambda (mascot) (and worn (equal worn (plist-get mascot :moods))))))
+    (append (seq-filter is-worn all) (seq-remove is-worn all))))
+
+(defun horizon-mascot--line (mascot)
+  "MASCOT in one line, to choose it by."
+  (let ((worn (horizon-pref :mascot-own)))
+    (concat (or (plist-get mascot :name) "A mascot")
+            (format-time-string "  %F %T" (or (plist-get mascot :recorded) (plist-get mascot :kept)))
+            (cond ((plist-get mascot :gone) "  removed, from strata's record")
+                  ((plist-get mascot :recorded) "  an earlier state, from strata's record")
+                  ((and worn (equal (plist-get worn :moods) (plist-get mascot :moods))) "  worn now")
+                  (t ""))
+            (if-let* ((from (plist-get mascot :from))) (format "  changed from %s" from) "")
+            (if-let* ((wish (plist-get mascot :wish))) (concat "  \"" wish "\"") ""))))
+
+(defun horizon-mascot--preview-tree (mascot)
+  "What is shown of MASCOT while it is chosen; nil is the sun over the horizon."
+  (let ((name (if mascot (or (plist-get mascot :name) "A mascot") "The sun over the horizon"))
+        (known (if (null mascot) (list "The one that comes along.")
+                 (delq nil
+                       (list (when-let* ((wish (plist-get mascot :wish))) (format "Asked for: %s." wish))
+                             (when-let* ((from (plist-get mascot :from))) (format "Changed from %s." from))
+                             (when-let* ((time (plist-get mascot :kept)))
+                               (format-time-string "Drawn %F %R." time))
+                             (cond ((plist-get mascot :gone)
+                                    "Its file is gone; strata's record still has it.")
+                                   ((plist-get mascot :recorded)
+                                    (format-time-string
+                                     "As its file was %F %R, before it was changed; from strata's record."
+                                     (plist-get mascot :recorded)))))))))
+    `(:type stack
+      :children
+      ((:type text :props (:text ,(concat "*" name "*  " (string-join known " "))))
+       ;; The three moods in one picture, side by side: glad, waiting, asleep.
+       ,(let* ((moods (mapcar (lambda (mood)
+                                (or (plist-get (plist-get mascot :moods) mood) (horizon-mascot--sun mood)))
+                              horizon-mascot-moods))
+               (count (apply #'max (mapcar #'length moods))))
+          `(:type drawing
+            :props (:frames ,(cl-loop for n below count
+                                      collect (let ((at -150))
+                                                (mapconcat
+                                                 (lambda (frames)
+                                                   (format "<g transform='translate(%d 0)'>%s</g>"
+                                                           (cl-incf at 150) (nth (mod n (length frames)) frames)))
+                                                 moods "")))
+                    :text ,(format "%s: glad, waiting, asleep" name)
+                    :width 440 :height 110 :every 0.7)))
+       (:type text :props (:tone dim :text "glad, waiting, asleep"))))))
+
+(defconst horizon-mascot--preview-buffer "*horizon-mascot*"
+  "The buffer a mascot is shown in while one is chosen.")
+
+(defun horizon-mascot--preview (mascot)
+  "Show MASCOT, or the sun for nil, in the window one chooses from.
+Not beside it: the list of the mascots takes its room already, and what was
+in the window is there again when one has chosen."
+  (require 'horizon-ui-view)
+  (let ((buffer (get-buffer-create horizon-mascot--preview-buffer))
+        (window (or (minibuffer-selected-window) (selected-window))))
+    (when (and (window-live-p window) (not (window-minibuffer-p window)))
+      (set-window-dedicated-p window nil)
+      (set-window-buffer window buffer)
+      (with-selected-window window
+        (unless (derived-mode-p 'horizon-ui-view-mode) (horizon-ui-view-mode))
+        (setq horizon-ui-host nil)
+        (horizon-ui-set-tree (horizon-mascot--preview-tree mascot))
+        (set-window-start window (point-min))))))
+
+(defun horizon-mascot-read (prompt &optional sun)
+  "Choose a mascot with PROMPT, and return it.
+Every mascot that was drawn can be chosen, the worn one first, also the
+states and the removed ones only strata's record has.  With SUN the sun
+over the horizon can be chosen too, and is returned as the symbol `sun'.
+The one the cursor is on is shown beside, in its three moods, where
+consult is there."
+  (let* ((all (or (horizon-mascot-all) (unless sun (user-error "No mascot was drawn yet"))))
+         (table (append (mapcar (lambda (mascot) (cons (horizon-mascot--line mascot) mascot)) all)
+                        (and sun (list (cons "The sun over the horizon  the one that comes along" 'sun)))))
+         (lines (mapcar #'car table))
+         (before (current-window-configuration))
+         (picked
+          (unwind-protect
+              (if (and (require 'consult nil t) (fboundp 'consult--read))
+                  (consult--read lines :prompt prompt :sort nil :require-match t
+                                 :category 'horizon-mascot
+                                 :state (lambda (action line)
+                                          (when-let* (((eq action 'preview))
+                                                      (one (cdr (assoc line table))))
+                                            (horizon-mascot--preview (if (eq one 'sun) nil one)))))
+                (completing-read prompt lines nil t))
+            (set-window-configuration before)
+            (when (get-buffer horizon-mascot--preview-buffer)
+              (kill-buffer horizon-mascot--preview-buffer)))))
+    (cdr (assoc picked table))))
+
 (defun horizon-mascot--wear (mascot)
   "Let MASCOT be the one on the home view; one never kept is kept first."
   (when-let* ((worn (horizon-pref :mascot-own))
@@ -306,10 +442,25 @@ WISH is what was asked for; FROM the name of the one it was changed from."
         (message "Horizon: %s is on the home view from now on" (plist-get mascot :name))))))
 
 ;;;###autoload
-(defun horizon-mascot-change (wish)
-  "Change the mascot you have as you say in WISH; the one before is kept."
-  (interactive (list (horizon-prompt-read "Change the mascot (what should be different): ")))
-  (let ((own (or (horizon-pref :mascot-own) (user-error "There is only the sun; have one of your own drawn first"))))
+(defvar horizon-mascot-change-worn nil
+  "Non-nil: `horizon-mascot-change' asked for by its key changes the worn one
+without asking which.  Bound by the mascot's own menu.")
+
+(defun horizon-mascot-change (wish &optional mascot)
+  "Change a mascot as you say in WISH; the one before is kept.
+MASCOT is the one to change; without it, the one worn.  Asked for by its
+key, you choose which of all that were ever drawn, also an earlier state
+of one, and see each while you choose.  What comes of it is worn."
+  (interactive
+   (let ((which (cond (horizon-mascot-change-worn nil)
+                      ((cdr (horizon-mascot-all)) (horizon-mascot-read "Change which mascot: "))
+                      (t (car (horizon-mascot-all))))))
+     (list (horizon-prompt-read (format "Change %s (what should be different): "
+                                        (or (plist-get (or which (horizon-pref :mascot-own)) :name)
+                                            "the mascot")))
+           which)))
+  (let ((own (or mascot (horizon-pref :mascot-own)
+                 (user-error "There is only the sun; have one of your own drawn first"))))
     (when (string-blank-p wish) (user-error "Nothing said about the mascot"))
     (message "Horizon: the mascot is being changed …")
     (horizon-author-ask
@@ -323,18 +474,20 @@ WISH is what was asked for; FROM the name of the one it was changed from."
 
 ;;;###autoload
 (defun horizon-mascot-back (mascot)
-  "Wear MASCOT, one of `horizon-mascot-kept', again."
-  (interactive
-   (let* ((kept (or (horizon-mascot-kept) (user-error "No mascot was kept")))
-          (names (mapcar (lambda (one)
-                           (cons (format "%s  (%s)%s" (plist-get one :name)
-                                         (format-time-string "%F %R" (plist-get one :kept))
-                                         (if (plist-get one :wish) (concat "  " (plist-get one :wish)) ""))
-                                 one))
-                         kept)))
-     (list (cdr (assoc (completing-read "Wear again: " names nil t) names)))))
-  (horizon-mascot--wear mascot)
-  (message "Horizon: %s is back" (plist-get mascot :name)))
+  "Wear MASCOT again: one of `horizon-mascot-all', or `sun' for the sun.
+Asked for by its key, you choose among all that were ever drawn and see
+each, in its three moods, while you choose.  One that only strata's
+record has is kept anew, so it has a file again."
+  (interactive (list (horizon-mascot-read "Wear: " t)))
+  (cond ((null mascot) nil)
+        ((eq mascot 'sun) (horizon-mascot-reset))
+        (t (let ((mascot (if (plist-get mascot :recorded)
+                             (horizon-mascot--keep
+                              (cl-loop for (key value) on mascot by #'cddr
+                                       unless (memq key '(:recorded :gone :kept)) append (list key value)))
+                           mascot)))
+             (horizon-mascot--wear mascot)
+             (message "Horizon: %s is back" (plist-get mascot :name))))))
 
 ;;;###autoload
 (defun horizon-mascot-make (wish)
