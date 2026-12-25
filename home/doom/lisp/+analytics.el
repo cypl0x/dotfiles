@@ -91,7 +91,7 @@
     (familiar
      :key "4" :name "familiar" :what "familiar's requests"
      :command familiar-analytics :mode familiar-analytics-mode
-     :act familiar-analytics-visit :range familiar-analytics-range
+     :act familiar-analytics-visit :range familiar-analytics-range :scope familiar-analytics-scope
      :refresh familiar-analytics-refresh :tables +analytics-export-familiar-tables)
     (claude-md
      :key "5" :name "CLAUDE.md" :what "an instruction file beside your sessions"

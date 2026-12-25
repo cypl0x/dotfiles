@@ -148,7 +148,8 @@ Every request is priced (gptel's model table, else =familiar-model-prices=)
 and appended to =familiar-ledger-file=; =familiar-spend= shows it, alerts at
 =familiar-budget-alerts= of =familiar-budget=.  =familiar-analytics= tells
 the backends apart: what the API billed, and what the subscription's answers
-would have cost at API prices.
+would have cost at API prices.  On the subscription it leads with the plan's
+limits, their pace and what to do about it; =s= changes who answered.
 
 * Development
 

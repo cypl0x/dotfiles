@@ -26,8 +26,16 @@
 ;;                    a failing model, a slow task, one project taking most,
 ;;                    spend growing against the period before
 ;;
+;; Who answers decides what matters.  On a subscription nothing is billed, so
+;; the page counts what the answers would have been worth over the API, as a
+;; measure of use, and starts with the plan's limits: how much of each window
+;; is used against how much of it has passed, where that leads by the reset,
+;; and how it went before.  Over the API it counts dollars and the budget.
+;; `s' chooses: subscription, API, or both; it opens on the one that answered
+;; most of the last requests.
+;;
 ;; Graphics are SVG where Emacs can show them, text (▁▂▃▅▇) otherwise.
-;; Keys: r range (all, 30, 7 days, today) · g refresh · RET the request's
+;; Keys: s who answered · r range (all, 30, 7 days, today) · g refresh · RET the request's
 ;; prompt in the history · e the data as CSV · q quit.
 ;;
 ;;; Code:
@@ -109,6 +117,31 @@ reported (else the price list)."
                                  :cached (familiar-analytics--req-cached r))))
           0.0)
     (familiar-analytics--req-cost r)))
+
+(defvar-local familiar-analytics--view nil
+  "Whose answers are shown: `subscription', `api' or `all'; nil: decide.")
+
+(defun familiar-analytics--view (all)
+  "The view in force, ALL being every request."
+  (or familiar-analytics--view
+      (let ((recent (last all 50)))
+        (if (> (* 2 (cl-count-if #'familiar-analytics--subscription-p recent)) (length recent))
+            'subscription
+          'all))))
+
+(defun familiar-analytics--viewed (reqs view)
+  "Those of REQS that belong to VIEW.
+On the subscription their cost becomes what they would have cost over the
+API: it is the measure of use, and all charts and tables go by the cost."
+  (pcase view
+    ('subscription
+     (mapcar (lambda (r)
+               (let ((worth (familiar-analytics--worth r)) (r (copy-sequence r)))
+                 (setf (familiar-analytics--req-cost r) worth)
+                 r))
+             (seq-filter #'familiar-analytics--subscription-p reqs)))
+    ('api (seq-remove #'familiar-analytics--subscription-p reqs))
+    (_ reqs)))
 
 (defun familiar-analytics--backends (reqs)
   "Who answered REQS: alist (BACKEND :requests N :spent USD :worth USD).
@@ -338,7 +371,7 @@ DAYS is an alist (DAY . REQS)."
 (defun familiar-analytics--stats-table (groups label total)
   "A table of GROUPS (first column LABEL), shares of TOTAL spend."
   (let* ((rows
-          (cons (list label "requests" "spend" "share" "mean" "median" "p95" "in" "out" "out/in" "cached")
+          (cons (list label "requests" "cost" "share" "mean" "median" "p95" "in" "out" "out/in" "cached")
                 (mapcar
                  (lambda (g)
                    (let* ((rs (cdr g)) (costs (mapcar #'familiar-analytics--req-cost rs))
@@ -366,7 +399,172 @@ DAYS is an alist (DAY . REQS)."
              (when first
                (insert "  " (propertize (make-string (+ (apply #'+ widths) (* 2 (1- (length widths)))) ?─) 'face 'shadow) "\n")))))
 
+;;;; The plan's limits
+
+(defvar familiar-agent-limits-file)
+(defvar familiar-agent-rate-limit)
+(defvar familiar-task-via)
+(defvar familiar-request-via)
+
+(defcustom familiar-analytics-other-work-function nil
+  "Function of a time that returns what your agents' other work is worth.
+In USD at API prices since that time, or nil.  It shares the plan's limits
+with familiar, which knows only its own requests."
+  :type '(choice (const :tag "None" nil) function))
+
+(defconst familiar-analytics--windows '(("five_hour" "5 hours" 18000) ("seven_day" "week" 604800))
+  "The plan's windows: (NAME LABEL SECONDS).")
+
+(defun familiar-analytics--window (name)
+  "(LABEL SECONDS) of the window NAME; variants of the week are a week long."
+  (or (cdr (assoc name familiar-analytics--windows))
+      (list (string-replace "_" " " name) (if (string-prefix-p "seven_day" name) 604800 18000))))
+
+(defun familiar-analytics--limit-notes ()
+  "The notes of the limits, oldest first: a list of (TIME WINDOW USED RESET)."
+  (when-let* ((file (bound-and-true-p familiar-agent-limits-file)) ((file-readable-p file)))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (let (notes)
+        (condition-case nil (while t (push (read (current-buffer)) notes)) (error nil))
+        (nreverse notes)))))
+
+(defun familiar-analytics-limits (&optional now)
+  "The plan's windows at NOW as last reported, each a plist:
+:window :label :used (0 to 1) :resets :heard :passed :forecast :full.
+Passed is the share of the window gone by, forecast the use at the reset if it
+goes on as so far, or nil, and full when that reaches 1, if before the reset."
+  (let ((now (or now (float-time))) latest)
+    (pcase-dolist (`(,time ,window ,used ,resets) (familiar-analytics--limit-notes))
+      (setf (alist-get window latest nil nil #'equal) (list time used resets)))
+    (let ((event (bound-and-true-p familiar-agent-rate-limit)))
+      (pcase-dolist (`(,window ,used ,resets) (plist-get event :windows))
+        (when (numberp used)
+          (setf (alist-get window latest nil nil #'equal) (list (plist-get event :heard) used resets)))))
+    (cl-loop
+     for (window heard used resets) in (sort latest (lambda (a b) (string< (car a) (car b))))
+     ;; A window that has begun anew since says nothing any more.
+     when (and (numberp resets) (> resets now)) collect
+     (pcase-let* ((`(,label ,seconds) (familiar-analytics--window window))
+                  (began (- resets seconds))
+                  (passed (max 0.0 (min 1.0 (/ (- now began) (float seconds)))))
+                  ;; Too early in a window, a forecast is noise.
+                  (forecast (and (> passed 0.1) (/ used passed))))
+       (list :window window :label label :used used :resets resets :heard heard :passed passed
+             :forecast forecast
+             :full (and forecast (> forecast 1) (< used 1) (+ began (* seconds (/ passed used)))))))))
+
+(defun familiar-analytics--gauge (used passed width)
+  "USED (0 to 1) as a bar of WIDTH, with a mark where PASSED of the time is."
+  (let ((full (round (* width (min 1 used)))) (mark (min (1- width) (floor (* width passed)))))
+    (mapconcat (lambda (i)
+                 (cond ((= i mark) (propertize "┃" 'face 'bold))
+                       ((< i full) (propertize "█" 'face (cond ((>= used 0.9) 'error) ((> used (+ passed 0.1)) 'warning)
+                                                               (t 'success))))
+                       (t (propertize "░" 'face 'shadow))))
+               (number-sequence 0 (1- width)) "")))
+
+(defun familiar-analytics--when (time)
+  "TIME as day and hour, short."
+  (format-time-string (if (< (- time (float-time)) 72000) "%R" "%a %R") time))
+
+(defun familiar-analytics--insert-limits (all)
+  "Insert the plan's limits, and what of ALL requests fell into each window."
+  (let ((limits (familiar-analytics-limits)) (notes (familiar-analytics--limit-notes)))
+    (if (null limits)
+        (insert "  Not known yet: an agent tells them with its answers.\n")
+      (dolist (l limits)
+        (let* ((seconds (cadr (familiar-analytics--window (plist-get l :window))))
+               (began (- (plist-get l :resets) seconds))
+               (own (familiar-analytics--sum
+                     #'familiar-analytics--worth
+                     (seq-filter (lambda (r) (and (familiar-analytics--subscription-p r)
+                                                  (>= (float-time (familiar-analytics--req-time r)) began)))
+                                 all)))
+               (other (and familiar-analytics-other-work-function
+                           (ignore-errors (funcall familiar-analytics-other-work-function began))))
+               (history (cl-loop for (_ window used) in notes when (equal window (plist-get l :window)) collect used)))
+          (insert (format "  %-14s " (plist-get l :label))
+                  (familiar-analytics--gauge (plist-get l :used) (plist-get l :passed) 40)
+                  (propertize (format " %3.0f%%" (* 100 (plist-get l :used))) 'face 'bold)
+                  (format " used, %.0f%% of the time gone; anew %s\n" (* 100 (plist-get l :passed))
+                          (familiar-analytics--when (plist-get l :resets))))
+          (when-let* ((forecast (plist-get l :forecast)))
+            (insert (make-string 17 ?\s)
+                    (if-let* ((full (plist-get l :full)))
+                        (propertize (format "at this pace used up %s" (familiar-analytics--when full)) 'face 'warning)
+                      (format "at this pace %.0f%% at the end" (* 100 (min 1 forecast))))
+                    "\n"))
+          (insert (make-string 17 ?\s)
+                  (propertize (format "familiar in it: %s at API prices%s\n" (familiar-analytics--usd own)
+                                      (if (and other (> other 0))
+                                          (format "; your agent sessions: %s, so familiar is %.1f%%" (familiar-analytics--usd other)
+                                                  (familiar-analytics--pct own (+ own other)))
+                                        ""))
+                              'face 'shadow))
+          (when (nthcdr 2 history)
+            (insert (make-string 17 ?\s) (familiar-analytics--spark (last history 60))
+                    (propertize "  as it was reported\n" 'face 'shadow))))))))
+
+(defun familiar-analytics-plan-insights (all reqs)
+  "What to do about the plan: like `familiar-analytics-insights', with a worth.
+ALL is every request, REQS the subscription's in the range."
+  (let (out)
+    (dolist (l (familiar-analytics-limits))
+      (let ((used (plist-get l :used)) (left (- (plist-get l :resets) (float-time))))
+        (cond
+         ((or (plist-get l :full) (>= used 0.9))
+          (push (list 'warning (format "The %s is used up before it begins anew" (plist-get l :label))
+                      (format "%.0f%% used with %.0f%% of the time gone; it begins anew %s%s.  Leave long sessions until then, or run them on a smaller model: the limits count by what a model costs."
+                              (* 100 used) (* 100 (plist-get l :passed)) (familiar-analytics--when (plist-get l :resets))
+                              (if-let* ((full (plist-get l :full))) (format ", at this pace nothing is left from %s" (familiar-analytics--when full)) ""))
+                      95)
+                out))
+         ((and (equal (plist-get l :window) "seven_day") (< left 172800) (< used 0.8))
+          (push (list 'recommend (format "%.0f%% of the week is still free, and goes %s" (* 100 (- 1 used))
+                                         (familiar-analytics--when (plist-get l :resets)))
+                      "What is not used by then is lost: a good time for the large task, the thorough review or the bigger model."
+                      (round (* 70 (- 1 used))))
+                out)))))
+    ;; Paid for, though the agent could have answered.
+    (let* ((week (time-subtract nil (* 7 86400)))
+           (paid (seq-filter (lambda (r) (and (eq (familiar-analytics--req-backend r) 'api)
+                                              (> (familiar-analytics--req-cost r) 0)
+                                              (time-less-p week (familiar-analytics--req-time r))
+                                              ;; A task sent to the API by name is meant.
+                                              (not (eq (alist-get (familiar-analytics--req-task r) (bound-and-true-p familiar-task-via)) 'api))))
+                             all))
+           (cost (familiar-analytics--sum #'familiar-analytics--req-cost paid)))
+      (when (> cost 0.01)
+        (push (list 'recommend (format "%s was still billed over the API this week" (familiar-analytics--usd cost))
+                    (format "%d requests: %s.  %s" (length paid)
+                            (mapconcat (lambda (g) (format "%s %d" (car g) (length (cdr g))))
+                                       (seq-take (familiar-analytics--group #'familiar-analytics--req-task paid) 4) ", ")
+                            (if (eq (bound-and-true-p familiar-request-via) 'agent)
+                                "The agent answers by default now; a request that names a gptel backend or tools of its own still goes over the API."
+                              "(setq familiar-request-via 'agent) gives them to the subscription."))
+                    (min 90 (round (+ 30 (* 20 cost)))))
+              out)))
+    ;; Requests nobody typed.
+    (when-let* ((top (car (sort (familiar-analytics--automatic (familiar-analytics--group #'familiar-analytics--req-task reqs))
+                                (lambda (a b) (> (length a) (length b))))))
+                (share (familiar-analytics--pct (length (cdr top)) (length reqs)))
+                ((and (>= (length (cdr top)) 50) (> share 50))))
+      (let ((worth (familiar-analytics--pct (familiar-analytics--sum #'familiar-analytics--req-cost (cdr top))
+                                            (familiar-analytics--sum #'familiar-analytics--req-cost reqs))))
+        (push (list 'info (format "%s is %.0f%% of the requests and %.0f%% of the use" (or (car top) "unnamed") share worth)
+                    (format "%d requests.  %s" (length (cdr top))
+                            (if (< worth 25) "Many but small: the limits hardly notice them."
+                              "A longer pause before it runs, or the fast tier, would spare the limits."))
+                    (round (+ 5 (* 0.6 worth))))
+              out)))
+    out))
+
 ;;;; Insights
+
+(defun familiar-analytics--impact (insight)
+  "How much INSIGHT, (LEVEL TITLE TEXT [IMPACT]), is worth acting on, 0 to 100."
+  (or (nth 3 insight) (pcase (car insight) ('warning 60) ('recommend 40) (_ 10))))
 
 (defun familiar-analytics--tier-of (model)
   "The tier in `familiar-models' that MODEL serves, if any."
@@ -408,7 +606,8 @@ DAYS is an alist (DAY . REQS)."
                 (push (list 'recommend (format "Task %s could run on the fast tier" (car g))
                             (format "%d requests on %s, answers %d tokens at the median: short enough for %s. That would have cost %s instead of %s. Set (setf (alist-get '%s familiar-task-tiers) 'fast)."
                                     (length dear) (mapconcat #'symbol-name (delete-dups (mapcar #'familiar-analytics--req-model dear)) ", ")
-                                    median-out fast (familiar-analytics--usd then) (familiar-analytics--usd now) (car g)))
+                                    median-out fast (familiar-analytics--usd then) (familiar-analytics--usd now) (car g))
+                            (round (+ 20 (* 0.7 (familiar-analytics--pct (- now then) total)))))
                       out)))))))
     ;; Big prompts that never hit the cache.
     (let* ((big (seq-filter (lambda (r) (> (familiar-analytics--req-in r) 4000)) reqs))
@@ -424,10 +623,12 @@ DAYS is an alist (DAY . REQS)."
                 ((> total 0)))
       (let ((share (familiar-analytics--pct (familiar-analytics--sum #'familiar-analytics--req-cost (cdr top)) total)))
         (when (> share 40)
-          (push (list 'info (format "%s is %.0f%% of the spend" (car top) share)
+          (push (list 'info (format "%s is %.0f%% of the cost" (car top) share)
                       (format "%d requests, %s. Its p95 request costs %s."
                               (length (cdr top)) (familiar-analytics--usd (familiar-analytics--sum #'familiar-analytics--req-cost (cdr top)))
-                              (familiar-analytics--usd (familiar-analytics--quantile (mapcar #'familiar-analytics--req-cost (cdr top)) 0.95))))
+                              (familiar-analytics--usd (familiar-analytics--quantile (mapcar #'familiar-analytics--req-cost (cdr top)) 0.95)))
+                      ;; What is done about this task counts most.
+                      (round (* 0.38 share)))
                 out))))
     ;; Conversations: rounds within a minute re-send the growing context.
     (let* ((conv (seq-filter (lambda (r) (memq (familiar-analytics--req-task r) familiar-analytics-conversation-tasks)) reqs))
@@ -455,7 +656,10 @@ DAYS is an alist (DAY . REQS)."
         (when (>= worst 8)
           (push (list 'recommend (format "Bursts of %s" (car g))
                       (format "Up to %d %s requests within one minute: the trigger fires more often than you can read the answers; a longer idle delay or a per-minute cap would save them."
-                              worst (car g)))
+                              worst (car g))
+                      ;; Cheap ones in a burst are hardly worth a change.
+                      (round (+ 15 (* 0.6 (familiar-analytics--pct (familiar-analytics--sum #'familiar-analytics--req-cost (cdr g))
+                                                                   (max total 1e-9))))))
                 out))))
     ;; Outliers: single requests far above their task's usual cost.
     (let ((outliers (cl-loop for g in (familiar-analytics--automatic (familiar-analytics--group #'familiar-analytics--req-task reqs))
@@ -667,7 +871,7 @@ Only requests that recorded their time count."
       (when (and top (>= (length with) 10) (> spend 0))
         (let ((share (familiar-analytics--pct (familiar-analytics--sum #'familiar-analytics--req-cost (cdr top)) spend)))
           (when (> share 60)
-            (push (list 'info (format "%s is %.0f%% of the spend with a known project" (car top) share)
+            (push (list 'info (format "%s is %.0f%% of the cost with a known project" (car top) share)
                         (format "%d requests there, %s." (length (cdr top))
                                 (familiar-analytics--usd (familiar-analytics--sum #'familiar-analytics--req-cost (cdr top)))))
                   out)))))
@@ -701,11 +905,14 @@ Only requests that recorded their time count."
   "Fill the analytics buffer for the range in `familiar-analytics--days'."
   (let* ((inhibit-read-only t)
          (all (familiar-analytics--requests))
+         (view (familiar-analytics--view all)) (plan (eq view 'subscription))
+         ;; Nothing is billed there: no budget, and the worth is the measure.
+         (familiar-budget (and (not plan) familiar-budget))
          (since (and familiar-analytics--days
                      (if (zerop familiar-analytics--days)
                          (date-to-time (format-time-string "%F 00:00"))
                        (time-subtract nil (* 86400 familiar-analytics--days)))))
-         (every (if since (familiar-analytics--requests since) all))
+         (every (familiar-analytics--viewed (if since (familiar-analytics--requests since) all) view))
          ;; Failed requests (no tokens, $0) are counted apart: among the
          ;; answered they would pull every mean and median down.
          (reqs (seq-remove #'familiar-analytics--failed-p every))
@@ -716,24 +923,29 @@ Only requests that recorded their time count."
                                                          (* 86400 familiar-analytics--days)))))
                         (seq-filter (lambda (r) (and (time-less-p (familiar-analytics--req-time r) since)
                                                      (not (familiar-analytics--failed-p r))))
-                                    (familiar-analytics--requests from)))))
-         (figs (familiar-analytics--figures reqs all))
+                                    (familiar-analytics--viewed (familiar-analytics--requests from) view)))))
+         (figs (familiar-analytics--figures reqs (familiar-analytics--viewed all view)))
          (total (plist-get figs :spent))
          (days (familiar-analytics--days reqs)))
     (erase-buffer)
     (insert (propertize "familiar: analytics" 'face '(:inherit familiar-analytics-heading :height 1.3))
-            (propertize (format "   %s · r range · g refresh · RET prompt · e CSV\n"
+            (propertize (format "   %s · %s · s who answered · r range · g refresh · RET prompt · e CSV\n"
+                                (pcase view ('subscription "on the subscription") ('api "over the API") (_ "subscription and API"))
                                 (pcase familiar-analytics--days ('nil "all time") (0 "today") (n (format "last %d days" n))))
                         'face 'shadow))
     (if (null reqs)
         (insert (if (> failed 0)
                     (format "\nNo answered requests in this range (%d failed).\n" failed)
                   "\nNo requests in this range.\n"))
+      (when plan
+        (familiar-analytics--heading "The plan's limits")
+        (familiar-analytics--insert-limits all))
       ;; Figures
       (familiar-analytics--heading "Figures")
       (let ((in (plist-get figs :in)) (cached (plist-get figs :cached))
             (saved (familiar-analytics--saved reqs)))
-        (insert (format "  %s%s spent on %d%s requests  ·  %s a request  ·  %s in, %s out  ·  %.0f%% of input from cache\n"
+        (insert (format (concat "  %s%s " (if plan "worth at API prices, not billed: %d%s requests" "spent on %d%s requests")
+                                "  ·  %s a request  ·  %s in, %s out  ·  %.0f%% of input from cache\n")
                         (propertize (familiar-analytics--usd total) 'face 'bold)
                         (if before (familiar-analytics--change total (familiar-analytics--sum #'familiar-analytics--req-cost before) t) "")
                         (plist-get figs :requests)
@@ -752,7 +964,14 @@ Only requests that recorded their time count."
         (let* ((backends (familiar-analytics--backends reqs))
                (agent (cdr (assq 'agent backends)))
                (keyed (cdr (assq 'agent-api backends))))
-          (when agent
+          (when plan
+            (let ((others (seq-remove (lambda (r) (or (familiar-analytics--subscription-p r) (familiar-analytics--failed-p r)
+                                                      (and since (time-less-p (familiar-analytics--req-time r) since))))
+                                      all)))
+              (when others
+                (insert (format "  Over the API in the same time: %d requests for %s (s shows them)\n" (length others)
+                                (familiar-analytics--usd (familiar-analytics--sum #'familiar-analytics--req-cost others)))))))
+          (when (and agent (not plan))
             (insert (format "  The subscription answered %d of %d requests (%.0f%%): %s at API prices, not billed\n"
                             (plist-get agent :requests) (plist-get figs :requests)
                             (familiar-analytics--pct (plist-get agent :requests) (plist-get figs :requests))
@@ -769,11 +988,26 @@ Only requests that recorded their time count."
                           (familiar-analytics--usd (plist-get figs :left)) (familiar-analytics--usd (plist-get figs :rate))
                           (if (plist-get figs :runs-out)
                               (format-time-string ", runs out around %Y-%m-%d" (plist-get figs :runs-out)) "")))))
+      ;; Insights
+      (familiar-analytics--heading "Suggestions, the most worth it first")
+      (dolist (i (sort (append (and plan (familiar-analytics-plan-insights all reqs))
+                               (familiar-analytics-insights reqs all figs)
+                               (familiar-analytics-more-insights every before))
+                       (lambda (a b) (> (familiar-analytics--impact a) (familiar-analytics--impact b)))))
+        (pcase-let ((`(,level ,title ,text . ,_) i))
+          (insert "  " (pcase level ('warning (propertize "⚠" 'face 'warning))
+                         ('recommend (propertize "➜" 'face 'success))
+                         (_ (propertize "•" 'face 'font-lock-function-name-face)))
+                  " " (propertize title 'face 'bold) "\n")
+          (let ((start (point)))
+            (insert "    " text "\n")
+            (let ((fill-column (min 100 (- (window-body-width) 4))) (fill-prefix "    "))
+              (fill-region start (point))))))
       ;; Illustration
-      (familiar-analytics--heading "Where the money goes")
+      (familiar-analytics--heading (if plan "What uses the plan most" "Where the money goes"))
       (familiar-analytics--strip (familiar-analytics--group #'familiar-analytics--req-task reqs) total)
       ;; Plots
-      (familiar-analytics--heading "Spend per day, and in total")
+      (familiar-analytics--heading (if plan "Use per day, and in total (at API prices)" "Spend per day, and in total"))
       (familiar-analytics--daily-chart days (and (null since) familiar-budget))
       (familiar-analytics--heading "Tokens per day")
       (familiar-analytics--tokens-chart days)
@@ -799,21 +1033,8 @@ Only requests that recorded their time count."
       (familiar-analytics--speed-table (familiar-analytics--group #'familiar-analytics--req-model every) "model")
       (familiar-analytics--heading "Speed and reliability per task")
       (familiar-analytics--speed-table (familiar-analytics--group #'familiar-analytics--req-task every) "task")
-      ;; Insights
-      (familiar-analytics--heading "Insights and recommendations")
-      (dolist (i (append (familiar-analytics-insights reqs all figs)
-                         (familiar-analytics-more-insights every before)))
-        (pcase-let ((`(,level ,title ,text) i))
-          (insert "  " (pcase level ('warning (propertize "⚠" 'face 'warning))
-                         ('recommend (propertize "➜" 'face 'success))
-                         (_ (propertize "•" 'face 'font-lock-function-name-face)))
-                  " " (propertize title 'face 'bold) "\n")
-          (let ((start (point)))
-            (insert "    " text "\n")
-            (let ((fill-column (min 100 (- (window-body-width) 4))) (fill-prefix "    "))
-              (fill-region start (point))))))
       ;; Data
-      (familiar-analytics--heading (format "The %d most expensive requests" familiar-analytics-top))
+      (familiar-analytics--heading (format (if plan "The %d largest requests" "The %d most expensive requests") familiar-analytics-top))
       (dolist (r (seq-take (sort (copy-sequence reqs) (lambda (a b) (> (familiar-analytics--req-cost a) (familiar-analytics--req-cost b))))
                            familiar-analytics-top))
         (insert (propertize (format "  %s  %-16s %-20s %8s  %7s in  %6s out\n"
@@ -838,6 +1059,14 @@ Only requests that recorded their time count."
     (if (search-forward (substring stamp 0 10) nil t)
         (progn (search-forward (substring stamp -5) nil t) (org-back-to-heading t) (org-fold-show-entry))
       (message "Not in the history (background requests aren't kept there)"))))
+
+(defun familiar-analytics-scope (view)
+  "Show the answers of VIEW: `subscription', `api' or `all'."
+  (interactive
+   (list (cdr (assoc (completing-read "Answered by: " '("the subscription" "the API" "both") nil t)
+                     '(("the subscription" . subscription) ("the API" . api) ("both" . all))))))
+  (setq familiar-analytics--view view)
+  (familiar-analytics--render))
 
 (defun familiar-analytics-range ()
   "Choose the range: all time, 30 or 7 days, today."
@@ -892,6 +1121,7 @@ figures somewhere else; `familiar-analytics-csv' writes the same."
 (defvar-keymap familiar-analytics-mode-map
   :parent special-mode-map
   "RET" #'familiar-analytics-visit  "r" #'familiar-analytics-range
+  "s" #'familiar-analytics-scope
   "g" #'familiar-analytics-refresh  "e" #'familiar-analytics-csv)
 
 (define-derived-mode familiar-analytics-mode special-mode "familiar analytics"

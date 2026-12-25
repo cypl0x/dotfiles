@@ -628,6 +628,52 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
       (delete-file csv)
       (delete-file familiar-ledger-file))))
 
+(ert-deftest familiar-analytics/the-subscription-has-limits-not-costs ()
+  "With most answers on the subscription the page counts worth and limits."
+  (skip-unless test-familiar-available)
+  (require 'familiar-analytics)
+  (require 'familiar-agent)
+  (let* ((now (format-time-string "%FT%T%z")) (time (float-time))
+         (familiar-agent-limits-file (make-temp-file "familiar-limits"))
+         (familiar-agent--limits-noted nil) (familiar-agent-rate-limit nil)
+         (resets (floor (+ time (* 0.5 604800))))
+         (familiar-ledger-file
+          (test-familiar--ledger-lines
+           (append `((,now claude-haiku-5-5 commit 1000 100 0 0.5))
+                   (cl-loop repeat 4 collect `(,now claude-sonnet-5-6 ask 500 50 0 0.0 1.5 nil nil agent 0.25)))))
+         (familiar-budget 1.0)
+         (familiar-analytics-other-work-function (lambda (_since) 9.0)))
+    (unwind-protect
+        (progn
+          ;; Noted when it changes, not each time it is told.
+          (dolist (used '(0.3 0.301 0.6 0.8))
+            (familiar-agent--note-limits (list :windows (list (list "seven_day" used resets)))))
+          (should (equal (mapcar #'caddr (familiar-analytics--limit-notes)) '(0.3 0.6 0.8)))
+          (let ((week (car (familiar-analytics-limits))))
+            (should (= (plist-get week :used) 0.8))
+            (should (< (abs (- (plist-get week :passed) 0.5)) 0.01))
+            (should (< (abs (- (plist-get week :forecast) 1.6)) 0.05))
+            ;; Half the week took 80%: the rest is gone after another eighth.
+            (should (< (abs (- (plist-get week :full) (+ time (* 0.125 604800)))) 7200)))
+          ;; Begun anew since: it says nothing any more.
+          (should-not (familiar-analytics-limits (+ resets 1)))
+          (with-temp-buffer
+            (familiar-analytics-mode)
+            (familiar-analytics--render)
+            (let ((text (buffer-string)))
+              (dolist (part '("on the subscription" "The plan's limits" " 80% used" "at this pace used up"
+                              "familiar is 10.0%" "worth at API prices, not billed: 4 requests"
+                              "Over the API in the same time: 1 requests" "What uses the plan most"))
+                (should (string-search part text)))
+              (should-not (string-search "Budget" text))
+              ;; The most worth it first.
+              (should (< (string-search "is used up before" text) (string-search "was still billed over the API" text))))
+            (familiar-analytics-scope 'all)
+            (should (string-search "The subscription answered 4 of 5" (buffer-string)))
+            (should (string-search "Budget" (buffer-string)))))
+      (delete-file familiar-agent-limits-file)
+      (delete-file familiar-ledger-file))))
+
 (ert-deftest familiar-analytics/recommends-the-fast-tier-for-short-answers ()
   "A task answering in a few tokens on the smart tier gets a recommendation with its saving."
   (skip-unless test-familiar-available)
@@ -662,7 +708,7 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
           (familiar-analytics-mode)
           (familiar-analytics--render)
           (dolist (s '("Figures" "Spend per day" "Tokens per day" "When you ask" "Where it goes: tasks"
-                       "Statistics per task" "Statistics per model" "Insights and recommendations"
+                       "Statistics per task" "Statistics per model" "Suggestions, the most worth it first"
                        "most expensive requests" "Budget forecast"))
             (should (save-excursion (goto-char (point-min)) (search-forward s nil t))))
           (should (save-excursion (goto-char (point-min)) (re-search-forward "[▁▂▃▄▅▆▇█]" nil t))))

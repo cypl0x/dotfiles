@@ -209,6 +209,17 @@ Each row ends with SESSION (the log's name) and PROJECT."
 
 ;;;; agent-shell transcripts
 
+(defun +prompt-analytics-agents-worth-since (time)
+  "What your agent sessions since TIME are worth at API prices, in USD.
+From what was read of the logs last; without `claude -p', which is how
+familiar asks and which it counts itself."
+  (cl-loop for row in (+prompt-analytics-agents-rows (seconds-to-time time))
+           unless (equal (nth 3 row) "sdk-cli") sum (+prompt-analytics-agents-cost row)))
+
+;; familiar's page sets its own use of the plan beside this.
+(defvar familiar-analytics-other-work-function)
+(setq familiar-analytics-other-work-function #'+prompt-analytics-agents-worth-since)
+
 (defun +prompt-analytics-agents-transcripts ()
   "agent-shell transcripts: list of files."
   (let (out)

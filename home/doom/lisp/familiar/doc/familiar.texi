@@ -811,6 +811,14 @@ would have cost at API prices is shown as their worth;
 an agent session that was billed to an API key.
 @end table
 
+If the subscription answered most of the last 50 requests@comma{} the page opens on
+the subscription alone: no budget@comma{} but the plan's limits (how much of the 5
+hours and of the week is used@comma{} how much of their time is gone@comma{} where this pace
+ends@comma{} and what part of it was familiar)@comma{} its use by task@comma{} model and project@comma{}
+and suggestions@comma{} the most worth it first.  @samp{s} changes to the API's answers@comma{}
+or to both together.  The limits are what the agent reported@comma{} kept in
+@samp{familiar-agent-limits-file}; nothing is asked for them.
+
 @node History and prompts
 @chapter History and prompts
 

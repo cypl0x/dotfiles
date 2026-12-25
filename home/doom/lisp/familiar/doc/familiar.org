@@ -559,6 +559,14 @@ speed, and recommendations.  Requests are told apart by backend:
   would have cost at API prices is shown as their worth;
 - agent-api :: an agent session that was billed to an API key.
 
+If the subscription answered most of the last 50 requests, the page opens on
+the subscription alone: no budget, but the plan's limits (how much of the 5
+hours and of the week is used, how much of their time is gone, where this pace
+ends, and what part of it was familiar), its use by task, model and project,
+and suggestions, the most worth it first.  =s= changes to the API's answers,
+or to both together.  The limits are what the agent reported, kept in
+=familiar-agent-limits-file=; nothing is asked for them.
+
 * History and prompts
 
 =familiar-history= keeps every turn in one Org file, searchable;

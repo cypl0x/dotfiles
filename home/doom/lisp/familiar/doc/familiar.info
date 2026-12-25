@@ -776,6 +776,15 @@ agent
 agent-api
      an agent session that was billed to an API key.
 
+   If the subscription answered most of the last 50 requests, the page
+opens on the subscription alone: no budget, but the plan's limits (how
+much of the 5 hours and of the week is used, how much of their time is
+gone, where this pace ends, and what part of it was familiar), its use
+by task, model and project, and suggestions, the most worth it first.
+‘s’ changes to the API's answers, or to both together.  The limits are
+what the agent reported, kept in ‘familiar-agent-limits-file’; nothing
+is asked for them.
+
 
 File: familiar.info,  Node: History and prompts,  Next: Bridges,  Prev: Cost and analytics,  Up: Top
 
@@ -1052,12 +1061,12 @@ Node: Org source blocks24601
 Node: Magit26046
 Node: The menu29129
 Node: Cost and analytics30700
-Node: History and prompts31451
-Node: Bridges34014
-Node: Org headings36016
-Node: The socket and the bridge37968
-Node: Writing a transport41501
-Node: Development43265
+Node: History and prompts31975
+Node: Bridges34538
+Node: Org headings36540
+Node: The socket and the bridge38492
+Node: Writing a transport42025
+Node: Development43789
 
 End Tag Table
 

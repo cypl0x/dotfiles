@@ -104,6 +104,28 @@ from the start: a long answer is not cut off, a process that hangs is."
   "The subscription's limits as an agent last reported them.
 A `rate-limit' event, with :heard, the time it came.  nil until one did.")
 
+(defcustom familiar-agent-limits-file (locate-user-emacs-file "familiar-limits.eld")
+  "Where the subscription's limits are noted as agents report them.
+One line a change: (TIME WINDOW USED RESETS-AT), times in seconds since the
+epoch, USED from 0 to 1.  `familiar-analytics' draws them.  Nil: not kept."
+  :type '(choice file (const :tag "Not kept" nil))
+  :group 'familiar)
+
+(defvar familiar-agent--limits-noted nil
+  "Window name → (USED RESETS-AT) as noted last, an alist.")
+
+(defun familiar-agent--note-limits (event)
+  "Keep each window's use from EVENT, a `rate-limit' event, if it changed."
+  (when familiar-agent-limits-file
+    (pcase-dolist (`(,window ,used ,resets) (plist-get event :windows))
+      (when (numberp used)
+        (pcase-let ((`(,before ,began) (alist-get window familiar-agent--limits-noted nil nil #'equal)))
+          (unless (and before (equal began resets) (< (abs (- used before)) 0.005))
+            (setf (alist-get window familiar-agent--limits-noted nil nil #'equal) (list used resets))
+            (ignore-errors
+              (write-region (format "%S\n" (list (floor (float-time)) window used resets))
+                            nil familiar-agent-limits-file t 'silent))))))))
+
 (defvar familiar-agent--active (make-hash-table :test #'eq :weakness 'key)
   "Session → `float-time' of its last sign of life (start, turn, event).")
 
@@ -244,7 +266,8 @@ Output arrives cut anywhere; a line is acted on when its newline is here."
                            nil)))
       ('rate-limit (setf (familiar-agent-session-rate-limit session) event)
                    (setq familiar-agent-rate-limit
-                         (append event (list :heard (float-time)))))
+                         (append event (list :heard (float-time))))
+                   (familiar-agent--note-limits event))
       ('text (unless (familiar-agent-session-first-token session)
                (setf (familiar-agent-session-first-token session) (float-time)))
              (push (plist-get event :text) (familiar-agent-session-text session))))
