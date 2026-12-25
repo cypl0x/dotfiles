@@ -73,6 +73,14 @@ ci: ## Run what CI checks (flake checks incl. formatting, Emacs tests, familiar)
 	@echo "${GREEN}[2/3] Emacs lint and tests...${RESET}"
 	home/doom/test/run.sh >/tmp/dotfiles-ci-emacs.log 2>&1 || { tail -40 /tmp/dotfiles-ci-emacs.log; exit 1; }
 	@grep -E '^(lint:|Ran )' /tmp/dotfiles-ci-emacs.log
+	@# Again with CI's own Emacs, which is older than the daily one.
+	@if emacs=$$(home/doom/test/ci-emacs.sh 2>/dev/null); then \
+	  echo "${GREEN}      ... and with CI's Emacs...${RESET}"; \
+	  EMACS=$$emacs home/doom/test/run.sh >/tmp/dotfiles-ci-emacs-old.log 2>&1 || { tail -40 /tmp/dotfiles-ci-emacs-old.log; exit 1; }; \
+	  grep -E '^(lint:|Ran )' /tmp/dotfiles-ci-emacs-old.log; \
+	else \
+	  echo "${YELLOW}      CI's Emacs is not in the store, not tested with it (home/doom/test/ci-emacs.sh --fetch)${RESET}"; \
+	fi
 	@echo "${GREEN}[3/3] familiar: package-lint, checkdoc, compile, tests...${RESET}"
 	$(MAKE) -C home/doom/lisp/familiar melpa test >/tmp/dotfiles-ci-familiar.log 2>&1 || { tail -40 /tmp/dotfiles-ci-familiar.log; exit 1; }
 	@grep -E '^Ran ' /tmp/dotfiles-ci-familiar.log || true
