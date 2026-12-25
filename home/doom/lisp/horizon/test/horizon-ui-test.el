@@ -353,6 +353,20 @@ has units, a unit has lessons, a lesson has steps.")
           (should-not (and (re-search-forward word nil t)
                            (format "%s: %s" (file-name-nondirectory file) (match-string 0)))))))))
 
+(ert-deftest horizon/graph-as-text-says-every-edge ()
+  (let* ((names '("alpha" "beta" "gamma" "delta" "epsilon" "zeta" "eta" "theta"))
+         (tree (list :type 'graph :id "g"
+                     :props (list :nodes (cons '(:id "root" :label "The root of it all")
+                                               (mapcar (lambda (name) (list :id name :label (concat "Node " name)))
+                                                       names))
+                                  :edges (mapcar (lambda (name) (list :from "root" :to name :label "leads to"))
+                                                 names))))
+         (lines (horizon-ui-draw (car (horizon-ui-check tree))
+                                 (list :width 60 :frontend 'terminal :spots (list nil) :state #'ignore)))
+         (text (mapconcat #'substring-no-properties lines "\n")))
+    (dolist (name names) (should (string-match-p (concat "→\\(.\\|\n\\)*Node " name " (leads to)") text)))
+    (dolist (line lines) (should (<= (string-width line) 60)))))
+
 (ert-deftest horizon/task-is-done-in-a-practice-buffer ()
   (horizon-ui-test--with-view
       '(:type task :id "t" :props (:prompt "Swap the words." :start "▮world hello" :goal "hello world"

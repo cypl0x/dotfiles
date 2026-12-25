@@ -563,6 +563,9 @@ The part the keyboard is on comes first, then the first one in the view."
                        ("m" . horizon-ui-menu-here) ("?" . horizon-ui-help)
                        ("g" . horizon-ui-redraw)
                        ("<mouse-1>" . horizon-ui-click) ("<mouse-2>" . horizon-ui-click)
+                       ;; Nothing begins when the button goes down: a click is a
+                       ;; click however the hand moves, and marks no region.
+                       ("<down-mouse-1>" . ignore) ("<drag-mouse-1>" . horizon-ui-click)
                        ("<down-mouse-3>" . horizon-ui-menu) ("<mouse-3>" . ignore)
                        ("<mouse-movement>" . horizon-ui-hover)))
       (define-key map (kbd (car binding)) (cdr binding)))
@@ -572,6 +575,8 @@ The part the keyboard is on comes first, then the first one in the view."
     (dotimes (n horizon-ui-spot-count)
       (let ((area (intern (format "horizon-ui-spot-%d" n))))
         (define-key map (vector area 'mouse-1) #'horizon-ui-click)
+        (define-key map (vector area 'down-mouse-1) #'ignore)
+        (define-key map (vector area 'drag-mouse-1) #'horizon-ui-click)
         (define-key map (vector area 'down-mouse-3) #'horizon-ui-menu)
         (define-key map (vector area 'mouse-3) #'ignore)
         (define-key map (vector area 'mouse-movement) #'horizon-ui-hover)))

@@ -160,7 +160,11 @@
         (horizon-session-continue)
         (horizon-session-continue)
         (should (string-match-p "Done: Light" (buffer-string)))
-        (should (string-match-p "1 of 2" (buffer-string))))
+        (should (string-match-p "1 of 2" (buffer-string)))
+        ;; The concept by the name the course gives it, not by its short name.
+        (let ((case-fold-search nil))
+          (should (string-match-p "^ *Sun  " (buffer-string))))
+        (should (equal "Root depth" (horizon-session--concept-name "root-depth" "garden"))))
       ;; Only the first try counts: q1 was missed, q2 was right.
       (should (horizon-lesson-done-p course lesson))
       (let ((missed (horizon-memory "garden/light/2/q1")) (known (horizon-memory "garden/light/3/q2")))

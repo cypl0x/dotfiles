@@ -456,21 +456,28 @@ A circle among them is cut somewhere."
                                               :label)
                                    name))))
     (cl-loop for item in nodes
-             collect (let* ((name (plist-get item :id))
-                            (out (cl-remove-if-not (lambda (e) (equal (plist-get e :from) name)) edges)))
-                       (concat (horizon-ui-live (format " %s " (or (plist-get item :label) name)) node
-                                                :sub name :act (list 'set id name)
-                                                :face (if (equal chosen name) 'horizon-ui-chosen 'horizon-ui-live)
-                                                :title (or (plist-get item :label) name)
-                                                :info (plist-get item :info) :does "choose it")
-                               (when out
-                                 (concat (propertize " → " 'face 'horizon-ui-dim)
-                                         (mapconcat (lambda (e)
-                                                      (concat (funcall label (plist-get e :to))
-                                                              (when-let* ((words (plist-get e :label)))
-                                                                (propertize (format " (%s)" words)
-                                                                            'face 'horizon-ui-dim))))
-                                                    out ", "))))))))
+             append (let* ((name (plist-get item :id))
+                           (out (cl-remove-if-not (lambda (e) (equal (plist-get e :from) name)) edges))
+                           (head (horizon-ui-live (format " %s " (or (plist-get item :label) name)) node
+                                                  :sub name :act (list 'set id name)
+                                                  :face (if (equal chosen name) 'horizon-ui-chosen 'horizon-ui-live)
+                                                  :title (or (plist-get item :label) name)
+                                                  :info (plist-get item :info) :does "choose it"))
+                           (width (or (plist-get context :width) 78))
+                           ;; Where it leads goes on as many lines as it needs.
+                           (indent (min (+ 3 (string-width head)) (/ width 2)))
+                           (line (concat head (and out (propertize " → " 'face 'horizon-ui-dim))))
+                           (fresh t) lines)
+                      (cl-loop for (e . more) on out
+                               for words = (concat (funcall label (plist-get e :to))
+                                                   (when-let* ((said (plist-get e :label)))
+                                                     (propertize (format " (%s)" said) 'face 'horizon-ui-dim))
+                                                   (and more ","))
+                               do (when (and (not fresh) (> (+ (string-width line) 1 (string-width words)) width))
+                                    (push line lines)
+                                    (setq line (make-string indent ?\s) fresh t))
+                               (setq line (concat line (if fresh "" " ") words) fresh nil))
+                      (nreverse (cons line lines))))))
 
 (defun horizon-ui--graph-svg (node context)
   (let* ((id (horizon-ui-id node)) (chosen (horizon-ui-state context id))

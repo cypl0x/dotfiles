@@ -267,6 +267,16 @@ done), :timer.")
     (cond ((< days 0.04) "again today") ((< days 1.5) "tomorrow")
           (t (format "in %d days" (round days))))))
 
+(defun horizon-session--concept-name (id course)
+  "What the concept ID is called in the course named COURSE.
+Where the course does not say, the short name itself in plain words."
+  (or (plist-get (cl-find id (plist-get (and course (horizon-course course)) :concepts)
+                          :key (lambda (concept) (plist-get concept :id)) :test #'equal)
+                 :name)
+      (let ((words (replace-regexp-in-string "-" " " (format "%s" id))))
+        (if (string-empty-p words) words
+          (concat (upcase (substring words 0 1)) (substring words 1))))))
+
 (defun horizon-session--finish ()
   "Write down what the session showed, and show how it went."
   (let* ((course (horizon-session--get :course)) (lesson (horizon-session--get :lesson))
@@ -287,7 +297,8 @@ done), :timer.")
          (let ((memory (horizon-memory-review key grade now)))
            (when concept
              (unless (assoc concept concepts)
-               (push (cons concept (horizon-session--due-words memory)) concepts))))
+               (push (list concept (horizon-session--due-words memory) (plist-get entry :course))
+                     concepts))))
          (cl-incf points (horizon-award (format "%s@%s" key (horizon-day)) (if (>= credit 1) 10 4)))))
      firsts)
     (when (eq kind 'lesson)
@@ -298,7 +309,10 @@ done), :timer.")
                  :exercises count :right right
                  :seconds (round (- now (or (horizon-session--get :started) now))))
     (horizon-save)
-    (setq rows (mapcar (lambda (concept) (list (car concept) (cdr concept))) (nreverse concepts)))
+    (setq rows (mapcar (lambda (concept)
+                         (list (horizon-session--concept-name (car concept) (nth 2 concept))
+                               (nth 1 concept)))
+                       (nreverse concepts)))
     (let* ((minutes (/ (- now (or (horizon-session--get :started) now)) 60.0))
            (next (and (eq kind 'lesson) (horizon-course-next-lesson course)))
            (level (horizon-level (or (plist-get (horizon-state) :xp) 0))))
