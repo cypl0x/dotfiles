@@ -343,6 +343,22 @@ Nil: indexed inside the save, as org-roam does by itself."
              (run-with-idle-timer (or +org-roam-update-idle 2) nil
                                   #'+org-roam-update-pending t))))
 
+(defun +org-roam--index-file (file)
+  "Index FILE; a buffer opened for it does not outlive the attempt.
+Org-roam opens a file nobody visits and closes it at the end.  Stopped by
+a key or an error it never came to the end: a buffer with half of
+`org-mode' stayed as the note's own (no keywords, no colours), and the
+next visit got that one."
+  (let ((visited (find-buffer-visiting file)))
+    (unwind-protect
+        (with-demoted-errors "Org-roam index: %S"
+          (org-roam-db-update-file file))
+      (unless visited
+        (when-let* ((left (find-buffer-visiting file)))
+          (unless (or (buffer-modified-p left) (get-buffer-window left t))
+            (let ((kill-buffer-query-functions nil) (inhibit-quit t))
+              (kill-buffer left))))))))
+
 (defun +org-roam-update-pending (&optional interruptible)
   "Index the saved files that wait.  With INTERRUPTIBLE a key stops it;
 what is left waits for the next pause.  Return non-nil when none is left."
@@ -353,12 +369,9 @@ what is left waits for the next pause.  Return non-nil when none is left."
                          (done (cond ((not (file-exists-p file)) t)
                                      (interruptible
                                       (not (eq t (while-no-input
-                                                   (with-demoted-errors "Org-roam index: %S"
-                                                     (org-roam-db-update-file file))
+                                                   (+org-roam--index-file file)
                                                    nil))))
-                                     (t (with-demoted-errors "Org-roam index: %S"
-                                          (org-roam-db-update-file file))
-                                        t))))
+                                     (t (+org-roam--index-file file) t))))
                     (when done (setq +org-roam--pending (delete file +org-roam--pending)))
                     done))))
     (+org-roam--pending-arm)
