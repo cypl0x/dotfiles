@@ -34,6 +34,9 @@
 (require 'strata-line)
 
 (declare-function strata-timeline-model "strata-timeline" (model))
+(declare-function strata-timeline "strata-timeline" (&optional everywhere))
+(declare-function strata-timeline--to-turn "strata-timeline" (turn &optional stay))
+(declare-function strata-mouse--popup "strata-mouse" (event title items &optional more))
 (declare-function posframe-show "ext:posframe")
 (declare-function posframe-hide "ext:posframe")
 (declare-function posframe-workable-p "ext:posframe")
@@ -99,8 +102,12 @@ Returns (WHO . TIME), an author's plist and milliseconds, or nil.")
   "The card.")
 (defface strata-blame-chosen '((t :inherit region :extend t))
   "The chosen step in the card.")
-(defface strata-blame-key '((t :inherit help-key-binding))
-  "Keys named in the card.")
+(defface strata-blame-key '((t :inherit (bold font-lock-keyword-face)))
+  "The key on a button of the card.")
+(defface strata-blame-button '((t :inherit secondary-selection))
+  "A button of the card.")
+(defface strata-blame-button-on '((t :inherit mode-line-highlight))
+  "A button of the card with the mouse or the focus on it.")
 
 ;;;; Entries: what there is to say
 
@@ -476,6 +483,7 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
                        (not (run-hook-with-args-until-success 'strata-blame-inhibit-functions)))))
     (strata-blame-hide)))
 
+(defconst strata-blame--story-name "*strata story*")
 (defvar strata-blame--soon nil "Non-nil while the words are about to be shown anew.")
 
 (defun strata-blame--changed ()
@@ -489,7 +497,9 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
              (with-current-buffer (window-buffer (selected-window))
                (when (and strata-blame-mode (current-idle-time)) (strata-blame--safely-now))
                (when (bound-and-true-p strata-blame-all-mode) (strata-blame--draw)))
-             (when strata-blame--card (strata-blame--card-draw)))))))
+             (when strata-blame--card (strata-blame--card-draw))
+             (when-let* ((story (get-buffer strata-blame--story-name)))
+               (with-current-buffer story (strata-blame--card-draw))))))))
 
 (defun strata-blame--tick ()
   "Keep the times and the line of the cursor right while nothing is typed."
@@ -563,7 +573,9 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
 
 ;;;; The card
 
-(defvar strata-blame--card nil "What the card shows: a plist :buffer :marker :entries :at.")
+(defvar strata-blame--card nil
+  "What the card shows: a plist :buffer :marker :entries :at :focus.
+In the window with the whole story this is the buffer's own.")
 (defvar strata-blame--leave nil "The function that takes the card's keys away.")
 (defconst strata-blame--card-name " *strata line*")
 
@@ -571,13 +583,78 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
   :doc "Keys while the card is shown.  Any other key closes it and does what it does."
   "j" #'strata-blame-older "k" #'strata-blame-newer
   "<down>" #'strata-blame-older "<up>" #'strata-blame-newer
-  "RET" #'strata-blame-turn "<return>" #'strata-blame-turn
+  "TAB" #'strata-blame-next-button "<tab>" #'strata-blame-next-button
+  "<backtab>" #'strata-blame-previous-button "S-<tab>" #'strata-blame-previous-button
+  "S-<iso-lefttab>" #'strata-blame-previous-button
+  "l" #'strata-blame-next-button "h" #'strata-blame-previous-button
+  "<right>" #'strata-blame-next-button "<left>" #'strata-blame-previous-button
+  "RET" #'strata-blame-press "<return>" #'strata-blame-press "SPC" #'strata-blame-press
+  "t" #'strata-blame-timeline
+  "w" #'strata-blame-open
   "r" #'strata-blame-restore
   "c" #'strata-blame-conversation
   "g" #'strata-blame-show-commit
   "y" #'strata-blame-copy
   "a" #'strata-blame-every-line
   "q" #'strata-blame-close "<escape>" #'strata-blame-close "C-g" #'strata-blame-close)
+
+;; Whatever can be pressed carries `strata-blame-item': a command, or the
+;; number of a step.  The mouse, the focus and the menu all go by that.
+
+(defconst strata-blame--buttons
+  '((strata-blame-turn "RET" "whole turn" "Show all this author did in one go; there it can be taken back")
+    (strata-blame-restore "r" "as before" "Make the line what it was before this step; undo brings it back")
+    (strata-blame-conversation "c" "conversation" "Go to the conversation in which the agent was asked for this")
+    (strata-blame-show-commit "g" "commit" "Show the commit with all it changed")
+    (strata-blame-timeline "t" "timeline" "Show this step among all others, along the time")
+    (strata-blame-copy "y" "copy" "Copy who, when and why")
+    (strata-blame-every-line "a" "all lines" "Say beside every line who wrote it, or no more")
+    (strata-blame-open "w" "window" "Open the whole story in a window, uncut, to read, search and copy")
+    (strata-blame-close "q" "close" "Close this")
+    (strata-blame-newer "k" "later" "Choose the step after this one")
+    (strata-blame-older "j" "earlier" "Choose the step before this one"))
+  "What can be done in the card: (COMMAND KEY LABEL HELP).")
+
+(defvar-keymap strata-blame-item-map
+  :doc "The mouse on what can be pressed."
+  "<mouse-1>" #'strata-blame-press-at
+  "<down-mouse-3>" #'strata-blame-card-menu
+  "<mouse-3>" #'ignore)
+
+(defvar-keymap strata-blame-area-map
+  :doc "The mouse anywhere on the card: a click beside the buttons does nothing."
+  :parent strata-blame-item-map
+  "<down-mouse-1>" #'strata-blame-hold "<drag-mouse-1>" #'strata-blame-press-at
+  "<down-mouse-2>" #'strata-blame-hold "<mouse-2>" #'strata-blame-hold
+  "<wheel-up>" #'strata-blame-hold "<wheel-down>" #'strata-blame-hold
+  "<wheel-left>" #'strata-blame-hold "<wheel-right>" #'strata-blame-hold)
+
+(defvar strata-blame--full nil "Non-nil while the text for the window is made: nothing is cut.")
+
+(defun strata-blame--item (text item help)
+  "TEXT, which does ITEM when it is pressed; HELP says what that is."
+  (propertize text 'strata-blame-item item 'mouse-face 'strata-blame-button-on 'pointer 'hand
+              'keymap strata-blame-item-map 'help-echo help))
+
+(defun strata-blame--button (command)
+  "The button for COMMAND."
+  (pcase-let ((`(,_ ,key ,label ,help) (assq command strata-blame--buttons)))
+    ;; In the window g begins other keys, and j and k move the cursor.
+    (when (and strata-blame--full (member key '("j" "k"))) (setq key (upcase key)))
+    (let ((text (concat (if (and strata-blame--full (equal key "g")) " "
+                          (concat " " (propertize key 'face 'strata-blame-key) " "))
+                        label " ")))
+      (add-face-text-property 0 (length text) 'strata-blame-button t text)
+      (strata-blame--item text command help))))
+
+(defun strata-blame--row (commands width)
+  "The buttons for COMMANDS, in as many lines as WIDTH asks for."
+  (let ((used 0) (text ""))
+    (dolist (button (mapcar #'strata-blame--button (delq nil commands)) text)
+      (let ((long (string-width button)))
+        (cond ((zerop used) (setq text (concat text " " button) used (1+ long)))
+              ((> (+ used 1 long) width) (setq text (concat text "\n " button) used (1+ long)))
+              (t (setq text (concat text " " button) used (+ used 1 long))))))))
 
 (defun strata-blame--chosen ()
   "The entry chosen in the card."
@@ -615,7 +692,7 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
   (let* ((entries (plist-get strata-blame--card :entries)) (at (plist-get strata-blame--card :at))
          (entry (nth at entries)) (who (plist-get entry :who)) (turn (plist-get entry :turn))
          (colour (strata-blame--colour entry)) (reason (strata-blame--reason entry))
-         (indent "   ") (inner (- width 5)))
+         (indent "   ") (inner (- width 5)) (steps (if strata-blame--full (length entries) 7)))
     (cl-labels ((line (&rest parts) (concat " " (string-join (delq nil parts)) "\n"))
                 (shadow (text) (propertize text 'face 'shadow))
                 (quoted (text) (replace-regexp-in-string "^" indent text)))
@@ -638,18 +715,25 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
                  "\n" (quoted (strata-blame--fill (plist-get entry :summary) inner 3)) "\n"))
        (when reason
          (concat "\n" (line "  " (shadow "asked"))
-                 (quoted (propertize (strata-blame--fill reason inner 4) 'face 'italic)) "\n"))
+                 (let ((text (quoted (propertize (strata-blame--fill reason inner (if strata-blame--full 1000 4)) 'face 'italic))))
+                   (if (plist-get who :session)
+                       (strata-blame--item text 'strata-blame-conversation (nth 3 (assq 'strata-blame-conversation strata-blame--buttons)))
+                     text))
+                 "\n"))
        (when (and turn (not (plist-get entry :moved)))
-         (cl-flet ((cut (text) (truncate-string-to-width (string-trim text) inner nil nil "…")))
+         (cl-flet ((cut (text) (if strata-blame--full (string-trim text)
+                                 (truncate-string-to-width (string-trim text) inner nil nil "…"))))
            (concat "\n"
                    (if-let* ((before (plist-get turn :before)))
                        (pcase-let ((`(,old . ,new) (strata-blame--refined (cut before) (cut (plist-get turn :after)))))
                          (concat (line " − " old) (line " + " new)))
                      (line " + " (propertize (cut (plist-get turn :after)) 'face 'diff-added))))))
        (when (cdr entries)
-         (concat "\n" (line (shadow (format "The line's story, %d steps" (length entries))))
-                 (let ((from (max 0 (min (- at 3) (- (length entries) 7)))))
-                   (cl-loop for other in (seq-take (nthcdr from entries) 7) for n from from
+         (concat "\n" (line (shadow (format "The line's story, step %d of %d  " (1+ at) (length entries)))
+                            (and (> at 0) (strata-blame--button 'strata-blame-newer)) " "
+                            (and (< at (1- (length entries))) (strata-blame--button 'strata-blame-older)))
+                 (let ((from (max 0 (min (- at 3) (- (length entries) steps)))))
+                   (cl-loop for other in (seq-take (nthcdr from entries) steps) for n from from
                             for text = (concat (if (= n at) " ▸ " "   ") (strata-blame--icon other) " "
                                                (truncate-string-to-width (strata-blame--name-of other) 22 nil ?\s "…") " "
                                                (shadow (truncate-string-to-width (strata-blame--ago (plist-get other :time)) 15 nil ?\s)) " "
@@ -658,25 +742,49 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
                                                      ((plist-get other :turn) (or (strata-blame--change (plist-get other :turn) (- width 46)) (shadow "wrote it")))
                                                      (t "")))
                             do (when (= n at) (add-face-text-property 0 (length text) 'strata-blame-chosen t text))
-                            concat (concat text (if (= n at) (propertize "\n" 'face 'strata-blame-chosen) "\n"))))))
-       "\n "
-       (mapconcat (pcase-lambda (`(,key . ,label)) (concat (propertize key 'face 'strata-blame-key) " " (shadow label)))
-                  (delq nil (list (and (cdr entries) '("j k" . "steps")) (and turn '("RET" . "whole turn"))
-                                  (and turn (plist-get turn :before) (not (plist-get turn :moved)) '("r" . "as before"))
-                                  (and (plist-get who :session) '("c" . "conversation"))
-                                  (and (plist-get entry :commit) '("g" . "commit"))
-                                  '("y" . "copy") '("a" . "all lines") '("q" . "close")))
-                  "  ")
-       "\n"))))
+                            concat (concat (strata-blame--item text n "Choose this step")
+                                           (if (= n at) (propertize "\n" 'face 'strata-blame-chosen) "\n"))))))
+       "\n"
+       (strata-blame--row
+        (list (and turn 'strata-blame-turn)
+              (and turn (plist-get turn :before) (not (plist-get turn :moved)) 'strata-blame-restore)
+              (and (plist-get who :session) 'strata-blame-conversation)
+              (and (plist-get entry :commit) 'strata-blame-show-commit)
+              (and turn 'strata-blame-timeline)
+              'strata-blame-copy 'strata-blame-every-line (and (not strata-blame--full) 'strata-blame-open) 'strata-blame-close)
+        width)
+       "\n"
+       ;; Here and not in the echo area only: others write there too.
+       (unless strata-blame--full
+         (line (shadow (or (nth 3 (assq (plist-get strata-blame--card :focus) strata-blame--buttons))
+                           "TAB: through the buttons   right click: a menu"))))))))
+
+(defun strata-blame--items ()
+  "The buttons in this buffer: a list of (COMMAND FROM . TO)."
+  (let ((at (point-min)) items)
+    (while (< at (point-max))
+      (let ((item (get-text-property at 'strata-blame-item)) (end (next-single-char-property-change at 'strata-blame-item)))
+        (when (and item (symbolp item)) (push (cons item (cons at end)) items))
+        (setq at end)))
+    (nreverse items)))
 
 (defun strata-blame--card-draw ()
+  "Show the card as it is now, or the window with the story."
+  (if (derived-mode-p 'strata-blame-story-mode) (strata-blame--story-draw)
+    (strata-blame--card-draw-frame)))
+
+(defun strata-blame--card-draw-frame ()
   "Show the card as it is now."
   (when-let* ((marker (plist-get strata-blame--card :marker)) (buffer (marker-buffer marker))
               (window (get-buffer-window buffer)))
     (let* ((width (max 40 (min 88 (- (window-max-chars-per-line window) 6)))) (text (strata-blame--card-text width))
            (frames (and (require 'posframe nil t) (posframe-workable-p))))
       (with-current-buffer (get-buffer-create strata-blame--card-name t)
-        (let ((inhibit-read-only t)) (erase-buffer) (insert text) (goto-char (point-min)))
+        (let ((inhibit-read-only t)) (erase-buffer)
+          (insert (propertize text 'keymap strata-blame-area-map))
+          (when-let* ((place (alist-get (plist-get strata-blame--card :focus) (strata-blame--items))))
+            (add-face-text-property (car place) (cdr place) 'strata-blame-button-on))
+          (goto-char (point-min)))
         (setq-local cursor-type nil mode-line-format nil truncate-lines t))
       (if frames
           (with-selected-window window
@@ -693,17 +801,56 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
                         '((display-buffer-in-side-window) (side . bottom) (window-height . fit-window-to-buffer)))))))
 
 (defun strata-blame-close ()
-  "Close the card."
+  "Close the card, or the window with the story."
   (interactive)
-  (setq strata-blame--card nil)
-  (when-let* ((leave strata-blame--leave)) (setq strata-blame--leave nil) (funcall leave))
-  (when-let* ((buffer (get-buffer strata-blame--card-name)))
-    (if (and (featurep 'posframe) (posframe-workable-p)) (posframe-hide strata-blame--card-name)
-      (when-let* ((window (get-buffer-window buffer))) (delete-window window)))))
+  (if (derived-mode-p 'strata-blame-story-mode) (quit-window t)
+    (setq strata-blame--card nil)
+    (when-let* ((leave strata-blame--leave)) (setq strata-blame--leave nil) (funcall leave))
+    (when-let* ((buffer (get-buffer strata-blame--card-name)))
+      (if (and (featurep 'posframe) (posframe-workable-p)) (posframe-hide strata-blame--card-name)
+        (when-let* ((window (get-buffer-window buffer))) (delete-window window))))))
+
+(defun strata-blame--on-card-p (event)
+  "Non-nil if EVENT is one of the mouse on the card."
+  (when-let* (((mouse-event-p event)) (window (posn-window (event-start event))) ((windowp window)))
+    (equal strata-blame--card-name (buffer-name (window-buffer window)))))
+
+(defun strata-blame--back ()
+  "Select the window the card belongs to: a click on the card selects its frame."
+  (when-let* ((window (plist-get strata-blame--card :window)) ((window-live-p window))
+              ((equal strata-blame--card-name (buffer-name (window-buffer (selected-window))))))
+    (select-window window)))
+
+(defun strata-blame-hold ()
+  "Do nothing, and leave the card as it is."
+  (interactive)
+  (strata-blame--back))
+
+(defun strata-blame--item-at (event)
+  "What the place of the mouse EVENT does when pressed, or nil.
+Of a click with the hand not still: if it began and ended on the same."
+  (let ((item (strata-blame--item-under (event-start event))))
+    (and (equal item (strata-blame--item-under (event-end event))) item)))
+
+(defun strata-blame--item-under (start)
+  "What the place START, of a mouse event, does when pressed, or nil."
+  (let* ((at (posn-point start)) (window (posn-window start)))
+    (and (integerp at) (windowp window)
+         (with-current-buffer (window-buffer window)
+           (and (<= (point-min) at) (< at (point-max)) (get-text-property at 'strata-blame-item))))))
 
 (defun strata-blame--stay-p ()
   "Non-nil while the card's keys stay: only its own commands keep it open."
-  (memq this-command '(strata-blame-older strata-blame-newer strata-blame-copy)))
+  (let ((does (pcase this-command
+                ('strata-blame-press (or (plist-get strata-blame--card :focus) 'strata-blame-turn))
+                ('strata-blame-press-at (or (strata-blame--item-at last-command-event) 'strata-blame-hold))
+                (_ this-command))))
+    (or (integerp does)
+        (memq does '(strata-blame-older strata-blame-newer strata-blame-copy strata-blame-card-menu
+                                        strata-blame-next-button strata-blame-previous-button
+                                        ;; A click on the card selects its frame first.
+                                        strata-blame-hold handle-switch-frame))
+        (and (eq does 'ignore) (strata-blame--on-card-p last-command-event)))))
 
 (defun strata-blame--by-time (entries)
   "ENTRIES with the newest first; the one that counts most is at the front of them."
@@ -726,8 +873,8 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
                     "Nobody is known for this line: it is older than the record")))
     (when strata-blame--card (strata-blame-close))
     (strata-blame-hide)
-    (setq strata-blame--card (list :buffer (current-buffer) :marker (copy-marker (point)) :tick (buffer-chars-modified-tick)
-                                   :entries entries :at 0))
+    (setq strata-blame--card (list :buffer (current-buffer) :window (selected-window) :marker (copy-marker (point))
+                                   :tick (buffer-chars-modified-tick) :entries entries :at 0 :focus nil))
     (strata-blame--card-draw)
     (setq strata-blame--leave (set-transient-map strata-blame-card-map #'strata-blame--stay-p #'strata-blame--left))))
 
@@ -748,6 +895,53 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
   (interactive)
   (plist-put strata-blame--card :at (max 0 (1- (plist-get strata-blame--card :at))))
   (strata-blame--card-draw))
+
+(defun strata-blame--do (item)
+  "Do ITEM: a command, a function, or the number of the step to choose."
+  (strata-blame--back)
+  (cond ((null item) nil)
+        ((integerp item) (plist-put strata-blame--card :at item) (strata-blame--card-draw))
+        ((commandp item) (call-interactively item))
+        (t (funcall item))))
+
+(defun strata-blame-press ()
+  "Do what the button in focus does; without one, show the whole turn.
+In the window: what is at the cursor."
+  (interactive)
+  (strata-blame--do (or (if (derived-mode-p 'strata-blame-story-mode) (get-text-property (point) 'strata-blame-item)
+                          (plist-get strata-blame--card :focus))
+                        'strata-blame-turn)))
+(put 'strata-blame-press 'strata-blame-card t)
+
+(defun strata-blame-press-at (event)
+  "Do what the button does that EVENT, a click, is on."
+  (interactive "e")
+  (let ((item (strata-blame--item-at event)))
+    (unless (strata-blame--on-card-p event) (select-window (posn-window (event-start event))))
+    (strata-blame--do item)))
+(put 'strata-blame-press-at 'strata-blame-card t)
+
+(defun strata-blame-next-button (&optional n)
+  "Put the focus on the next button of the card, or the Nth.  RET presses it."
+  (interactive "p")
+  (let* ((n (or n 1)) (story (derived-mode-p 'strata-blame-story-mode))
+         (items (with-current-buffer (if story (current-buffer) strata-blame--card-name) (strata-blame--items)))
+         (now (if story (cl-position-if (lambda (item) (and (<= (cadr item) (point)) (< (point) (cddr item)))) items)
+                (cl-position (plist-get strata-blame--card :focus) items :key #'car)))
+         ;; From between two in the window: the one after, or before.
+         (now (or now (and story (let ((after (or (cl-position-if (lambda (item) (> (cadr item) (point))) items) 0)))
+                                   (if (> n 0) (1- after) after)))
+                  (if (> n 0) -1 0)))
+         (item (nth (mod (+ now n) (length items)) items)) (message-log-max nil))
+    (if story
+        (progn (goto-char (cadr item)) (message "%s" (nth 3 (assq (car item) strata-blame--buttons))))
+      (plist-put strata-blame--card :focus (car item))
+      (strata-blame--card-draw))))
+
+(defun strata-blame-previous-button (&optional n)
+  "Put the focus on the button before, or the Nth before."
+  (interactive "p")
+  (strata-blame-next-button (- (or n 1))))
 
 (defmacro strata-blame--act (name doc &rest body)
   "Define the command NAME, documented by DOC: close the card and do BODY.
@@ -775,6 +969,16 @@ There it can be taken back."
       (forward-line 1))
     (when (eobp) (goto-char (point-min)))
     (strata--moved)))
+
+(strata-blame--act strata-blame-timeline
+  "Show the chosen step in the timeline, among all others."
+  (let ((seq (car (last (plist-get (plist-get entry :turn) :seqs)))) (doc (plist-get (plist-get entry :turn) :doc)))
+    (unless seq (user-error "This is a commit; g shows it"))
+    (unless (eql doc (car (strata-line-place))) (user-error "That was in another document"))
+    (strata-timeline)
+    (if-let* ((turn (cl-find-if (lambda (turn) (memql seq (alist-get doc (strata-turn-parts turn)))) strata--turns)))
+        (progn (strata-timeline--to-turn turn) (strata--moved))
+      (message "This step is older than what is shown; + looks further back"))))
 
 (strata-blame--act strata-blame-restore
   "Make the line what it was before the chosen step."
@@ -829,7 +1033,90 @@ There it can be taken back."
                            " · "))
     (message "Copied")))
 
+;;;; The whole story in a window
+
+(defvar-keymap strata-blame-story-mode-map
+  :doc "Keys in the window with a line's story.  The cursor moves as anywhere."
+  :parent special-mode-map
+  "TAB" #'strata-blame-next-button "<tab>" #'strata-blame-next-button
+  "<backtab>" #'strata-blame-previous-button "S-<tab>" #'strata-blame-previous-button
+  "S-<iso-lefttab>" #'strata-blame-previous-button
+  "RET" #'strata-blame-press "<return>" #'strata-blame-press
+  "J" #'strata-blame-older "K" #'strata-blame-newer
+  "r" #'strata-blame-restore "c" #'strata-blame-conversation "t" #'strata-blame-timeline
+  "y" #'strata-blame-copy "a" #'strata-blame-every-line "q" #'strata-blame-close)
+
+(define-derived-mode strata-blame-story-mode special-mode "Story"
+  "The whole story of a line, uncut.
+
+\\{strata-blame-story-mode-map}"
+  (setq-local truncate-lines nil word-wrap t))
+
+(defun strata-blame--story-draw ()
+  "Write the story in this buffer anew; the cursor stays on what it was on."
+  (let* ((inhibit-read-only t) (strata-blame--full t) (line (line-number-at-pos)) (item (get-text-property (point) 'strata-blame-item))
+         (window (get-buffer-window)))
+    (erase-buffer)
+    (insert (strata-blame--card-text (max 40 (min 100 (- (if window (window-body-width window) 80) 2)))))
+    (goto-char (point-min))
+    (if-let* (((symbolp item)) (place (alist-get item (strata-blame--items)))) (goto-char (car place))
+      (forward-line (1- line)))))
+
+(strata-blame--act strata-blame-open
+  "Open the whole story of the line in a window, to read, search and copy in."
+  (ignore entry)
+  (let ((buffer (get-buffer-create strata-blame--story-name)))
+    (pop-to-buffer buffer '((display-buffer-in-side-window) (side . bottom) (window-height . 0.4)))
+    (strata-blame-story-mode)
+    (setq-local strata-blame--card (plist-put (copy-sequence card) :focus nil))
+    (strata-blame--story-draw)
+    (goto-char (point-min))
+    (fit-window-to-buffer nil (/ (frame-height) 2) 8)))
+
 ;;;; The mouse
+
+(defun strata-blame--take (text)
+  "Copy TEXT."
+  (kill-new text)
+  (message "Copied: %s" (truncate-string-to-width (strata-blame--one-line text) 60 nil nil "…")))
+
+(defun strata-blame--menu-items (entry entries card)
+  "The menu for ENTRY, one of ENTRIES of a line.
+CARD non-nil: it is asked for in the card, not on the words beside a line."
+  (let* ((turn (plist-get entry :turn)) (who (plist-get entry :who)) (before (plist-get turn :before)) (after (plist-get turn :after))
+         (commit (or (plist-get entry :commit) (cl-some (lambda (other) (plist-get other :commit)) entries)))
+         (reason (strata-blame--reason entry)))
+    (append
+     (unless card '(("The line's story" . strata-blame)))
+     (when turn '(("The whole turn, to take it back" . strata-blame-turn) ("In the timeline" . strata-blame-timeline)))
+     (when (and before (not (plist-get turn :moved))) '(("Make the line what it was before" . strata-blame-restore)))
+     (when (plist-get who :session) '(("Go to the conversation" . strata-blame-conversation)))
+     (when commit '(("Show the commit" . strata-blame-show-commit)))
+     '(("--"))
+     (when (and card (cdr entries))
+       (list (cons "Steps" (cl-loop for other in (seq-take entries 30) for n from 0
+                                    collect (cons (format "%s, %s%s" (strata-blame--name-of other) (strata-blame--ago (plist-get other :time))
+                                                          (if (eq other entry) "  (chosen)" ""))
+                                                  n)))))
+     (list (cons "Copy" (append '(("Who, when and why" . strata-blame-copy))
+                                (when reason (list (cons "What was asked" (apply-partially #'strata-blame--take reason))))
+                                (when before (list (cons "The line before" (apply-partially #'strata-blame--take before))))
+                                (when after (list (cons "The line after" (apply-partially #'strata-blame--take after))))
+                                (when commit (list (cons "The commit's number" (apply-partially #'strata-blame--take commit)))))))
+     '(("--") ("The whole story in a window" . strata-blame-open) ("Beside every line, on/off" . strata-blame-every-line)
+       ("Manual" . strata-info))
+     (if card '(("Close" . strata-blame-close)) '(("Turn this off" . strata-blame-mode))))))
+
+(defun strata-blame-card-menu (event)
+  "A menu for the step the card shows, or the one EVENT is on."
+  (interactive "e")
+  (require 'strata-mouse)
+  (let ((item (strata-blame--item-at event)))
+    (unless (strata-blame--on-card-p event) (select-window (posn-window (event-start event))))
+    (when (integerp item) (strata-blame--do item))
+    (let ((entry (strata-blame--chosen)))
+      (strata-blame--do (strata-mouse--popup event (strata-blame--name-of entry)
+                                             (strata-blame--menu-items entry (plist-get strata-blame--card :entries) t))))))
 
 (defun strata-blame--at-mouse (event)
   "Put the cursor on the line whose words EVENT is on."
@@ -848,23 +1135,13 @@ There it can be taken back."
   "A menu for the line whose words EVENT is on."
   (interactive "e")
   (strata-blame--at-mouse event)
-  (let* ((entries (strata-blame--line)) (entry (car entries)) (turn (plist-get entry :turn)))
-    (when-let* ((command (x-popup-menu
-                          event
-                          (list "Who wrote this line"
-                                (cons (or (plist-get entry :name) "")
-                                      (append '(("The line's story" . strata-blame))
-                                              (and turn '(("The whole turn, to take it back" . strata-blame-turn)))
-                                              (and (plist-get turn :before) (not (plist-get turn :moved)) '(("Make the line what it was before" . strata-blame-restore)))
-                                              (and (plist-get (plist-get entry :who) :session) '(("Go to the conversation" . strata-blame-conversation)))
-                                              (and (cl-some (lambda (other) (plist-get other :commit)) entries) '(("Show the commit" . strata-blame-show-commit)))
-                                              '(("Copy who, when and why" . strata-blame-copy)
-                                                ("Beside every line" . strata-blame-all-mode)
-                                                ("Turn this off" . strata-blame-mode))))))))
-      (if (not (or (get command 'strata-blame-card) (eq command 'strata-blame-copy))) (call-interactively command)
+  (require 'strata-mouse)
+  (let* ((entries (strata-blame--line)) (entry (car entries)))
+    (when-let* ((command (strata-mouse--popup event (strata-blame--name-of entry) (strata-blame--menu-items entry entries nil))))
+      (if (memq command '(strata-blame strata-blame-mode strata-info)) (call-interactively command)
         (setq strata-blame--card (list :buffer (current-buffer) :marker (copy-marker (point)) :tick (buffer-chars-modified-tick)
                                        :entries entries :at 0))
-        (unwind-protect (call-interactively command) (setq strata-blame--card nil))))))
+        (unwind-protect (strata-blame--do command) (setq strata-blame--card nil))))))
 
 (provide 'strata-blame)
 ;;; strata-blame.el ends here

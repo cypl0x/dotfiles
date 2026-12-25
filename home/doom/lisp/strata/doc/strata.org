@@ -120,20 +120,32 @@ echo area.
   words does the same, the right button opens a menu.
 
 The card shows who, when, with which model, what was asked, and the line
-before and after.  Below are all steps of the line.  Any key but these closes
-it:
+before and after.  Below are all steps of the line.  Everything that can be
+done is a button: click it, press its key, or go to it with =TAB= and press
+=RET=.  A click on a step chooses it, one on what was asked goes to the
+conversation, and the right button opens a menu with more to copy.  Any key
+but these closes the card:
 
 #+attr_texinfo: :table-type ftable :indic command
 - strata-blame-older (j), strata-blame-newer (k) :: Choose the step before or
   after; the arrow keys do so too.
-- strata-blame-turn (RET) :: Show the whole turn in the list of turns, where it
-  can be taken back.
+- strata-blame-next-button (TAB), strata-blame-previous-button (<backtab>) :: Go
+  to the next button, or with Shift to the one before; the last line says what
+  it does.  =l= and =h= do so too.
+- strata-blame-press (RET) :: Press that button; without one, show the whole
+  turn.
+- strata-blame-turn :: Show the whole turn in the list of turns, where it can
+  be taken back.
+- strata-blame-timeline (t) :: Show the step in the timeline.
 - strata-blame-restore (r) :: Make the line what it was before this step.
 - strata-blame-conversation (c) :: Go to the conversation with the agent.
 - strata-blame-show-commit (g) :: Show the commit.
 - strata-blame-copy (y) :: Copy who, when and why.
 - strata-blame-every-line (a) :: Say it beside every line, or no more.
-- strata-blame-close (q) :: Close the card.
+- strata-blame-open (w) :: Open the whole story in a window, uncut.  There the
+  cursor moves as anywhere, to read, search and copy; =J= and =K= choose the
+  step, =TAB= and =RET= work as in the card.
+- strata-blame-close (q) :: Close the card, or the window.
 
 * Taking back
 

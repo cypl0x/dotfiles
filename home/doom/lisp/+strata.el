@@ -293,6 +293,7 @@ three times within a minute the rest stays out, and you are told."
 (autoload 'strata-blame-mode "strata-blame" nil t)
 (autoload 'strata-blame-all-mode "strata-blame" nil t)
 (defvar strata-blame-mode)
+(defvar strata-blame-story-mode-map)
 (defvar strata-blame-all-mode)
 (defvar strata-blame-icons)
 (defvar strata-blame-colour-function)
@@ -359,6 +360,13 @@ With a prefix, EVERYWHERE: beside all lines of this buffer."
         strata-blame-aside-properties '(familiar-trace-until)
         ;; They say what familiar's own words say, and more.
         familiar-trace-blame nil)
+  (when (fboundp 'evil-make-overriding-map)
+    ;; The window with a line's story: its letters are its own, the rest of
+    ;; moving, choosing and searching is Evil's.
+    (evil-set-initial-state 'strata-blame-story-mode 'normal)
+    (evil-make-overriding-map strata-blame-story-mode-map 'normal)
+    (with-eval-after-load 'evil-snipe
+      (add-to-list 'evil-snipe-disabled-modes 'strata-blame-story-mode)))
   (when (require 'nerd-icons nil t)
     (setq strata-blame-icons
           (cl-loop for (kind . name) in '((agent . "nf-md-robot_outline") (user . "nf-md-account") (program . "nf-md-cog_outline")
