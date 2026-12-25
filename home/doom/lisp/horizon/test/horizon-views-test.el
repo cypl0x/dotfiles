@@ -201,6 +201,44 @@ What is shown are whole frames; the parts are kept for customizing."
           (should-not (string-search "M90 55" sent (1+ (string-search "M90 55" sent))))
           (should (string-match-p "a red wing" sent)))))))
 
+(ert-deftest horizon/mascots-come-with-horizon-and-are-worn-without-the-model ()
+  "At least ten are there, drawn: every frame is a sound drawing, each can
+be worn at once and customized like one of the learner's own."
+  (horizon-views-test--with
+    (let* ((library (horizon-mascot-library))
+           asked
+           (horizon-author-function (lambda (prompt _system callback)
+                                      (push prompt asked)
+                                      (funcall callback nil "not asked in this test"))))
+      (should (>= (length library) 10))
+      (should (= (length library) (length (delete-dups (mapcar (lambda (one) (plist-get one :name)) library)))))
+      (dolist (one library)
+        (should (stringp (plist-get one :wish)))
+        (dolist (mood horizon-mascot-moods)
+          (let ((frames (plist-get (plist-get one :moods) mood)))
+            (should (<= 2 (length frames) 4))
+            ;; It lives: its frames are not all the same.
+            (should (> (length (delete-dups (copy-sequence frames))) 1))
+            (dolist (frame frames) (should-not (horizon-ui--drawing-problem frame))))))
+      ;; Worn without a request; among all there are, after the learner's own.
+      (horizon-mascot-wear-library "Hoot")
+      (should-not asked)
+      (should (equal "Hoot" (plist-get (horizon-pref :mascot-own) :name)))
+      (should (equal "Hoot" (plist-get (car (horizon-mascot-all)) :name)))
+      (should (string-match-p "comes with Horizon, worn now" (horizon-mascot--line (car (horizon-mascot-all)))))
+      ;; Another one worn: the first is not written among the learner's own.
+      (horizon-mascot-wear-library "Boo")
+      (should-not (horizon-mascot-kept))
+      ;; The settings show them, and a click wears one.
+      (horizon-settings)
+      (should-not problems)
+      (should (string-search (format "Mascots that come with Horizon (%d)" (length library)) (horizon-views-test--text)))
+      (horizon-views--emit 'mascot-wear-library "Pip")
+      (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))
+      ;; Customized, it is sent in parts.
+      (horizon-mascot-customize "a green scarf" (horizon-pref :mascot-own))
+      (should (string-match-p "\"parts\"" (car asked))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")
@@ -1755,7 +1793,8 @@ again and left out, one that is wanted now is not asked for twice."
         (sleep-for 1.1)                 ; a file is named by its second
         (horizon-mascot-make "a mole")
         ;; The worn one first, each in a line of its own.
-        (let* ((all (horizon-mascot-all))
+        ;; (Those that come with Horizon follow; they have a test of their own.)
+        (let* ((all (seq-remove (lambda (one) (plist-get one :library)) (horizon-mascot-all)))
                (lines (mapcar #'horizon-mascot--line all)))
           (should (equal '("Mo" "Pip") (mapcar (lambda (one) (plist-get one :name)) all)))
           (should (string-search "worn now" (car lines)))
@@ -1804,7 +1843,7 @@ again and left out, one that is wanted now is not asked for twice."
               (should (plist-get (cadr recorded) :gone))
               (should (string-search "an earlier state" (horizon-mascot--line (car recorded))))
               (should (string-search "removed" (horizon-mascot--line (cadr recorded))))
-              (should (= 5 (length (horizon-mascot-all))))
+              (should (= 5 (length (seq-remove (lambda (one) (plist-get one :library)) (horizon-mascot-all)))))
               ;; Worn again, it has a file again.
               (let ((files (length (horizon-mascot-kept))))
                 (horizon-mascot-back (cadr recorded))

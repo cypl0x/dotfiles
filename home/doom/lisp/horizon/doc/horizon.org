@@ -245,6 +245,12 @@ course and for every lesson of it, counts what you asked the tutor from
 within a lesson, and says of what the request for the next lesson would
 be made now, before anything is sent.
 
+"Where the time goes", in the same view, says for each kind of request
+how long one takes, how much of that passes before the first word (the
+model thinks, nothing is seen) and how long it then writes, how large the
+answer was, and how many other requests were under way beside it.  What
+is slow is read off there before anything is changed for speed.
+
 * What Horizon remembers about you
 
 Notes about you go with every request: what you know already, what you
@@ -416,6 +422,17 @@ it should be (=M-x horizon-mascot-make=).  =M-x horizon-mascot-customize=
 alters one in your words; the one before is kept.  Every mascot that was
 ever drawn can be worn again: =M-x horizon-mascot-back= shows each in its
 three moods while you choose.  The settings have a button for each.
+
+Twelve mascots come with Horizon, drawn already: an owl, a fox, a cat, a
+robot and others.  The settings show them ("Mascots that come with
+Horizon"), and =M-x horizon-mascot-back= lists them after your own.  One
+is worn at once, without the model, and can be customized in your words
+like one of your own; what comes of that is yours, the one that came
+along stays.
+
+A mascot is drawn once, as named parts, and each of its frames only says
+which parts it shows and how they are moved.  So it is the same figure
+in every frame, and it is there in well under a minute.
 
 Icons move while the mouse or the keyboard is on them.  "Icons" in the
 settings lets them move all the time (the sun of Horizon's own icon then

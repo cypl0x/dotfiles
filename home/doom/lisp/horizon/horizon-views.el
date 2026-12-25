@@ -139,6 +139,13 @@
                            one)))
     ('mascot-earlier (call-interactively #'horizon-mascot-back) (horizon-views-refresh))
     ('mascot-back (horizon-mascot-back (nth (car arguments) (horizon-mascot-kept))) (horizon-views-refresh))
+    ('mascot-wear-library (horizon-mascot-wear-library (car arguments)) (horizon-views-refresh))
+    ('mascot-customize-library
+     (let ((one (cl-find (car arguments) (horizon-mascot-library)
+                         :key (lambda (one) (plist-get one :name)) :test #'equal)))
+       (horizon-mascot-customize
+        (horizon-prompt-read (format "Customize %s (what should be different): " (plist-get one :name)))
+        one)))
     ('mascot-reset (horizon-mascot-reset) (horizon-views-refresh))
     ('new-tutor (call-interactively #'horizon-new-tutor))
     ('choose-tutor (call-interactively #'horizon-choose-tutor) (horizon-views-refresh))
@@ -1103,9 +1110,50 @@ remembered.  What is being composed right now goes on with the old one."
              '((:type button :props (:label "Customize it, in your words" :action (emit mascot-customize)
                                      :info "Say what should be different; the one you have is kept"))
                (:type button :props (:label "The sun again" :action (emit mascot-reset)))))
-         ,@(when (horizon-mascot-kept)
-             '((:type button :props (:label "Choose among all…" :action (emit mascot-earlier)
-                                     :info "Every mascot that was ever drawn, also earlier states and removed ones from strata's record; each is shown while you choose"))))))
+         (:type button :props (:label "Choose among all…" :action (emit mascot-earlier)
+                               :info "Those that come with Horizon and every mascot that was ever drawn for you, also earlier states and removed ones from strata's record; each is shown while you choose"))))
+       ,@(when-let* ((library (horizon-mascot-library)))
+           `((:type fold :id "horizon-mascots-library"
+              :props (:label ,(format "Mascots that come with Horizon (%d)" (length library)))
+              :children
+              ((:type text :props (:tone dim :text "Drawn already: a click on a name wears one at once, without the model. The right click customizes one in your words, like one of your own."))
+               ;; Three in a picture, side by side, each with its name (a
+               ;; wider picture is cut off); under it a button for each, in
+               ;; the same order.
+               ,@(cl-loop
+                  for four in (seq-partition library 3)
+                  append
+                  (let ((side (lambda (mood)
+                                (let ((count (apply #'max (mapcar (lambda (one) (length (plist-get (plist-get one :moods) mood)))
+                                                                  four))))
+                                  (cl-loop for n below count
+                                           collect
+                                           (let ((at -140))
+                                             (mapconcat
+                                              (lambda (one)
+                                                (let ((frames (plist-get (plist-get one :moods) mood)))
+                                                  (format "<g transform='translate(%d 0)'>%s<text x='70' y='122' text-anchor='middle' font-size='11' fill='#8a8a8a'>%s</text></g>"
+                                                          (cl-incf at 140) (nth (mod n (length frames)) frames)
+                                                          (horizon-ui--escape (plist-get one :name)))))
+                                              four "")))))))
+                    `((:type drawing
+                       :props (:frames ,(funcall side 'glad) :hover ,(funcall side 'waiting)
+                               :text ,(format "Mascots: %s" (mapconcat (lambda (one) (plist-get one :name)) four ", "))
+                               :width 420 :height 126 :every 0.7
+                               :info "As they are when you did something today; under the mouse, as they wait for you"))
+                      (:type row :children
+                       ,(mapcar
+                         (lambda (one)
+                           (let ((worn (equal (plist-get one :moods) (plist-get (horizon-pref :mascot-own) :moods)))
+                                 (name (plist-get one :name)))
+                             `(:type button
+                               :props (:label ,name ,@(if worn '(:tone good) '(:tone plain))
+                                       :action (emit mascot-wear-library ,name)
+                                       :menu (("Customize…" . (emit mascot-customize-library ,name)))
+                                       ;; (The echo area says the label first.)
+                                       :info ,(format "%s%s. The right click customizes it in your words; what comes of that is yours, this one stays"
+                                                      (plist-get one :wish) (if worn " (the one you have)" ""))))))
+                         four)))))))))
        ,@(when-let* ((kept (horizon-mascot-kept)))
            `((:type fold :id "horizon-mascots"
               :props (:label ,(format "Every mascot that was drawn (%d)" (length kept)))
