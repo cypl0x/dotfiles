@@ -480,9 +480,23 @@ what is drawn is text in the course file and is refused when it is none."
   (should-not (horizon-icon-problems
                '(:frames ("<circle cx=\"12\" cy=\"12\" r=\"9\" stroke=\"accent\" fill=\"soft\"/>")
                  :move pulse :hue 3)))
+  ;; What is known by its colours names them, a flag for one (inbox
+  ;; 2026-12-25: \"the red-and-white flag\" was drawn in the theme's blue);
+  ;; they come out as colours of the theme, and red is not blue.
+  (let ((flag "<path d=\"M5 21V3\"/><rect x=\"5\" y=\"4\" width=\"14\" height=\"5\" stroke=\"red\" fill='Red'/><rect x=\"5\" y=\"9\" width=\"14\" height=\"5\" stroke=\"white\" fill=\"white\"/>"))
+    (should-not (horizon-icon-problems (list :frames (list flag))))
+    (should (horizon-icon-problems '(:frames ("<path d=\"M2 2h20\" stroke=\"#ff0000\"/>"))))
+    (let ((svg (horizon-icon--svg flag 24 "#123456")))
+      (should-not (string-match-p "=[\"']\\(red\\|white\\)[\"']" (downcase svg)))
+      (should (= 2 (cl-count-if (lambda (part) (string-prefix-p (horizon-icon--named "red") part))
+                                (cdr (split-string svg "=\"")))))
+      (should (string-match-p (regexp-quote (horizon-icon--named "white")) svg)))
+    (dolist (name (mapcar #'car horizon-icon-colours))
+      (should (string-match-p "\\`#[0-9a-f]\\{6\\}\\'" (horizon-icon--named name))))
+    (should-not (equal (horizon-icon--named "red") (horizon-icon--named "blue"))))
   (horizon-test--with-state
     (let* ((good "{\"icon\": {\"frames\": [\"<circle cx='12' cy='12' r='8' stroke='accent'/><path d='M12 7v5l3 2'/>\"], \"move\": \"wiggle\", \"hue\": 4, \"text\": \"A raised bed\"}}")
-           (bad "{\"icon\": {\"frames\": [\"<circle cx='12' cy='12' r='8' stroke='red'/>\"], \"move\": \"wiggle\"}}")
+           (bad "{\"icon\": {\"frames\": [\"<circle cx='12' cy='12' r='8' stroke='crimson'/>\"], \"move\": \"wiggle\"}}")
            (answers nil) (sent nil)
            (horizon-author-function
             (lambda (prompt _system callback)
@@ -502,7 +516,7 @@ what is drawn is text in the course file and is refused when it is none."
       (horizon-author-icon (horizon-course "beds") (lambda (now why) (setq got (or now why))) "with a spade")
       (should (= 2 (length sent)))
       (should (string-match-p "with a spade" (car (last sent))))
-      (should (string-match-p "has the colour red" (car sent)))
+      (should (string-match-p "has the colour crimson" (car sent)))
       (should (equal "A raised bed" (plist-get (plist-get got :icon) :text)))
       ;; It lies in the file as text and comes back from it.
       (remhash (horizon-course-file course) horizon--course-cache)

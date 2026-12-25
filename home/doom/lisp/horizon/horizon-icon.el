@@ -155,6 +155,23 @@ words pick, the same one every time."
 
 ;;;; What an icon may be
 
+(defconst horizon-icon-colours
+  '(("red" ansi-color-red "#d9534f") ("orange" nil "#e08a3c") ("yellow" ansi-color-yellow "#d9a520")
+    ("green" ansi-color-green "#5a9e4b") ("cyan" ansi-color-cyan "#3ba3a3") ("blue" ansi-color-blue "#3b78c2")
+    ("violet" ansi-color-magenta "#9a62c7") ("white" nil "#f4f4f4") ("black" nil "#1c1c1c") ("grey" nil nil))
+  "The colours an icon may name where the thing is known by them (a flag, a
+traffic light): each with the face the theme's own is taken from, and what
+stands in without one.")
+
+(defun horizon-icon--named (name)
+  "The colour NAME of `horizon-icon-colours' in this theme, #rrggbb."
+  (pcase-let ((`(,_ ,face ,standby) (assoc name horizon-icon-colours)))
+    (cond ((equal name "grey") (horizon-ui--muted))
+          ((equal name "orange")
+           (horizon-ui-mix (horizon-icon--named "red") (horizon-icon--named "yellow") 0.5))
+          ((and face (facep face)) (horizon-ui-colour face :foreground standby))
+          (t standby))))
+
 (defun horizon-icon--frame-problem (frame)
   "What is wrong with FRAME, the inside of an icon, or nil."
   (or (horizon-ui--drawing-problem frame)
@@ -163,9 +180,10 @@ words pick, the same one every time."
       (let ((case-fold-search t) (at 0) wrong)
         (while (and (not wrong) (string-match "\\(?:fill\\|stroke\\|color\\)[ \t\n]*=[ \t\n]*[\"']\\([^\"']*\\)[\"']" frame at))
           (setq at (match-end 0))
-          (unless (member (downcase (match-string 1 frame)) '("none" "currentcolor" "accent" "soft"))
-            (setq wrong (format "has the colour %s; only none, currentColor, accent and soft are there"
-                                (match-string 1 frame)))))
+          (unless (or (member (downcase (match-string 1 frame)) '("none" "currentcolor" "accent" "soft"))
+                      (assoc (downcase (match-string 1 frame)) horizon-icon-colours))
+            (setq wrong (format "has the colour %s; only none, currentColor, accent, soft and the names %s are there"
+                                (match-string 1 frame) (mapconcat #'car horizon-icon-colours ", ")))))
         wrong)))
 
 (defun horizon-icon-problems (icon)
@@ -238,11 +256,13 @@ words pick, the same one every time."
          (soft (horizon-ui-mix (horizon-ui--back) accent 0.32))
          (case-fold-search t)
          (painted (replace-regexp-in-string
-                   "\\(fill\\|stroke\\|color\\)[ \t\n]*=[ \t\n]*[\"']\\(currentcolor\\|accent\\|soft\\)[\"']"
+                   (concat "\\(fill\\|stroke\\|color\\)[ \t\n]*=[ \t\n]*[\"']\\(currentcolor\\|accent\\|soft\\|"
+                           (mapconcat #'car horizon-icon-colours "\\|") "\\)[\"']")
                    (lambda (found)
                      (format "%s=\"%s\"" (match-string 1 found)
                              (pcase (downcase (match-string 2 found))
-                               ("accent" accent) ("soft" soft) (_ front))))
+                               ("accent" accent) ("soft" soft) ("currentcolor" front)
+                               (name (horizon-icon--named name)))))
                    body t t)))
     (format "<g transform=\"scale(%.4f)\" fill=\"none\" stroke=\"%s\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\">%s</g>"
             (/ size 24.0) front painted)))
