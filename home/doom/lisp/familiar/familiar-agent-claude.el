@@ -192,20 +192,20 @@ system prompt goes after Claude Code's own instead of replacing it),
 
 (cl-defmethod familiar-agent-transport-send ((_transport (eql 'claude)) session text
                                              &optional images)
-  "Give SESSION's Claude Code the prompt TEXT, with IMAGES (files)."
+  "Give SESSION's Claude Code the prompt TEXT, with IMAGES (attachments)."
   (familiar-agent-claude--send
    session
    `(:type "user"
      :message
      (:role "user"
       :content ,(vconcat
-                 (list (list :type "text" :text text))
+                 (list (list :type "text" :text (familiar-agent-attachments-text text images)))
                  (mapcar (lambda (file)
                            (pcase-let ((`(,mime . ,data) (familiar-agent-image file)))
                              (list :type "image"
                                    :source (list :type "base64" :media_type mime
                                                  :data data))))
-                         images))))))
+                         (familiar-agent-images images)))))))
 
 (cl-defmethod familiar-agent-transport-cancel ((_transport (eql 'claude)) session)
   "Interrupt the turn SESSION's Claude Code is answering."

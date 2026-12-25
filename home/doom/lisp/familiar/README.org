@@ -44,6 +44,7 @@ The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
 | =familiar-rate.el=       | prompts rated as you type them; =familiar-rate-prompts= reviews your habits, quoting only your prompts |
 | =familiar-prompts.el=    | a prompt library: yours ({{vars}}) and Fabric's 266 patterns; =@p:NAME= in M-ß, several compose like pipes |
 | =familiar-complete.el=   | AI completions at point, ranked by fit, each explained in the popup |
+| =familiar-mention.el=    | what a prompt names with @ goes along: files, lines, headings, buffers, Org links; the selection as a token you can delete |
 | =familiar-footprint.el=  | a ledger of what the model changed (tools, @inline), apart from your edits; take a change back |
 | =familiar-trace.el=      | whose text is whose: what agents wrote marked in the buffer (fringe bar, who and when at the cursor's line, the agent's cursor), kept for files |
 
@@ -123,6 +124,9 @@ familiar-mcp doctor                       # every link checked
   =@inline= writes the answer into the buffer (at point, after the region),
   =@replace= in place of the region; one undo takes it back.  =@transient=
   opens a transient after RET to choose all that before sending.
+- =@FILE=, =@FILE:10-20=, =@FILE::*Heading=, =@*Buffer*= and Org links in the
+  prompt go along; the selection stands in the prompt as =@FILE:FROM-TO=, and
+  =DEL= after it takes it out.
 - The context of where you are goes along: buffer, modes, point, region
   or nearby text, an active minibuffer's input and candidates, a shell's
   prompt.  =familiar-ask-context-functions= adds more (e.g. a PDF selection).

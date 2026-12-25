@@ -108,6 +108,38 @@ what went.  The agent gets them with the question; the API's model through
 gptel (=gptel-track-media=), if it reads images.  The agent can also open an
 image itself with the tool =view_image=.
 
+** Naming files in the prompt
+
+What the prompt names with =@= goes along with it, as it is when you send it:
+
+| You type                        | What goes along                              |
+|---------------------------------+----------------------------------------------|
+| =@~/notes.org= =@./rel= =@/abs= | the file; an open buffer's text wins over the disk |
+| =@src/main.c=                   | a file beside the buffer's, or in the project's root |
+| =@FILE:10-20= =@FILE:10= =@FILE#L10-20= | those lines                          |
+| =@FILE::*Heading= =::#custom-id= =::text= =::/regexp/= | the subtree, or the paragraph found |
+| =@"My notes.org":3-8= =@"My notes.org::*Two words"= | names with spaces     |
+| =@~/src/=                       | a directory's listing                        |
+| =@*Messages*:10-20=             | a buffer without a file                      |
+| =[[file:notes.org::*Heading]]= =[[id:…]]= =@id:UUID= | Org's links, an entry by its ID |
+| =@/ssh:host:/etc/hosts=         | a remote file                                |
+
+Paths, headings, the project's files and Org-roam's nodes (after =@id:=, by
+title) complete as you type.  A name that stands for something is
+highlighted; one that names no file is shown as a warning.  =@./fast= is the
+file where =@fast= is the word.  Names in text that you did not type (a
+buffer, an answer, a source block) stand for nothing.
+
+The selection is such a name: with one active, the prompt starts with
+=@FILE:FROM-TO= (or =@region=) in the region's colour.  =DEL= after it takes it
+out whole, and the question goes out as if nothing were selected.
+
+The conversation shows what went along in a folded block under the question.
+What can't be read, or was cut (=familiar-mention-max-chars=), is said there
+and in the echo area.  A remote host gets =familiar-mention-remote-timeout=
+seconds.  The API and Claude Code get the text with the question; an ACP agent
+gets it as embedded resources, or links to whole files, as it takes them.
+
 ** Words in the prompt
 
 A word starting with =@= anywhere in the prompt says how to answer.  It is
@@ -746,6 +778,10 @@ A transport is a handful of methods on a symbol (=familiar-agent.el=):
 (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
 #+end_src
+
+=images= are attachments: image files, and plists for the text of what the
+question names (see =familiar-agent-prompt=); =familiar-agent-attachments-text=
+writes those out after the prompt.
 
 The last is optional: the command line, for =familiar-ask-inspect=.  So is
 =familiar-agent-transport-forks-p=: non-nil if the session option =:fork=

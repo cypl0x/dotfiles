@@ -47,7 +47,7 @@
       (should (string-match-p "^#\\+begin_context" ctx))
       (should (string-match-p "(visits no file), org-mode" ctx))
       (should (string-match-p "Point: line 2, column 15" ctx))
-      (should (string-match-p "Around point, lines 1-3" ctx))
+      (should (string-match-p "Around point, lines 1-2" ctx))
       (should (string-match-p "Some text POINT here" ctx))
       (should (string-match-p "#\\+end_context\\'" ctx)))))
 

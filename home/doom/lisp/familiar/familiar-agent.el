@@ -424,9 +424,40 @@ started it."
       (setq familiar-agent--reaper nil))
     ended))
 
+(defun familiar-agent-images (attachments)
+  "The image files among ATTACHMENTS (see `familiar-agent-prompt')."
+  (seq-filter #'stringp attachments))
+
+(defun familiar-agent-attachment-text (attachment &optional bare)
+  "ATTACHMENT, a plist (see `familiar-agent-prompt'), as Markdown.
+BARE: only what it is, for a transport that sends the text apart."
+  (let ((text (plist-get attachment :text)) (note (or (plist-get attachment :note) "")))
+    (concat
+     (format "Named in the question as %s: %s%s"
+             (plist-get attachment :mention)
+             (or (plist-get attachment :title) "")
+             (if-let* ((err (plist-get attachment :error)))
+                 (format "not attached (%s)" err)
+               (if (string-empty-p note) "" (format " (%s)" note))))
+     (when (and text (not bare))
+       ;; A fence longer than any in the text.
+       (let ((fence "```"))
+         (while (string-search fence text) (setq fence (concat fence "`")))
+         (format ":\n%s%s\n%s\n%s" fence (or (plist-get attachment :lang) "")
+                 (string-trim-right text "\n+") fence))))))
+
+(defun familiar-agent-attachments-text (text attachments)
+  "TEXT with those of ATTACHMENTS that aren't images written out after it."
+  (string-join (cons text (mapcar #'familiar-agent-attachment-text
+                                  (seq-remove #'stringp attachments)))
+               "\n\n"))
+
 (defun familiar-agent-prompt (session text handler &optional images)
   "Ask SESSION TEXT; HANDLER gets the turn's events, one call each.
-IMAGES are files shown to the agent with TEXT (`familiar-agent-image-types').
+IMAGES are attachments: files of images the agent is shown with TEXT
+\(`familiar-agent-image-types'), and plists for text that goes along,
+:mention (how TEXT names it), :title, :text, :lang, :note, :file (absolute),
+:whole (non-nil if :text is all of the file), or :error, why there is no text.
 A turn asked while another runs waits its turn."
   (unless (familiar-agent-live-p session)
     (error "This agent session has ended"))

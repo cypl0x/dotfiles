@@ -24,6 +24,10 @@
 ;;   @fast/@smart/@deep in the prompt picks the model (gptel presets)
 ;;   @model[:NAME]    who answers this turn: any gptel model, or a running agent
 ;;                    (agent-shell, claude-code) that gets the prompt and context
+;;   @FILE             the file goes along; @FILE:10-20 lines of it,
+;;                    @FILE::*Heading a subtree, @"A name", @*Buffer*, Org links
+;;                    (familiar-mention.el).  The selection stands at the prompt's
+;;                    start like that; DEL after it takes it out
 ;;   @inline          write the answer into the buffer: at point, after the region,
 ;;                    or on a new line (evil normal state); one undo takes it back
 ;;   @replace         write it in place of the region
@@ -52,16 +56,24 @@
 (require 'subr-x)
 (require 'gptel)
 (require 'familiar)
+(require 'familiar-mention)
 (require 'org)
 
+(declare-function evil-visual-state-p "ext:evil-states" (&optional state))
+(declare-function evil-visual-type "ext:evil-states" ())
+(declare-function familiar-agent-attachment-text "familiar-agent" (attachment &optional bare))
+(declare-function familiar-agent-images "familiar-agent" (attachments))
 (declare-function familiar-history-record "familiar-history" (&rest args))
 (declare-function vertico--exhibit "ext:vertico" ())
 (declare-function evil-insert-state "ext:evil-states" (&optional arg))
+(declare-function evil-local-set-key "ext:evil-core" (state key def))
 (defvar diff-command)
 (defvar familiar-agent-tools-preview-functions)
 (defvar vertico--candidates)
 (defvar vertico-mode)
 (defvar evil-state)
+(defvar evil-visual-beginning)
+(defvar evil-visual-end)
 (defvar savehist-additional-variables)
 
 ;;;; Customization
@@ -333,7 +345,152 @@ nil: only when the subscription itself warns or refuses."
           :window (if mini (minibuffer-selected-window) (selected-window))
           :point (with-current-buffer buf (point))
           :region (with-current-buffer buf
-                    (and (use-region-p) (cons (region-beginning) (region-end)))))))
+                    (or (familiar-ask--rectangle)
+                        (and (use-region-p) (cons (region-beginning) (region-end)))))
+          :region-text (with-current-buffer buf
+                         (when-let* ((corners (familiar-ask--rectangle)))
+                           (substring-no-properties
+                            (string-join (extract-rectangle (car corners) (cdr corners)) "\n")))))))
+
+(defun familiar-ask--rectangle ()
+  "The corners of a selected rectangle, (BEG . END), or nil.
+Alone they would stand for all the text between them."
+  (cond ((and (bound-and-true-p rectangle-mark-mode) (use-region-p))
+         (cons (region-beginning) (region-end)))
+        ;; Evil's has no active region.
+        ((and (bound-and-true-p evil-local-mode) (fboundp 'evil-visual-type)
+              (evil-visual-state-p) (eq (evil-visual-type) 'block)
+              (markerp evil-visual-beginning) (markerp evil-visual-end))
+         (cons (marker-position evil-visual-beginning) (marker-position evil-visual-end)))))
+
+;; What you name with @ in a prompt (familiar-mention.el), and the selection,
+;; which the prompt shows as such a name: with it deleted, the question goes
+;; out as if nothing were selected.  Read when you are done typing, before
+;; anything else changes the text (a prompt of the library, say); a prompt
+;; from Lisp names nothing.
+
+(defvar-local familiar-ask--names nil
+  "`familiar-ask--modifier-names' when the prompt opened: not per keystroke.")
+
+(defun familiar-ask--directory (origin)
+  "The directory names in a prompt asked from ORIGIN are relative to."
+  (let ((buf (plist-get origin :buffer)))
+    (if (buffer-live-p buf) (buffer-local-value 'default-directory buf) default-directory)))
+
+(defun familiar-ask--mentions (text directory &optional token)
+  "What TEXT names, seen from DIRECTORY: `familiar-mention-parse's list.
+TOKEN stands for the selection.  Nothing inside a block is a name."
+  (let ((mentions (familiar-mention-parse
+                   text directory
+                   (append '("p" "model" "effort")
+                           (or familiar-ask--names (familiar-ask--modifier-names)))
+                   token))
+        (from 0) blocks)
+    (while (and mentions (string-match "^[ \t]*#\\+begin_" text from))
+      (let ((beg (match-beginning 0)))
+        (setq from (if (string-match "^[ \t]*#\\+end_.*" text beg) (match-end 0) (length text)))
+        (push (cons beg from) blocks)))
+    (seq-remove (lambda (m) (seq-some (lambda (b) (<= (car b) (plist-get m :beg) (cdr b))) blocks))
+                mentions)))
+
+(defun familiar-ask--attach (mentions)
+  "Read what MENTIONS name; return the attachments, each name once."
+  (mapcar
+   (lambda (mention)
+     (let* ((part (familiar-mention-resolve mention)) (image (plist-get part :image)))
+       (cond ((not image) part)
+             ((<= familiar-ask-images 0)
+              (list :mention (plist-get part :mention) :title (plist-get part :title)
+                    :error "images are off, see `familiar-ask-images'"))
+             ((not (familiar-ask--image-file image default-directory))
+              (list :mention (plist-get part :mention) :title (plist-get part :title)
+                    :error "the image is too large, or can't be read"))
+             (t (plist-put part :note "the image attached")))))
+   (seq-uniq (seq-remove (lambda (m) (eq (plist-get m :kind) 'region)) mentions)
+             (lambda (a b) (equal (plist-get a :text) (plist-get b :text))))))
+
+(defun familiar-ask--typed-origin ()
+  "`familiar-ask--capture' for a prompt you are about to type.
+With :region-token, what the prompt shows for the selection."
+  (let* ((origin (familiar-ask--capture)) (region (plist-get origin :region)))
+    (when region
+      (setq origin (plist-put origin :region-token
+                              (familiar-mention-region-token (plist-get origin :buffer) region))))
+    (setq familiar-ask--origin origin)))
+
+(defun familiar-ask--settle (origin text)
+  "ORIGIN once TEXT was typed there: with what TEXT names, as it is now.
+:mentions are the names, :attached what they stand for.  Without the
+selection if its token was deleted."
+  (let* ((token (plist-get origin :region-token))
+         (mentions (familiar-ask--mentions text (familiar-ask--directory origin) token))
+         (origin (copy-sequence origin)))
+    (when (and token (not (seq-some (lambda (m) (eq (plist-get m :kind) 'region)) mentions)))
+      (setq origin (plist-put (plist-put origin :region nil) :region-text nil)))
+    (plist-put (plist-put origin :mentions (mapcar (lambda (m) (plist-get m :text)) mentions))
+               :attached (familiar-ask--attach mentions))))
+
+(defun familiar-ask--mask (text names)
+  "TEXT with each of NAMES as one character: @words are looked for in it.
+`familiar-ask--unmask' puts them back."
+  (seq-do-indexed (lambda (name i) (setq text (string-replace name (string (+ #xE000 i)) text)))
+                  (familiar-ask--mask-order names))
+  text)
+
+(defun familiar-ask--unmask (text names)
+  "TEXT with NAMES back in it (`familiar-ask--mask')."
+  (seq-do-indexed (lambda (name i) (setq text (string-replace (string (+ #xE000 i)) name text)))
+                  (familiar-ask--mask-order names))
+  text)
+
+(defun familiar-ask--mask-order (names)
+  "NAMES, each once, the longest first: one may begin another."
+  (sort (seq-uniq names) (lambda (a b) (> (length a) (length b)))))
+
+(defun familiar-ask--without-token (text token)
+  "TEXT without TOKEN, the selection's, at its start or after its @modifiers.
+There it only says that a selection goes along; elsewhere it has a meaning."
+  (if (and token (string-match (concat "\\`\\(\\(?:@[[:alnum:]-]+\\(?::[^ \t\n]*\\)?[ \t]+\\)*\\)"
+                                       (regexp-quote token) "\\(?:[ \t\n]+\\|\\'\\)")
+                               text))
+      (concat (match-string 1 text) (substring text (match-end 0)))
+    text))
+
+(defun familiar-ask--attached-images (attached)
+  "The image files among ATTACHED."
+  (delq nil (mapcar (lambda (part) (plist-get part :image)) attached)))
+
+(defun familiar-ask--attached-block (attached)
+  "ATTACHED as a block for the conversation, or \"\"."
+  (if (null attached) ""
+    (require 'familiar-agent)
+    (concat "#+begin_context\n"
+            (mapconcat
+             (lambda (part)
+               (let ((title (familiar-agent-attachment-text part t)))
+                 (if (plist-get part :text)
+                     (familiar-ask--context-part
+                      (list :title title :lang (plist-get part :lang) :text (plist-get part :text)))
+                   (concat title "\n"))))
+             attached "")
+            "#+end_context\n")))
+
+(defun familiar-ask--attached-text (origin)
+  "What the prompt asked at ORIGIN names, as Markdown to put after it."
+  (when-let* ((attached (plist-get origin :attached)))
+    (require 'familiar-agent)
+    (concat "\n\n" (mapconcat #'familiar-agent-attachment-text attached "\n\n"))))
+
+(defun familiar-ask--say-attached (attached)
+  "Tell you which of ATTACHED could not go along, or not whole."
+  (when-let* ((said (delq nil
+                          (mapcar (lambda (part)
+                                    (let ((what (or (plist-get part :error)
+                                                    (and (not (plist-get part :image)) (plist-get part :note)))))
+                                      (unless (member what '(nil ""))
+                                        (format "%s: %s" (plist-get part :mention) what))))
+                                  attached))))
+    (message "✦ familiar: %s" (string-join said " · "))))
 
 (defun familiar-ask--minibuffer-context (mb)
   "Context lines for the active minibuffer MB."
@@ -389,7 +546,8 @@ region or, without one, around point; at most `familiar-ask-images'."
   (let* ((buf (plist-get origin :buffer))
          (live (buffer-live-p buf))
          (dir (if live (buffer-local-value 'default-directory buf) default-directory))
-         (files (familiar-ask--images-in prompt dir)))
+         (files (seq-uniq (append (familiar-ask--images-in prompt dir)
+                                  (familiar-ask--attached-images (plist-get origin :attached))))))
     (when live
       (with-current-buffer buf
         (when-let* ((shown (and (derived-mode-p 'image-mode) buffer-file-name
@@ -456,11 +614,20 @@ region or, without one, around point; at most `familiar-ask-images'."
               (unless (seq-some (lambda (p) (plist-get p :primary)) parts)
                 (familiar-ask--context-part
                  (list :title (format "%s, lines %d-%d"
-                                      (if region "Region (what \"this\" refers to)" "Around point")
+                                      (cond ((and region (plist-get origin :region-text))
+                                             "Region, a rectangle (what \"this\" refers to)")
+                                            (region "Region (what \"this\" refers to)")
+                                            (t "Around point"))
                                       (line-number-at-pos (car bounds))
-                                      (line-number-at-pos (cdr bounds)))
+                                      ;; Up to a line's start: not that line.
+                                      (line-number-at-pos
+                                       (if (and (> (cdr bounds) (car bounds))
+                                                (eq (char-before (cdr bounds)) ?\n))
+                                           (1- (cdr bounds))
+                                         (cdr bounds))))
                        :lang lang
-                       :text (buffer-substring-no-properties (car bounds) (cdr bounds)))))))
+                       :text (or (and region (plist-get origin :region-text))
+                                 (buffer-substring-no-properties (car bounds) (cdr bounds))))))))
            "#+end_context"))))))
 
 (defun familiar-ask--context-part (part)
@@ -890,6 +1057,12 @@ keep the choice."
 (defun familiar-ask--send-here ()
   "Send the follow-up typed at the end of this conversation.
 An @model in it picks who answers, as in the M-ß prompt."
+  ;; Under a bare "**" (a file tidied as it was saved) it is one as well.
+  (save-excursion
+    (goto-char (point-max))
+    (when (re-search-backward "^\\*\\*\\(?: \\|$\\)" nil t)
+      (forward-char 2)
+      (when (eolp) (insert " "))))
   (let* ((spec (save-excursion
                  (goto-char (point-max))
                  (and (re-search-backward "^\\*\\* " nil t)
@@ -900,24 +1073,60 @@ An @model in it picks who answers, as in the M-ß prompt."
     (goto-char (point-max))
     (let* ((start (save-excursion (re-search-backward "^\\*\\* " nil t) (+ (point) 3)))
            (typed (string-trim (buffer-substring-no-properties start (point-max))))
+           (mentions (familiar-ask--mentions typed (familiar-ask--directory familiar-ask--origin)))
+           (names (mapcar (lambda (m) (plist-get m :text)) mentions))
            ;; @agent / @api in the follow-up change who answers from here on.
-           (effort (familiar-ask--take-effort typed))
+           (effort (familiar-ask--take-effort (familiar-ask--mask typed names)))
            (familiar-ask--turn-effort (cdr effort))
            (words (familiar-ask--keywords (car effort)))
-           (backend (familiar-ask--backend-for (cdr words) model familiar-ask--backend)))
+           (backend (familiar-ask--backend-for (cdr words) model familiar-ask--backend))
+           (attached (progn (when (and (eq backend 'agent) familiar-ask--agent-turn)
+                              (user-error "The agent is still answering; C-c C-k stops it"))
+                            (familiar-ask--attach mentions)))
+           (images (familiar-ask--attached-images attached)))
       (cond ((eq (car model) 'agent)
-             (familiar-ask--hand-off typed (cdr model) familiar-ask--origin))
+             (familiar-ask--hand-off
+              typed (cdr model)
+              (plist-put (copy-sequence familiar-ask--origin) :attached attached)))
             ((eq backend 'agent)
              (pcase-let ((`(,text . ,tier) (familiar-ask--take-tier (car words))))
-               (familiar-ask--agent-send (current-buffer) text
-                                         (familiar-ask--agent-model model tier))))
+               (familiar-ask--insert-attached attached)
+               (familiar-ask--agent-send (current-buffer) (familiar-ask--unmask text names)
+                                         (familiar-ask--agent-model model tier)
+                                         nil nil (append images attached))))
             (t
              ;; gptel sends the buffer: the words it doesn't know come out.
              (when (or (cdr words) (cdr effort))
                (delete-region start (point-max))
-               (insert (car words)))
+               (insert (familiar-ask--unmask (car words) names)))
+             (familiar-ask--insert-attached attached)
+             (when images (setq-local gptel-track-media t))
              (setq familiar-ask--backend 'api)
-             (familiar-ask--send-with-model model))))))
+             (familiar-ask--send-with-model model)))
+      (familiar-ask--say-attached attached))))
+
+(defun familiar-ask--insert-attached (attached)
+  "Put ATTACHED under the follow-up at the end of this conversation, folded."
+  (when attached
+    (goto-char (point-max))
+    (skip-chars-backward " \t\n")
+    (delete-region (point) (point-max))
+    (insert "\n")
+    (let ((beg (point)))
+      (insert (mapconcat (lambda (file) (format "[[file:%s]]\n" (abbreviate-file-name file)))
+                         (familiar-ask--attached-images attached) "")
+              (familiar-ask--attached-block attached))
+      (familiar-ask--fold-blocks beg))
+    (goto-char (point-max))))
+
+(defun familiar-ask--fold-blocks (beg)
+  "Fold the blocks from BEG on: they're for the model, you know them."
+  (save-excursion
+    (goto-char beg)
+    (while (re-search-forward "^#\\+begin_\\(\\S-+\\)" nil t)
+      (let ((end (format "^#\\+end_%s" (regexp-quote (match-string 1)))))
+        (org-fold-hide-block-toggle t)
+        (re-search-forward end nil t)))))
 
 (defun familiar-ask-send-follow-up ()
   "Send the follow-up typed under the last prompt heading, from anywhere.
@@ -1005,6 +1214,9 @@ A click on it opens the menu too."
   "Make BUF a familiar-ask conversation."
   (with-current-buffer buf
     (unless (derived-mode-p 'org-mode) (org-mode))
+    ;; Among minor modes the one loaded last wins RET: evil-org's, or ours.
+    (when (fboundp 'evil-local-set-key)
+      (evil-local-set-key 'insert (kbd "RET") #'familiar-ask-ret))
     ;; The model's prose isn't yours to spell- or style-check.
     (dolist (mode '(jinx-mode flyspell-mode writegood-mode))
       (when (and (boundp mode) (symbol-value mode)) (funcall mode -1)))
@@ -1084,6 +1296,25 @@ A click on it opens the menu too."
 (defvar-local familiar-ask--follow-timer nil
   "The timer that lets the windows follow the pieces inserted since.")
 
+(defun familiar-ask--mend-heading ()
+  "Leave this conversation at its empty \"** \", for the next prompt.
+What tidies a file as it is saved (ws-butler, `require-final-newline')
+takes the space and adds a line: a follow-up typed there was no turn of
+its own, and the question before it was asked again."
+  (save-excursion
+    (goto-char (point-max))
+    (skip-chars-backward " \t\n")
+    (when (and (looking-back "^\\*\\*" (line-beginning-position))
+               (not (equal (buffer-substring-no-properties (point) (point-max)) " ")))
+      (let ((windows (seq-filter (lambda (w) (>= (window-point w) (point)))
+                                 (get-buffer-window-list nil nil t)))
+            (inhibit-read-only t))
+        ;; The file is as it was saved.
+        (with-silent-modifications
+          (delete-region (point) (point-max))
+          (insert " "))
+        (dolist (window windows) (set-window-point window (point-max)))))))
+
 (defun familiar-ask--after-response (_beg _end)
   "Save the conversation (next tick: after the converter flush below).
 gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
@@ -1108,6 +1339,7 @@ gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
                                                             "FAMILIAR_BACKEND")))))
                                (familiar-ask--agent-property "FAMILIAR_BACKEND" name))
                              (let ((save-silently t) (inhibit-message t)) (save-buffer))
+                             (familiar-ask--mend-heading)
                              (when (fboundp 'familiar-history-record)
                                (familiar-ask--history))
                              (unless (or familiar-ask--echo
@@ -1414,13 +1646,19 @@ colon: a model name (the current backend's first) or an agent."
   (let ((props (alist-get target familiar-handoff-targets))
         (buf (plist-get origin :buffer)))
     (funcall (plist-get props :send)
-             (if (buffer-live-p buf)
-                 (concat prompt "\n\n"
-                         (with-current-buffer buf
-                           (save-excursion
-                             (goto-char (or (plist-get origin :point) (point)))
-                             (familiar-handoff-context))))
-               prompt))
+             (concat prompt (familiar-ask--attached-text origin)
+                     (when-let* ((text (plist-get origin :region-text)))
+                       (format "\n\nSelected, a rectangle:\n```\n%s\n```" text))
+                     (when (buffer-live-p buf)
+                       (concat "\n\n"
+                               (with-current-buffer buf
+                                 ;; A selection taken out of the prompt.
+                                 (let ((mark-active (and mark-active
+                                                         (or (plist-get origin :region)
+                                                             (not (plist-get origin :region-token))))))
+                                   (save-excursion
+                                     (goto-char (or (plist-get origin :point) (point)))
+                                     (familiar-handoff-context))))))))
     (message "familiar: asked %s" target)))
 
 ;;;; @agent: the coding agent answers, on the subscription
@@ -1512,11 +1750,19 @@ As (TEXT . MODEL).  gptel takes these words out itself (they are its
 presets); an agent's prompt goes past gptel."
   (let (model)
     (dolist (tier familiar-models)
-      (let ((re (format "\\(?:^\\|[ \t]+\\)@%s\\b" (regexp-quote (symbol-name (car tier))))))
-        (when (string-match-p re prompt)
-          (setq model (cdr tier)
-                prompt (replace-regexp-in-string re "" prompt)))))
+      (pcase-let ((`(,text . ,found) (familiar-ask--take-word (symbol-name (car tier)) prompt)))
+        (when found (setq model (cdr tier) prompt text))))
     (cons (string-trim prompt) model)))
+
+(defun familiar-ask--take-word (word prompt)
+  "PROMPT without @WORD, and whether it was there: (TEXT . FOUND).
+@WORD/x and @WORD.x are files, not the word."
+  (let* (found
+         (text (replace-regexp-in-string
+                (format "\\(?:^\\|[ \t]+\\)@%s\\b\\([/.#][[:alnum:]_]\\)?" (regexp-quote word))
+                (lambda (match) (if (match-string 1 match) match (setq found t) ""))
+                prompt t t)))
+    (cons text found)))
 
 (defun familiar-ask--agent-property (name &optional value)
   "The conversation file's property NAME; with VALUE, set it.
@@ -2026,7 +2272,8 @@ bold word, so an answer beginning \"**Sum:** 8\" read \"**Sum:* 8\"."
 PROMPT is what the user asked (the turn's heading and text are in BUF
 already); EXTRA goes with it (the context block).  MODEL answers, nil: the
 conversation's.  RETRIED: a second try, after the session to resume was gone.
-IMAGES are files it is shown with the question."
+IMAGES are the attachments, as `familiar-agent-prompt' takes them: files of
+images, and what the question names."
   (require 'familiar-agent)
   (unless (familiar-agent-available-p)
     (user-error "No coding agent to ask (is Claude Code installed?); @api asks the API"))
@@ -2043,9 +2290,9 @@ IMAGES are files it is shown with the question."
                           (format "The conversation so far, which you are continuing \
 (what the assistant said may have come from another model):\n\n%s\n\n---\n\n" unseen))
                         prompt
-                        (when images
+                        (when-let* ((files (familiar-agent-images images)))
                           (format "\n\nAttached, in this order: %s"
-                                  (mapconcat #'abbreviate-file-name images ", ")))
+                                  (mapconcat #'abbreviate-file-name files ", ")))
                         (when extra (concat "\n\n" extra))))
                  (inhibit-read-only t))
       (setq familiar-ask--backend 'agent
@@ -2548,7 +2795,9 @@ holds text)."
     (with-current-buffer buf
       (save-excursion
         (goto-char (plist-get origin :point))
-        (cond (replace (if region (list (car region) (cdr region) nil)
+        (cond ((and replace (plist-get origin :region-text))
+               (user-error "@replace can't write into a rectangle"))
+              (replace (if region (list (car region) (cdr region) nil)
                          (user-error "@replace needs a region")))
               (region (list (cdr region) (cdr region) nil))
               ((not (memq (bound-and-true-p evil-state) '(normal motion visual)))
@@ -2594,6 +2843,7 @@ replaced text with it)."
          (buf (plist-get origin :buffer))
          (place (familiar-ask--inline-place origin replace))
          (request (concat (familiar-ask--inline-excerpt origin place replace)
+                          (familiar-ask--attached-text origin)
                           "\n\nWhat to write: " prompt))
          start end deleted)
     (with-current-buffer buf
@@ -2758,41 +3008,117 @@ From the minibuffer, for the buffer the prompt is about."
             (mapcan (lambda (f) (copy-sequence (funcall f))) familiar-ask-keyword-functions))))
 
 (defun familiar-ask--keywords-capf ()
-  "Complete @keywords and @presets in the prompt."
+  "Complete @keywords, @presets and the project's files in the prompt."
   (if (looking-back "@model:\\S-*" (line-beginning-position))
       (familiar-ask--model-capf)
-    (when (looking-back "@\\([[:alnum:]-]*\\)" (line-beginning-position))
+    (when (looking-back "@\\([[:alnum:]_-][^] \t\n\"@:]*\\|\\)" (line-beginning-position))
       ;; The start first: collecting the keywords searches too.
       (let* ((start (match-beginning 1))
-             (cands (append (familiar-ask--all-keywords)
+             (words (append (familiar-ask--all-keywords)
                             (mapcar (lambda (p)
                                       (cons (symbol-name (car p))
                                             (or (plist-get (cdr p) :description) "")))
-                                    gptel--known-presets))))
-        (list start (point) (mapcar #'car cands)
+                                    gptel--known-presets)))
+             (files (familiar-mention-project-files default-directory))
+             (all (append (mapcar #'car words) files))
+             (quote-name (familiar-mention--quote-h start)))
+        (list start (point)
+              (lambda (string pred action)
+                (if (eq action 'metadata)
+                    `(metadata (category . familiar-mention)
+                               ;; The words first, then the files.
+                               (display-sort-function . identity)
+                               (cycle-sort-function . identity)
+                               (group-function
+                                . ,(lambda (name transform)
+                                     (cond (transform name) ((assoc name words) "Modifiers")
+                                           (t "Project files")))))
+                  (complete-with-action action all string pred)))
               :annotation-function
-              (lambda (c) (concat "  " (cdr (assoc c cands))))
-              :company-kind (lambda (_) 'keyword)
+              (lambda (c) (if-let* ((word (assoc c words))) (concat "  " (cdr word)) ""))
+              :company-kind (lambda (c) (if (assoc c words) 'keyword 'file))
+              :exit-function (lambda (name status)
+                               (unless (assoc name words) (funcall quote-name name status)))
               :exclusive 'no)))))
 
 (defun familiar-ask--keywords (prompt)
   "PROMPT without its @keywords, and the keywords: (TEXT . SYMBOLS)."
   (let (found)
     (dolist (kw (familiar-ask--all-keywords))
-      (let ((re (format "\\(?:^\\|[ \t]+\\)@%s\\b" (regexp-quote (car kw)))))
-        (when (string-match-p re prompt)
+      (pcase-let ((`(,text . ,there) (familiar-ask--take-word (car kw) prompt)))
+        (when there
           (push (intern (car kw)) found)
-          (setq prompt (replace-regexp-in-string re "" prompt)))))
+          (setq prompt text))))
     (cons (string-trim prompt) found)))
 
 (defvar-local familiar-ask--prompt-p nil "Non-nil in the minibuffer reading a prompt.")
+
+;; The selection, as the prompt shows it.
+
+(defvar-local familiar-ask--token nil
+  "What stands for the selection in this prompt, or nil.")
+
+(defvar-local familiar-ask--token-overlay nil
+  "Where `familiar-ask--token' is in this prompt, or nil when it isn't.")
+
+(defconst familiar-ask--history-commands
+  '(previous-history-element next-history-element
+    previous-line-or-history-element next-line-or-history-element
+    previous-matching-history-element next-matching-history-element
+    previous-complete-history-element next-complete-history-element
+    familiar-ask-pick-history familiar-ask-edit-previous familiar-ask-edit-next)
+  "Commands that put an earlier prompt in place of this one.")
+
+(defun familiar-ask--token-find ()
+  "Note where the selection's token is in this prompt."
+  (setq familiar-ask--token-overlay
+        (save-excursion
+          (goto-char (minibuffer-prompt-end))
+          (when (search-forward familiar-ask--token nil t)
+            (make-overlay (match-beginning 0) (match-end 0) nil t nil)))))
+
+(defun familiar-ask--token-h ()
+  "After a command: keep the selection's token whole, or take it out.
+Deleted into from its end it goes at once, like one character.  An earlier
+prompt from the history gets it if it was there before."
+  (when familiar-ask--token
+    (let* ((ov familiar-ask--token-overlay)
+           (text (and ov (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)))))
+      (unless (equal text familiar-ask--token)
+        (when ov
+          (setq familiar-ask--token-overlay nil)
+          (let ((beg (overlay-start ov)) (end (overlay-end ov)))
+            (delete-overlay ov)
+            (cond ((memq this-command familiar-ask--history-commands)
+                   (save-excursion
+                     (goto-char (minibuffer-prompt-end))
+                     (unless (looking-at-p (regexp-quote familiar-ask--token))
+                       (insert familiar-ask--token " ")))
+                   ;; At the start of an empty prompt: after it.
+                   (when (= (point) (minibuffer-prompt-end)) (goto-char (point-max))))
+                  ((and (not (string-empty-p text)) (string-prefix-p text familiar-ask--token))
+                   (delete-region beg (min (point-max) (+ end (if (eq (char-after end) ?\s) 1 0))))))))
+        (familiar-ask--token-find)))))
+
+(defun familiar-ask--token-setup (token)
+  "Let TOKEN stand for the selection in this prompt."
+  (setq familiar-ask--token token)
+  (when token
+    (familiar-ask--token-find)
+    (add-hook 'post-command-hook #'familiar-ask--token-h nil t)))
+
+(defun familiar-ask--with-token (token text)
+  "TEXT, or nil, with TOKEN, or nil, in front."
+  (if token (concat token " " (familiar-ask--without-token (or text "") token)) text))
 
 (defun familiar-ask--keep-prompt-h ()
   "Keep the prompt in `familiar-ask-history' however its minibuffer closes.
 Sent prompts were kept anyway; abandoned ones (\\[keyboard-quit]) were lost.
 A prompt equal to the newest one isn't added again (`add-to-history')."
   (when familiar-ask--prompt-p
-    (let ((text (string-trim (minibuffer-contents-no-properties))))
+    ;; The selection's token is this prompt's own.
+    (let ((text (familiar-ask--without-token
+                 (string-trim (minibuffer-contents-no-properties)) familiar-ask--token)))
       (unless (string-empty-p text)
         (add-to-history 'familiar-ask-history text)))))
 (add-hook 'minibuffer-exit-hook #'familiar-ask--keep-prompt-h)
@@ -2826,62 +3152,103 @@ Kept, @replace with a region active would overwrite it unasked."
         (start 0) found)
     (while (string-match familiar-ask--modifier-re prompt start)
       (setq start (match-end 0))
-      (when (member (match-string 2 prompt) names)
+      (when (and (member (match-string 2 prompt) names)
+                 ;; @echo/x and @echo.el are files.
+                 (not (eql (string-match-p "[/.#][[:alnum:]_]" prompt start) start)))
         (push (match-string 1 prompt) found)))
     (delete-dups (nreverse found))))
 
-;; @words the prompt understands stand out as you type them.
+;; @words the prompt understands stand out as you type them, and what it names.
 (defvar-local familiar-ask--modifier-overlays nil)
-(defvar-local familiar-ask--names nil
-  "`familiar-ask--modifier-names' when the prompt opened: not per keystroke.")
+
+(defun familiar-ask--highlight-mentions ()
+  "Show what the prompt names in the faces of familiar-mention.el.
+Return their places, (BEG . END)."
+  (let ((from (minibuffer-prompt-end)) places)
+    (dolist (mention (familiar-ask--mentions (buffer-substring-no-properties from (point-max))
+                                             default-directory familiar-ask--token))
+      (let ((beg (+ from (plist-get mention :beg))) (end (+ from (plist-get mention :end))))
+        (push (cons beg end) places)
+        ;; A name still being typed isn't wrong yet.
+        (unless (and (eq (plist-get mention :kind) 'missing) (= end (point)))
+          (let ((ov (make-overlay beg end)))
+            (overlay-put ov 'face (familiar-mention-face mention))
+            ;; Over what a spell checker thinks of a path.
+            (overlay-put ov 'priority 10)
+            (overlay-put ov 'help-echo (lambda (&rest _) (familiar-mention-help mention)))
+            (push ov familiar-ask--modifier-overlays)))))
+    places))
 
 (defun familiar-ask--highlight-modifiers (&rest _)
-  "Show the known @modifiers in the prompt in `font-lock-keyword-face'."
+  "Show the known @modifiers in the prompt in `font-lock-keyword-face'.
+What it names (files, the selection) in faces of its own."
   (mapc #'delete-overlay familiar-ask--modifier-overlays)
   (setq familiar-ask--modifier-overlays nil)
-  (let ((names (or familiar-ask--names (familiar-ask--modifier-names))))
+  (let ((names (or familiar-ask--names (familiar-ask--modifier-names)))
+        (places (save-match-data (familiar-ask--highlight-mentions))))
     (save-excursion
       (save-restriction
         ;; The prompt's text alone: its first @word is at ^.
         (narrow-to-region (minibuffer-prompt-end) (point-max))
         (goto-char (point-min))
         (while (re-search-forward familiar-ask--modifier-re nil t)
-          (when (or (member (match-string 2) names) (equal (match-string 2) "p"))
+          (when (and (or (member (match-string 2) names) (equal (match-string 2) "p"))
+                     (not (looking-at-p "[/.#][[:alnum:]_]"))
+                     (not (seq-some (lambda (p) (< (1- (car p)) (match-beginning 1) (cdr p))) places)))
             (let ((ov (make-overlay (match-beginning 1) (match-end 1))))
               (overlay-put ov 'face 'font-lock-keyword-face)
               (push ov familiar-ask--modifier-overlays))))))))
 
-(defun familiar-ask--read (&optional model)
+(defun familiar-ask--read-about (origin &optional model)
+  "Read a prompt about ORIGIN (`familiar-ask--typed-origin'): (PROMPT . ORIGIN).
+ORIGIN then has what the prompt names.  MODEL as for `familiar-ask--read'."
+  (let ((prompt (familiar-ask--read model (plist-get origin :region-token))))
+    (cons prompt (familiar-ask--settle origin prompt))))
+
+(defun familiar-ask--read (&optional model token)
   "Read a prompt, with history and @keyword completion.
 MODEL, a name, is shown as who answers instead of the tier's model; a
-remembered @model doesn't come back then (it would win over MODEL)."
+remembered @model doesn't come back then (it would win over MODEL).
+TOKEN stands for the selection, at the prompt's start."
   (minibuffer-with-setup-hook
       (lambda ()
         (use-local-map (make-composed-keymap familiar-ask-minibuffer-map (current-local-map)))
         (add-hook 'completion-at-point-functions #'familiar-ask--keywords-capf nil t)
+        (add-hook 'completion-at-point-functions #'familiar-mention-capf nil t)
         (dolist (capf (reverse familiar-ask-prompt-capfs))
           (add-hook 'completion-at-point-functions capf 50 t))
         (setq-local familiar-ask--prompt-p t)
         (setq-local familiar-ask--names (familiar-ask--modifier-names))
+        (familiar-ask--token-setup token)
         (add-hook 'after-change-functions #'familiar-ask--highlight-modifiers nil t)
         (familiar-ask--highlight-modifiers)
         (run-hooks 'familiar-ask-prompt-setup-hook))
-    (prog1 (read-string (format "Ask (%s%s): "
+    (let ((prompt
+           (read-string (format "Ask (%s%s): "
                                 (or model (alist-get familiar-ask-tier familiar-models))
                                 ;; Who answers when the prompt doesn't say.
                                 (if (eq familiar-ask-backend 'agent) ", agent" ""))
-                        (prog1 (or familiar-ask--draft
-                                   (when-let* (((and familiar-ask-remember-modifiers))
-                                               (kept (if model
-                                                         (seq-remove (lambda (m) (string-prefix-p "@model" m))
-                                                                     familiar-ask-modifiers)
-                                                       familiar-ask-modifiers)))
-                                     (concat (string-join kept " ") " ")))
+                        (prog1 (if familiar-ask--draft
+                                   (familiar-ask--with-token token familiar-ask--draft)
+                                 (when-let* ((words (append
+                                                     (and familiar-ask-remember-modifiers
+                                                          (if model
+                                                              (seq-remove (lambda (m) (string-prefix-p "@model" m))
+                                                                          familiar-ask-modifiers)
+                                                            familiar-ask-modifiers))
+                                                     ;; Next to the cursor: DEL takes it out.
+                                                     (and token (list token)))))
+                                   (concat (string-join words " ") " ")))
                           (setq familiar-ask--draft nil))
-                        'familiar-ask-history)
+                        'familiar-ask-history)))
+      ;; `read-string' kept it with the token, `familiar-ask--keep-prompt-h'
+      ;; without.
+      (unless (equal prompt (familiar-ask--without-token prompt token))
+        (setq familiar-ask-history (delete prompt familiar-ask-history)))
       (when (bound-and-true-p savehist-mode)
         (add-to-list 'savehist-additional-variables 'familiar-ask-history)
-        (add-to-list 'savehist-additional-variables 'familiar-ask-modifiers)))))
+        (add-to-list 'savehist-additional-variables 'familiar-ask-modifiers))
+      prompt)))
 
 (defun familiar-ask--prefix-model (arg)
   "Who answers, from the prefix ARG of \\[familiar-ask]: (BACKEND . MODEL) or nil.
@@ -2905,22 +3272,28 @@ echo area, without a window.
 ORIGIN is where it was asked from (`familiar-ask--capture'); from Lisp it
 defaults to here and now.  It used to fall back to the last interactive
 ask's, which could be another buffer minutes ago.  MODEL, (BACKEND .
-MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
+MODEL) or (agent . TARGET), answers unless PROMPT has an @model.
+Files, lines of them and headings that you name with @ (see
+familiar-mention.el) go along; so does the selection, which the prompt
+starts with, unless you delete it there."
   (interactive
-   (let* ((origin (familiar-ask--capture))
-          (model (familiar-ask--prefix-model current-prefix-arg)))
-     (setq familiar-ask--origin origin)   ; for C-c ' (`familiar-ask-edit-prompt')
-     (list (let ((p (familiar-ask--read (and model (format "%s" (cdr model))))))
-             (setq familiar-ask-modifiers (familiar-ask--modifiers p))
-             p)
+   (pcase-let* ((model (familiar-ask--prefix-model current-prefix-arg))
+                (`(,prompt . ,origin) (familiar-ask--read-about
+                                       (familiar-ask--typed-origin)
+                                       (and model (format "%s" (cdr model))))))
+     (setq familiar-ask-modifiers (familiar-ask--modifiers prompt))
+     (list prompt
            (and (equal current-prefix-arg '(4)) (if familiar-ask-follow-up t 'follow-up))
            origin model)))
-  (pcase-let* ((`(,prompt . ,spec) (familiar-ask--model-spec prompt))
+  (pcase-let* ((names (plist-get origin :mentions))
+               (`(,prompt . ,spec) (familiar-ask--model-spec (familiar-ask--mask prompt names)))
                (`(,prompt . ,effort) (familiar-ask--take-effort prompt))
                (familiar-ask--turn-effort (or effort familiar-ask--turn-effort))
                (`(,prompt . ,keywords) (familiar-ask--keywords prompt))
-               (keywords (remq 'effort keywords)))
-    (when (string-blank-p prompt) (user-error "Empty prompt"))
+               (keywords (remq 'effort keywords))
+               (bare (familiar-ask--without-token (familiar-ask--unmask prompt names)
+                                                  (plist-get origin :region-token))))
+    (when (string-blank-p bare) (user-error "Empty prompt"))
     ;; @model:NAME and a tier preset (@fast/@smart/@deep) clash: the preset
     ;; overrides the model gptel-side.  Error early instead of silently wrong.
     (when (and spec (not (eq spec t)))
@@ -2931,8 +3304,11 @@ MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
           (user-error "@model:%s and @%s conflict — @%s would override the model; drop one"
                       spec tier tier))))
     (if (memq 'transient keywords)
-        (familiar-ask--transient prompt (or origin (familiar-ask--capture)) keywords spec)
-      (let* ((follow (cond ((memq 'new keywords) nil)
+        ;; With the token: it can still be deleted there.
+        (familiar-ask--transient (familiar-ask--unmask prompt names)
+                                 (or origin (familiar-ask--capture)) keywords spec)
+      (let* ((prompt bare)
+             (follow (cond ((memq 'new keywords) nil)
                            ((memq 'follow-up keywords) t)
                            ((eq fresh t) nil)
                            ((eq fresh 'follow-up) t)
@@ -2947,17 +3323,19 @@ MODEL) or (agent . TARGET), answers unless PROMPT has an @model."
              (backend (familiar-ask--backend-for keywords model current)))
         (when (and effort (not (eq backend 'agent)))
           (message "✦ familiar: @effort is the agent's; over the API the model thinks as set up"))
-        (cond
-         ;; @model:agent-shell and the like: handed to a running agent's own
-         ;; window, which answers there.
-         ((eq (car model) 'agent)
-          (familiar-ask--hand-off prompt (cdr model) origin))
-         ((or (memq 'inline keywords) (memq 'replace keywords))
-          (familiar-ask--inline prompt origin (memq 'replace keywords) model backend))
-         (t
-          (familiar-ask--send
-           (if echo (concat prompt "\n\n" familiar-ask--echo-instruction) prompt)
-           follow echo origin keywords model backend)))))))
+        (prog1
+            (cond
+             ;; @model:agent-shell and the like: handed to a running agent's own
+             ;; window, which answers there.
+             ((eq (car model) 'agent)
+              (familiar-ask--hand-off prompt (cdr model) origin))
+             ((or (memq 'inline keywords) (memq 'replace keywords))
+              (familiar-ask--inline prompt origin (memq 'replace keywords) model backend))
+             (t
+              (familiar-ask--send
+               (if echo (concat prompt "\n\n" familiar-ask--echo-instruction) prompt)
+               follow echo origin keywords model backend)))
+          (familiar-ask--say-attached (plist-get origin :attached)))))))
 
 (defun familiar-ask--show (buf win)
   "Display BUF, from WIN when it's still there, unless BUF is on screen.
@@ -2999,6 +3377,7 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
          (prompt (if agent (car tier) prompt))
          (context (familiar-ask--context origin))
          (images (and (> familiar-ask-images 0) (familiar-ask--images prompt origin)))
+         (attached (plist-get origin :attached))
          (buf (if (and follow (get-buffer familiar-ask--buffer-name))
                   (get-buffer familiar-ask--buffer-name)
                 (familiar-ask--new-buffer))))
@@ -3021,14 +3400,11 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
                 ;; API's model (`gptel-track-media'), and you see what went.
                 (mapconcat (lambda (file) (format "[[file:%s]]\n" (abbreviate-file-name file)))
                            images "")
+                (familiar-ask--attached-block attached)
                 context "\n")
-        ;; Blocks folded: the context, a library prompt's instructions
-        ;; (familiar-prompts.el); they're for the model, you know them.
-        (save-excursion
-          (goto-char turn)
-          (while (re-search-forward "^#\\+begin_" nil t)
-            (org-fold-hide-block-toggle t)
-            (re-search-forward "^#\\+end_" nil t))))
+        ;; Blocks folded: the context, what the prompt names, a library
+        ;; prompt's instructions (familiar-prompts.el).
+        (familiar-ask--fold-blocks turn))
       (goto-char (point-max)))
     (with-current-buffer buf (setq familiar-ask--echo echo))
     (if echo
@@ -3053,7 +3429,7 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
         (if agent
             (familiar-ask--agent-send buf prompt
                                       (familiar-ask--agent-model model (cdr tier))
-                                      context nil images)
+                                      context nil (append images attached))
           (setq familiar-ask--backend 'api)
           (when images (setq-local gptel-track-media t))
           (goto-char (point-max))
@@ -3067,7 +3443,9 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
       (consult-history familiar-ask-history)
     (let ((pick (completing-read "Earlier prompt: " familiar-ask-history nil t)))
       (delete-minibuffer-contents)
-      (insert pick))))
+      (insert pick)))
+  ;; The picking had commands of its own: `familiar-ask--token-h' looks.
+  (setq this-command 'familiar-ask-pick-history))
 
 
 ;;;###autoload
@@ -3075,9 +3453,8 @@ PROMPT, FOLLOW, ECHO, ORIGIN, KEYWORDS, MODEL and BACKEND are its."
   "Ask PROMPT in a fresh conversation.
 ORIGIN is where it was asked from, as `familiar-ask--capture' describes."
   (interactive
-   (let ((origin (familiar-ask--capture)))
-     (setq familiar-ask--origin origin)
-     (list (familiar-ask--read) origin)))
+   (pcase-let ((`(,prompt . ,origin) (familiar-ask--read-about (familiar-ask--typed-origin))))
+     (list prompt origin)))
   (familiar-ask prompt t origin))
 
 ;;;###autoload
@@ -3088,9 +3465,8 @@ is asked when the answer is complete (`familiar-ask-queue' shows what
 waits).  ORIGIN is where it was asked from, as `familiar-ask--capture'
 describes."
   (interactive
-   (let ((origin (familiar-ask--capture)))
-     (setq familiar-ask--origin origin)
-     (list (familiar-ask--read) origin)))
+   (pcase-let ((`(,prompt . ,origin) (familiar-ask--read-about (familiar-ask--typed-origin))))
+     (list prompt origin)))
   (familiar-ask prompt 'follow-up origin))
 
 ;;;; Editing a prompt in a buffer
@@ -3129,12 +3505,15 @@ in the minibuffer."
                           "\\[familiar-ask-edit-send] send · \\[familiar-ask-edit-keep] keep · \\[familiar-ask-edit-discard] discard · \\[familiar-ask-edit-previous]/\\[familiar-ask-edit-next] history")))))
     (format " ✦ Ask%s%s   %s"
             (if (buffer-live-p buf) (format " about %s" (buffer-name buf)) "")
-            (if region (format " (region, %d chars)" (- (cdr region) (car region))) "")
+            (if (and region (or familiar-ask--token-overlay (not familiar-ask--token)))
+                (format " (region, %d chars)" (- (cdr region) (car region)))
+              "")
             keys)))
 
 (defun familiar-ask--open-editor (text)
   "Open the prompt buffer with TEXT, asking about `familiar-ask--origin'."
-  (let ((origin-buf (plist-get familiar-ask--origin :buffer)))
+  (let ((origin-buf (plist-get familiar-ask--origin :buffer))
+        (token (plist-get familiar-ask--origin :region-token)))
     (pop-to-buffer (get-buffer-create "*familiar-ask prompt*"))
     (erase-buffer)
     (org-mode)
@@ -3144,17 +3523,24 @@ in the minibuffer."
     (insert (or text ""))
     (familiar-ask-edit-mode 1)
     (add-hook 'completion-at-point-functions #'familiar-ask--keywords-capf nil t)
+    (add-hook 'completion-at-point-functions #'familiar-mention-capf nil t)
     (dolist (capf (reverse familiar-ask-prompt-capfs))
       (add-hook 'completion-at-point-functions capf 50 t))
     (setq-local familiar-ask--history-index -1)
+    (setq-local familiar-ask--names (familiar-ask--modifier-names))
+    (familiar-ask--token-setup token)
+    (add-hook 'after-change-functions #'familiar-ask--highlight-modifiers nil t)
+    (familiar-ask--highlight-modifiers)
     (when (fboundp 'evil-insert-state) (evil-insert-state))))
 
 ;;;###autoload
 (defun familiar-ask-compose ()
   "Write a prompt in a buffer right away (multi-line), about where you are."
   (interactive)
-  (setq familiar-ask--origin (familiar-ask--capture))
-  (familiar-ask--open-editor (prog1 familiar-ask--draft (setq familiar-ask--draft nil))))
+  (familiar-ask--typed-origin)
+  (familiar-ask--open-editor
+   (familiar-ask--with-token (plist-get familiar-ask--origin :region-token)
+                             (prog1 familiar-ask--draft (setq familiar-ask--draft nil)))))
 
 (defun familiar-ask-edit-prompt ()
   "Move the prompt being typed into a buffer, like `org-edit-special'."
@@ -3187,7 +3573,7 @@ in the minibuffer."
 (defun familiar-ask-edit-discard ()
   "Close the prompt buffer without sending; the text stays in the history."
   (interactive)
-  (let ((text (string-trim (buffer-string))))
+  (let ((text (familiar-ask--without-token (string-trim (buffer-string)) familiar-ask--token)))
     (unless (string-empty-p text) (add-to-history 'familiar-ask-history text))
     (setq familiar-ask--draft nil)
     (quit-window t)
@@ -3196,19 +3582,21 @@ in the minibuffer."
 (defun familiar-ask-edit-send ()
   "Send the prompt in this buffer, along with its major mode."
   (interactive)
-  (let ((text (string-trim (buffer-string)))
-        (mode major-mode))
+  (let* ((text (string-trim (buffer-string)))
+         (mode major-mode)
+         ;; Where the prompt was started, not this prompt buffer.
+         (origin (familiar-ask--settle familiar-ask--origin text)))
     (setq familiar-ask--draft nil)
-    (add-to-history 'familiar-ask-history text)
+    (add-to-history 'familiar-ask-history (familiar-ask--without-token text familiar-ask--token))
     (setq familiar-ask-modifiers (familiar-ask--modifiers text))
     (quit-window t)
-    ;; Where the prompt was started, not this prompt buffer.
-    (familiar-ask (format "%s\n\n(Prompt written in %s.)" text mode) nil familiar-ask--origin)))
+    (familiar-ask (format "%s\n\n(Prompt written in %s.)" text mode) nil origin)))
 
 (defun familiar-ask-edit-keep ()
   "Close the prompt buffer, keeping its text for the next `familiar-ask'."
   (interactive)
-  (setq familiar-ask--draft (string-trim (buffer-string)))
+  (setq familiar-ask--draft (familiar-ask--without-token (string-trim (buffer-string))
+                                                         familiar-ask--token))
   (quit-window t)
   (message "Prompt kept; M-ß brings it back"))
 

@@ -232,20 +232,42 @@ A failure ends the session, saying it could not WHAT."
           :cached (or (map-elt usage 'cachedReadTokens) 0)
           :written (or (map-elt usage 'cachedWriteTokens) 0))))
 
+(defun familiar-agent-acp--blocks (session text attachments)
+  "The content blocks of a prompt to SESSION's agent: TEXT and ATTACHMENTS.
+Text that goes along is embedded as the file it is of, where the agent takes
+that; else a whole file is linked, and the rest written into the text.  The
+protocol has no place for a range of lines: the text says it."
+  (let ((embeds (eq t (map-nested-elt (familiar-agent-acp--get session 'agent)
+                                      '(agentCapabilities promptCapabilities embeddedContext))))
+        blocks)
+    (dolist (part attachments)
+      (if (stringp part)
+          (pcase-let ((`(,mime . ,data) (familiar-agent-image part)))
+            (push `((type . "image") (mimeType . ,mime) (data . ,data)) blocks))
+        (let* ((file (plist-get part :file))
+               (uri (and file (plist-get part :text) (not (file-remote-p file))
+                         (not (file-directory-p file))
+                         (concat "file://" (url-hexify-string file url-path-allowed-chars))))
+               (apart (cond ((not uri) nil)
+                            (embeds `((type . "resource")
+                                      (resource . ((uri . ,uri) (mimeType . "text/plain")
+                                                   (text . ,(plist-get part :text))))))
+                            ((plist-get part :whole)
+                             `((type . "resource_link") (uri . ,uri)
+                               (name . ,(file-name-nondirectory file)))))))
+          (setq text (concat text "\n\n" (familiar-agent-attachment-text part apart)))
+          (when apart (push apart blocks)))))
+    (cons `((type . "text") (text . ,text)) (nreverse blocks))))
+
 (defun familiar-agent-acp--prompt (session text &optional images)
-  "Send TEXT with IMAGES (files) as SESSION's prompt; its answer ends the turn."
+  "Send TEXT with IMAGES (attachments) as SESSION's prompt.
+Its answer ends the turn."
   (let ((cost-before (or (familiar-agent-acp--get session 'cost) 0)))
     (acp-send-request
      :client (familiar-agent-acp--get session 'client)
      :request (acp-make-session-prompt-request
                :session-id (familiar-agent-session-id session)
-               :prompt (cons `((type . "text") (text . ,text))
-                             (mapcar (lambda (file)
-                                       (pcase-let ((`(,mime . ,data)
-                                                    (familiar-agent-image file)))
-                                         `((type . "image") (mimeType . ,mime)
-                                           (data . ,data))))
-                                     images)))
+               :prompt (familiar-agent-acp--blocks session text images))
      :on-success
      (lambda (result)
        (let* ((reason (map-elt result 'stopReason))

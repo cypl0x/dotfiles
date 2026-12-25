@@ -14,15 +14,14 @@ EL := $(wildcard *.el)
 .PHONY: test compile melpa info clean
 
 test:
-	$(EMACS) -Q --batch $(LOAD_PATH) -l test/familiar-test-helper.el \
+	EMACS="$(EMACS)" test/parallel.sh $(LOAD_PATH) -l test/familiar-test-helper.el \
 	  -l test/familiar-test.el -l test/familiar-ask-test.el \
 	  -l test/familiar-agent-test.el -l test/familiar-ask-agent-test.el \
 	  -l test/familiar-agent-tools-test.el -l test/familiar-menu-test.el \
 	  -l test/familiar-magit-test.el -l test/familiar-agent-acp-test.el \
 	  -l test/familiar-babel-test.el -l test/familiar-mcp-rpc-test.el \
 	  -l test/familiar-mcp-org-test.el \
-	  -l test/familiar-trace-test.el \
-	  -f ert-run-tests-batch-and-exit
+	  -l test/familiar-trace-test.el -l test/familiar-mention-test.el
 
 compile:
 	$(EMACS) -Q --batch $(LOAD_PATH) -l test/familiar-test-helper.el \

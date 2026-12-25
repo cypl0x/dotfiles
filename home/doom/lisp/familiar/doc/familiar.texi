@@ -59,6 +59,7 @@ Installation
 Asking
 
 * What goes along::
+* Naming files in the prompt::
 * Words in the prompt::
 * The conversation::
 * While an answer is written::
@@ -201,6 +202,7 @@ minibuffer included.
 
 @menu
 * What goes along::
+* Naming files in the prompt::
 * Words in the prompt::
 * The conversation::
 * While an answer is written::
@@ -225,6 +227,50 @@ jpg@comma{} gif@comma{} webp).  They are listed under the question as links@comm
 what went.  The agent gets them with the question; the API's model through
 gptel (@samp{gptel-track-media})@comma{} if it reads images.  The agent can also open an
 image itself with the tool @samp{view_image}.
+
+@node Naming files in the prompt
+@section Naming files in the prompt
+
+What the prompt names with @samp{@@} goes along with it@comma{} as it is when you send it:
+
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem You type
+@tab What goes along
+@item @samp{@@~/notes.org} @samp{@@./rel} @samp{@@/abs}
+@tab the file; an open buffer's text wins over the disk
+@item @samp{@@src/main.c}
+@tab a file beside the buffer's@comma{} or in the project's root
+@item @samp{@@FILE:10-20} @samp{@@FILE:10} @samp{@@FILE#L10-20}
+@tab those lines
+@item @samp{@@FILE::*Heading} @samp{::#custom-id} @samp{::text} @samp{::/regexp/}
+@tab the subtree@comma{} or the paragraph found
+@item @samp{@@"My notes.org":3-8} @samp{@@"My notes.org::*Two words"}
+@tab names with spaces
+@item @samp{@@~/src/}
+@tab a directory's listing
+@item @samp{@@*Messages*:10-20}
+@tab a buffer without a file
+@item @samp{[[file:notes.org::*Heading]]} @samp{[[id:…]]} @samp{@@id:UUID}
+@tab Org's links@comma{} an entry by its ID
+@item @samp{@@/ssh:host:/etc/hosts}
+@tab a remote file
+@end multitable
+
+Paths@comma{} headings@comma{} the project's files and Org-roam's nodes (after @samp{@@id:}@comma{} by
+title) complete as you type.  A name that stands for something is
+highlighted; one that names no file is shown as a warning.  @samp{@@./fast} is the
+file where @samp{@@fast} is the word.  Names in text that you did not type (a
+buffer@comma{} an answer@comma{} a source block) stand for nothing.
+
+The selection is such a name: with one active@comma{} the prompt starts with
+@samp{@@FILE:FROM-TO} (or @samp{@@region}) in the region's colour.  @samp{DEL} after it takes it
+out whole@comma{} and the question goes out as if nothing were selected.
+
+The conversation shows what went along in a folded block under the question.
+What can't be read@comma{} or was cut (@samp{familiar-mention-max-chars})@comma{} is said there
+and in the echo area.  A remote host gets @samp{familiar-mention-remote-timeout}
+seconds.  The API and Claude Code get the text with the question; an ACP agent
+gets it as embedded resources@comma{} or links to whole files@comma{} as it takes them.
 
 @node Words in the prompt
 @section Words in the prompt
@@ -1035,6 +1081,10 @@ A transport is a handful of methods on a symbol (@samp{familiar-agent.el}):
 (cl-defmethod familiar-agent-transport-stop ((_ (eql 'mine)) session) …)
 (cl-defmethod familiar-agent-transport-command ((_ (eql 'mine)) session) …)
 @end lisp
+
+@samp{images} are attachments: image files@comma{} and plists for the text of what the
+question names (see @samp{familiar-agent-prompt}); @samp{familiar-agent-attachments-text}
+writes those out after the prompt.
 
 The last is optional: the command line@comma{} for @samp{familiar-ask-inspect}.  So is
 @samp{familiar-agent-transport-forks-p}: non-nil if the session option @samp{:fork}

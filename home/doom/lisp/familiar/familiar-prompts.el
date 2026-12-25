@@ -188,7 +188,8 @@ answers in the conversation."
         (if (cdr names)
             (familiar-prompts--run-chain
              (butlast names)
-             (concat text "\n\n" (familiar-ask--context origin))
+             (concat text (familiar-ask--attached-text origin)
+                     "\n\n" (familiar-ask--context origin))
              origin send
              ;; The steps before the last run where the last one answers.
              (let ((words (cdr (familiar-ask--keywords text))))
