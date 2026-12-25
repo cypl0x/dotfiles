@@ -10,6 +10,7 @@
 ;;   /h1 /h2 /h3          heading of that level   /todo   TODO heading here
 ;;   /check /list /num    - [ ]   -   1.
 ;;   /date /time          today's timestamp (with the time)
+;;   /stamp               the time now, below this heading
 ;;   /schedule /deadline  planning for this entry
 ;;   /link /footnote /math /hr /props
 ;;
@@ -30,6 +31,7 @@
 (declare-function org-element-type "org-element-ast" (node &optional anonymous))
 (declare-function org-current-level "org" ())
 (declare-function org-set-property "org" (property value))
+(declare-function +org/stamp-heading "+org-power" (&optional renew))
 (defvar org-src-lang-modes)
 (defvar org-babel-load-languages)
 
@@ -65,6 +67,7 @@
     ("num"      "numbered item"    ,(lambda () (insert "1. ")))
     ("date"     "today"            ,(lambda () (org-insert-time-stamp nil)))
     ("time"     "now"              ,(lambda () (org-insert-time-stamp nil t)))
+    ("stamp"    "now, below this heading" +org/stamp-heading)
     ("schedule" "schedule this entry" ,(lambda () (org-schedule nil)))
     ("deadline" "deadline for this entry" ,(lambda () (org-deadline nil)))
     ("link"     "link"             org-insert-link)
@@ -161,7 +164,15 @@ the /: picking one inserts it)."
 
 (add-hook 'org-mode-hook
           (defun +org-slash-h ()
-            (add-hook 'completion-at-point-functions #'+org-slash-capf 60 t)))
+            ;; Before the words (+completion.el, depth 19): corfu shows the first
+            ;; that answers, and "/stam" got stamina, never /stamp.
+            (add-hook 'completion-at-point-functions #'+org-slash-capf 10 t)))
+;; Org buffers open already.
+(dolist (buffer (buffer-list))
+  (with-current-buffer buffer
+    (when (memq '+org-slash-capf (bound-and-true-p completion-at-point-functions))
+      (remove-hook 'completion-at-point-functions #'+org-slash-capf t)
+      (add-hook 'completion-at-point-functions #'+org-slash-capf 10 t))))
 
 (provide '+org-slash)
 ;;; +org-slash.el ends here

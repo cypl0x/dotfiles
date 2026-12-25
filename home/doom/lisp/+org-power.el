@@ -403,6 +403,44 @@ brackets behind a name."
        :desc "Org modern look"   "o" #'org-modern-mode
        :desc "Org pretty markup" "O" #'+org-pretty-mode))
 
+;;;; When this heading was written ─────────────────────────────────────────
+
+;; What the capture templates put under a heading, for one typed by hand:
+;; the time now, on the line below it.
+
+(declare-function org-back-to-heading "org" (&optional invisible-ok))
+(declare-function org-before-first-heading-p "org" ())
+(declare-function org-end-of-meta-data "org" (&optional full))
+(declare-function org-time-stamp-format "org" (&optional with-time inactive custom))
+
+(defun +org/stamp-heading (&optional renew)
+  "Put the time now, as an inactive timestamp, below this heading.
+It goes after planning lines and drawers; point stays where it is.  A
+heading that has one keeps it: with RENEW (\\[universal-argument]) it is set to now."
+  (interactive "P")
+  (when (org-before-first-heading-p) (user-error "Not under a heading"))
+  (let ((stamp (format-time-string (org-time-stamp-format t t))))
+    (save-excursion
+      (org-back-to-heading t)
+      (org-end-of-meta-data)
+      (unless (bolp) (insert "\n"))
+      (cond ((not (looking-at "[ \t]*\\(\\[[0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9][^]\n]*\\]\\)[ \t]*$"))
+             (insert stamp "\n")
+             (message "Stamped %s" stamp))
+            (renew
+             (let ((old (match-string-no-properties 1)))
+               (replace-match stamp t t nil 1)
+               (message "%s was %s" stamp old)))
+            (t (message "%s" (substitute-command-keys
+                              (format "It has %s; \\[universal-argument] first sets it to now"
+                                      (match-string-no-properties 1)))))))))
+
+;; C-c d while typing the heading; under Doom's dates, too.
+(map! :after org :map org-mode-map
+      "C-c d" #'+org/stamp-heading
+      :localleader
+      :desc "Now, below the heading" "d n" #'+org/stamp-heading)
+
 ;;;; Casual Org — what can be done here, as a menu ───────────────────────────
 
 ;; From the task list: a discoverable, context-sensitive Org transient.

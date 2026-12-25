@@ -2413,6 +2413,16 @@ findings stand, following the text; once saved it runs again."
 
 (load (expand-file-name "+org-slash" test-lisp-dir) nil t)
 
+(ert-deftest org-slash/commands-come-before-words ()
+  "Whichever hook ran first: corfu takes the first source that answers."
+  (with-temp-buffer
+    (add-hook 'completion-at-point-functions #'+completion-prose-roam-capf 19 t)
+    (let ((org-mode-hook (list (car (seq-filter (lambda (f) (string-match-p "slash" (format "%s" f)))
+                                                org-mode-hook)))))
+      (run-hooks 'org-mode-hook))
+    (should (memq '+completion-prose-roam-capf
+                  (memq '+org-slash-capf completion-at-point-functions)))))
+
 (ert-deftest org-slash/commands-complete-and-become-org ()
   (cl-flet ((run (text cand)
               (with-temp-buffer
@@ -2883,6 +2893,34 @@ findings stand, following the text; once saved it runs again."
           (unwind-protect (should (ibuffer-included-in-filter-p (current-buffer) qualifier))
             (kill-buffer))))
       (with-temp-buffer (should-not (ibuffer-included-in-filter-p (current-buffer) qualifier))))))
+
+(ert-deftest org-power/the-time-below-a-heading ()
+  "Below planning and drawers, once; renewed only when asked; point stays."
+  (defvar org-capture-templates)
+  (unless (boundp 'org-capture-templates) (setq org-capture-templates nil))
+  (load (expand-file-name "+org-power" test-lisp-dir) nil t)
+  (require 'org)
+  (let ((inhibit-message t) (now "\\[[0-9-]+ [^]]+ [0-9:]+\\]"))
+    (with-temp-buffer
+      (delay-mode-hooks (org-mode))
+      (insert "* TODO Last")
+      (+org/stamp-heading)
+      (should (eq (point) 12))
+      (should (string-match-p (concat "\\`\\* TODO Last\n" now "\n\\'") (buffer-string)))
+      (erase-buffer)
+      (insert "* A\nDEADLINE: <2026-12-31 Do>\n:PROPERTIES:\n:ID: x\n:END:\nText\n* B\n[2020-01-01 Mi 10:00]\n")
+      (goto-char (point-min)) (search-forward "Text")
+      (+org/stamp-heading)
+      (should (looking-back "Text" (point-min)))
+      (should (string-match-p (concat ":END:\n" now "\nText\n\\* B") (buffer-string)))
+      (goto-char (point-max))
+      (+org/stamp-heading)
+      (should (string-suffix-p "* B\n[2020-01-01 Mi 10:00]\n" (buffer-string)))
+      (+org/stamp-heading t)
+      (should-not (string-search "2020-01-01" (buffer-string)))
+      (erase-buffer)
+      (insert "No heading")
+      (should-error (+org/stamp-heading) :type 'user-error))))
 
 (ert-deftest org-power/the-capture-menu-is-coloured ()
   "Keys, groups, remarks and rules stand out; the text is Org's."
