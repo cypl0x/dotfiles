@@ -786,15 +786,32 @@ together decide a third, or for a pattern over rows and columns."
   :group figure
   :props ((label string "What the number is." :required t)
           (value any "The number or word." :required t :live t)
-          (note string "A few words under it." :live t))
+          (note string "A few words under it." :live t)
+          (info string "Words for the echo area under the mouse: what is behind the number." :live t)
+          (action action "What a click on the number does, if anything.")
+          (does string "Words for what a click does.")
+          (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
   :draw (lambda (node context)
-          (let ((value (horizon-ui-value node :value context "")))
-            (delq nil
-                  (list (propertize (horizon-ui-prop node :label "") 'face 'horizon-ui-dim)
-                        (propertize (if (numberp value) (horizon-ui-number value) (format "%s" value))
-                                    'face 'horizon-ui-heading)
-                        (when-let* ((note (horizon-ui-value node :note context)))
-                          (propertize (format "%s" note) 'face 'horizon-ui-dim)))))))
+          (let* ((value (horizon-ui-value node :value context ""))
+                 (label (horizon-ui-prop node :label ""))
+                 (info (horizon-ui-value node :info context))
+                 (action (horizon-ui-prop node :action))
+                 (number (propertize (if (numberp value) (horizon-ui-number value) (format "%s" value))
+                                     'face 'horizon-ui-heading)))
+            ;; With something to say or do all three lines are one place: a
+            ;; single digit alone would be too small to point at.
+            (mapcar (lambda (line)
+                      (if (or info action)
+                          (horizon-ui-live line node :act action :plain t
+                                           :title label :info (and info (format "%s" info))
+                                           :does (horizon-ui-prop node :does)
+                                           :menu (horizon-ui-prop node :menu))
+                        line))
+                    (delq nil
+                          (list (propertize label 'face 'horizon-ui-dim)
+                                number
+                                (when-let* ((note (horizon-ui-value node :note context)))
+                                  (propertize (format "%s" note) 'face 'horizon-ui-dim))))))))
 
 ;;;; activity: something that is being made right now
 
