@@ -23,7 +23,8 @@
 ;;   SPC L w   note a topic for later
 ;;   in every prompt of Horizon: C-c ' writes it in a buffer of its own;
 ;;             @model: @effort: @file: @buffer: @region @lang: @scope:
-;;             (TAB completes), C-c m/e/f pick, C-r an earlier one, C-c ? help
+;;             (an @ offers them in a popup; TAB or C-SPC completes),
+;;             C-c m/e/f pick, C-r an earlier one, C-c ? help
 ;;   H in Embark (C-;)   ask the tutor about the target
 ;;   [[horizon:COURSE/LESSON]]   an Org link to a lesson; org-store-link in
 ;;             a lesson makes one
@@ -166,6 +167,14 @@ working in this kind of buffer, with the keys as they are bound here."
        :type "horizon"
        :link (format "horizon:%s/%s" (plist-get course :id) (plist-get lesson :id))
        :description (format "%s › %s" (plist-get course :title) (plist-get lesson :title))))))
+
+;; A prompt of Horizon offers its keywords the way familiar's does: in
+;; corfu's popup beside the text, as soon as an @ is typed.  corfu turns
+;; itself on only in minibuffers that complete already when they are set up.
+(defun +horizon-prompt-popup-h ()
+  "Show completions of a Horizon prompt in corfu's popup."
+  (when (fboundp 'corfu-mode) (corfu-mode 1)))
+(add-hook 'horizon-prompt-setup-hook #'+horizon-prompt-popup-h)
 
 (with-eval-after-load 'ol
   (org-link-set-parameters "horizon" :follow #'+horizon/follow-link :store #'+horizon/store-link))

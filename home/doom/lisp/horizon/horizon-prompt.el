@@ -175,7 +175,35 @@ REGION is what was selected where the prompt was asked for."
           :annotation-function (lambda (word) (concat "   " (nth 1 (assoc word horizon-prompt-keywords))))
           :exit-function (lambda (word status)
                            (when (and (eq status 'finished) (nth 2 (assoc word horizon-prompt-keywords)))
-                             (insert ":")))))))
+                             (insert ":")
+                             ;; What can follow the colon is offered at once,
+                             ;; when the popup of the keyword has gone.
+                             (when (bound-and-true-p corfu-mode)
+                               (let ((buffer (current-buffer)))
+                                 (run-at-time 0 nil (lambda ()
+                                                      (when (and (buffer-live-p buffer) (eq buffer (current-buffer))
+                                                                 (horizon-prompt-capf))
+                                                        (completion-at-point))))))))))))
+
+(defvar horizon-prompt-setup-hook nil
+  "Run where a prompt is written, in the minibuffer and in its buffer.
+The place to turn on a popup for completions, such as corfu.")
+
+(defun horizon-prompt--offer ()
+  "Offer the keywords once an @ is typed, and the values after its colon.
+Only where completions are shown in a popup beside the text (corfu); the
+list in a window of its own would be in the way while one writes."
+  (when (and (bound-and-true-p corfu-mode)
+             (memq last-command-event '(?@ ?:))
+             (horizon-prompt-capf))
+    (completion-at-point)))
+
+(defun horizon-prompt--set-up ()
+  "Make the buffer at hand one in which a prompt is written."
+  (add-hook 'completion-at-point-functions #'horizon-prompt-capf nil t)
+  (add-hook 'post-command-hook #'horizon-prompt--light nil t)
+  (add-hook 'post-self-insert-hook #'horizon-prompt--offer nil t)
+  (run-hooks 'horizon-prompt-setup-hook))
 
 (defun horizon-prompt--put (word)
   "Put WORD, a keyword with its value, at the end of what is written."
@@ -414,8 +442,7 @@ So that a slip is mended where it was written, not after it is gone."
 (define-derived-mode horizon-prompt-mode text-mode "Prompt"
   "Writing a prompt for Horizon in a buffer of its own.
 \\{horizon-prompt-mode-map}"
-  (add-hook 'completion-at-point-functions #'horizon-prompt-capf nil t)
-  (add-hook 'post-command-hook #'horizon-prompt--light nil t)
+  (horizon-prompt--set-up)
   (visual-line-mode 1))
 
 (defun horizon-prompt--in-buffer (prompt words)
@@ -473,8 +500,7 @@ by itself."
             (setq horizon-prompt--to-buffer nil)
             (minibuffer-with-setup-hook
                 (lambda ()
-                  (add-hook 'completion-at-point-functions #'horizon-prompt-capf nil t)
-                  (add-hook 'post-command-hook #'horizon-prompt--light nil t)
+                  (horizon-prompt--set-up)
                   (horizon-prompt--light))
               (read-from-minibuffer prompt initial horizon-prompt-minibuffer-map nil 'horizon-prompt-history)))))
          (written (if horizon-prompt--to-buffer
