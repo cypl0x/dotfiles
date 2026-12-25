@@ -129,6 +129,43 @@
               (push name missing))))
         (should-not missing)))))
 
+(ert-deftest horizon/shelf-added-looked-through-and-put-on ()
+  (skip-unless (executable-find "git"))
+  (horizon-views-test--with
+    (let* ((horizon-shelf-directory (expand-file-name "shelves/" root))
+           (far (expand-file-name "far/" root))
+           (process-environment (append '("GIT_AUTHOR_NAME=Horizon" "GIT_AUTHOR_EMAIL=horizon@localhost"
+                                          "GIT_COMMITTER_NAME=Horizon" "GIT_COMMITTER_EMAIL=horizon@localhost"
+                                          "GIT_CONFIG_GLOBAL=/dev/null" "GIT_CONFIG_SYSTEM=/dev/null")
+                                        process-environment)))
+      ;; Someone's shelf, somewhere else: one course on it.
+      (make-directory far t)
+      (horizon-shelf--git far "init" "--quiet")
+      (horizon-course-export (horizon-course "garden") (expand-file-name "garden.org" far))
+      (with-temp-file (expand-file-name "notes.org" far) (insert "Not a course.\n"))
+      (horizon-shelf--git far "add" ".")
+      (horizon-shelf--git far "commit" "--quiet" "-m" "A garden")
+      ;; Added by its address, it is beside the others with its courses.
+      (horizon-shelf-add far "Friends")
+      (should (equal '("friends") (mapcar #'car (horizon-shelves-list))))
+      (let ((courses (horizon-shelf-courses (cdr (car (horizon-shelves-list))))))
+        (should (= 1 (length courses)))
+        (should (equal "A garden" (plist-get (car courses) :title)))
+        (should (= 2 (plist-get (car courses) :lessons)))
+        ;; The view shows it, and taking it in makes it one of the learner's.
+        (horizon-shelves)
+        (should-not problems)
+        (should (string-match-p "friends\\(.\\|\n\\)*A garden\\(.\\|\n\\)*Take in" (horizon-views-test--text)))
+        (horizon-views--emit 'take (plist-get (car courses) :file))
+        (should (horizon-course "garden-2")))
+      (should-error (horizon-shelf-add far "Friends") :type 'user-error)
+      ;; One of the learner's put on the shelf: committed there, not pushed.
+      (horizon-shelf-put (horizon-course "garden-2") "friends")
+      (let ((directory (cdr (car (horizon-shelves-list)))))
+        (should (file-exists-p (expand-file-name "garden-2.org" directory)))
+        (should (string-match-p "Add A garden" (horizon-shelf--git directory "log" "--oneline" "-1")))
+        (should (equal "1" (horizon-shelf--git far "rev-list" "--count" "HEAD")))))))
+
 (ert-deftest horizon/something-to-read-is-written-as-a-file ()
   (horizon-views-test--with
     (let* ((sent nil)

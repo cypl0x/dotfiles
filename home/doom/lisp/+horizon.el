@@ -43,6 +43,7 @@
 (autoload 'horizon-choose-tutor "horizon-tutor" nil t)
 (autoload 'horizon-open-tutor "horizon-tutor" nil t)
 (autoload 'horizon-mascot-make "horizon-mascot" nil t)
+(autoload 'horizon-shelves "horizon-shelf" nil t)
 (autoload 'horizon-mascot-reset "horizon-mascot" nil t)
 (autoload 'horizon-map "horizon-views" nil t)
 (autoload 'horizon-timeline "horizon-views" nil t)
@@ -170,6 +171,7 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "Open what was written"          "D" #'horizon-open-material
        :desc "Make a tutor, in your words"    "T" #'horizon-new-tutor
        :desc "Choose the tutor that answers"  "u" #'horizon-choose-tutor
+       :desc "Shelves: courses others made"   "S" #'horizon-shelves
        :desc "Give a course away (file)"      "e" #'horizon-export-course
        :desc "Take in a course (file)"        "i" #'horizon-import-course))
 

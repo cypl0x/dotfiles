@@ -132,6 +132,8 @@
        (:type row :children
         ((:type button :props (:label "Something to read" :tone plain :action (emit material)
                                :info "An article, a cheat sheet, snippets, a worked example: say what, and it is written for you as an Org file"))
+         (:type button :props (:label "Shelves" :tone plain :action (emit shelves)
+                               :info "Courses others made, in git repositories you add; take one in with a click"))
          (:type button :props (:label "Take in a course from a file" :tone plain :action (emit import)
                                :info "A course someone gave you; it begins without progress"))))
        ,@(when todo
@@ -155,6 +157,7 @@
                (horizon-export-course course (horizon--read-export-file course))))
     ('import (call-interactively #'horizon-import-course))
     ('material (call-interactively #'horizon-write-material))
+    ('shelves (require 'horizon-views) (horizon-shelves))
     ('map (require 'horizon-views) (horizon-map))
     ('timeline (require 'horizon-views) (horizon-timeline))
     ('analytics (require 'horizon-views) (horizon-analytics))
@@ -226,6 +229,7 @@ What was never chosen there stays as the options say."
       (when focus (setq horizon-ui--focus focus) (horizon-ui-render)))))
 
 (declare-function horizon-views-refresh "horizon-views")
+(declare-function horizon-shelves "horizon-shelf")
 
 (defun horizon-again ()
   "Read and draw again what the home buffer shows: the home view or an overview."
