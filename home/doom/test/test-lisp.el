@@ -182,9 +182,10 @@
          (rows (append (make-list 5 (list "nix build .#thing --print-build-logs" 1 60.0 "/src" (- now 9000)))
                        (list (list "ssh host" 255 900.0 "/home" (- now 8000))
                              (list "nix develop" 1 3000.0 "/src" (- now 7000))
+                             (list "NIXPKGS_ALLOW_UNFREE=1 nix run .#agent" 0 90000.0 "/src" (- now 6000))
                              (list "sudo git push" 0 2.0 "/src" (- now 100)))))
          (shell (+usage-beyond-shell rows)))
-    (should (string-match-p "^- nix ×6, failed ×5 (83%)$" shell))   ; nix develop's exit isn't nix's failure
+    (should (string-match-p "^- nix ×7, failed ×5 (71%)$" shell))   ; nix develop's exit isn't nix's failure
     (should (string-match-p "^- ssh ×1$" shell))                    ; a session's exit status isn't a failure
     (should (string-match-p "^- git ×1$" shell))                    ; after sudo
     (should (string-match-p "×5  nix build .#thing" shell))
@@ -218,6 +219,17 @@
           (should (equal (alist-get '("emacs" . "firefox") (plist-get +usage-beyond--desktop :switch) nil nil #'equal) 1))
           (should (= 1 (plist-get +usage-beyond--desktop :back)))
           (should (= 1 (plist-get +usage-beyond--desktop :workspace)))
+          ;; A night with one window in front is not work; Hyprland gone, none is.
+          (let ((+usage-beyond--desktop (list :focus nil :time nil :switch nil :workspace 0 :back 0))
+                (+usage-beyond--current '("emacs" . 0)) (+usage-beyond--previous nil))
+            (+usage-beyond-desktop-event "activewindow>>firefox,Docs" 40000)
+            (should (equal (plist-get +usage-beyond--desktop :time) '(("emacs" . 7200))))
+            (+usage-beyond--hypr-gone (make-pipe-process :name "test-hypr" :noquery t :stop t) nil)
+            (should +usage-beyond--current)
+            (let ((process (make-pipe-process :name "test-hypr" :noquery t)))
+              (delete-process process)
+              (+usage-beyond--hypr-gone process nil)
+              (should-not +usage-beyond--current)))
           ;; Saved and merged into the day's file; the report reads it.
           (+usage-beyond-desktop-save)
           (+usage-beyond-desktop-event "activewindow>>firefox,Docs" 500)
@@ -235,30 +247,39 @@
   (should-not (+usage-beyond--prompt-p "Unknown skill: login"))
   (should (+usage-beyond--prompt-p "Can you fix the build?"))
   (let ((ai (let ((familiar-history-directory nil))
-              (+usage-beyond-ai '((claude "t" "dotfiles" "continue") (claude "t" "dotfiles" "Continue")
-                                  (claude "t" "todo" "Can you fix\nthe build?"))))))
+              (+usage-beyond-ai '((claude 1.7e9 "dotfiles" "continue") (claude 1.7e9 "dotfiles" "Continue")
+                                  (claude 1.7e9 "todo" "Can you fix\nthe build?"))))))
     (should (string-match-p "claude ×3" ai))
     (should (string-match-p "dotfiles ×2" ai))
     (should (string-match-p "^- ×2  continue$" ai))))
 
-(ert-deftest usage-beyond/transcript-prompts-through-jq ()
+(ert-deftest usage-beyond/prompts-of-the-index-and-of-codex ()
   (skip-unless (executable-find "jq"))
   (load (expand-file-name "+usage-beyond" test-lisp-dir) nil t)
-  (let* ((directory (file-name-as-directory (make-temp-file "transcript" t)))
-         (file (expand-file-name "p/t.jsonl" directory))
-         (+agent-logs-directory (expand-file-name "slim/" directory))
-         (+agent-logs-roots `(("far" . ,directory))))
-    (make-directory (file-name-directory file))
-    (with-temp-file file
-      (insert "{\"type\":\"user\",\"timestamp\":\"2026-11-06T08:00:00Z\",\"cwd\":\"/home/u/dotfiles\",\"message\":{\"content\":\"Fix the popup colors\"}}\n"
-              "{\"type\":\"user\",\"isMeta\":true,\"cwd\":\"/x\",\"message\":{\"content\":\"meta\"}}\n"
-              "{\"type\":\"user\",\"cwd\":\"/x\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"out\"}]}}\n"
-              "{\"type\":\"user\",\"cwd\":\"/home/u/todo\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"And the tests\"}]}}\n"
-              "{\"type\":\"assistant\",\"message\":{\"content\":\"no\"}}\n"))
+  (let ((file (make-temp-file "codex" nil ".jsonl")) (now (float-time)) recorded)
     (unwind-protect
-        (should (equal (mapcar #'cdr (+usage-beyond--file-prompts file))
-                       '(("far:dotfiles" "Fix the popup colors") ("far:todo" "And the tests"))))
-      (delete-directory directory t))))
+        (progn
+          (with-temp-file file
+            (dolist (row `(("2020-01-01T08:00:00Z" "Long ago")
+                           (,(format-time-string "%FT%TZ" now t) "Fix the popup colors")
+                           (,(format-time-string "%FT%TZ" now t) "<environment_context>x</environment_context>")))
+              (insert (json-serialize `(:type "response_item" :timestamp ,(car row)
+                                        :payload (:role "user" :content [(:type "input_text" :text ,(cadr row))])))
+                      "\n"))
+            (insert "{\"type\":\"response_item\",\"payload\":{\"role\":\"assistant\"}}\n"))
+          (should (equal (mapcar (lambda (p) (nth 3 p)) (+usage-beyond--codex-prompts file))
+                         '("Long ago" "Fix the popup colors")))
+          (cl-letf (((symbol-function 'file-expand-wildcards) (lambda (&rest _) (list file)))
+                    ((symbol-function '+prompt-sessions--index) (lambda () (setq recorded (make-hash-table :test #'equal))))
+                    ((symbol-function '+prompt-sessions--stale) (lambda (_) '("/new.jsonl")))
+                    ((symbol-function '+prompt-sessions--record) (lambda (f) (list :file f)))
+                    ((symbol-function '+prompt-sessions-prompts)
+                     (lambda (since) (should (< since now)) `((:time ,now :project "far:x" :text "Hello")))))
+            (should (equal (mapcar (lambda (p) (list (car p) (nth 2 p) (nth 3 p))) (+usage-beyond--agent-prompts))
+                           '((claude "far:x" "Hello") (codex "codex" "Fix the popup colors"))))
+            ;; What the index does not have yet is read, in memory only.
+            (should (gethash "/new.jsonl" recorded))))
+      (delete-file file))))
 
 (ert-deftest usage-beyond/secrets-redacted-recent-prompts-only-evidence-never-waits ()
   (load (expand-file-name "+usage-beyond" test-lisp-dir) nil t)
@@ -272,51 +293,72 @@
   (dolist (prose '("the basic idea" "the token expires" "keyboard layout" "gh auth login"
                    "nix build .#tx" "cd /nix/store/abcdefghijklmnopqrstuvwxyz012345-foo"))
     (should (equal (+redact prose) prose)))
-  ;; A transcript touched today but begun long ago: its old prompts are out.
-  (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) "/bin/jq"))
-            ((symbol-function '+agent-logs-files) (lambda (&rest _) '("/t.jsonl")))
-            ((symbol-function 'file-expand-wildcards) #'ignore)
-            ((symbol-function 'file-attributes)
-             (lambda (&rest _) (list nil nil nil nil nil (current-time))))
-            ((symbol-function '+usage-beyond--file-prompts)
-             (lambda (&rest _) (list (list "2020-01-01T00:00:00Z" "old" "then")
-                                     (list (format-time-string "%FT%TZ" nil t) "new" "now")))))
-    (should (equal (mapcar #'caddr (+usage-beyond--agent-prompts)) '("new"))))
   ;; Evidence: a fresh summary as is; a stale one meanwhile, read anew aside.
   (let ((refreshed 0))
     (cl-letf (((symbol-function '+usage-beyond-refresh) (lambda () (cl-incf refreshed))))
-      (let ((+usage-beyond--summary-cache (cons (float-time) "* Shell\n")))
+      (let ((+usage-beyond--cache `((,+usage-beyond-days ,(float-time) "* Shell\n"))))
         (should (equal (+usage-beyond--evidence) "Outside Emacs:\n\n* Shell\n"))
         (should (= refreshed 0)))
-      (let ((+usage-beyond--summary-cache (cons (- (float-time) 3600) "* Shell\n")))
+      (let ((+usage-beyond--cache `((,+usage-beyond-days ,(- (float-time) 3600) "* Shell\n"))))
         (should (equal (+usage-beyond--evidence) "Outside Emacs:\n\n* Shell\n"))
         (should (= refreshed 1)))
-      (let ((+usage-beyond--summary-cache nil))
+      (let ((+usage-beyond--cache nil))
         (should-not (+usage-beyond--evidence))
         (should (= refreshed 2))))))
 
-(ert-deftest usage-beyond/the-commands-wait-for-a-child-emacs ()
+(ert-deftest usage-beyond/the-page-reads-in-a-child-emacs-and-draws-again ()
   (load (expand-file-name "+usage-beyond" test-lisp-dir) nil t)
-  (let ((+usage-beyond-sources nil) (+usage-beyond--refresh nil) (+usage-beyond--waiting nil)
-        (+usage-beyond--summary-cache nil) asked)
-    (cl-letf (((symbol-function '+usage-beyond-summary) (lambda () (error "Not in this Emacs")))
-              ((symbol-function 'pop-to-buffer) #'ignore)
-              ((symbol-function '+usage-beyond--ask) (lambda (text) (push text asked))))
-      (unwind-protect
-          (progn
-            ;; Both wait for the same child.
-            (+usage/beyond)
-            (with-current-buffer "*usage beyond Emacs*" (should (string-search "Reading the shell" (buffer-string))))
-            (+usage/suggest-everywhere)
-            (should (length= +usage-beyond--waiting 2))
-            (with-timeout (30 (ert-fail "No summary"))
-              (while (not asked) (accept-process-output nil 0.05)))
-            (should (equal asked '("")))
-            (should-not +usage-beyond--waiting)
-            (with-current-buffer "*usage beyond Emacs*"
-              (should-not (string-search "Reading the shell" (buffer-string)))))
-        (kill-buffer "*usage beyond Emacs*")))))
+  (load (expand-file-name "+usage-analytics" test-lisp-dir) nil t)
+  (let* ((+usage-beyond-desktop-directory (file-name-as-directory (make-temp-file "desk" t)))
+         (+usage-beyond-sources '(desktop)) (+usage-analytics-days 7)
+         (+usage-beyond--desktop (list :focus nil :time nil :switch nil :workspace 0 :back 0))
+         (+usage-beyond--cache nil) (+usage-beyond--running nil) asked)
+    (with-temp-file (expand-file-name (format-time-string "%F.eld") +usage-beyond-desktop-directory)
+      (prin1 '(:focus (("emacs" . 30) ("firefox" . 30)) :time (("emacs" . 7200) ("firefox" . 600))
+               :switch ((("emacs" . "firefox") . 30) (("firefox" . "emacs") . 29)) :workspace 4 :back 2)
+             (current-buffer)))
+    (unwind-protect
+        (cl-letf (((symbol-function '+usage-beyond--ask) (lambda (text) (setq asked text)))
+                  ((symbol-function 'pop-to-buffer) #'ignore))
+          (+usage/beyond)
+          (with-current-buffer "*usage analytics*"
+            (should (eq +usage-analytics--view 'outside))
+            (should (string-search "Reading the shell" (buffer-string)))
+            (should-not (string-search "Desktop" (buffer-string)))
+            (with-timeout (30 (ert-fail "Nothing read"))
+              (while +usage-beyond--running (accept-process-output nil 0.05)))
+            (let ((text (buffer-string)))
+              (should-not (string-search "Reading the shell" text))
+              (dolist (part '("b: in Emacs" "2.2h  with a window in focus" "Put emacs and firefox side by side"
+                              "59 changes" "emacs → firefox" "workspace changes; 2 glances"))
+                (should (string-search part text))))
+            (should (equal (caar (+usage-beyond-view-tables)) "outside-emacs"))
+            ;; Read a moment ago: drawn without reading again.
+            (+usage-analytics--render)
+            (should-not +usage-beyond--running))
+          (+usage/suggest-everywhere)
+          (with-timeout (30 (ert-fail "No summary"))
+            (while (not asked) (accept-process-output nil 0.05)))
+          (should (string-search "* Desktop (Hyprland, 1 day recorded)" asked)))
+      (when (get-buffer "*usage analytics*") (kill-buffer "*usage analytics*"))
+      (delete-directory +usage-beyond-desktop-directory t))))
 
+(ert-deftest usage-beyond/what-could-be-shorter ()
+  (load (expand-file-name "+usage-beyond-view" test-lisp-dir) nil t)
+  (let* ((data '((shell :programs (("ping" 6 3) ("git" 40 3))
+                        :long (("command ssh me@host.example" . 18)) :failing (("ping nowhere" . 3)))
+                 (ai :same (("continue" . 9) ("twice" . 2)))))
+         (suggestions (+usage-beyond-view-suggestions data)) (kill-ring nil))
+    (should (equal (mapcar (lambda (s) (plist-get s :title)) suggestions)
+                   '("Give it a short name: command ssh me@host.example"
+                     "Make a command of this prompt: “continue”"
+                     "ping fails 3 of 6 times")))
+    (let ((interprogram-cut-function nil)) (funcall (plist-get (car suggestions) :do)))
+    (should (equal (car kill-ring) "command ssh me@host.example"))
+    ;; Days without anything are there too.
+    (should (equal (+usage-beyond-view-days '((shell :by-day (("2026-12-01" . 3) ("2026-12-03" . 1)))
+                                              (desktop :by-day (("2026-12-01" . 7200)))))
+                   '(("2026-12-01" 2.0 3) ("2026-12-02" 0.0 0) ("2026-12-03" 0.0 1))))))
 
 ;;; +daemon
 

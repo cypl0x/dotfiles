@@ -10,12 +10,13 @@
 ;;             Hyprland's event socket while +usage-mode is on
 ;;   browser   Firefox's history: visits per site (domains only, never
 ;;             addresses or titles)
-;;   AI        your prompts: to Claude Code (its transcripts, of every
-;;             machine: `+agent-logs-roots'), Codex (~/.codex) and familiar
-;;             (Emacs): how many, where, how they start, the ones you repeat
+;;   AI        your prompts: to Claude Code (typed ones, of every machine:
+;;             the prompts page's), Codex (~/.codex) and familiar (Emacs):
+;;             how many, where, how they start, the ones you repeat
 ;;   tmux      its sessions and windows, when it runs
 ;;
-;;   M-x +usage/beyond               the report, per category
+;;   M-x +usage/beyond               the page: `b' on the usage page
+;;                                   (drawn by +usage-beyond-view.el)
 ;;   M-x +usage/suggest-everywhere   suggestions per category, and
 ;;                                   workflows across tools
 ;;   +usage/suggest and +usage/tip   see the same summary
@@ -33,6 +34,7 @@
 (defvar +usage-mode)
 (defvar +usage-evidence-functions)
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
+(declare-function +usage/analytics "+usage-analytics" (&optional view))
 (unless (fboundp '+analytics-ask)
   (autoload '+analytics-ask
     (expand-file-name "+analytics-ask"
@@ -41,16 +43,29 @@
 (eval-and-compile
   (let ((directory (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
                                             buffer-file-name default-directory))))
-    (require '+agent-logs (expand-file-name "+agent-logs" directory))
-    (require '+redact (expand-file-name "+redact" directory))))
+    (require '+redact (expand-file-name "+redact" directory))
+    (require '+prompt-sessions (expand-file-name "+prompt-sessions" directory))))
 
 (defvar +usage-beyond-days 30 "Days read back.")
+
+(defconst +usage-beyond-all-days 36500 "`+usage-beyond-days' for everything there is.")
 
 (defvar +usage-beyond-sources '(shell desktop browser ai tmux)
   "Categories read; drop one to leave it out of reports and suggestions.")
 
 (defun +usage-beyond--since ()
-  (- (float-time) (* 86400 +usage-beyond-days)))
+  "When the range `+usage-beyond-days' begins, in seconds."
+  (max 0 (- (float-time) (* 86400 +usage-beyond-days))))
+
+(defun +usage-beyond--range ()
+  "The range in words."
+  (if (>= +usage-beyond-days +usage-beyond-all-days) "all time" (format "last %d days" +usage-beyond-days)))
+
+;;;###autoload
+(defun +usage/beyond ()
+  "What you do outside Emacs, on the usage page (b there: Emacs again)."
+  (interactive)
+  (+usage/analytics 'outside))
 
 (defun +usage-beyond--top (table n)
   "The N largest entries of hash TABLE: ((KEY . COUNT) …)."
@@ -93,63 +108,90 @@ So \"/home/me/bin/x  sync\" and \"~/bin/x sync\" count as one command."
                        (concat "\\(?:\\`\\|[ =:]\\)\\(" home "\\)\\(?:/\\| \\|\\'\\)")
                        "~" command nil nil 1))))))
 
+(defun +usage-beyond--listed (table n &optional least)
+  "The N largest entries of TABLE that have LEAST or more: ((KEY . COUNT) …)."
+  (seq-filter (lambda (row) (>= (cdr row) (or least 1))) (+usage-beyond--top table n)))
+
+(defun +usage-beyond--count-time (time days grid)
+  "Count TIME in DAYS, a hash of day to count, and in GRID, 168 weekday hours."
+  (let ((decoded (decode-time time)))
+    (cl-incf (gethash (format-time-string "%F" time) days 0))
+    (cl-incf (aref grid (+ (* 24 (mod (1- (nth 6 decoded)) 7)) (nth 2 decoded))))))
+
+(defun +usage-beyond--by-day (days)
+  "The hash DAYS as ((DAY . VALUE) …), the oldest first."
+  (sort (+usage-beyond--top days most-positive-fixnum) (lambda (a b) (string< (car a) (car b)))))
+
+(defun +usage-beyond-shell-data (&optional rows)
+  "What ROWS (default: Atuin's) say about the shell, a plist, or nil."
+  (when-let* ((rows (or rows (+usage-beyond--atuin-rows))))
+    (cl-flet ((table () (make-hash-table :test #'equal)))
+      (let ((programs (table)) (fails (table)) (failed (table)) (long (table)) (dirs (table)) (git (table))
+            (nix (table)) (by-day (table)) (grid (make-vector 168 0)) (nix-time 0.0) (cds 0)
+            (days (max 1 (/ (- (float-time) (nth 4 (car rows))) 86400.0))))
+        (pcase-dolist (`(,cmd ,exit ,secs ,cwd ,time) rows)
+          (let ((prog (+usage-beyond--program cmd))
+                (key (+usage-beyond--command-key cmd)))
+            (+usage-beyond--count-time time by-day grid)
+            (when prog
+              ;; Leaving a shell isn't using a program.
+              (unless (member prog '("exit" "logout"))
+                (cl-incf (gethash prog programs 0)))
+              ;; 130: C-c.  A session (ssh, a shell, an editor) ends with the status of
+              ;; whatever ran last in it: not a failure of its own.
+              (when (and (integerp exit) (/= exit 0) (/= exit 130)
+                         (not (member prog '("exit" "logout" "ssh" "mosh" "tmux" "emacs" "nvim" "vim" "zsh" "bash" "claude")))
+                         (not (string-match-p "\\`nix \\(?:develop\\|shell\\|run\\)" cmd)))
+                (cl-incf (gethash prog fails 0))
+                (cl-incf (gethash key failed 0)))
+              (when (>= (length key) 25) (cl-incf (gethash key long 0)))
+              (cl-incf (gethash (abbreviate-file-name (or cwd "?")) dirs 0))
+              (when (member prog '("cd" "z" "zi")) (cl-incf cds))
+              (when (equal prog "git")
+                (cl-incf (gethash (or (cadr (split-string cmd)) "") git 0)))
+              ;; Without the assignments before it (NIXPKGS_ALLOW_UNFREE=1 nix run …).
+              (setq cmd (replace-regexp-in-string "\\`\\(?:[A-Z_]+=[^ ]* +\\|sudo +\\|time +\\)+" "" cmd))
+              (when (member prog '("nix" "nrs" "nrsi" "nixos-rebuild" "home-manager" "nix-shell" "nix-build"))
+                (let ((sub (string-join (seq-take (split-string cmd) (if (equal prog "nix") 2 1)) " ")))
+                  (cl-incf (gethash sub nix 0))
+                  ;; Waiting: builds and switches, not the shells nix opens.
+                  (unless (string-match-p "\\`nix \\(?:develop\\|shell\\|run\\)" cmd)
+                    (cl-incf nix-time (max 0 (or secs 0)))))))))
+        (list :count (length rows) :days days
+              :failed (apply #'+ (hash-table-values fails))
+              :programs (mapcar (lambda (p) (list (car p) (cdr p) (gethash (car p) fails 0)))
+                                (+usage-beyond--top programs 15))
+              :long (+usage-beyond--listed long 10 3) :failing (+usage-beyond--top failed 8)
+              :cds cds :dirs (+usage-beyond--top dirs 8) :git (+usage-beyond--top git 10)
+              :nix (+usage-beyond--top nix 8) :nix-seconds nix-time
+              :by-day (+usage-beyond--by-day by-day) :grid grid)))))
+
 (defun +usage-beyond-shell (&optional rows)
   "The shell summary (Org), from ROWS (default: Atuin's)."
-  (when-let* ((rows (or rows (+usage-beyond--atuin-rows))))
-    (let ((programs (make-hash-table :test #'equal))
-          (fails (make-hash-table :test #'equal))
-          (failed (make-hash-table :test #'equal))
-          (long (make-hash-table :test #'equal))
-          (dirs (make-hash-table :test #'equal))
-          (git (make-hash-table :test #'equal))
-          (nix (make-hash-table :test #'equal))
-          (nix-time 0.0) (cds 0)
-          (days (max 1 (/ (- (float-time) (nth 4 (car rows))) 86400.0))))
-      (pcase-dolist (`(,cmd ,exit ,secs ,cwd ,_) rows)
-        (let ((prog (+usage-beyond--program cmd))
-              (key (+usage-beyond--command-key cmd)))
-          (when prog
-            ;; Leaving a shell isn't using a program.
-            (unless (member prog '("exit" "logout"))
-              (cl-incf (gethash prog programs 0)))
-            ;; 130: C-c.  A session (ssh, a shell, an editor) ends with the status of
-            ;; whatever ran last in it: not a failure of its own.
-            (when (and (integerp exit) (/= exit 0) (/= exit 130)
-                       (not (member prog '("exit" "logout" "ssh" "mosh" "tmux" "emacs" "nvim" "vim" "zsh" "bash" "claude")))
-                       (not (string-match-p "\\`nix \\(?:develop\\|shell\\|run\\)" cmd)))
-              (cl-incf (gethash prog fails 0))
-              (cl-incf (gethash key failed 0)))
-            (when (>= (length key) 25) (cl-incf (gethash key long 0)))
-            (cl-incf (gethash (abbreviate-file-name (or cwd "?")) dirs 0))
-            (when (member prog '("cd" "z" "zi")) (cl-incf cds))
-            (when (equal prog "git")
-              (cl-incf (gethash (or (cadr (split-string cmd)) "") git 0)))
-            (when (member prog '("nix" "nrs" "nrsi" "nixos-rebuild" "home-manager" "nix-shell" "nix-build"))
-              (let ((sub (string-join (seq-take (split-string cmd) (if (equal prog "nix") 2 1)) " ")))
-                (cl-incf (gethash sub nix 0))
-                ;; Waiting: builds and switches, not the shells nix opens.
-                (unless (string-match-p "\\`nix \\(?:develop\\|shell\\|run\\)" cmd)
-                  (cl-incf nix-time (max 0 (or secs 0)))))))))
+  (+usage-beyond--shell-text (+usage-beyond-shell-data rows)))
+
+(defun +usage-beyond--shell-text (data)
+  "DATA, see `+usage-beyond-shell-data', as Org; nil without any."
+  (when data
+    (cl-flet ((commands (rows)
+                (mapconcat (lambda (c) (format "- ×%d  %s" (cdr c) (truncate-string-to-width (car c) 110 nil nil "…")))
+                           rows "\n"))
+              (inline (rows) (mapconcat (lambda (r) (format "%s ×%d" (car r) (cdr r))) rows ", ")))
       (concat
-       (format "* Shell (Atuin, %d commands in %d days, %.0f a day)\n" (length rows) (round days)
-               (/ (length rows) days))
+       (format "* Shell (Atuin, %d commands in %d days, %.0f a day)\n" (plist-get data :count)
+               (round (plist-get data :days)) (/ (plist-get data :count) (plist-get data :days)))
        "Programs, most used (failures: exit ≠ 0, not C-c):\n"
-       (mapconcat (lambda (p) (format "- %s ×%d%s" (car p) (cdr p)
-                                      (let ((f (gethash (car p) fails 0)))
-                                        (if (> f 0) (format ", failed ×%d (%d%%)" f (/ (* 100 f) (cdr p))) ""))))
-                  (+usage-beyond--top programs 15) "\n")
-       "\nLong commands typed again and again (alias or script candidates):\n"
-       (mapconcat (lambda (c) (format "- ×%d  %s" (cdr c) (truncate-string-to-width (car c) 110 nil nil "…")))
-                  (seq-filter (lambda (c) (>= (cdr c) 3)) (+usage-beyond--top long 10)) "\n")
-       "\nCommands that failed most:\n"
-       (mapconcat (lambda (c) (format "- ×%d  %s" (cdr c) (truncate-string-to-width (car c) 110 nil nil "…")))
-                  (+usage-beyond--top failed 8) "\n")
-       (format "\nDirectories worked in most (cd/z ×%d):\n" cds)
-       (mapconcat (lambda (d) (format "- %s ×%d" (car d) (cdr d))) (+usage-beyond--top dirs 8) "\n")
-       "\ngit: " (mapconcat (lambda (g) (format "%s ×%d" (car g) (cdr g))) (+usage-beyond--top git 10) ", ")
-       (format "\nnix (%.0f min waited for builds and switches): " (/ nix-time 60))
-       (mapconcat (lambda (n) (format "%s ×%d" (car n) (cdr n))) (+usage-beyond--top nix 8) ", ")
-       "\n"))))
+       (mapconcat (pcase-lambda (`(,program ,n ,failed))
+                    (format "- %s ×%d%s" program n
+                            (if (> failed 0) (format ", failed ×%d (%d%%)" failed (/ (* 100 failed) n)) "")))
+                  (plist-get data :programs) "\n")
+       "\nLong commands typed again and again (alias or script candidates):\n" (commands (plist-get data :long))
+       "\nCommands that failed most:\n" (commands (plist-get data :failing))
+       (format "\nDirectories worked in most (cd/z ×%d):\n" (plist-get data :cds))
+       (mapconcat (lambda (d) (format "- %s ×%d" (car d) (cdr d))) (plist-get data :dirs) "\n")
+       "\ngit: " (inline (plist-get data :git))
+       (format "\nnix (%.0f min waited for builds and switches): " (/ (plist-get data :nix-seconds) 60))
+       (inline (plist-get data :nix)) "\n"))))
 
 ;;;; Desktop: Hyprland's events, recorded
 
@@ -163,7 +205,12 @@ So \"/home/me/bin/x  sync\" and \"~/bin/x sync\" count as one command."
 (defvar +usage-beyond--hypr nil "The connection to Hyprland's event socket.")
 (defvar +usage-beyond--partial "" "An event line not complete yet.")
 
+(defconst +usage-beyond-away 7200
+  "Seconds a window counts at most without a change to another one.
+More is a night or a walk, with the screen locked or the lid closed.")
+
 (defun +usage-beyond--bump (key item n)
+  "Add N to ITEM under KEY in today's counts."
   (let ((alist (plist-get +usage-beyond--desktop key)))
     (setf (alist-get item alist 0 nil #'equal) (+ n (alist-get item alist 0 nil #'equal)))
     (setq +usage-beyond--desktop (plist-put +usage-beyond--desktop key alist))))
@@ -176,7 +223,7 @@ So \"/home/me/bin/x  sync\" and \"~/bin/x sync\" count as one command."
       (let ((class (match-string 1 line)))
         (unless (or (string-empty-p class) (equal class (car +usage-beyond--current)))
           (when-let* ((cur +usage-beyond--current))
-            (+usage-beyond--bump :time (car cur) (- now (cdr cur)))
+            (+usage-beyond--bump :time (car cur) (min +usage-beyond-away (- now (cdr cur))))
             (+usage-beyond--bump :switch (cons (car cur) class) 1)
             ;; Back within 10 s to where you were: a glance, often a lookup.
             (when (and +usage-beyond--previous (equal (car +usage-beyond--previous) class)
@@ -223,26 +270,45 @@ So \"/home/me/bin/x  sync\" and \"~/bin/x sync\" count as one command."
         (with-temp-file file (prin1 merged (current-buffer))))
       (setq +usage-beyond--desktop (list :focus nil :time nil :switch nil :workspace 0 :back 0)))))
 
+(declare-function +hyprland-ensure-env "+hyprland" ())
+
 (defun +usage-beyond--hypr-socket ()
+  "The event socket of the Hyprland that runs now, or nil."
+  ;; This Emacs may have been started under another one.
+  (when (fboundp '+hyprland-ensure-env) (+hyprland-ensure-env))
   (when-let* ((sig (getenv "HYPRLAND_INSTANCE_SIGNATURE")))
     (let ((path (expand-file-name (format "hypr/%s/.socket2.sock" sig)
                                   (or (getenv "XDG_RUNTIME_DIR") (format "/run/user/%d" (user-uid))))))
       (and (file-exists-p path) path))))
 
-(defvar +usage-beyond--timer nil)
+(defvar +usage-beyond--timer nil "Saves the counts when Emacs is idle.")
+(defvar +usage-beyond--watch nil "Connects again when Hyprland was started anew.")
+
+(defun +usage-beyond--hypr-gone (process _)
+  "When Hyprland closed the connection PROCESS, no window has focus any more."
+  (unless (process-live-p process)
+    (setq +usage-beyond--current nil +usage-beyond--previous nil +usage-beyond--partial "")))
 
 (defun +usage-beyond-desktop-start ()
-  "Record Hyprland's focus and workspace events."
+  "Record Hyprland's focus and workspace events.
+Looked after every five minutes: Emacs may be there before Hyprland, and
+outlives it."
+  (unless +usage-beyond--watch
+    (setq +usage-beyond--watch
+          (run-with-timer 300 300 (lambda () (ignore-errors (+usage-beyond-desktop-start))))))
   (when-let* (((not (process-live-p +usage-beyond--hypr)))
               (socket (+usage-beyond--hypr-socket)))
     (setq +usage-beyond--hypr
           (make-network-process :name "+usage-hyprland" :family 'local :service socket
-                                :noquery t :coding 'utf-8 :filter #'+usage-beyond--hypr-filter))
+                                :noquery t :coding 'utf-8 :filter #'+usage-beyond--hypr-filter
+                                :sentinel #'+usage-beyond--hypr-gone))
     (unless +usage-beyond--timer
       (setq +usage-beyond--timer (run-with-idle-timer 300 t #'+usage-beyond-desktop-save)))
     (add-hook 'kill-emacs-hook #'+usage-beyond-desktop-save)))
 
 (defun +usage-beyond-desktop-stop ()
+  "Stop recording, and save what was recorded."
+  (when +usage-beyond--watch (cancel-timer +usage-beyond--watch) (setq +usage-beyond--watch nil))
   (when (process-live-p +usage-beyond--hypr) (delete-process +usage-beyond--hypr))
   (when +usage-beyond--timer (cancel-timer +usage-beyond--timer) (setq +usage-beyond--timer nil))
   (+usage-beyond-desktop-save))
@@ -256,30 +322,40 @@ So \"/home/me/bin/x  sync\" and \"~/bin/x sync\" count as one command."
 (add-hook '+usage-mode-hook #'+usage-beyond--desktop-setup-h)
 (when (bound-and-true-p +usage-mode) (+usage-beyond--desktop-setup-h))
 
-(defun +usage-beyond-desktop ()
-  "The desktop summary (Org), from the recorded days."
-  (let ((total (list :focus nil :time nil :switch nil :workspace 0 :back 0)) (days 0))
-    (dotimes (i +usage-beyond-days)
-      (when-let* ((d (+usage-beyond--desktop-read
-                      (expand-file-name (format-time-string "%F.eld" (time-subtract nil (* 86400 i)))
-                                        +usage-beyond-desktop-directory))))
-        (cl-incf days)
-        (setq total (+usage-beyond--merge total d))))
+(defun +usage-beyond-desktop-data ()
+  "What the recorded days say about the desktop, a plist, or nil."
+  (let ((total (list :focus nil :time nil :switch nil :workspace 0 :back 0))
+        (from (format-time-string "%F" (+usage-beyond--since))) by-day)
+    (dolist (file (and (file-directory-p +usage-beyond-desktop-directory)
+                       (directory-files +usage-beyond-desktop-directory t "\\`[0-9-]+\\.eld\\'")))
+      (when-let* ((day (file-name-base file)) ((string> day from)) (counts (+usage-beyond--desktop-read file)))
+        (push (cons day (apply #'+ 0 (mapcar #'cdr (plist-get counts :time)))) by-day)
+        (setq total (+usage-beyond--merge total counts))))
     (setq total (+usage-beyond--merge total +usage-beyond--desktop))
     (when (plist-get total :focus)
-      (let ((time (make-hash-table :test #'equal)) (switch (make-hash-table :test #'equal)))
-        (pcase-dolist (`(,k . ,v) (plist-get total :time)) (puthash k v time))
-        (pcase-dolist (`(,k . ,v) (plist-get total :switch)) (puthash k v switch))
-        (concat
-         (format "* Desktop (Hyprland, %d day%s recorded)\n" (max 1 days) (if (> days 1) "s" ""))
-         "Time with focus:\n"
-         (mapconcat (lambda (c) (format "- %s %s" (car c) (+usage-beyond--duration (cdr c))))
-                    (+usage-beyond--top time 8) "\n")
-         "\nSwitches you repeat (from → to):\n"
-         (mapconcat (lambda (s) (format "- %s → %s ×%d" (caar s) (cdar s) (cdr s)))
-                    (+usage-beyond--top switch 8) "\n")
-         (format "\nWorkspace changes: %d.  Back within 10 s to the window before (a glance): ×%d\n"
-                 (plist-get total :workspace) (plist-get total :back)))))))
+      (cl-flet ((most (alist) (sort (copy-sequence alist) (lambda (a b) (> (cdr a) (cdr b))))))
+        (list :days (length by-day) :seconds (apply #'+ 0 (mapcar #'cdr (plist-get total :time)))
+              :time (seq-take (most (plist-get total :time)) 8)
+              :switch (seq-take (most (plist-get total :switch)) 8)
+              :workspace (plist-get total :workspace) :back (plist-get total :back)
+              :by-day (nreverse by-day))))))
+
+(defun +usage-beyond-desktop ()
+  "The desktop summary (Org), from the recorded days."
+  (+usage-beyond--desktop-text (+usage-beyond-desktop-data)))
+
+(defun +usage-beyond--desktop-text (data)
+  "DATA, see `+usage-beyond-desktop-data', as Org; nil without any."
+  (when data
+    (let ((days (max 1 (plist-get data :days))))
+      (concat
+       (format "* Desktop (Hyprland, %d day%s recorded)\n" days (if (> days 1) "s" ""))
+       "Time with focus:\n"
+       (mapconcat (lambda (c) (format "- %s %s" (car c) (+usage-beyond--duration (cdr c)))) (plist-get data :time) "\n")
+       "\nSwitches you repeat (from → to):\n"
+       (mapconcat (lambda (s) (format "- %s → %s ×%d" (caar s) (cdar s) (cdr s))) (plist-get data :switch) "\n")
+       (format "\nWorkspace changes: %d.  Back within 10 s to the window before (a glance): ×%d\n"
+               (plist-get data :workspace) (plist-get data :back))))))
 
 (defun +usage-beyond--duration (secs)
   (cond ((< secs 120) (format "%ds" (round secs)))
@@ -311,34 +387,36 @@ Firefox locks its database while it runs: a copy is read."
                           (sqlite-select h "SELECT p.rev_host, count(*) n FROM moz_historyvisits v
                                             JOIN moz_places p ON p.id = v.place_id
                                             WHERE v.visit_date > ? AND p.rev_host IS NOT NULL
-                                            GROUP BY p.rev_host ORDER BY n DESC LIMIT 25"
+                                            GROUP BY p.rev_host ORDER BY n DESC"
                                          (list (* (+usage-beyond--since) 1e6))))
                 (sqlite-close h))))
         (delete-directory dir t)))))
 
+(defun +usage-beyond-browser-data (&optional hosts)
+  "What HOSTS (default: Firefox's) say about the browser, a plist, or nil."
+  (when-let* ((hosts (seq-remove (lambda (h) (member (car h) '("." ""))) (or hosts (+usage-beyond--firefox-hosts)))))
+    (list :visits (apply #'+ (mapcar #'cdr hosts)) :count (length hosts)
+          :sites (mapcar (lambda (h)
+                           ;; rev_host is the host reversed with a trailing dot: "gro.sexin."
+                           (cons (string-remove-prefix "www." (string-trim (reverse (car h)) "\\." "\\.")) (cdr h)))
+                         (seq-take hosts 15)))))
+
 (defun +usage-beyond-browser (&optional hosts)
   "The browser summary (Org), from HOSTS (default: Firefox's)."
-  (when-let* ((hosts (or hosts (+usage-beyond--firefox-hosts))))
-    (concat (format "* Browser (Firefox, last %d days; sites only)\n" +usage-beyond-days)
-            (mapconcat (lambda (h)
-                         ;; rev_host is the host reversed with a trailing dot: "gro.sexin."
-                         (format "- %s ×%d" (string-remove-prefix "www." (string-trim (reverse (car h)) "\\." "\\."))
-                                 (cdr h)))
-                       (seq-take (seq-remove (lambda (h) (member (car h) '("." ""))) hosts) 15)
-                       "\n")
+  (+usage-beyond--browser-text (+usage-beyond-browser-data hosts)))
+
+(defun +usage-beyond--browser-text (data)
+  "DATA, see `+usage-beyond-browser-data', as Org; nil without any."
+  (when data
+    (concat (format "* Browser (Firefox, %s; sites only)\n" (+usage-beyond--range))
+            (mapconcat (lambda (h) (format "- %s ×%d" (car h) (cdr h))) (plist-get data :sites) "\n")
             "\n")))
 
 ;;;; AI prompts
 
-(defconst +usage-beyond--jq
-  (concat "select(.type==\"user\" and (.isMeta|not) and (.isCompactSummary|not)) "
-          "| [.timestamp, (.cwd // \"\"), (if (.message.content|type)==\"string\" then .message.content "
-          "else ([.message.content[]? | select(.type==\"text\") | .text] | join(\" \")) end)] | @json")
-  "The user's own prompts in a Claude Code transcript line.")
-
 (defconst +usage-beyond--jq-codex
   (concat "select(.type==\"response_item\" and .payload.role==\"user\") "
-          "| [.timestamp, \"codex\", ([.payload.content[]? | select(.type==\"input_text\") | .text] | join(\" \"))] | @json")
+          "| [.timestamp, ([.payload.content[]? | select(.type==\"input_text\") | .text] | join(\" \"))] | @json")
   "The user's own prompts in a Codex transcript line.")
 
 (defun +usage-beyond--prompt-p (text)
@@ -346,45 +424,33 @@ Firefox locks its database while it runs: a copy is read."
   (and (stringp text) (not (string-empty-p (string-trim text)))
        (not (string-match-p "\\`[ \n]*\\(?:<\\|Stop hook feedback\\|\\[Request interrupted\\|Caveat:\\|A session-scoped Stop hook\\|This session is being continued\\|[Uu]nknown skill:\\)" text))))
 
-(defun +usage-beyond--file-prompts (file &optional codex)
-  "The prompts in transcript FILE (CODEX: a Codex one): (TIME PROJECT TEXT).
-Claude Code's are read from their extract, see `+agent-logs-slim'."
-  (let ((machine (and (not codex) (+agent-logs-machine file))) prompts)
-    (with-temp-buffer
-      (when (if codex (eql 0 (call-process "jq" nil t nil "-r" +usage-beyond--jq-codex file))
-              (+agent-logs-jq file +usage-beyond--jq "-r")
-              t)
-        (goto-char (point-min))
-        (while (not (eobp))
-          (when-let* ((row (ignore-errors (json-parse-string (buffer-substring (point) (line-end-position))
-                                                             :array-type 'list))))
-            (when (+usage-beyond--prompt-p (nth 2 row))
-              (push (list (nth 0 row)
-                          (concat (and machine (concat machine ":"))
-                                  (file-name-nondirectory (directory-file-name (nth 1 row))))
-                          (truncate-string-to-width (string-trim (nth 2 row)) 300))
-                    prompts)))
-          (forward-line 1))))
-    (nreverse prompts)))
+(defun +usage-beyond--codex-prompts (file)
+  "The prompts in Codex's transcript FILE: ((codex TIME \"codex\" TEXT) …)."
+  (with-temp-buffer
+    (when (eql 0 (call-process "jq" nil '(t nil) nil "-r" +usage-beyond--jq-codex file))
+      (goto-char (point-min))
+      (cl-loop until (eobp)
+               for row = (ignore-errors (json-parse-string (buffer-substring (point) (line-end-position)) :array-type 'list))
+               when (and row (+usage-beyond--prompt-p (nth 1 row)))
+               collect (list 'codex (float-time (date-to-time (nth 0 row))) "codex" (string-trim (nth 1 row)))
+               do (forward-line 1)))))
 
 (defun +usage-beyond--agent-prompts ()
-  "Prompts to Claude Code and Codex in the last `+usage-beyond-days' days:
-\(TOOL TIME PROJECT TEXT)."
+  "Prompts to Claude Code and Codex since `+usage-beyond--since':
+\(TOOL TIME PROJECT TEXT).  Claude Code's are those of the prompts page, of
+every machine; what is new since that was read is read here and not kept:
+two Emacsen writing the index could lose it."
   (when (executable-find "jq")
-    (let* ((since (+usage-beyond--since))
-           ;; Transcripts stamp in UTC ISO 8601, which sorts as text.
-           (since-iso (format-time-string "%FT%T" since t))
-           out)
-      (pcase-dolist (`(,tool . ,files)
-                     `((claude . ,(+agent-logs-files))
-                       (codex . ,(file-expand-wildcards (expand-file-name "~/.codex/sessions/*/*/*/*.jsonl")))))
-        (dolist (file files)
-          (when (> (float-time (file-attribute-modification-time (file-attributes file))) since)
-            (dolist (p (+usage-beyond--file-prompts file (eq tool 'codex)))
-              ;; A transcript written today may have begun months ago.
-              (when (string> (or (car p) "") since-iso)
-                (push (cons tool p) out))))))
-      out)))
+    (let ((since (+usage-beyond--since)) (index (+prompt-sessions--index)))
+      (dolist (file (+prompt-sessions--stale index))
+        (ignore-errors (puthash file (+prompt-sessions--record file) index)))
+      (append
+       (mapcar (lambda (p) (list 'claude (plist-get p :time) (plist-get p :project) (plist-get p :text)))
+               (+prompt-sessions-prompts since))
+       (cl-loop for file in (file-expand-wildcards (expand-file-name "~/.codex/sessions/*/*/*/*.jsonl"))
+                when (> (float-time (file-attribute-modification-time (file-attributes file))) since)
+                ;; A transcript written today may have begun months ago.
+                append (seq-filter (lambda (p) (> (nth 1 p) since)) (+usage-beyond--codex-prompts file)))))))
 
 (defvar familiar-history-directory)
 
@@ -400,95 +466,146 @@ Claude Code's are read from their extract, see `+agent-logs-slim'."
             (cl-incf (gethash (match-string 1) tasks 0)))))
       (+usage-beyond--top tasks 10))))
 
-(defun +usage-beyond-ai (&optional prompts)
-  "The AI summary (Org), from PROMPTS (default: the transcripts')."
-  (let ((prompts (or prompts (+usage-beyond--agent-prompts)))
-        (familiar (+usage-beyond--familiar-count)))
+(defun +usage-beyond-ai-data (&optional prompts)
+  "What PROMPTS (default: the agents') say, a plist, or nil."
+  (let ((prompts (or prompts (+usage-beyond--agent-prompts))) (familiar (+usage-beyond--familiar-count)))
     (when (or prompts familiar)
-      (let ((projects (make-hash-table :test #'equal))
-            (openers (make-hash-table :test #'equal))
-            (same (make-hash-table :test #'equal))
-            (tools (make-hash-table :test #'equal))
-            (total-len 0))
-        (pcase-dolist (`(,tool ,_ ,project ,text) prompts)
-          (cl-incf (gethash (symbol-name tool) tools 0))
-          (cl-incf (gethash project projects 0))
-          (cl-incf total-len (length text))
-          (let ((words (split-string (downcase text) "[^[:alnum:]'-]+" t)))
-            (when words (cl-incf (gethash (string-join (seq-take words 2) " ") openers 0))))
-          (cl-incf (gethash (truncate-string-to-width
-                             (replace-regexp-in-string "[ \t\n]+" " " (downcase (string-trim text))) 70)
-                            same 0)))
-        (concat
-         (format "* AI prompts (last %d days)\n" +usage-beyond-days)
-         (if prompts
-             (concat
-              (format "To coding agents: %s; %d characters on average.\n"
-                      (mapconcat (lambda (tl) (format "%s ×%d" (car tl) (cdr tl))) (+usage-beyond--top tools 3) ", ")
-                      (/ total-len (max 1 (length prompts))))
-              "Per project: " (mapconcat (lambda (p) (format "%s ×%d" (car p) (cdr p))) (+usage-beyond--top projects 8) ", ")
-              "\nHow they start: " (mapconcat (lambda (o) (format "\"%s\" ×%d" (car o) (cdr o)))
-                                             (+usage-beyond--top openers 10) ", ")
-              "\nTyped more than once (a command or skill candidate):\n"
-              (mapconcat (lambda (s) (format "- ×%d  %s" (cdr s) (car s)))
-                         (seq-filter (lambda (s) (>= (cdr s) 2)) (+usage-beyond--top same 10)) "\n")
-              "\n")
-           "")
-         (if familiar
-             (concat "In Emacs (familiar, this month and last): "
-                     (mapconcat (lambda (f) (format "%s ×%d" (car f) (cdr f))) familiar ", ") "\n")
-           ""))))))
+      (cl-flet ((table () (make-hash-table :test #'equal)))
+        (let ((projects (table)) (openers (table)) (same (table)) (tools (table)) (by-day (table))
+              (grid (make-vector 168 0)) (chars 0))
+          (pcase-dolist (`(,tool ,time ,project ,text) prompts)
+            (when (numberp time) (+usage-beyond--count-time time by-day grid))
+            (cl-incf (gethash (symbol-name tool) tools 0))
+            (cl-incf (gethash project projects 0))
+            (cl-incf chars (length text))
+            (let ((words (split-string (downcase text) "[^[:alnum:]'-]+" t)))
+              (when words (cl-incf (gethash (string-join (seq-take words 2) " ") openers 0))))
+            (cl-incf (gethash (truncate-string-to-width
+                               (replace-regexp-in-string "[ \t\n]+" " " (downcase (string-trim text))) 70 nil nil "…")
+                              same 0)))
+          (list :count (length prompts) :chars (/ chars (max 1 (length prompts)))
+                :tools (+usage-beyond--top tools 3) :projects (+usage-beyond--top projects 8)
+                :openers (+usage-beyond--top openers 10) :same (+usage-beyond--listed same 10 2)
+                :familiar familiar :by-day (+usage-beyond--by-day by-day) :grid grid))))))
+
+(defun +usage-beyond-ai (&optional prompts)
+  "The AI summary (Org), from PROMPTS (default: the agents')."
+  (+usage-beyond--ai-text (+usage-beyond-ai-data prompts)))
+
+(defun +usage-beyond--ai-text (data)
+  "DATA, see `+usage-beyond-ai-data', as Org; nil without any."
+  (when data
+    (cl-flet ((inline (rows &optional quoted)
+                (mapconcat (lambda (r) (format (if quoted "\"%s\" ×%d" "%s ×%d") (car r) (cdr r))) rows ", ")))
+      (concat
+       (format "* AI prompts (%s)\n" (+usage-beyond--range))
+       (if (zerop (plist-get data :count)) ""
+         (concat
+          (format "To coding agents: %s; %d characters on average.\n" (inline (plist-get data :tools)) (plist-get data :chars))
+          "Per project: " (inline (plist-get data :projects))
+          "\nHow they start: " (inline (plist-get data :openers) t)
+          "\nTyped more than once (a command or skill candidate):\n"
+          (mapconcat (lambda (s) (format "- ×%d  %s" (cdr s) (car s))) (plist-get data :same) "\n")
+          "\n"))
+       (if-let* ((familiar (plist-get data :familiar)))
+           (concat "In Emacs (familiar, this month and last): " (inline familiar) "\n")
+         "")))))
 
 ;;;; tmux
 
-(defun +usage-beyond-tmux ()
-  "tmux's sessions and windows, when it runs (it keeps no history)."
+(defun +usage-beyond-tmux-data ()
+  "tmux's windows, \"SESSION · WINDOW · PROGRAM\" each, when it runs.
+It keeps no history."
   (when (executable-find "tmux")
     (with-temp-buffer
       (when (eql 0 (call-process "tmux" nil t nil "list-windows" "-a" "-F" "#{session_name}\t#{window_name}\t#{pane_current_command}"))
-        (let ((lines (split-string (buffer-string) "\n" t)))
-          (concat (format "* tmux (now: %d windows)\n" (length lines))
-                  (mapconcat (lambda (l) (concat "- " (string-replace "\t" " · " l))) lines "\n")
-                  "\n"))))))
+        (mapcar (lambda (line) (string-replace "\t" " · " line)) (split-string (buffer-string) "\n" t))))))
 
-;;;; Reports
+(defun +usage-beyond--tmux-text (windows)
+  "WINDOWS, see `+usage-beyond-tmux-data', as Org; nil without any."
+  (when windows
+    (concat (format "* tmux (now: %d windows)\n" (length windows))
+            (mapconcat (lambda (w) (concat "- " w)) windows "\n") "\n")))
 
-(defun +usage-beyond-summary ()
-  "Everything outside Emacs, one Org section per category that has data.
-Secrets in quoted commands and prompts are replaced (`+redact')."
-  (+redact
-   (mapconcat #'identity
-              (delq nil (mapcar (lambda (src)
-                                  (when (memq src +usage-beyond-sources)
-                                    (condition-case err
-                                        (funcall (intern (format "+usage-beyond-%s" src)))
-                                      (error (format "* %s: not read (%s)\n" src (error-message-string err))))))
-                                '(shell desktop browser ai tmux)))
-              "\n")))
+;;;; All of it
 
-(defun +usage/beyond ()
-  "What you do outside Emacs: shell, desktop, browser, AI prompts, tmux."
-  (interactive)
-  (let ((buffer (get-buffer-create "*usage beyond Emacs*")))
-    (+usage-beyond--show buffer "Reading the shell, desktop, browser and AI histories…\n")
-    (pop-to-buffer buffer)
-    (+usage-beyond-refresh
-     (lambda (text)
-       (when (buffer-live-p buffer)
-         (+usage-beyond--show buffer (or text "The histories could not be read; *Messages* says why.\n")))))))
+(defun +usage-beyond--redact (data)
+  "DATA, lists and strings, with what looks like a secret taken out."
+  (cond ((stringp data) (+redact data))
+        ((consp data) (cons (+usage-beyond--redact (car data)) (+usage-beyond--redact (cdr data))))
+        (t data)))
 
-(defun +usage-beyond--show (buffer text)
-  "Make TEXT, Org, what BUFFER shows."
-  (with-current-buffer buffer
-    (let ((inhibit-read-only t))
-      (erase-buffer)
-      (insert "#+title: What you do outside Emacs\n\n"
-              "M-x +usage/suggest-everywhere asks for suggestions from this (the summary goes to the model).\n\n"
-              text))
-    (org-mode)
-    (read-only-mode 1)
-    (goto-char (point-min))))
+(defun +usage-beyond-data ()
+  "Everything outside Emacs: ((SOURCE . DATA) …), without those that have none.
+DATA is a plist, for a source that failed (:error MESSAGE); for tmux a list."
+  (cl-loop for source in '(shell desktop browser ai tmux)
+           for data = (and (memq source +usage-beyond-sources)
+                           (condition-case err (funcall (intern (format "+usage-beyond-%s-data" source)))
+                             (error (list :error (error-message-string err)))))
+           when data collect (cons source (+usage-beyond--redact data))))
 
+(defun +usage-beyond-summary (&optional data)
+  "DATA (default: read now, which takes seconds) as Org, a section for each source."
+  (mapconcat (pcase-lambda (`(,source . ,data))
+               (if (eq (car-safe data) :error) (format "* %s: not read (%s)\n" source (plist-get data :error))
+                 (funcall (intern (format "+usage-beyond--%s-text" source)) data)))
+             (or data (+usage-beyond-data)) "\n"))
+
+(defun +usage-beyond-batch ()
+  "Print what `+usage-beyond-refresh' reads; runs in a child Emacs."
+  (let ((data (+usage-beyond-data)) (print-length nil) (print-level nil))
+    (prin1 (cons (+usage-beyond-summary data) data))))
+
+;;;; Reading it in the background
+
+(defvar +usage-beyond--cache nil
+  "What was read last, by range: ((DAYS TIME SUMMARY . DATA) …).")
+(defvar +usage-beyond--running nil
+  "The child Emacsen that read: ((DAYS PROCESS . FUNCTIONS) …).
+FUNCTIONS are called when it is done.")
+(defconst +usage-beyond--file (or load-file-name buffer-file-name))
+
+(defun +usage-beyond-refresh (&optional then days)
+  "Read the last DAYS (default `+usage-beyond-days') anew in a child Emacs.
+THEN is called with the summary and the data, or with nil when they could
+not be read.  The databases and transcripts take seconds, not in this Emacs."
+  (let* ((days (or days +usage-beyond-days)) (running (assq days +usage-beyond--running)))
+    (if (and running (process-live-p (cadr running)))
+        (when then (setcdr (cdr running) (append (cddr running) (list then))))
+      (when (memq 'desktop +usage-beyond-sources) (ignore-errors (+usage-beyond-desktop-save)))
+      (setf (alist-get days +usage-beyond--running)
+            (cons (+usage-beyond--start days) (and then (list then)))))))
+
+(defun +usage-beyond--start (days)
+  "Start the child Emacs that reads the last DAYS; return the process."
+  (let ((out (generate-new-buffer " *usage-beyond refresh*"))
+        (err (generate-new-buffer " *usage-beyond refresh errors*"))
+        (setup `(setq +usage-beyond-days ,days
+                      +usage-beyond-sources ',+usage-beyond-sources
+                      +usage-beyond-desktop-directory ,+usage-beyond-desktop-directory
+                      +prompt-sessions-file ,+prompt-sessions-file
+                      familiar-history-directory ,(bound-and-true-p familiar-history-directory))))
+    (make-process
+     :name "usage-beyond" :buffer out :stderr err :noquery t :connection-type 'pipe
+     :command (list (expand-file-name invocation-name invocation-directory) "--batch" "-Q"
+                    "-l" +usage-beyond--file "--eval" (prin1-to-string setup) "-f" "+usage-beyond-batch")
+     :sentinel (lambda (process _)
+                 (unless (process-live-p process)
+                   (let ((read (and (eql 0 (process-exit-status process))
+                                    (ignore-errors (with-current-buffer out
+                                                     (goto-char (point-min))
+                                                     (read (current-buffer))))))
+                         (functions (cddr (assq days +usage-beyond--running))))
+                     (setq +usage-beyond--running (assq-delete-all days +usage-beyond--running))
+                     (if read (setf (alist-get days +usage-beyond--cache) (cons (float-time) read))
+                       (message "+usage-beyond: %s" (with-current-buffer err (string-trim (buffer-string)))))
+                     (kill-buffer out)
+                     (kill-buffer err)
+                     (dolist (fn functions) (funcall fn (car read) (cdr read)))))))))
+
+;;;; Asking a model
+
+;;;###autoload
 (defun +usage/suggest-everywhere ()
   "Suggestions per category (shell, desktop, browser, AI, Emacs), then
 workflows across tools: do X in tool Y, with Z's integration, to skip W.
@@ -496,8 +613,8 @@ The conversation opens when what it is about has been read, in the background."
   (interactive)
   (message "Reading the shell, desktop, browser and AI histories…")
   (+usage-beyond-refresh
-   (lambda (text)
-     (if text (+usage-beyond--ask text)
+   (lambda (summary _)
+     (if summary (+usage-beyond--ask summary)
        (message "The histories could not be read; *Messages* says why")))))
 
 (defun +usage-beyond--ask (summary)
@@ -514,57 +631,20 @@ The conversation opens when what it is about has been read, in the background."
                           (remq #'+usage-beyond--evidence +usage-evidence-functions)))
                      (if (fboundp '+usage-evidence) (+usage-evidence) ""))
                    "\n\n" summary)
-   :buffer (get-buffer "*usage beyond Emacs*")
-   :elisp '(("(cdr +usage-beyond--summary-cache)" . "the summary outside Emacs")
+   :buffer (get-buffer "*usage analytics*")
+   :elisp '(("(nth 2 (assq +usage-beyond-days +usage-beyond--cache))" . "the summary outside Emacs")
             ("(+usage--merged)" . "every Emacs command with its counts by how it was invoked")
             ("(key-binding (kbd \"SPC x y\"))" . "what a key runs here (nil: free)"))))
-
-(defvar +usage-beyond--summary-cache nil "(TIME . SUMMARY), for the suggestions.")
-(defvar +usage-beyond--refresh nil "The child Emacs reading the summary anew, while it runs.")
-(defvar +usage-beyond--waiting nil "Functions to call with the summary when it is read.")
-(defconst +usage-beyond--file (or load-file-name buffer-file-name))
-
-(defun +usage-beyond-refresh (&optional then)
-  "Read the summary anew in a child Emacs; `+usage-beyond--summary-cache' gets it.
-The transcripts are gigabytes of JSON: seconds of jq, not in this Emacs.
-THEN is called with the summary, nil when it could not be read."
-  (when then (push then +usage-beyond--waiting))
-  (unless (process-live-p +usage-beyond--refresh)
-    (when (memq 'desktop +usage-beyond-sources) (ignore-errors (+usage-beyond-desktop-save)))
-    (let ((out (generate-new-buffer " *usage-beyond refresh*"))
-          (err (generate-new-buffer " *usage-beyond refresh errors*"))
-          (setup `(setq +usage-beyond-days ,+usage-beyond-days
-                        +usage-beyond-sources ',+usage-beyond-sources
-                        +usage-beyond-desktop-directory ,+usage-beyond-desktop-directory
-                        familiar-history-directory ,(bound-and-true-p familiar-history-directory))))
-      (setq +usage-beyond--refresh
-            (make-process
-             :name "usage-beyond" :buffer out :stderr err :noquery t :connection-type 'pipe
-             :command (list (expand-file-name invocation-name invocation-directory) "--batch" "-Q"
-                            "-l" +usage-beyond--file
-                            "--eval" (prin1-to-string `(progn ,setup (princ (+usage-beyond-summary)))))
-             :sentinel (lambda (proc _)
-                         (unless (process-live-p proc)
-                           (let ((text (and (eql 0 (process-exit-status proc))
-                                            (with-current-buffer out (buffer-string))))
-                                 (waiting (nreverse +usage-beyond--waiting)))
-                             (setq +usage-beyond--waiting nil)
-                             (if text (setq +usage-beyond--summary-cache (cons (float-time) text))
-                               (message "+usage-beyond: %s"
-                                        (with-current-buffer err (string-trim (buffer-string)))))
-                             (kill-buffer out)
-                             (kill-buffer err)
-                             (dolist (fn waiting) (funcall fn text))))))))))
 
 (defun +usage-beyond--evidence ()
   "For +usage/suggest and +usage/tip: the summary of what happens outside Emacs.
 Never waits: a summary older than ten minutes is read anew in the
 background, and this gives the last one meanwhile (none at first)."
-  (let ((cache +usage-beyond--summary-cache))
-    (unless (and cache (< (- (float-time) (car cache)) 600))
+  (pcase-let ((`(,time ,summary . ,_) (alist-get +usage-beyond-days +usage-beyond--cache)))
+    (unless (and time (< (- (float-time) time) 600))
       (+usage-beyond-refresh))
-    (when (and cache (not (string-empty-p (cdr cache))))
-      (concat "Outside Emacs:\n\n" (cdr cache)))))
+    (unless (string-empty-p (or summary ""))
+      (concat "Outside Emacs:\n\n" summary))))
 
 ;; The first tip of the day finds a summary ready.
 (when (and (daemonp) (not noninteractive))

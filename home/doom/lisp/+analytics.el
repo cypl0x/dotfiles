@@ -79,12 +79,13 @@
             ("n" "Next suggestion" +analytics-suggest/next)
             ("p" "Previous suggestion" +analytics-suggest/previous)))
     (usage
-     :key "1" :name "Usage" :what "how you use Emacs"
+     :key "1" :name "Usage" :what "how you use Emacs, and what you do outside it"
      :command +usage/analytics :mode +usage-analytics-mode
      :act +usage-analytics/open
      :range +usage-analytics-range :refresh +usage-analytics-refresh :ask +usage/ask
      :tables +analytics-export-usage-tables
-     :more (("x" "Dismiss the suggestion" +usage-analytics/dismiss "dismiss")
+     :more (("b" "In Emacs, or outside it: shell, desktop, browser, agents" +usage-analytics-switch "in/outside")
+            ("x" "Dismiss the suggestion" +usage-analytics/dismiss "dismiss")
             ("U" "Bring back the dismissed" +usage-analytics/undismiss)
             ("n" "Next suggestion" +usage-analytics/next-suggestion)
             ("p" "Previous suggestion" +usage-analytics/previous-suggestion)

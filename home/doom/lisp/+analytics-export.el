@@ -37,6 +37,7 @@
 (declare-function +usage--merged "+usage" ())
 (declare-function +usage--events-merged "+usage" ())
 (declare-function +usage-analytics--events "+usage-analytics" ())
+(declare-function +usage-beyond-view-tables "+usage-beyond-view" ())
 (declare-function +usage-analytics-suggestions "+usage-analytics" (events &optional cancelled))
 (declare-function +datapass--history "+desktop" ())
 (declare-function +datapass-traffic-days "+datapass-traffic" (&optional days))
@@ -98,8 +99,13 @@ The formats for data (csv, tsv, json) always have every row."
 ;;;; The data of each page
 
 (defun +analytics-export-usage-tables ()
-  "The usage page's data: every command with each way it was run, and
-the page's suggestions (the dismissed ones too)."
+  "The usage page's data, of the half it shows: in Emacs or outside."
+  (if (eq (bound-and-true-p +usage-analytics--view) 'outside) (+usage-beyond-view-tables)
+    (+analytics-export--usage-emacs)))
+
+(defun +analytics-export--usage-emacs ()
+  "Every command with each way it was run, and the page's suggestions
+(the dismissed ones too)."
   (let (rows)
     (pcase-dolist (`(,command . ,hows) (and (fboundp '+usage--merged) (+usage--merged)))
       (pcase-dolist (`(,how . ,count) hows)

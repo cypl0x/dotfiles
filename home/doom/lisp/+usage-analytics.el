@@ -19,6 +19,8 @@
 ;; keys, mode, project), the counts (all time) and the time per buffer kind.
 ;;
 ;;   C-ß % or M-x +usage/analytics
+;;   b  outside Emacs instead: shell, desktop, browser, agents
+;;      (+usage-beyond-view.el)
 ;;   r  range of the flows (7, 30 days, all)    g r  refresh    q  close
 ;;
 ;;; Code:
@@ -37,6 +39,9 @@
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
 
 (defvar +usage-analytics-days 30 "Days of flows read, nil for all.")
+
+(defvar-local +usage-analytics--view nil
+  "What the page shows: nil how you use Emacs, `outside' what you do around it.")
 
 (defface +usage-analytics-heading '((t :inherit bold :height 1.2))
   "Section headings in `+usage/analytics'."
@@ -229,8 +234,9 @@ BOUND have a key; UNBOUND are run with M-x three times or more and have none."
 (defun +usage-analytics--heading (title)
   (insert "\n" (propertize title 'face '+usage-analytics-heading) "\n\n"))
 
-(defun +usage-analytics--day-chart (days)
-  "DAYS ((DAY HOURS COMMANDS) …): bars of hours, a line of commands."
+(defun +usage-analytics--day-chart (days &optional bars line)
+  "DAYS ((DAY HOURS COMMANDS) …): bars of hours, a line of commands.
+BARS and LINE say what those are, when not active hours and commands run."
   (let ((hours (mapcar #'cadr days)) (cmds (mapcar #'caddr days)))
     (if (not (+usage-analytics--svg-p))
         (insert (format "  hours     %s  max %.1f\n  commands  %s  max %d\n"
@@ -261,7 +267,8 @@ BOUND have a key; UNBOUND are run with M-x three times or more and have none."
                   :fill (plist-get p :c) :text-anchor "end")
         (svg-line svg pad bottom (- w pad) bottom :stroke (plist-get p :dim))
         (+usage-analytics--insert-svg svg "[active hours per day]")
-        (insert (propertize "  ▇ active hours   ─ commands run\n" 'face 'shadow))))))
+        (insert (propertize (format "  ▇ %s   ─ %s\n" (or bars "active hours") (or line "commands run"))
+                            'face 'shadow))))))
 
 (defun +usage-analytics--heatmap (grid)
   "GRID (168 seconds, Monday first): a weekday × hour heatmap."
@@ -522,12 +529,13 @@ behind it), :title, :why (lines of evidence) and :command (a symbol, or nil)."
       (user-error "No suggestion on this line")))
 
 (defun +usage-analytics/open ()
-  "On a suggestion about a command: describe the command."
+  "On a suggestion about a command: describe the command.
+On one about something outside Emacs: what its last line says."
   (interactive)
-  (let ((command (plist-get (+usage-analytics--suggestion-at-point) :command)))
-    (if (and command (fboundp command))
-        (describe-function command)
-      (user-error "This suggestion is about no single command"))))
+  (let* ((suggestion (+usage-analytics--suggestion-at-point)) (command (plist-get suggestion :command)))
+    (cond ((plist-get suggestion :do) (funcall (plist-get suggestion :do)))
+          ((and command (fboundp command)) (describe-function command))
+          (t (user-error "This suggestion is about no single command")))))
 
 (defun +usage-analytics/dismiss ()
   "Hide the suggestion at point, for good (U brings all back)."
@@ -571,8 +579,38 @@ behind it), :title, :why (lines of evidence) and :command (a symbol, or nil)."
 
 ;;;; The buffer
 
+(declare-function +usage-beyond-view-insert "+usage-beyond-view" ())
+(declare-function +usage-beyond-view--read "+usage-beyond-view" ())
+(defconst +usage-analytics--directory
+  (file-name-directory (or load-file-name (bound-and-true-p byte-compile-current-file) buffer-file-name default-directory))
+  "Where this file is.")
+
+(defun +usage-analytics--title (what)
+  "Insert the page's title; WHAT says what it is about."
+  (insert (propertize "Usage analytics" 'face '(:inherit bold :height 1.5)) "\n"
+          (propertize (format "%s · local only · b: %s\n" what
+                              (if (eq +usage-analytics--view 'outside) "in Emacs" "outside Emacs"))
+                      'face 'shadow)))
+
+(defun +usage-analytics-switch ()
+  "Change between how you use Emacs and what you do outside it."
+  (interactive)
+  (setq +usage-analytics--view (unless (eq +usage-analytics--view 'outside) 'outside))
+  (+usage-analytics--render))
+
 (defun +usage-analytics--render ()
-  "Fill the analytics buffer."
+  "Fill the page with what it shows."
+  (if (not (eq +usage-analytics--view 'outside)) (+usage-analytics--render-emacs)
+    (require '+usage-beyond-view (expand-file-name "+usage-beyond-view" +usage-analytics--directory))
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (+usage-analytics--title (format "outside Emacs · %s" (if +usage-analytics-days
+                                                                (format "last %d days" +usage-analytics-days) "all days")))
+      (+usage-beyond-view-insert)
+      (goto-char (point-min)))))
+
+(defun +usage-analytics--render-emacs ()
+  "Fill the page with how you use Emacs."
   (let* ((inhibit-read-only t)
          (events (+usage-analytics--events))
          (active (+usage-analytics-active events))
@@ -589,10 +627,8 @@ behind it), :title, :why (lines of evidence) and :command (a symbol, or nil)."
          (learn (+usage-analytics-keys-to-learn events))
          (cancelled (plist-get (+usage--events-merged) :cancelled)))
     (erase-buffer)
-    (insert (propertize "Usage analytics" 'face '(:inherit bold :height 1.5)) "\n"
-            (propertize (format "%s of flows · counts all time · local only\n"
-                                (if +usage-analytics-days (format "last %d days" +usage-analytics-days) "all days"))
-                        'face 'shadow))
+    (+usage-analytics--title (format "in Emacs · %s of flows · counts all time"
+                                     (if +usage-analytics-days (format "last %d days" +usage-analytics-days) "all days")))
     (if (null events)
         (insert "\nNo flows recorded in this range: is `+usage-mode' on?\n")
       (+usage-analytics--heading "Figures")
@@ -666,6 +702,7 @@ behind it), :title, :why (lines of evidence) and :command (a symbol, or nil)."
 (defun +usage-analytics-refresh ()
   "Read the data again and redraw."
   (interactive)
+  (when (eq +usage-analytics--view 'outside) (+usage-beyond-view--read))
   (+usage-analytics--render))
 
 (defun +usage-analytics-range ()
@@ -677,11 +714,13 @@ behind it), :title, :why (lines of evidence) and :command (a symbol, or nil)."
   (+usage-analytics--render))
 
 ;;;###autoload
-(defun +usage/analytics ()
-  "How you use Emacs: charts and figures from `+usage-mode's records."
+(defun +usage/analytics (&optional view)
+  "How you use Emacs: charts and figures from `+usage-mode's records.
+From Lisp, VIEW `outside' shows what you do outside it (`b' on the page)."
   (interactive)
   (with-current-buffer (get-buffer-create "*usage analytics*")
     (+usage-analytics-mode)
+    (setq +usage-analytics--view view)
     (pop-to-buffer (current-buffer))
     (+usage-analytics--render)))
 
