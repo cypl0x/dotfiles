@@ -217,7 +217,7 @@ the highest level that has two headings or more."
                (if (> fixable (/ (length found) 2)) "walk through the fixes" "go to the example")
                (if (> fixable (/ (length found) 2))
                    (lambda () (+prose-analytics--jump buf (car (car found))) (well-formed-fix-all id))
-                 (go (car longest)))
+                 (go (car (car examples))))
                (+prose-analytics--rule-why id)
                (concat "For example "
                        (mapconcat (lambda (f)
@@ -500,19 +500,22 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
 (defun +prose-analytics--status (data)
   "What of the texts of DATA is checked, in a line."
   (let ((stale (length (plist-get data :stale))))
-    (cond (+prose-index-progress
+    (propertize
+     (cond (+prose-index-progress
            (format "Checking in the background: %d of %d files.  K stops it; what is done stays."
                    (car +prose-index-progress) (cdr +prose-index-progress)))
           ((zerop stale) "Every file is checked as it is now.")
           (t (format "%d file%s new or changed since the last check.  c checks them."
-                     stale (if (= stale 1) " is" "s are"))))))
+                     stale (if (= stale 1) " is" "s are"))))
+     'face (if (or +prose-index-progress (> stale 0)) 'warning 'shadow)
+     '+prose-analytics-status t)))
 
 (defun +prose-analytics--insert-many (data)
   "Insert the page about many texts, DATA."
   (let* ((sum (plist-get data :sum)) (records (plist-get data :records)) (root (plist-get data :root))
          (sentences (max 1 (plist-get sum :sentences))) (words (plist-get sum :words))
          (open (lambda (file) (lambda () (+prose-analytics--open-file file)))))
-    (insert "\n  " (propertize (+prose-analytics--status data) 'face 'warning '+prose-analytics-status t) "\n")
+    (insert "\n  " (+prose-analytics--status data) "\n")
     (if (zerop words)
         (insert "\n  Nothing to show yet.\n")
       (+prose-analytics--heading "Figures")
@@ -520,7 +523,8 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
                                 (format "texts with prose (of %s files; the same text twice counts once)"
                                         (+prose-analytics--number (length (plist-get data :files)))))
       (+prose-analytics--figure (+prose-analytics--number words)
-                                (format "words, about %.0f h to read" (/ words 238.0 60)))
+                                (if (< words 14000) (format "words, about %d min to read" (max 1 (round words 238)))
+                                  (format "words, about %.0f h to read" (/ words 238.0 60))))
       (+prose-analytics--figure (format "%.0f" (plist-get sum :score)) "of 100: the score of the average word")
       (+prose-analytics--figure (format "%.0f" (plist-get sum :ease))
                                 (format "reading ease (%s)" (well-formed--ease-band (plist-get sum :ease))))
@@ -633,8 +637,7 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
             (save-excursion
               (goto-char pos)
               (delete-region pos (next-single-property-change pos '+prose-analytics-status nil (point-max)))
-              (insert (propertize (+prose-analytics--status +prose-analytics--data)
-                                  'face 'warning '+prose-analytics-status t)))))))))
+              (insert (+prose-analytics--status +prose-analytics--data)))))))))
 
 (defun +prose-analytics-check (&optional ask)
   "Check the files that are new or changed, in the background.
@@ -672,7 +675,8 @@ With ASK, more than `+prose-analytics-ask-above' bytes only after a yes."
   "Show SCOPE: a section, the buffer, the project, the vault or everything."
   (interactive
    (list (let ((completion-extra-properties
-                (list :annotation-function
+                (list :display-sort-function #'identity
+                      :annotation-function
                       (lambda (s) (concat "  " (alist-get (intern s) +prose-analytics-scopes))))))
            (intern (completing-read "Scope: " (mapcar (lambda (s) (symbol-name (car s))) +prose-analytics-scopes)
                                     nil t)))))

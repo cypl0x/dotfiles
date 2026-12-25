@@ -9,6 +9,7 @@
 (require 'server)
 (load (expand-file-name "shims" (file-name-directory (or load-file-name buffer-file-name))) nil t)
 
+(defvar evil-snipe-disabled-modes)
 ;; familiar's variables, bound here before familiar is loaded.
 (defvar familiar-models)
 (defvar familiar-history-directory)
@@ -3059,6 +3060,15 @@ names the pages and the keys that work here."
   (dolist (page +analytics-pages)
     (should (advice-member-p (intern (format "+analytics-page-%s" (car page)))
                              (plist-get (cdr page) :command))))
+  ;; evil-snipe would take s and f before the pages get them.
+  (let ((evil-snipe-disabled-modes nil) (load-path (cons (make-temp-file "test-snipe" t) load-path)))
+    (provide 'evil-snipe)
+    (unwind-protect
+        (progn
+          (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+          (dolist (page +analytics-pages)
+            (should (memq (plist-get (cdr page) :mode) evil-snipe-disabled-modes))))
+      (setq features (delq 'evil-snipe features))))
   ;; q closes the window; it does not go back through the pages visited.
   (should (eq (lookup-key +analytics-keys-mode-map "q") '+analytics/close))
   (let ((one (generate-new-buffer "test-page-1")) (two (generate-new-buffer "test-page-2")))

@@ -368,12 +368,25 @@ every page visited with 1 to 6."
       (evil-define-key* 'normal +analytics-keys-mode-map
         (plist-get (cdr page) :key) (+analytics--page-command page)))))
 
+;; evil-snipe takes s, f and t everywhere, before a minor mode's keys: scope
+;; and another file did nothing.  Nobody snipes on a page of figures.
+(defvar evil-snipe-disabled-modes)
+(with-eval-after-load 'evil-snipe
+  (dolist (page +analytics-pages)
+    (add-to-list 'evil-snipe-disabled-modes (plist-get (cdr page) :mode))))
+
+(defun +analytics--no-snipe ()
+  "Turn evil-snipe off in this buffer, if it is on already."
+  (dolist (mode '(evil-snipe-local-mode evil-snipe-override-local-mode))
+    (when (and (boundp mode) (symbol-value mode)) (funcall mode -1))))
+
 (define-minor-mode +analytics-keys-mode
   "The keys and the top line every analytics page has (see +analytics.el)."
   :lighter nil :keymap +analytics-keys-mode-map :group '+analytics
   (if +analytics-keys-mode
       (progn
         (setq-local header-line-format '(:eval (+analytics--header)))
+        (+analytics--no-snipe)
         ;; A page is drawn again, never edited: no undo records of the
         ;; drawing (4,657 were found in one page after a day).
         (buffer-disable-undo)
@@ -394,8 +407,8 @@ every page visited with 1 to 6."
 ;; Pages that are open already.
 (dolist (buffer (buffer-list))
   (with-current-buffer buffer
-    (when (and (+analytics--page) (not +analytics-keys-mode))
-      (+analytics-keys-mode 1))))
+    (when (+analytics--page)
+      (if +analytics-keys-mode (+analytics--no-snipe) (+analytics-keys-mode 1)))))
 
 (provide '+analytics)
 ;;; +analytics.el ends here
