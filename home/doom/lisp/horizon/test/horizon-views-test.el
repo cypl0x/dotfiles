@@ -107,6 +107,28 @@
       (should-not problems)
       (should (string-match-p "Nothing is due\\|due" (horizon-views-test--text))))))
 
+(defconst horizon-views-test--directory
+  (file-name-directory (or load-file-name buffer-file-name default-directory))
+  "Where this file is, to find the files beside Horizon.")
+
+(ert-deftest horizon/every-key-of-the-menu-finds-its-command ()
+  ;; A key bound before Horizon is loaded needs an autoload, or it fails
+  ;; the first time it is pressed.
+  (let ((file (expand-file-name "../../+horizon.el" horizon-views-test--directory)))
+    (skip-unless (file-readable-p file))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (let ((text (buffer-string)) (start 0) missing)
+        (should (string-match "(map! :leader" text))
+        (setq start (match-beginning 0))
+        (while (string-match "#'\\([-+/a-z]+\\)" text start)
+          (let ((name (match-string 1 text)))
+            (setq start (match-end 0))
+            (unless (or (string-match-p (format "(autoload '%s " (regexp-quote name)) text)
+                        (string-match-p (format "(defun %s " (regexp-quote name)) text))
+              (push name missing))))
+        (should-not missing)))))
+
 (ert-deftest horizon/something-to-read-is-written-as-a-file ()
   (horizon-views-test--with
     (let* ((sent nil)
