@@ -2884,6 +2884,30 @@ findings stand, following the text; once saved it runs again."
             (kill-buffer))))
       (with-temp-buffer (should-not (ibuffer-included-in-filter-p (current-buffer) qualifier))))))
 
+(ert-deftest org-power/the-capture-menu-is-coloured ()
+  "Keys, groups, remarks and rules stand out; the text is Org's."
+  (defvar org-capture-templates)
+  (unless (boundp 'org-capture-templates) (setq org-capture-templates nil))
+  (load (expand-file-name "+org-power" test-lisp-dir) nil t)
+  (should-not (assoc "q" +org-capture-templates)) ; q aborts
+  (with-current-buffer (get-buffer-create "*Org Select*")
+    (unwind-protect
+        (let ((text "Select a capture template\n=====\n\n[t]     TODO\n[l]     Link (the URL)\n[p]...  Projects...\n-----\n[q]     Abort\n"))
+          (insert text)
+          (+org-select-colour)
+          (should (equal (substring-no-properties (buffer-string)) text))
+          (cl-flet ((face (what) (goto-char (point-min)) (search-forward what)
+                      (get-text-property (match-beginning 0) 'face)))
+            (should (face "Select"))
+            (should (equal (face "t]") '(:inherit font-lock-constant-face :weight bold)))
+            (should-not (face "TODO"))
+            (should (eq (face "(the URL)") 'font-lock-comment-face))
+            (should (eq (face "Projects") 'font-lock-keyword-face))
+            (should (eq (face "Abort") 'shadow))
+            (goto-char (point-min)) (search-forward "---")
+            (should (get-text-property (match-beginning 0) 'display))))
+      (kill-buffer))))
+
 (ert-deftest suggest/drops-talking-and-stale-suggestions ()
   "Thinking aloud and marker echoes never show; nor replies to changed text."
   (load (expand-file-name "+suggest" test-lisp-dir) nil t)

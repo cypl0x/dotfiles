@@ -283,7 +283,8 @@ Done items stay muted, in a grey dark text still reads on (WCAG 5.7)."
      "* %U %?\n" :empty-lines 1)
     ("h" "TODO here (links back to where you are)" entry (file +org-capture-inbox)
      "* TODO %?\n%U\n%a\n" :empty-lines 1)
-    ("q" "Quote the selection (with where it is from)" entry (file +org-capture-inbox)
+    ;; Not q: that aborts, as the menu says.
+    ("Q" "Quote the selection (with where it is from)" entry (file +org-capture-inbox)
      "* %U %?\n#+begin_quote\n%i\n#+end_quote\nFrom: %a\n" :empty-lines 1)
     ("l" "Link (the URL on the clipboard)" entry (file +org-capture-inbox)
      "* %(+org-capture--clip-link)%?\n%U\n" :empty-lines 1)
@@ -310,6 +311,52 @@ and whatever packages added (vellumory's V) stay."
 
 (after! org
   (setq org-capture-templates (+org-capture--merge org-capture-templates)))
+
+;; The menu these are picked from (and that of `org-insert-structure-template')
+;; is Org's `org-mks': plain text without a face.  Coloured the way the other
+;; menus are, each time it is drawn and before it waits for the key; the text
+;; stays as Org wrote it.
+
+(defconst +org-select-rule
+  '(display (space :align-to (- right 2)) face (:inherit shadow :strike-through t))
+  "The properties of a line that only separates: a thin rule.")
+
+(defun +org-select-colour (&rest _)
+  "Colour the selection menu Org has drawn in this buffer.
+The title, the keys, groups (which open a further menu) and what stands in
+brackets behind a name."
+  (when (string-prefix-p "*Org Select*" (buffer-name))
+    (save-excursion
+      (goto-char (point-min))
+      (put-text-property (point) (line-end-position) 'face '(:inherit outline-1 :weight bold))
+      (while (not (eobp))
+        (cond
+         ((looking-at "\\(?:=\\{4,\\}\\|-\\{4,\\}\\)$")
+          (add-text-properties (point) (match-end 0) +org-select-rule))
+         ;; "p [t]     Project todo": what was pressed, the key, dots for a group.
+         ((looking-at "\\(\\S-+ \\)?\\(\\[\\)\\([^\n]\\)\\(\\]\\)\\(\\.\\.\\.\\)?\\( +\\)\\(.*?\\)\\(\\.\\.\\.\\)?$")
+          (when (match-beginning 1)
+            (put-text-property (match-beginning 1) (match-end 1) 'face 'shadow))
+          (put-text-property (match-beginning 2) (match-end 2) 'display " ")
+          (put-text-property (match-beginning 3) (match-end 3) 'face
+                             (if (member (match-string 3) '("q" "C"))
+                                 'shadow '(:inherit font-lock-constant-face :weight bold)))
+          (put-text-property (match-beginning 4) (match-end 4) 'display " ")
+          (when (match-beginning 5)
+            (put-text-property (match-beginning 5) (match-end 5) 'display "   "))
+          (let ((beg (match-beginning 7)) (end (match-end 7)))
+            (cond ((match-beginning 5)
+                   (put-text-property beg (line-end-position) 'face 'font-lock-keyword-face)
+                   (when (match-beginning 8)
+                     (put-text-property (match-beginning 8) (match-end 8) 'display " ›")))
+                  ((member (match-string 3) '("q" "C"))
+                   (put-text-property beg end 'face 'shadow)))
+            (goto-char beg)
+            (when (re-search-forward "(.*)$" end t)
+              (put-text-property (match-beginning 0) (match-end 0) 'face 'font-lock-comment-face)))))
+        (forward-line 1)))))
+
+(advice-add 'org--mks-read-key :before #'+org-select-colour)
 
 ;; ibuffer (SPC b i) did list a capture in progress, but not where one
 ;; looks: `CAPTURE-inbox.org' sat among the vault's sixty buffers and
