@@ -9438,3 +9438,168 @@ neither is one that is too large."
     (should (= 3 (length slots)))
     (should-not (cdr (nth 1 slots)))
     (should (equal third (car (nth 2 slots))))))
+
+;;;; +summary: the keys that matter here, in one line
+
+(load (expand-file-name "+summary" test-lisp-dir) nil t)
+
+(defvar test-summary-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "a" #'test-summary/alpha)
+    (define-key map (kbd "C-c C-b") #'test-summary/beta-thing)
+    (define-key map [mouse-1] #'test-summary/gamma)
+    (define-key map [menu-bar test] #'test-summary/gamma)
+    (define-key map [normal-state ?J] #'test-summary/delta)
+    (define-key map [insert-state ?x] #'test-summary/epsilon)
+    map))
+(define-derived-mode test-summary-mode special-mode "Test-Summary" "A mode to make summaries of.")
+(dolist (name '(alpha beta-thing gamma delta epsilon))
+  (defalias (intern (format "test-summary/%s" name)) (lambda () (interactive)) "A command of the test."))
+
+(defmacro test-summary--with (&rest body)
+  "Run BODY with a table of summaries of its own and no counts of use."
+  (declare (indent 0) (debug t))
+  `(let ((+summary-table nil) (+summary--usage (cons (float-time) nil)) (+summary--last nil))
+     (unwind-protect (progn ,@body)
+       (dolist (name '(test-summary-one test-summary-two))
+         (fmakunbound (intern (format "%s-summary" name)))
+         (put (intern (format "%s-summary" name)) '+summary nil)))))
+
+(ert-deftest test-summary/a-key-is-one-that-can-be-typed ()
+  "No mouse, no menu, no remapping; Evil's state is taken off."
+  (should (equal [?a] (+summary--plain-key [?a])))
+  (should (equal [?J] (+summary--plain-key [normal-state ?J])))
+  (should-not (+summary--plain-key [insert-state ?x]))
+  (should-not (+summary--plain-key [mouse-1]))
+  (should-not (+summary--plain-key [menu-bar test]))
+  (should-not (+summary--plain-key [remap kill-line]))
+  (should-not (+summary--plain-key [normal-state]))
+  (should (< (+summary--key-score "J") (+summary--key-score "C-c C-b")))
+  (should (< (+summary--key-score "SPC m t") (+summary--key-score "<f5>"))))
+
+(ert-deftest test-summary/keys-are-looked-up-not-written ()
+  "The key shown is the one bound: here in the buffer's maps, else in the maps named."
+  (should (equal "a" (+summary-key 'test-summary/alpha '(test-summary-mode-map) nil)))
+  (should (equal "C-c C-b" (+summary-key 'test-summary/beta-thing '(test-summary-mode-map) nil)))
+  (should-not (+summary-key 'test-summary/gamma '(test-summary-mode-map) nil))
+  (should (equal "J" (+summary-key 'test-summary/delta '(test-summary-mode-map) nil)))
+  (should-not (+summary-key 'test-summary/epsilon '(test-summary-mode-map) nil))
+  (should-not (+summary-key 'test-summary/alpha '(test-summary-no-such-map) nil))
+  (with-temp-buffer
+    (test-summary-mode)
+    (should (equal "a" (+summary-key 'test-summary/alpha nil t)))
+    ;; A rebinding is seen at once.
+    (let ((map (copy-keymap test-summary-mode-map)))
+      (define-key map "a" nil) (define-key map "z" #'test-summary/alpha)
+      (use-local-map map)
+      (should (equal "z" (+summary-key 'test-summary/alpha nil t))))))
+
+(ert-deftest test-summary/a-summary-has-a-command-and-its-items ()
+  "Written items in order, without those that are no commands; then those by prefix."
+  (test-summary--with
+    (+summary-define 'test-summary-one "One"
+      :modes '(test-summary-mode) :prefix "\\`test-summary/"
+      :items '((test-summary/beta-thing . "second") (test-summary/no-such . "never") (test-summary/alpha . "first")))
+    (should (commandp 'test-summary-one-summary))
+    (should (equal '((test-summary/beta-thing . "second") (test-summary/alpha . "first")
+                     (test-summary/delta . "delta") (test-summary/epsilon . "epsilon") (test-summary/gamma . "gamma"))
+                   (+summary-items 'test-summary-one)))
+    ;; Defined again it keeps its place and takes the new items.
+    (+summary-define 'test-summary-two "Two" :always t :rank 1 :items '((test-summary/alpha . "a")))
+    (+summary-define 'test-summary-one "One" :modes '(test-summary-mode) :items '((test-summary/alpha . "only")))
+    (should (equal '(test-summary-one test-summary-two) (mapcar #'car +summary-table)))
+    (should (equal '((test-summary/alpha . "only")) (+summary-items 'test-summary-one)))))
+
+(ert-deftest test-summary/words-come-from-the-name ()
+  (should (equal "beta thing" (+summary--words 'test-summary/beta-thing "\\`test-summary/")))
+  (should (equal "ping" (+summary--words '+tailscale/ping "\\`\\+tailscale\\(?:[/:-]\\|\\'\\)")))
+  (should (equal "toggle marks" (+summary--words 'dired-toggle-marks (+summary--mode-strip 'dired-mode))))
+  (should (equal "refresh" (+summary--words '+gh-page-refresh (+summary--mode-strip '+gh-page-mode))))
+  (should (equal "quit-window" (+summary--words 'quit-window "\\`quit-window"))))
+
+(ert-deftest test-summary/the-nearest-one-is-shown ()
+  "A mode's own summary before what holds everywhere; a mode without one gets its keymap."
+  (test-summary--with
+    (+summary-define 'test-summary-two "Everywhere" :always t :rank 1 :items '((test-summary/alpha . "a")))
+    (with-temp-buffer
+      (test-summary-mode)
+      (should (equal '(test-summary-mode test-summary-two) (+summary-here)))
+      (pcase-let ((`(,title . ,entries) (+summary--entries 'test-summary-mode)))
+        (should (equal "Test Summary" title))
+        (should (member '("a" "alpha" test-summary/alpha) entries))
+        (should (member '("C-c C-b" "beta thing" test-summary/beta-thing) entries))
+        (should-not (cl-find 'self-insert-command entries :key #'caddr)))
+      (+summary-define 'test-summary-one "One" :modes '(test-summary-mode) :items '((test-summary/alpha . "first")))
+      (should (equal '(test-summary-one test-summary-two) (+summary-here)))
+      (should (equal '("One" ("a" "first" test-summary/alpha)) (+summary--entries 'test-summary-one))))
+    (with-temp-buffer
+      (should (equal '(fundamental-mode test-summary-two) (+summary-here))))))
+
+(ert-deftest test-summary/the-line-fits-and-says-what-is-left ()
+  (pcase-let ((`(,line ,shown ,left)
+               (+summary--line "T" '(("a" "one" x) (nil "no key" y) ("b" "two" z) ("c" "three" w)) 18)))
+    (should (equal "T  a one · b two" (substring-no-properties line)))
+    (should (= 2 shown))
+    (should (= 1 left))
+    (should (eq 'help-key-binding (get-text-property 3 'face line))))
+  ;; A second line begins between two entries, and keeps room at its end.
+  (pcase-let ((`(,line ,shown ,left)
+               (+summary--line "T" '(("a" "one" x) ("b" "two" z) ("c" "three" w) ("d" "four" v)) 18 2 8)))
+    (should (equal "T  a one · b two\nc three" (substring-no-properties line)))
+    (should (= 3 shown))
+    (should (= 1 left))))
+
+(ert-deftest test-summary/shown-in-the-echo-area-and-whole-on-asking-again ()
+  (test-summary--with
+    (+summary-define 'test-summary-one "One"
+      :modes '(test-summary-mode) :items '((test-summary/alpha . "first") (test-summary/gamma . "third")))
+    (with-temp-buffer
+      (test-summary-mode)
+      (let ((this-command '+summary) (last-command 'ignore) said)
+        (cl-letf (((symbol-function 'message) (lambda (format &rest args) (setq said (apply #'format format args)))))
+          (+summary)
+          (should (string-match-p "\\`One  a first " (substring-no-properties said)))
+          (should-not (string-match-p "third" said))
+          (save-window-excursion
+            (let ((last-command '+summary))
+              (+summary)
+              (with-current-buffer "*summary*"
+                (should (derived-mode-p '+summary-mode))
+                (should (string-match-p "^One\n  a +first +test-summary/alpha\n  M-x +third +test-summary/gamma$" (buffer-string))))
+              (kill-buffer "*summary*"))))))))
+
+(ert-deftest test-summary/another-s-command-of-that-name-is-replaced ()
+  (test-summary--with
+    ;; A function that is no command keeps its name.
+    (defalias 'test-summary-one-summary (lambda (n) (* 2 n)))
+    (+summary-define 'test-summary-one "One" :items '((test-summary/alpha . "a")))
+    (should (= 4 (test-summary-one-summary 2)))
+    (should (commandp 'test-summary-one-keys-summary))
+    (fmakunbound 'test-summary-one-keys-summary)
+    (defalias 'test-summary-two-summary (lambda () (interactive) 'theirs))
+    (unwind-protect
+        (progn
+          (+summary-define 'test-summary-two "Two" :items '((test-summary/alpha . "a")))
+          (should (advice-member-p '+summary 'test-summary-two-summary))
+          (cl-letf (((symbol-function '+summary-show) (lambda (name) (list 'ours name))))
+            (should (equal '(ours test-summary-two) (test-summary-two-summary)))))
+      (advice-remove 'test-summary-two-summary '+summary))))
+
+(ert-deftest test-summary/every-file-of-the-configuration-has-one ()
+  "Each +NAME.el has +NAME-summary; what is written names commands once."
+  (dolist (file (directory-files test-lisp-dir nil "\\`\\+[a-z0-9-]+\\.el\\'"))
+    (unless (equal file "+summary.el")
+      (ert-info (file) (should (commandp (+summary-command (intern (file-name-sans-extension file))))))))
+  ;; A function of that name that programs call is still itself.
+  (should (equal '+usage-keys-summary (+summary-command '+usage)))
+  (should-not (commandp '+usage-summary))
+  (should-not (advice-member-p '+summary '+usage-summary))
+  (dolist (name '(org magit dired vertico corfu Info help eww ibuffer proced markdown elisp code agent-shell vellumory
+                      familiar terminal strata strata-machine analytics evil window workspace buffer search))
+    (ert-info ((symbol-name name))
+      (should (commandp (intern (format "%s-summary" name))))
+      (let ((commands (mapcar #'car (plist-get (alist-get name +summary-table) :items))))
+        (should commands)
+        (should (equal commands (delete-dups (copy-sequence commands)))))
+      (dolist (item (plist-get (alist-get name +summary-table) :items))
+        (should (< (length (cdr item)) 28))))))
