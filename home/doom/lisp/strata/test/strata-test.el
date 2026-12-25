@@ -8,6 +8,7 @@
 (require 'strata-store)
 (require 'strata-record)
 (require 'strata-check)
+(require 'strata-turn)
 
 (defmacro strata-test--recording (&rest body)
   "Run BODY while recording into a directory of its own, bound to `dir'."
@@ -104,6 +105,33 @@
         (with-current-buffer (get-buffer-create "strata-test-output")
           (insert "text") (kill-buffer)))
       (should-not (strata-test--steps)))))
+
+(ert-deftest strata/record-git ()
+  "What git wrote is git's, with the command and the commit; other files aren't."
+  (skip-unless (executable-find "git"))
+  (strata-test--recording
+    (let ((file (expand-file-name "a.txt" work)) (default-directory work)
+          (process-environment (append '("GIT_CONFIG_GLOBAL=/dev/null" "GIT_AUTHOR_NAME=A" "GIT_AUTHOR_EMAIL=a@example.org"
+                                         "GIT_COMMITTER_NAME=A" "GIT_COMMITTER_EMAIL=a@example.org")
+                                       process-environment)))
+      (cl-flet ((git (&rest args) (should (eq 0 (apply #'call-process "git" nil nil nil args))))
+                (names () (dolist (store strata--open) (strata-store-flush store t))
+                  (cl-loop for who being the hash-values of (strata-store-who (strata--store))
+                           when (eq 'disk (plist-get who :author)) collect (cons (plist-get who :name) (and (plist-get who :commit) t)))))
+        (write-region "one\n" nil file nil 'silent)
+        (git "init" "-q") (git "add" "a.txt") (git "commit" "-qm" "one") (git "branch" "old")
+        (write-region "one\ntwo\n" nil file nil 'silent)
+        (git "commit" "-qam" "two")
+        (with-current-buffer (find-file-noselect file)
+          (goto-char (point-max)) (insert "x") (save-buffer)
+          ;; Written by another program, a commit being the last git did.
+          (write-region "one\ntwo\n" nil file nil 'silent)
+          (revert-buffer t t)
+          (should (equal '((nil)) (seq-uniq (names))))
+          (git "checkout" "-q" "old")
+          (revert-buffer t t)
+          (should (equal "one\n" (buffer-string)))
+          (should (member '("git checkout" . t) (names))))))))
 
 (ert-deftest strata/record-secrets ()
   "Files that hold secrets, and buffers that are no documents, are left out."

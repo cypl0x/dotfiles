@@ -105,7 +105,7 @@
                (concat (truncate-string-to-width name 18 nil nil "…") " (you)")
              "you"))
     ('agent (or (plist-get who :name) "agent"))
-    ('disk "file on disk")
+    ('disk (or (plist-get who :name) "file on disk"))
     ('program (or (plist-get who :name) "Emacs"))
     (_ "unknown")))
 

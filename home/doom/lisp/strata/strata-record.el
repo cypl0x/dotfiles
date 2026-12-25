@@ -282,9 +282,37 @@ From the innermost call outwards, the first that settles it."
       (let ((who (strata--frames)))
         (when (eq (plist-get who :author) 'unknown)
           (setq who (or (strata--program) (strata--file-author) who)))
-        (if (and this-command (symbolp this-command) (eq (plist-get who :author) 'user))
-            (append who (list :command (symbol-name this-command)))
-          who))))
+        (cond ((and this-command (symbolp this-command) (eq (plist-get who :author) 'user))
+               (append who (list :command (symbol-name this-command))))
+              ((eq (plist-get who :author) 'disk) (append who (ignore-errors (strata--git-did))))
+              (t who)))))
+
+(defun strata--git-directory (file)
+  "The directory git keeps for the working tree FILE is in, or nil."
+  (when-let* ((root (locate-dominating-file file ".git")) (git (expand-file-name ".git" root)))
+    (if (file-directory-p git) git
+      ;; A worktree or a submodule: a file that names the directory.
+      (with-temp-buffer
+        (insert-file-contents git)
+        (and (looking-at "gitdir: \\(.+\\)") (expand-file-name (match-string 1) root))))))
+
+(defun strata--git-did ()
+  "What git did to this buffer's file, if it was git that wrote it: a plist.
+Git's log of where it moved names the moment and the command.  A commit is
+none of them: that writes no file."
+  (when-let* ((file (and buffer-file-name (not (file-remote-p buffer-file-name)) (buffer-file-name)))
+              (written (file-attribute-modification-time (file-attributes file)))
+              (log (when-let* ((git (strata--git-directory file))) (expand-file-name "logs/HEAD" git)))
+              (size (file-attribute-size (file-attributes log))))
+    (with-temp-buffer
+      (insert-file-contents log nil (max 0 (- size 2000)) size)
+      (goto-char (point-max))
+      (forward-line -1)
+      (when (looking-at "[0-9a-f]+ \\([0-9a-f]+\\) .*> \\([0-9]+\\) [-+0-9]+\t\\([a-z-]+\\)")
+        (let ((commit (match-string 1)) (time (string-to-number (match-string 2))) (command (match-string 3)))
+          (and (member command '("checkout" "pull" "merge" "rebase" "reset" "cherry-pick" "revert" "am" "clone"))
+               (<= (abs (- (float-time written) time)) 3)
+               (list :name (concat "git " command) :commit commit)))))))
 
 (defun strata--signed ()
   "Who is changing the buffer, with `strata-note'."
