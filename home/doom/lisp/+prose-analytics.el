@@ -57,10 +57,8 @@
 (declare-function well-formed-fix-all "well-formed" (rule))
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
 (declare-function +analytics-ask-read "+analytics-ask" (prompt))
-(declare-function familiar-request "ext:familiar" (prompt &rest args))
 (declare-function project-root "project" (project))
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
-(defvar familiar-models)
 
 (defvar +prose-analytics-vault "~/vault"
   "The directory of the scope \"vault\".")
@@ -420,38 +418,15 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
 
 ;;;; Drawing
 
-(defun +prose-analytics--heading (text)
-  "Insert the heading TEXT."
-  (insert "\n" (propertize text 'face '(:inherit (bold font-lock-keyword-face) :height 1.15)) "\n\n"))
-
-(defun +prose-analytics--figure (value label)
-  "Insert VALUE large and LABEL beside it."
-  (insert (propertize (format "%10s" value) 'face '(:inherit bold :height 1.3))
-          "  " (propertize label 'face 'shadow) "\n"))
-
-(defun +prose-analytics--number (n)
-  "N with commas between the thousands."
-  (let ((s (number-to-string (round n))))
-    (while (string-match "\\`\\(-?[0-9]+\\)\\([0-9]\\{3\\}\\)" s)
-      (setq s (replace-match "\\1,\\2" nil nil s)))
-    s))
-
 (defun +prose-analytics--row (name score words more do)
   "Insert a row: NAME, SCORE as a bar, WORDS, MORE; RET there calls DO."
   (let ((start (point)))
     (insert "  " (string-pad (truncate-string-to-width name 38 nil nil "…") 39)
             (propertize (format "%3d " score) 'face (well-formed--score-face score))
             (string-pad (well-formed--bar (/ score 100.0) 14 (well-formed--score-face score)) 15)
-            (format "%10s words" (+prose-analytics--number words))
+            (format "%10s words" (+analytics-suggest-number words))
             (propertize (concat "   " more) 'face 'shadow) "\n")
     (when do (put-text-property start (point) '+analytics-suggestion (list :do do)))))
-
-(defun +prose-analytics--spark (values &optional low high)
-  "VALUES as a line of blocks between LOW and HIGH."
-  (let* ((low (or low (apply #'min values))) (high (or high (apply #'max values)))
-         (span (max 1e-9 (- high low))))
-    (mapconcat (lambda (v) (string (aref "▁▂▃▄▅▆▇█" (max 0 (min 7 (floor (* 7.999 (/ (- v low) (float span)))))))))
-               values "")))
 
 (defun +prose-analytics--insert-text (data)
   "Insert the page about one text, DATA."
@@ -462,21 +437,21 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
          (file (buffer-file-name buf)))
     (if (zerop words)
         (insert "\n  No prose here: headings, code and tables do not count.  s: another scope, f: another file.\n")
-      (+prose-analytics--heading "Figures")
-      (+prose-analytics--figure (format "%d" score) "of 100: the overall score")
-      (+prose-analytics--figure (+prose-analytics--number words)
+      (+analytics-suggest-heading "Figures")
+      (+analytics-suggest-figure (format "%d" score) "of 100: the overall score")
+      (+analytics-suggest-figure (+analytics-suggest-number words)
                                 (format "words in %d sentences, about %d min to read" (length sentences)
                                         (max 1 (round words 238))))
-      (+prose-analytics--figure (format "%.0f" ease) (format "reading ease (%s)" (well-formed--ease-band ease)))
-      (+prose-analytics--figure (format "%.0f" (/ (float words) (max 1 (length sentences))))
+      (+analytics-suggest-figure (format "%.0f" ease) (format "reading ease (%s)" (well-formed--ease-band ease)))
+      (+analytics-suggest-figure (format "%.0f" (/ (float words) (max 1 (length sentences))))
                                 (format "words a sentence; %d of more than 30"
                                         (seq-count (lambda (s) (> (cadr s) 30)) sentences)))
-      (+prose-analytics--figure (format "%.1f" (/ (* 100.0 (length (plist-get data :findings))) words))
+      (+analytics-suggest-figure (format "%.1f" (/ (* 100.0 (length (plist-get data :findings))) words))
                                 (format "findings in 100 words (%d in all)" (length (plist-get data :findings))))
-      (+prose-analytics--heading "Suggestions")
+      (+analytics-suggest-heading "Suggestions")
       (+analytics-suggest-insert (plist-get data :suggestions))
       (when (cdr sections)
-        (+prose-analytics--heading "Sections compared")
+        (+analytics-suggest-heading "Sections compared")
         (dolist (s sections)
           (+prose-analytics--row (plist-get s :title) (plist-get s :score) (plist-get s :words)
                                  (format "ease %3.0f · %d finding%s" (plist-get s :ease) (plist-get s :findings)
@@ -486,13 +461,13 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
                   (days (reverse (cdr (assoc file (+prose-analytics--history
                                                    (list file words score (round ease)))))))
                   ((cdr days)))
-        (+prose-analytics--heading "Over the days you looked")
+        (+analytics-suggest-heading "Over the days you looked")
         (pcase-dolist (`(,label ,index ,low ,high) '(("words" 1 0 nil) ("score" 2 0 100) ("reading ease" 3 0 100)))
           (let ((values (mapcar (lambda (d) (nth index d)) (last days 60))))
             (insert (format "  %-13s %s  %s → %s\n" label
-                            (propertize (+prose-analytics--spark values low high) 'face 'success)
-                            (+prose-analytics--number (car values))
-                            (+prose-analytics--number (car (last values)))))))
+                            (propertize (+analytics-suggest-spark values low high) 'face 'success)
+                            (+analytics-suggest-number (car values))
+                            (+analytics-suggest-number (car (last values)))))))
         (insert (propertize (format "  %s to %s\n" (caar (last days 60)) (caar (last days))) 'face 'shadow)))
       (insert "\n")
       (well-formed-report-insert data))))
@@ -518,22 +493,22 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
     (insert "\n  " (+prose-analytics--status data) "\n")
     (if (zerop words)
         (insert "\n  Nothing to show yet.\n")
-      (+prose-analytics--heading "Figures")
-      (+prose-analytics--figure (+prose-analytics--number (plist-get sum :files))
+      (+analytics-suggest-heading "Figures")
+      (+analytics-suggest-figure (+analytics-suggest-number (plist-get sum :files))
                                 (format "texts with prose (of %s files; the same text twice counts once)"
-                                        (+prose-analytics--number (length (plist-get data :files)))))
-      (+prose-analytics--figure (+prose-analytics--number words)
+                                        (+analytics-suggest-number (length (plist-get data :files)))))
+      (+analytics-suggest-figure (+analytics-suggest-number words)
                                 (if (< words 14000) (format "words, about %d min to read" (max 1 (round words 238)))
                                   (format "words, about %.0f h to read" (/ words 238.0 60))))
-      (+prose-analytics--figure (format "%.0f" (plist-get sum :score)) "of 100: the score of the average word")
-      (+prose-analytics--figure (format "%.0f" (plist-get sum :ease))
+      (+analytics-suggest-figure (format "%.0f" (plist-get sum :score)) "of 100: the score of the average word")
+      (+analytics-suggest-figure (format "%.0f" (plist-get sum :ease))
                                 (format "reading ease (%s)" (well-formed--ease-band (plist-get sum :ease))))
-      (+prose-analytics--figure (format "%.0f" (/ (float words) sentences))
+      (+analytics-suggest-figure (format "%.0f" (/ (float words) sentences))
                                 (format "words a sentence; %.0f%% have more than 30"
                                         (/ (* 100.0 (plist-get sum :long)) sentences)))
-      (+prose-analytics--heading "Suggestions")
+      (+analytics-suggest-heading "Suggestions")
       (+analytics-suggest-insert (plist-get data :suggestions))
-      (+prose-analytics--heading "Texts that need work most (RET: the text's own page)")
+      (+analytics-suggest-heading "Texts that need work most (RET: the text's own page)")
       (dolist (r (seq-take (sort (seq-filter (lambda (r) (>= (plist-get r :words) 50)) records)
                                  (lambda (a b) (> (* (- 100 (plist-get a :score)) (sqrt (plist-get a :words)))
                                                   (* (- 100 (plist-get b :score)) (sqrt (plist-get b :words))))))
@@ -542,11 +517,11 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
                                (format "ease %3d · changed %s" (plist-get r :ease)
                                        (format-time-string "%F" (plist-get r :mtime)))
                                (funcall open (plist-get r :file))))
-      (+prose-analytics--heading "What comes up most")
+      (+analytics-suggest-heading "What comes up most")
       (let* ((rules (seq-take (sort (copy-sequence (plist-get sum :rules)) (lambda (a b) (> (nth 1 a) (nth 1 b)))) 12))
              (top (max 1 (or (nth 1 (car rules)) 1))))
         (pcase-dolist (`(,id ,count ,_ ,files . ,_) rules)
-          (insert (format "  %-22s %7s " id (+prose-analytics--number count))
+          (insert (format "  %-22s %7s " id (+analytics-suggest-number count))
                   (string-pad (well-formed--bar (/ (float count) top) 24) 25)
                   (propertize (format "%5.1f in 1,000 words · %s\n" (/ (* 1000.0 count) words)
                                       (+prose-analytics--files files))
@@ -555,7 +530,7 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
                            records (lambda (r) (format-time-string "%Y-%m" (plist-get r :mtime))))
                           (lambda (a b) (string< (car a) (car b))))))
         (when (cdr months)
-          (+prose-analytics--heading "By month of the last change")
+          (+analytics-suggest-heading "By month of the last change")
           (pcase-dolist (`(,month ,words ,score ,files) (last months 12))
             (+prose-analytics--row month (round score) words (+prose-analytics--files files) nil))))
       (let ((folders (sort (+prose-analytics--groups
@@ -564,7 +539,7 @@ PUT, (FILE WORDS SCORE EASE), is noted for today first."
                                         (if (cdr parts) (concat (car parts) "/") "(at the top)"))))
                            (lambda (a b) (> (nth 1 a) (nth 1 b))))))
         (when (cdr folders)
-          (+prose-analytics--heading "Folders")
+          (+analytics-suggest-heading "Folders")
           (pcase-dolist (`(,folder ,words ,score ,files) (seq-take folders 12))
             (+prose-analytics--row folder (round score) words (+prose-analytics--files files) nil)))))))
 
@@ -759,11 +734,6 @@ With ASK, more than `+prose-analytics-ask-above' bytes only after a yes."
 (defvar +prose-tips-file (+prose-analytics--cache "prose-tips.eld")
   "Where the tips given so far are kept, so that none comes twice.")
 
-(defun +prose--tips ()
-  "The tips given so far, newest first: ((TIME . TEXT) …)."
-  (and (file-readable-p +prose-tips-file)
-       (ignore-errors (with-temp-buffer (insert-file-contents +prose-tips-file) (read (current-buffer))))))
-
 (defun +prose-tip-prompt (data)
   "What a model is asked for the one tip about DATA."
   (concat "You are an editor.  Below are the figures of somebody's prose with quotes from it"
@@ -771,7 +741,7 @@ With ASK, more than `+prose-analytics-ask-above' bytes only after a yes."
           "Give the ONE change that would improve the writing most, as a habit to take on.  Rest it on the "
           "figures or a quote, and show it on one of their own sentences: before, then after.  At most 60 words, "
           "plain text on one line, no preamble, no praise.  Answer in English; keep quotes in their language.\n"
-          (when-let* ((tips (seq-take (+prose--tips) 8)))
+          (when-let* ((tips (seq-take (+analytics-suggest-tips +prose-tips-file) 8)))
             (concat "Not again what these said:\n" (mapconcat (lambda (tip) (concat "- " (cdr tip))) tips "\n") "\n"))
           "\n<figures>\n" (+prose-analytics--digest data) "\n</figures>\n"
           (when-let* ((buf (plist-get data :buf)))
@@ -789,36 +759,12 @@ With ASK, more than `+prose-analytics-ask-above' bytes only after a yes."
 With prefix arg LIST, the tips given so far instead.  The figures, quotes
 and the start of the text go to the model."
   (interactive "P")
-  (if list
-      (let ((tips (or (+prose--tips) (user-error "No tips yet"))))
-        (with-current-buffer (get-buffer-create "*prose tips*")
-          (let ((inhibit-read-only t))
-            (erase-buffer)
-            (pcase-dolist (`(,time . ,text) tips)
-              (insert (propertize time 'face 'shadow) "  " text "\n\n")))
-          (goto-char (point-min))
-          (special-mode)
-          (visual-line-mode 1)
-          (pop-to-buffer (current-buffer))))
-    (unless (require 'familiar nil t) (user-error "familiar isn't available"))
+  (if list (+analytics-suggest-show-tips +prose-tips-file "*prose tips*")
     (let* ((data (if (derived-mode-p '+prose-analytics-mode) +prose-analytics--data
                    (+prose-analytics-text-data (current-buffer) 'buffer nil)))
-           (words (or (plist-get (plist-get data :sum) :words) (length (plist-get data :words))))
-           (model (alist-get 'smart familiar-models)))
+           (words (or (plist-get (plist-get data :sum) :words) (length (plist-get data :words)))))
       (when (< words 40) (user-error "Too little prose here for a tip"))
-      (message "✦ Looking for the one tip…")
-      (familiar-request
-       (+prose-tip-prompt data) :task 'review :model model
-       :callback (lambda (response _info)
-                   (if (not (stringp response)) (message "No tip: the request failed")
-                     (let ((text (string-trim response)) (print-length nil) (print-level nil)
-                           (message-truncate-lines nil))
-                       (make-directory (file-name-directory +prose-tips-file) t)
-                       (with-file-modes #o600
-                         (with-temp-file +prose-tips-file
-                           (prin1 (seq-take (cons (cons (format-time-string "%F %R") text) (+prose--tips)) 100)
-                                  (current-buffer))))
-                       (message "%s %s" (propertize (format "✦ Tip (%s):" model) 'face 'shadow) text))))))))
+      (+analytics-suggest-tip +prose-tips-file (+prose-tip-prompt data)))))
 
 ;;;; Opening it
 

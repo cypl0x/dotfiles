@@ -17,6 +17,9 @@
 ;; `+analytics-suggest-file' and `+analytics-suggest-refresh' in its buffer
 ;; and binds the commands +analytics-suggest/ in its :more.
 ;;
+;; Also here because both draw the same way: headings, large figures, a line
+;; of blocks, and the one tip from a model, kept so that none comes twice.
+;;
 ;;; Code:
 
 (require 'cl-lib)
@@ -25,6 +28,76 @@
 
 (defvar-local +analytics-suggest-file nil "File with the ids of this page's dismissed suggestions.")
 (defvar-local +analytics-suggest-refresh nil "Function that draws this page again.")
+
+;;;; Drawing
+
+(defun +analytics-suggest-heading (text)
+  "Insert the heading TEXT."
+  (insert "\n" (propertize text 'face '(:inherit (bold font-lock-keyword-face) :height 1.15)) "\n\n"))
+
+(defun +analytics-suggest-figure (value label)
+  "Insert VALUE large and LABEL beside it."
+  (insert (propertize (format "%10s" value) 'face '(:inherit bold :height 1.3))
+          "  " (propertize label 'face 'shadow) "\n"))
+
+(defun +analytics-suggest-number (n)
+  "N with commas between the thousands."
+  (let ((s (number-to-string (round n))))
+    (while (string-match "\\`\\(-?[0-9]+\\)\\([0-9]\\{3\\}\\)" s)
+      (setq s (replace-match "\\1,\\2" nil nil s)))
+    s))
+
+(defun +analytics-suggest-spark (values &optional low high)
+  "VALUES as a line of blocks between LOW and HIGH."
+  (let* ((low (or low (apply #'min values))) (high (or high (apply #'max values)))
+         (span (max 1e-9 (- high low))))
+    (mapconcat (lambda (v) (string (aref "▁▂▃▄▅▆▇█" (max 0 (min 7 (floor (* 7.999 (/ (- v low) (float span)))))))))
+               values "")))
+
+;;;; The one tip
+
+(declare-function familiar-request "ext:familiar" (prompt &rest args))
+(defvar familiar-models)
+
+(defun +analytics-suggest-tips (file)
+  "The tips given so far, kept in FILE, newest first: ((TIME . TEXT) …)."
+  (and (file-readable-p file)
+       (ignore-errors (with-temp-buffer (insert-file-contents file) (read (current-buffer))))))
+
+(defun +analytics-suggest-show-tips (file name)
+  "Show the tips kept in FILE in the buffer NAME."
+  (let ((tips (or (+analytics-suggest-tips file) (user-error "No tips yet"))))
+    (with-current-buffer (get-buffer-create name)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (pcase-dolist (`(,time . ,text) tips)
+          (insert (propertize time 'face 'shadow) "  " text "\n\n")))
+      (goto-char (point-min))
+      (special-mode)
+      (visual-line-mode 1)
+      (pop-to-buffer (current-buffer)))))
+
+(defun +analytics-suggest-tip (file prompt)
+  "Ask a model PROMPT for one tip; show it and keep it in FILE."
+  (unless (require 'familiar nil t) (user-error "familiar isn't available"))
+  (let ((model (alist-get 'smart familiar-models)))
+    (message "✦ Looking for the one tip…")
+    (familiar-request
+     prompt :task 'review :model model
+     :callback (lambda (response _info)
+                 (if (not (stringp response)) (message "No tip: the request failed")
+                   (let ((text (string-trim response)) (print-length nil) (print-level nil)
+                         (message-truncate-lines nil))
+                     (make-directory (file-name-directory file) t)
+                     (with-file-modes #o600
+                       (with-temp-file file
+                         (prin1 (seq-take (cons (cons (format-time-string "%F %R") text)
+                                                (+analytics-suggest-tips file))
+                                          100)
+                                (current-buffer))))
+                     (message "%s %s" (propertize (format "✦ Tip (%s):" model) 'face 'shadow) text)))))))
+
+;;;; The list
 
 (defun +analytics-suggest--dismissed ()
   "The ids of this page's dismissed suggestions."

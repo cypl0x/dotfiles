@@ -90,6 +90,8 @@ EOF
        (setq +prose-index-file \"$LAB/state/prose-index.eld\"
              +prose-analytics-history-file \"$LAB/state/prose-history.eld\"
              +prose-analytics-dismissed-file \"$LAB/state/prose-suggestions.eld\"
+             +session-analytics-dismissed-file \"$LAB/state/session-suggestions.eld\"
+             +session-tips-file \"$LAB/state/session-tips.eld\"
              +prose-tips-file \"$LAB/state/prose-tips.eld\")
        (savehist-mode -1) (recentf-mode -1)
        ;; No ghost-text suggestions: each would be a paid request to the API.

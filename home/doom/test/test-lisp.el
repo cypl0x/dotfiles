@@ -3101,7 +3101,7 @@ names the pages and the keys that work here."
       (should (string-match-p "Test has no scope"
                               (cadr (should-error (+analytics/scope) :type 'user-error))))
       (let ((line (substring-no-properties (+analytics--header))))
-        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  9 Test" line))
+        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  8 Session  9 Test" line))
         (should (string-match-p "│  \\? all keys · r range · e export · a ask · Z zap · q close" line))
         (should-not (string-match-p "scope" line)))
       ;; The page's own key is in its own map.
@@ -7734,13 +7734,109 @@ collecting the files `org-roam-db-update-file' is asked for."
           (insert test-prose-analytics--long)
           (+prose/tip)
           (should (string-search "<text>" prompt))
-          (should (equal (mapcar #'cdr (+prose--tips)) '("Write shorter.")))
+          (should (equal (mapcar #'cdr (+analytics-suggest-tips +prose-tips-file)) '("Write shorter.")))
           (+prose/tip)
           (should (string-search "Not again what these said:\n- Write shorter." prompt)))
         (with-temp-buffer
           (text-mode)
           (insert "Too short.")
           (should-error (+prose/tip) :type 'user-error))))))
+
+;;;; +session-analytics: one agent session
+
+(defun test-session--transcript (file)
+  "Write a small Claude Code transcript into FILE."
+  (let ((n 0) (id 0))
+    (with-temp-file file
+      (cl-labels
+          ((line (&rest object)
+             (insert (json-serialize
+                      (append (list :timestamp (format-time-string "%FT%T.000Z" (+ 1.7e9 (* 60 (cl-incf n))) t)
+                                    :cwd "/nowhere")
+                              object))
+                     "\n"))
+           (prompt (text) (line :type "user" :origin '(:kind "human")
+                                :message (list :content (vector (list :type "text" :text text)))))
+           (answer (&rest blocks)
+             (cl-incf id)
+             ;; One line a block, each with the usage of the whole answer.
+             (dolist (block blocks)
+               (line :type "assistant"
+                     :message (list :id (format "m%d" id) :model "claude-opus-5-6" :content (vector block)
+                                    :usage '(:input_tokens 10 :output_tokens 100 :cache_read_input_tokens 1000)))))
+           (tool (key name input) (list :type "tool_use" :id key :name name :input input))
+           (result (key &optional error)
+             (line :type "user"
+                   :message (list :content (vector (list :type "tool_result" :tool_use_id key
+                                                         :is_error (if error t :false) :content (or error "fine")))))))
+        (prompt "<context ref=\"file:///a/secret.txt\">zzz attached</context> Please make the red button in the toolbar blue")
+        (answer '(:type "text" :text "I start.") (tool "t1" "Read" '(:file_path "/a/b.el")))
+        (result "t1")
+        (answer (tool "t2" "Edit" '(:file_path "/a/b.el")))
+        (result "t2" "Exit code 1\nboom")
+        (answer '(:type "text" :text "It is blue."))
+        (prompt "The button is still not blue. Send a sticky desktop notification when finished")
+        (answer '(:type "text" :text "Now it is."))
+        (line :type "user" :origin '(:kind "task-notification") :message '(:content "<task-notification>x</task-notification>"))
+        (line :type "user" :isMeta t :message '(:content "meta"))
+        (line :type "system" :subtype "compact_boundary" :compactMetadata '(:trigger "auto" :preTokens 5000))
+        (line :type "user" :isCompactSummary t :message '(:content "This session is being continued"))
+        (prompt "Also add tests.  Send the sticky desktop notification once finished")
+        (answer '(:type "text" :text "Tests added."))
+        (line :type "user" :message '(:content [(:type "text" :text "[Request interrupted by user]")]))
+        (line :type "ai-title" :aiTitle "Blue button"))
+      ;; A live session: the last line is half there.
+      (insert "{\"type\":\"assist"))))
+
+(ert-deftest session-analytics/prompts-and-what-they-set-off ()
+  (skip-unless (executable-find "jq"))
+  (load (expand-file-name "+session-analytics" test-lisp-dir) nil t)
+  (let* ((file (make-temp-file "test-session" nil ".jsonl"))
+         (+session-analytics-dismissed-file (concat file ".dismissed"))
+         (+session-analytics--read nil))
+    (unwind-protect
+        (with-temp-buffer
+          (test-session--transcript file)
+          (+session-analytics-mode)
+          (setq +session-analytics--file file)
+          (+session-analytics-refresh)
+          (let ((until (+ (float-time) 20)))
+            (while (and (not +session-analytics--data) (< (float-time) until)) (accept-process-output nil 0.05)))
+          (let* ((data +session-analytics--data) (prompts (plist-get data :prompts))
+                 (first (car prompts)) (suggestions (plist-get data :suggestions))
+                 (has (lambda (id) (seq-find (lambda (s) (string-prefix-p id (plist-get s :id))) suggestions))))
+            (should (equal (plist-get data :title) "Blue button"))
+            ;; Only what the user wrote, and not what was attached to it.
+            (should (= (length prompts) 3))
+            (should (equal (plist-get first :text) "[secret.txt] Please make the red button in the toolbar blue"))
+            (should (= (plist-get first :ncalls) 2))
+            (should (equal (plist-get first :errors) '(("Edit" "Exit code 1\nboom"))))
+            (should (equal (plist-get first :files) '(("/a/b.el" . 1))))
+            (should (= (plist-get first :before-edit) 1))
+            (should (equal (plist-get first :last) "It is blue."))
+            ;; An answer in two lines counts once.
+            (should (= (plist-get first :out) 300))
+            (should (plist-get (nth 2 prompts) :interrupted))
+            (should (= (plist-get (nth 1 prompts) :compactions) 1))
+            ;; The suggestions quote the user's own words.
+            (should (string-search "still not blue" (string-join (plist-get (funcall has "corrections") :why) " ")))
+            (should (string-search "sticky desktop notification" (plist-get (funcall has "again") :title)))
+            (should (funcall has "interrupted"))
+            (should (string-search "still not blue" (+session-analytics--digest)))
+            (dolist (part '("Figures" "Suggestions" "Your prompts" "Tools" "Blue button"))
+              (should (string-search part (buffer-string))))
+            ;; RET on a prompt shows it whole.
+            (goto-char (point-min))
+            (search-forward "Your prompts")
+            (forward-line 2)
+            (save-window-excursion (+analytics-suggest/open))
+            (with-current-buffer "*session prompt*"
+              (should (string-search "I start." (buffer-string)))
+              (should (string-search "Exit code 1" (buffer-string)))
+              (kill-buffer))
+            (load (expand-file-name "+analytics-export" test-lisp-dir) nil t)
+            (should (= (length (nth 2 (assoc "prompts" (+analytics-export-session-tables)))) 3))))
+      (delete-file file))))
 
 ;;;; +perf-analytics: how Emacs itself is doing
 

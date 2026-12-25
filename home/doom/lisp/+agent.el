@@ -626,6 +626,7 @@ A started shell lives until you kill its buffer."
       ("A" "Ask: earlier"       familiar-ask-sessions)
       ("j" "History: all turns" familiar-history)
       ("p" "Review my prompts"  familiar-rate-prompts)
+      ("P" "This session's page" +session/analytics)
       ("L" "What the AI changed" familiar-footprint)
       ("w" "Whose text is whose" familiar-trace-menu)
       ("x" "Explain"            familiar-explain)
@@ -645,6 +646,9 @@ A started shell lives until you kill its buffer."
       ("R" "Browse transcripts"  agent-recall-browse)
       ("/" "Search transcripts"  agent-recall-search-live)
       ("X" "Reindex transcripts" agent-recall-reindex)]])
+;; Your prompts in one session and what they set off, how to prompt better.
+(dolist (command '(+session/analytics +session/tip))
+  (autoload command (expand-file-name "lisp/+session-analytics" doom-user-dir) nil t))
 (define-obsolete-function-alias '+agent/transient #'+agent/menu "2026-12-24")
 
 ;;;; A working agent isn't ended by accident ────────────────────────────────

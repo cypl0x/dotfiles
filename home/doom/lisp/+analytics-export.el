@@ -58,6 +58,7 @@
 (declare-function +perf-analytics-data "+perf-analytics" ())
 (declare-function +perf-analytics-suggestions "+perf-analytics" (data))
 (defvar +prose-analytics--data)
+(defvar +session-analytics--data)
 (declare-function +claude-md--age "+claude-md" (birth now))
 (declare-function +claude-md--day "+claude-md" (iso))
 
@@ -210,6 +211,23 @@ text, or the files and rules of many."
                                               (format "%s" (nth 3 f)) (nth 4 f)
                                               (string-clean-whitespace (or (nth 6 f) ""))))
                             (plist-get data :findings))))))))
+
+(defun +analytics-export-session-tables ()
+  "The session page's data: suggestions, and each prompt with what it set off."
+  (let ((data (or +session-analytics--data (user-error "The transcript is still being read"))))
+    (list (list "suggestions" '("worth" "suggestion" "evidence")
+                (mapcar (lambda (s) (list (plist-get s :impact) (plist-get s :title)
+                                          (string-join (plist-get s :why) " ")))
+                        (plist-get data :suggestions)))
+          (list "prompts" '("number" "time" "seconds" "tool_calls" "failures" "tokens_out"
+                            "worth_usd" "compactions" "interrupted" "prompt")
+                (mapcar (lambda (p)
+                          (list (plist-get p :n) (format-time-string "%F %T" (plist-get p :time))
+                                (round (- (plist-get p :end) (plist-get p :time)))
+                                (plist-get p :ncalls) (length (plist-get p :errors)) (plist-get p :out)
+                                (format "%.2f" (plist-get p :cost)) (plist-get p :compactions)
+                                (if (plist-get p :interrupted) "yes" "no") (plist-get p :text)))
+                        (plist-get data :prompts))))))
 
 (defun +analytics-export-claude-md-tables ()
   "The CLAUDE.md page's data: the marks, the suggestions, every rule."
