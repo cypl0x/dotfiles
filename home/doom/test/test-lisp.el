@@ -5183,6 +5183,87 @@ lighter on a dark background, darker on a light one; readable ones stay."
             (push (format "%s:%d" (file-name-nondirectory file) (line-number-at-pos)) offenders)))))
     (should-not offenders)))
 
+;;;; +next-task
+
+(load (expand-file-name "+next-task" test-lisp-dir) nil t)
+
+(defconst test-next-task-text "* Vault :notes:
+** TODO [#A] Raspberry Pi image :nix:
+[2026-12-01 Di 10:00] Build it with NixOS.
+*** TODO Flash the card
+DEADLINE: <2020-01-02 Do>
+** DONE Old thing
+*** TODO Child of a done one
+** TODO Reviewed
+- Done, check pending (Claude). All of it.
+** WAIT Answer about calc-forward.el
+** Just a note
+")
+
+(defun test-next-task-tasks ()
+  "The tasks in `test-next-task-text'."
+  (with-temp-buffer (insert test-next-task-text) (+next-task--parse "/v/inbox.org")))
+
+(ert-deftest next-task/reads-open-tasks-only ()
+  (let ((tasks (test-next-task-tasks)))
+    (should (equal (mapcar (lambda (task) (plist-get task :title)) tasks)
+                   '("Raspberry Pi image" "Flash the card" "Answer about calc-forward.el")))
+    (let ((pi (car tasks)) (card (cadr tasks)))
+      (should (equal (plist-get pi :priority) "A"))
+      (should (equal (plist-get pi :tags) '("nix" "notes")))
+      (should (equal (plist-get pi :line) 2))
+      (should (equal (plist-get pi :created) "2026-12-01"))
+      (should (equal (plist-get card :parent) "Raspberry Pi image"))
+      (should (equal (plist-get card :deadline) "2020-01-02")))))
+
+(ert-deftest next-task/what-you-ask-for-counts-more-than-where-you-are ()
+  (let ((tasks (test-next-task-tasks)) (context '(("File" 2 "~/src/calc-forward.el"))))
+    (dolist (task tasks) (plist-put task :deadline nil) (plist-put task :priority nil))
+    (plist-put (nth 2 tasks) :state "TODO")
+    (should (equal (plist-get (car (+next-task--rank tasks context)) :title) "Answer about calc-forward.el"))
+    (should (string-match-p "about .*calc-forward" (plist-get (car (+next-task--rank tasks context)) :why)))
+    (should (equal (plist-get (car (+next-task--rank tasks context "the raspberry")) :title) "Raspberry Pi image"))))
+
+(ert-deftest next-task/an-overdue-task-says-so ()
+  (let ((first (car (+next-task--rank (test-next-task-tasks) nil))))
+    (should (equal (plist-get first :title) "Flash the card"))
+    (should (string-search "overdue since 2020-01-02" (plist-get first :why)))))
+
+(ert-deftest next-task/the-model-can-only-choose ()
+  (let* ((tasks (test-next-task-tasks))
+         (chosen (+next-task--chosen
+                  "Here:\n```json\n{\"tasks\":[{\"n\":3,\"why\":\"fits\"},{\"n\":99,\"why\":\"x\"},{\"n\":3,\"why\":\"twice\"},{\"n\":0},{\"n\":1,\"why\":\"quick\"}]}\n```" tasks)))
+    (should (equal (mapcar (lambda (task) (plist-get task :line)) chosen) '(10 2)))
+    (should (equal (plist-get (car chosen) :why) "fits"))
+    (should-not (+next-task--chosen "no idea" tasks))
+    (should-not (+next-task--chosen nil tasks))))
+
+(ert-deftest next-task/list-moves-drops-and-takes-the-answer ()
+  (let ((+next-task--not-now nil) callback)
+    (cl-letf (((symbol-function '+next-task--all) #'test-next-task-tasks)
+              ((symbol-function 'familiar-request)
+               (lambda (_prompt &rest args) (setq callback (plist-get args :callback)))))
+      (with-temp-buffer
+        (+next-task-mode)
+        (setq +next-task--context '(("Buffer" 3 "x")))
+        (+next-task--start)
+        (should (equal (plist-get (+next-task--at-point) :title) "Flash the card"))
+        (+next-task/next)
+        (should (equal (plist-get (+next-task--at-point) :title) "Raspberry Pi image"))
+        (should (looking-at-p "TODO"))
+        (+next-task/previous)
+        (should (equal (plist-get (+next-task--at-point) :title) "Flash the card"))
+        (+next-task/not-now)
+        (should-not (string-search "Flash the card" (buffer-string)))
+        ;; An answer replaces the order, not what you took off.
+        (funcall callback "{\"tasks\":[{\"n\":3,\"why\":\"small\"},{\"n\":1,\"why\":\"due\"}]}" nil)
+        (should (string-search "the model chose" (buffer-string)))
+        (should-not (string-search "Flash the card" (buffer-string)))
+        (should (< (string-search "calc-forward" (buffer-string)) (string-search "Raspberry" (buffer-string))))
+        ;; A late answer to an earlier question changes nothing.
+        (let ((late callback)) (+next-task--start) (funcall late "{\"tasks\":[]}" nil))
+        (should (string-search "asking the model" (buffer-string)))))))
+
 ;;;; +kill-ring
 
 (load (expand-file-name "+kill-ring" test-lisp-dir) nil t)
