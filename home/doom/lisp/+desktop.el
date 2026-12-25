@@ -343,10 +343,22 @@ function), and KEYS: (KEY COMMAND) pairs."
                            (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
                                                     buffer-file-name default-directory))))
 
+(defun +datapass--in-gb (data)
+  "DATA, a reading, with what is left in GB.
+Below 1 GB datapass.de gives it in MB, and the program `datapass' (0.1.0)
+drops the unit: 998 MB of a pass of 1.5 GB were 998 GB left, -996 GB used."
+  (let ((left (alist-get 'remaining_gb data)) (total (alist-get 'total_gb data)))
+    (if (not (and (numberp left) (numberp total) (> total 0) (> left total))) data
+      (let ((data (copy-alist data)) (left (/ left 1024.0)))
+        (setf (alist-get 'remaining_gb data) left
+              (alist-get 'used_gb data) (- total left)
+              (alist-get 'percentage data) (* 100 (/ (- total left) total)))
+        data))))
+
 (defun +datapass--parse (output)
   "Parse `datapass' JSON OUTPUT → alist or nil."
   (condition-case nil
-      (json-parse-string output :object-type 'alist)
+      (+datapass--in-gb (json-parse-string output :object-type 'alist))
     (error nil)))
 
 (defun +datapass--save (data)
@@ -367,7 +379,8 @@ function), and KEYS: (KEY COMMAND) pairs."
       (let (out)
         (goto-char (point-min))
         (condition-case nil
-            (while t (push (read (current-buffer)) out))
+            (while t
+              (let ((entry (read (current-buffer)))) (push (cons (car entry) (+datapass--in-gb (cdr entry))) out)))
           (end-of-file nil))
         out))))
 
