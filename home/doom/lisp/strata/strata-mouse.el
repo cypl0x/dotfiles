@@ -72,7 +72,7 @@ TIMELINE non-nil: also what only the timeline knows, in its buffer."
           (cond (took (format "takes back %s, %s" (strata--name (strata-turn-who took)) (strata-mouse--time took)))
                 ((strata-turn-commands turn) (concat "with " (string-join (seq-take (strata-turn-commands turn) 3) ", "))))
           (and timeline
-               (if strata--everywhere (string-join (strata-timeline--files turn) ", ")
+               (if strata--everywhere (strata-timeline--files turn)
                  (when-let* ((places (cdr (strata-timeline--places turn)))) (concat "§ " (string-join places " · ")))))
           (and timeline (not strata--everywhere) (strata--taken-p turn strata-timeline--pairs) (propertize "taken back" 'face 'success))
           (and (memq turn strata--marked) (propertize "marked" 'face 'warning)))))

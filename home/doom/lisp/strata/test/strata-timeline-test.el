@@ -135,6 +135,12 @@ Its buffer is bound to `document'."
       ;; However narrow, it stays one line that fits.
       (cl-letf (((symbol-function 'frame-width) (lambda (&rest _) 100)))
         (should (<= (string-width (strata-mouse--about-card one)) 100)))
+      ;; Where the timeline is of all files, the card names the file instead
+      ;; of the place in it.
+      (cl-letf (((symbol-function 'frame-width) (lambda (&rest _) 200)))
+        (let* ((strata--everywhere t) (text (strata-mouse--about-card one)))
+          (should (string-search (strata-timeline--files one) text))
+          (should-not (string-search "§" text))))
       (with-current-buffer document
         (strata)
         (should (string-search "right: menu" (strata-mouse-help-line nil (current-buffer) (point))))
