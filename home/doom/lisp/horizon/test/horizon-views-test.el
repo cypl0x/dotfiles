@@ -150,5 +150,36 @@
       (should-not (horizon-pref :hint-delays '(45 100)))
       (should-not problems))))
 
+(ert-deftest horizon/intake-does-not-answer-for-the-learner ()
+  (horizon-test--with-state
+    (let* ((probe (lambda (n)
+                    (list :id (format "p%d" n) :kind 'probe :question (format "Which is it, %d?" n)
+                          :options (list (list :text "right" :right t) (list :text "wrong")
+                                         (list :text "also wrong") (list :text "wrong again")))))
+           (intake (horizon--mix-probes
+                    (list :topic "Bread" :request "bread"
+                          :questions (cons (list :id "aim" :kind 'ask :question "What for?"
+                                                 :options (list (list :text "Wheat") (list :text "Rye")))
+                                           (mapcar probe (number-sequence 1 12)))))))
+      ;; The right option is not always the first any more, and stays right.
+      (let ((firsts (cl-count-if (lambda (question)
+                                   (plist-get (car (plist-get question :options)) :right))
+                                 (cdr (plist-get intake :questions)))))
+        (should (< firsts 9)))
+      (dolist (question (cdr (plist-get intake :questions)))
+        (should (= 1 (cl-count-if (lambda (option) (plist-get option :right)) (plist-get question :options))))
+        (should (= 4 (length (plist-get question :options)))))
+      (unwind-protect
+          (progn
+            (horizon--show (horizon--intake-tree intake))
+            (with-current-buffer horizon-home-buffer
+              (setq-local horizon--intake intake)
+              ;; Untouched: no aim was given, and no probe was answered.
+              (should-not (cdr (assoc "aim" (horizon--intake-answers))))
+              (should-not (cdr (assoc "p1" (horizon--intake-answers))))
+              (horizon-ui-run '(set "aim" 1))
+              (should (equal (cdr (assoc "aim" (horizon--intake-answers))) "Rye"))))
+        (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

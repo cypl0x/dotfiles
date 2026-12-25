@@ -153,8 +153,10 @@
   (evil-set-initial-state 'horizon-home-mode 'normal)
   (evil-make-overriding-map horizon-home-mode-map 'normal))
 
-(defun horizon--show (tree &optional host)
-  "Show TREE in the home buffer with HOST."
+(defun horizon--show (tree &optional host keep)
+  "Show TREE in the home buffer with HOST.
+It is shown from its top, unless KEEP says that it is the view that was
+there, drawn again."
   (let ((buffer (get-buffer-create horizon-home-buffer)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'horizon-home-mode) (horizon-home-mode))
@@ -163,6 +165,7 @@
                            :menu #'horizon-ask-menu)))
       (pop-to-buffer-same-window buffer)
       (horizon-ui-set-tree tree))
+    (unless keep (horizon--to-top))
     buffer))
 
 (defvar horizon--home-shown nil "Non-nil while the home buffer shows the home view itself.")
@@ -190,12 +193,10 @@ What was never chosen there stays as the options say."
   (let* ((buffer (get-buffer horizon-home-buffer))
          (was (and buffer (buffer-local-value 'horizon--home-shown buffer)))
          (focus (and was (buffer-local-value 'horizon-ui--focus buffer))))
-    (horizon--show (horizon--home-tree))
+    (horizon--show (horizon--home-tree) nil was)
     (with-current-buffer horizon-home-buffer
       (setq-local horizon--home-shown t)
-      (when focus (setq horizon-ui--focus focus) (horizon-ui-render)))
-    ;; Coming back from an overview, the home view starts at its top.
-    (unless was (horizon--to-top))))
+      (when focus (setq horizon-ui--focus focus) (horizon-ui-render)))))
 
 (declare-function horizon-views-refresh "horizon-views")
 
@@ -283,7 +284,9 @@ What was never chosen there stays as the options say."
                 :children
                 ((:type ,(if (plist-get question :many) 'checks 'choice) :id ,id
                   :props (:label ,(plist-get question :question) :options ,options
-                          ,@(unless (plist-get question :many) '(:value 0))))
+                          ;; Nothing is chosen for the learner: an answer
+                          ;; they did not give would shape the course.
+                          ,@(unless (plist-get question :many) '(:value -1))))
                  ,@(when (plist-get question :why)
                      `((:type text :props (:tone dim :text ,(plist-get question :why)))))
                  (:type field :id ,(concat id "/own")
@@ -296,9 +299,22 @@ What was never chosen there stays as the options say."
                                   horizon-scopes)
                 :value 1))
        (:type field :id "horizon-wishes"
-        :props (:label "Anything about how the lessons should be?"
+        :props (:label "Wishes for the lessons"
                 :placeholder "optional: more code, no multiple choice, lots of pictures, …"))
        (:type button :props (:label "Make my course" :tone good :action (emit make)))))))
+
+(defun horizon--mix-probes (intake)
+  "INTAKE with the options of its probes in another order.
+Whoever writes a question tends to write the right option first."
+  (dolist (question (plist-get intake :questions) intake)
+    (when (eq (plist-get question :kind) 'probe)
+      (let ((options (plist-get question :options)))
+        (plist-put question :options
+                   (mapcar (lambda (n) (nth n options))
+                           (horizon-ui-shuffled (length options)
+                                                (concat (plist-get question :id)
+                                                        (plist-get question :question))
+                                                t)))))))
 
 (defun horizon--intake-answers ()
   "What the learner answered in the intake shown: an alist for the author."
@@ -312,7 +328,7 @@ What was never chosen there stays as the options say."
                           (and (integerp held) (< held (length options)) held))
                          ((and (stringp own) (not (string-blank-p own))) own)
                          ((listp held) (mapcar (lambda (n) (plist-get (nth n options) :text)) held))
-                         ((integerp held) (plist-get (nth held options) :text)))))))
+                         ((and (integerp held) (>= held 0)) (plist-get (nth held options) :text)))))))
 
 (defun horizon--make-course ()
   "Plan the course from the intake shown, then compose its lessons."
@@ -352,7 +368,7 @@ What was never chosen there stays as the options say."
      (lambda (intake why)
        (if (null intake)
            (progn (horizon) (message "Horizon: no questions came back: %s" why))
-         (let ((intake (plist-put intake :request request)))
+         (let ((intake (horizon--mix-probes (plist-put intake :request request))))
            (with-current-buffer (get-buffer-create horizon-home-buffer)
              (let ((shown (eq (window-buffer) (current-buffer))))
                (save-selected-window

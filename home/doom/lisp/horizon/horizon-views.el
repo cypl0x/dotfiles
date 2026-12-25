@@ -31,7 +31,6 @@
 
 (declare-function horizon "horizon")
 (declare-function horizon--show "horizon")
-(declare-function horizon--to-top "horizon")
 (declare-function horizon-apply-prefs "horizon")
 (declare-function horizon-new-course "horizon")
 (declare-function horizon-open-lesson "horizon")
@@ -75,10 +74,10 @@
    `(:type stack :props (:gap 1)
      :children ((:type heading :props (:text ,title)) ,@children))
    (list :emit #'horizon-views--emit :bar #'horizon-views--bar
-         :menu #'horizon-ask-menu))
-  (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
-  ;; Another overview starts at its top; the same one drawn again stays.
-  (when new (horizon--to-top))))
+         :menu #'horizon-ask-menu)
+   ;; Another overview starts at its top; the same one drawn again stays.
+   (not new))
+  (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))))
 
 ;;;; The map of concepts
 
