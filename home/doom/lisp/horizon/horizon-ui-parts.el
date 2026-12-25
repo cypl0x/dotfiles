@@ -273,7 +273,10 @@ example, an insight.  One per screen at most, or none stands out."
       (condition-case nil
           (with-temp-buffer
             (insert text)
-            (delay-mode-hooks (funcall mode))
+            ;; A mode that guesses from the text says so; nobody asked.
+            (defvar python-indent-guess-indent-offset)
+            (let ((inhibit-message t) (python-indent-guess-indent-offset nil))
+              (delay-mode-hooks (funcall mode)))
             (font-lock-ensure)
             (buffer-string))
         (error text)))))
