@@ -1,0 +1,85 @@
+;;; lisp/+strata.el --- Doom integration for strata (lisp/strata/) -*- lexical-binding: t; -*-
+;;
+;; strata writes down every edit of every document with its author and time;
+;; see lisp/strata/strata-record.el for how.  So far it only records: what is
+;; built on it (looking, taking back, git and restic underneath) is chosen
+;; with what the record shows of actual use.
+;;
+;; The record holds the text of notes and code.  It stays on this machine,
+;; outside every repository, readable by its owner: ~/.local/state/strata.
+;;
+;;   M-x strata-record-mode     off and on again
+;;   M-x strata-record-status   what is recorded, and what it costs
+;;   M-x +strata/check          is the record right?  plays all of it back
+;;
+;;; Code:
+
+(add-to-list 'load-path
+             (expand-file-name "strata" (file-name-directory (or load-file-name buffer-file-name))))
+
+(autoload 'strata-record-mode "strata-record" nil t)
+(autoload 'strata-record-status "strata-record" nil t)
+
+(defvar strata-author-functions)
+(defvar strata-directory)
+(defvar strata-record-mode)
+(defvar familiar-footprint--actor)
+(defvar familiar-mcp-rpc--call)
+(declare-function strata-record-mode "strata-record")
+(declare-function familiar-mcp-rpc-call-conn "familiar-mcp-rpc")
+(declare-function familiar-mcp-rpc-call-tool "familiar-mcp-rpc")
+(declare-function familiar-mcp-rpc-call-started "familiar-mcp-rpc")
+(declare-function familiar-mcp-rpc-agent-id "familiar-mcp-rpc")
+
+(defun +strata-agent ()
+  "Who of familiar's agents is changing the buffer, for `strata-author-functions'."
+  (when-let* ((name (bound-and-true-p familiar-footprint--actor)))
+    (let ((call (bound-and-true-p familiar-mcp-rpc--call)))
+      (append (list :author 'agent :name (format "%s" name))
+              (when call
+                (list :id (familiar-mcp-rpc-agent-id (familiar-mcp-rpc-call-conn call))
+                      ;; When the call began tells one call from the next.
+                      :call (truncate (* 1000 (familiar-mcp-rpc-call-started call)))
+                      :command (let ((tool (familiar-mcp-rpc-call-tool call)))
+                                 (format "%s" (if (consp tool) (plist-get tool :name) tool)))))))))
+
+(defun +strata-compile ()
+  "Compile strata in memory: it runs at every key typed.
+Doom loads these files as source, which is three times as slow here."
+  (let ((byte-compile-warnings nil) (inhibit-message t))
+    (mapatoms
+     (lambda (symbol)
+       (when (and (string-prefix-p "strata-" (symbol-name symbol))
+                  (interpreted-function-p (symbol-function symbol)))
+         (byte-compile symbol))))))
+
+(defun +strata-start ()
+  "Record, in the Emacs that is used: the daemon, not one started for a test."
+  (require 'strata-record)
+  (add-hook 'strata-author-functions #'+strata-agent)
+  (+strata-compile)
+  (strata-record-mode 1))
+
+;; The user's own daemon has no name; one with a name is the lab's.
+(when (eq t (daemonp))
+  (add-hook 'doom-after-init-hook #'+strata-start))
+
+(defun +strata/check ()
+  "Play the whole record back in another Emacs and show whether it is right.
+It shows numbers, no text."
+  (interactive)
+  (require 'strata-record)
+  (let ((buffer (get-buffer-create "*strata check*"))
+        (here (file-name-directory (locate-library "strata-check"))))
+    (with-current-buffer buffer
+      (special-mode)
+      (let ((inhibit-read-only t)) (erase-buffer) (insert "Playing the record back …\n\n")))
+    (make-process :name "strata-check" :buffer buffer :noquery t
+                  :sentinel #'ignore
+                  :command (list (expand-file-name invocation-name invocation-directory)
+                                 "-Q" "--batch" "-L" here "-l" "strata-check"
+                                 "-f" "strata-check-batch" (expand-file-name strata-directory)))
+    (pop-to-buffer buffer)))
+
+(provide '+strata)
+;;; +strata.el ends here

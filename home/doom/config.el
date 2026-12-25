@@ -568,6 +568,7 @@
 (load! "lisp/+org-power")   ;; org-roam, super-agenda, org-ql, org-modern
 (load! "lisp/+prose")       ;; Writing mode, jinx, text stats, readability
 (load! "lisp/+well-formed") ;; well-formed: the writing assistant (rules, not LanguageTool)
+(load! "lisp/+strata") ;; strata: every edit recorded, with its author
 (load! "lisp/+dtt")         ;; Dependently typed language enhancements
 ;; familiar (AI woven into magit, flycheck, smerge, embark): the module
 ;; :tools familiar (modules/tools/familiar/), the package in lisp/familiar/.
