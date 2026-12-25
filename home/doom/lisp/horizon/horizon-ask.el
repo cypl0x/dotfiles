@@ -33,6 +33,9 @@
 (require 'transient)
 
 (declare-function evil-make-overriding-map "ext:evil-core")
+(declare-function evil-define-key* "ext:evil-core")
+(declare-function evil-visual-state-p "ext:evil-states")
+(declare-function evil-exit-visual-state "ext:evil-states")
 (declare-function evil-set-initial-state "ext:evil-core")
 (declare-function horizon-ask-dispatch "horizon-ask")
 (defvar horizon-session)
@@ -142,10 +145,29 @@ The second value says whether one of them is still open."
 
 (defun horizon-ask-context (&optional place text)
   "What is known about where the learner is, a plist.
-PLACE is what they point at in a view; TEXT what they point at elsewhere.
-:key names the conversation, :title is for the learner, :about is the
-thing in a few words, :where is everything for the model, :open is
-non-nil while an exercise in sight is not answered."
+PLACE is what they point at in a view; TEXT what they have selected
+there, or what they point at elsewhere.  :key names the conversation,
+:title is for the learner, :about is the thing in a few words, :where is
+everything for the model, :open is non-nil while an exercise in sight is
+not answered."
+  (let ((context (horizon-ask--context place text)))
+    ;; A selection in a view: the question is about these words, with
+    ;; everything else known as before.
+    (when (and text (derived-mode-p 'horizon-ui-view-mode))
+      (setq context
+            (plist-put context :about
+                       (format "“%s”" (horizon-ask--cut
+                                       (replace-regexp-in-string "[ \t\n]+" " " (string-trim text)) 50))))
+      (setq context
+            (plist-put context :where
+                       (concat (plist-get context :where)
+                               "\n\n# What the learner has selected on the screen\n"
+                               "The question is about exactly these words:\n"
+                               (horizon-ask--cut text 4000)))))
+    context))
+
+(defun horizon-ask--context (place text)
+  "The context for PLACE and TEXT by where the learner is."
   (cond
    ;; A lesson or a review.
    ((and (boundp 'horizon-session) horizon-session (derived-mode-p 'horizon-ui-view-mode))
@@ -379,16 +401,30 @@ Answer what is asked, about THAT thing, for THIS learner:
 (defun horizon-ask--kind (kind) (assq kind horizon-ask-kinds))
 
 (defun horizon-ask--focused ()
-  "The place the keyboard is on, unless that is only a way on (Continue)."
+  "What the cursor is on: a place, or the part that wrote the text there.
+Not a place that is only a way on (Continue)."
   (when (derived-mode-p 'horizon-ui-view-mode)
-    (when-let* ((place (horizon-ui-focused)))
+    (when-let* ((place (or (horizon-ui-focused)
+                           (and (< (point) (point-max)) (horizon-ui-part-at (point))))))
       (unless (string-prefix-p "horizon-" (format "%s" (plist-get place :node))) place))))
+
+(defun horizon-ask--selection ()
+  "The text selected in a view, or nil.  The selection is given up:
+what was selected has been taken."
+  (when (derived-mode-p 'horizon-ui-view-mode)
+    (when-let* ((text (horizon-ui-selection)))
+      (if (and (bound-and-true-p evil-local-mode) (fboundp 'evil-visual-state-p)
+               (evil-visual-state-p))
+          (evil-exit-visual-state)
+        (deactivate-mark))
+      text)))
 
 (defun horizon-ask-about (kind &optional place text)
   "Ask the tutor in the way KIND about PLACE, or about TEXT in any buffer.
 KIND is a name from `horizon-ask-kinds'.  Without PLACE it is about what
 the keyboard is on, or the whole of what is shown."
-  (let* ((place (or place (horizon-ask--focused)))
+  (let* ((text (or text (horizon-ask--selection)))
+         (place (or place (horizon-ask--focused)))
          (entry (or (horizon-ask--kind kind) (user-error "Nothing known to ask as %s" kind)))
          (context (horizon-ask-context place text))
          (question (or (nth 3 entry)
@@ -505,7 +541,9 @@ the keyboard is on, or the whole of what is shown."
 
 (with-eval-after-load 'evil
   (evil-set-initial-state 'horizon-ask-mode 'normal)
-  (evil-make-overriding-map horizon-ask-mode-map 'normal))
+  (evil-make-overriding-map horizon-ask-mode-map 'normal)
+  ;; With something selected in any view, a asks about the selection.
+  (evil-define-key* 'visual horizon-ui-view-mode-map (kbd "a") #'horizon-ask))
 (with-eval-after-load 'evil-snipe
   (when (boundp 'evil-snipe-disabled-modes)
     (add-to-list 'evil-snipe-disabled-modes 'horizon-ask-mode)))
@@ -592,6 +630,7 @@ the keyboard is on, or the whole of what is shown."
 
 (defvar horizon-ask--about nil "The place the menu of questions is about, or nil.")
 (defvar horizon-ask--about-words "" "That place in a few words.")
+(defvar horizon-ask--about-text nil "The text that was selected when the menu was opened, or nil.")
 
 (defun horizon-ask-menu (place)
   "Entries for the menu of PLACE: everything that can be asked about it."
@@ -609,19 +648,25 @@ the keyboard is on, or the whole of what is shown."
       ;; The place a menu was opened on counts once; called by its name
       ;; the command is about what the keyboard is on.
       (lambda () (interactive)
-        (horizon-ask-about name (prog1 horizon-ask--about (setq horizon-ask--about nil))))
-      (format "Ask the tutor: %s.\nAbout the place the keyboard is on, or all that is shown." (nth 2 kind)))))
+        (horizon-ask-about name (prog1 horizon-ask--about (setq horizon-ask--about nil))
+                           (prog1 horizon-ask--about-text (setq horizon-ask--about-text nil))))
+      (format "Ask the tutor: %s.\nAbout the selection, what the cursor is on, or all that is shown."
+              (nth 2 kind)))))
 
 (defun horizon-ask (&optional place)
-  "Ask the tutor about PLACE: what the keyboard is on, or what is shown.
-Shows what can be asked; the tutor is told by itself where you are, what
-is on screen and what you answered."
+  "Ask the tutor about PLACE: what the cursor is on, or what is shown.
+With text selected the question is about the selection.  Shows what can
+be asked; the tutor is told by itself where you are, what is on screen
+and what you answered."
   (interactive)
-  (let* ((place (or place (horizon-ask--focused)))
-         (about (cond (place (horizon-ask--place-name place))
+  (let* ((selected (horizon-ask--selection))
+         (place (or place (horizon-ask--focused)))
+         (about (cond (selected (format "“%s”" (replace-regexp-in-string "[ \t\n]+" " " selected)))
+                      (place (horizon-ask--place-name place))
                       ((derived-mode-p 'horizon-ui-view-mode) "what is shown")
                       (t (or (thing-at-point 'symbol t) (buffer-name))))))
     (setq horizon-ask--about place
+          horizon-ask--about-text selected
           horizon-ask--about-words (horizon-ask--cut (format "%s" about) 60))
     (horizon-ask-dispatch)))
 
@@ -656,7 +701,8 @@ The buffer, its kind and the lines around are told along."
 (defun horizon-ask-embark-target ()
   "The place at point in a view of parts, as a target for Embark."
   (when (derived-mode-p 'horizon-ui-view-mode)
-    (when-let* ((place (or (get-text-property (point) 'horizon-ui-place) (horizon-ui-focused))))
+    (when-let* ((place (or (get-text-property (point) 'horizon-ui-place) (horizon-ui-focused)
+                           (and (< (point) (point-max)) (horizon-ui-part-at (point))))))
       (setq horizon-ask--about place)
       `(horizon-place ,(format "%s" (or (plist-get place :title) "place")) ,(point) . ,(min (point-max) (1+ (point)))))))
 

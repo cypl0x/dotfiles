@@ -120,6 +120,37 @@ What was sent is in `sent', newest first, as (PROMPT . SYSTEM)."
       (should (string-match-p "South beds get the noon sun" (buffer-string)))
       (should (string-match-p "Explain this" (buffer-string))))))
 
+(ert-deftest horizon/ask-is-about-what-is-selected ()
+  (horizon-ask-test--with (list horizon-ask-test--reply horizon-ask-test--reply)
+    (horizon-session-continue)
+    (transient-mark-mode 1)
+    (goto-char (point-min))
+    (search-forward "Which bed")
+    (set-mark (match-beginning 0))
+    (end-of-line)
+    (activate-mark)
+    (let ((selected (horizon-ui-selection)))
+      (should (string-prefix-p "Which bed" selected))
+      (horizon-ask-about 'explain)
+      (let ((prompt (car (car sent))))
+        (should (string-match-p "What the learner has selected on the screen" prompt))
+        (should (string-match-p (regexp-quote (concat "exactly these words:\n" selected)) prompt))
+        ;; Everything else is known as without a selection.
+        (should (string-match-p "Lesson: Light" prompt)))
+      ;; What was selected has been taken.
+      (should-not (region-active-p))
+      (with-current-buffer horizon-ask-buffer
+        (should (string-match-p "“Which bed" (buffer-string)))))
+    ;; Without a selection it is the text the cursor is on: no place of
+    ;; its own, and yet something to ask about.
+    (goto-char (point-min))
+    (search-forward "Which bed")
+    (horizon-ui--follow)
+    (should-not (horizon-ui-focused))
+    (should (horizon-ask--focused))
+    (horizon-ask-about 'example)
+    (should (string-match-p "What the learner points at" (car (car sent))))))
+
 (ert-deftest horizon/ask-follows-up-in-one-conversation ()
   (horizon-ask-test--with (list horizon-ask-test--reply
                                 "{\"answer\": {\"type\": \"text\", \"text\": \"Because the sun stands in the south at noon.\"}}")

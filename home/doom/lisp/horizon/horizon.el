@@ -188,7 +188,7 @@ A plist :request :topic :questions :material.")
                        todo)))))))
 
 (defun horizon--home-bar ()
-  (list (list "n" "new course" #'horizon-new-course "say what you want to learn")
+  (list (list "o" "new course" #'horizon-new-course "say what you want to learn")
         (list "r" "review" #'horizon-session-review "repeat what is due")
         (list "q" "leave" #'quit-window)))
 
@@ -227,12 +227,13 @@ begin); a key does what the line says, never something else."
 (defvar horizon-home-mode-map
   (let ((map (make-sparse-keymap)))
     (set-keymap-parent map horizon-ui-view-mode-map)
-    (define-key map (kbd "n") (horizon--key "n" #'horizon-new-course))
+    ;; No key here takes a letter that moves the cursor (h j k l w b e n g).
+    (define-key map (kbd "o") (horizon--key "o" #'horizon-new-course))
     (define-key map (kbd "r") (horizon--key "r" #'horizon-session-review))
-    (define-key map (kbd "b") (horizon--key "b" #'horizon))
+    (define-key map (kbd "c") (horizon--key "c" #'horizon))
     (define-key map (kbd "q") (horizon--key "q" #'quit-window))
     (define-key map (kbd "a") #'horizon-ask)
-    (define-key map (kbd "g") #'horizon-again)
+    (define-key map (kbd "g r") #'horizon-again)
     map)
   "Keys of Horizon's home view.")
 
@@ -670,7 +671,7 @@ KEEP: it is there already and drawn again."
                   (delq nil
                         (list (when-let* ((course (horizon-course id))
                                           (next (horizon-course-next-lesson course)))
-                                (list "b" "begin the next lesson"
+                                (list "c" "begin the next lesson"
                                       (lambda () (interactive)
                                         (horizon-open-lesson course (plist-get next :id)))))
                               (list "q" "all courses" #'horizon))))

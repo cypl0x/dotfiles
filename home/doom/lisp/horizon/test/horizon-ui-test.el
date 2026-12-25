@@ -109,6 +109,54 @@
     ;; The place says what it is and what the keys do.
     (should (string-match-p "RET: do it" (horizon-ui-describe (horizon-ui-focused) t)))))
 
+(ert-deftest horizon/ui-the-cursor-goes-anywhere ()
+  (horizon-ui-test--with-view (horizon-ui-read-json horizon-ui-test--json)
+    ;; The letters that move, select and search are not taken.
+    (dolist (key '("h" "j" "k" "l" "w" "b" "e" "n" "v" "y" "/"))
+      (should-not (commandp (lookup-key horizon-ui-view-mode-map (kbd key)))))
+    (should (eq #'horizon-ui-redraw (lookup-key horizon-ui-view-mode-map (kbd "g r"))))
+    (should-not (local-variable-p 'cursor-type))
+    ;; On plain text nothing is the keyboard's place, and an arrow moves.
+    (goto-char (point-min))
+    (search-forward "That is")
+    (horizon-ui--follow)
+    (should-not horizon-ui--focus)
+    (let ((before (point)))
+      (horizon-ui-right)
+      (should (= (1+ before) (point)))
+      (should (= 2 (horizon-ui-held "cans"))))
+    ;; The text knows which part wrote it: it can be asked about.
+    (let ((part (horizon-ui-part-at (point))))
+      (should (equal "Text" (plist-get part :title)))
+      (should (string-match-p "That is 10 litres" (plist-get part :info)))
+      (should (eq 'text (horizon-ui-type (gethash (plist-get part :node) horizon-ui--index)))))
+    ;; Where the cursor stands on a place, that is the keyboard's place,
+    ;; and the cursor stays where it was put.
+    (let* ((entry (cl-find "cans" (horizon-ui--places)
+                           :key (lambda (entry) (plist-get (cddr entry) :node)) :test #'equal))
+           (inside (1+ (car entry))))
+      (goto-char inside)
+      (horizon-ui--follow)
+      (should (equal "cans" (car horizon-ui--focus)))
+      (should (= inside (point)))
+      ;; There the arrow changes the value and the cursor stays.
+      (horizon-ui-right)
+      (should (= 3 (horizon-ui-held "cans")))
+      (should (equal "cans" (car horizon-ui--focus))))
+    ;; A selection is the text without the margins and outlives a redraw.
+    (transient-mark-mode 1)
+    (goto-char (point-min))
+    (search-forward "That is")
+    (set-mark (match-beginning 0))
+    (end-of-line)
+    (activate-mark)
+    (should (equal "That is 15 litres" (horizon-ui-selection)))
+    (horizon-ui--follow)
+    (horizon-ui-render)
+    (should (region-active-p))
+    (should (equal "That is 15 litres" (horizon-ui-selection)))
+    (should (equal "Copy the selection" (car (car (horizon-ui--menu-items nil)))))))
+
 (ert-deftest horizon/ui-the-host-hears-of-changes-and-emits ()
   (let (heard)
     (horizon-ui-test--with-view '(:type button :props (:label "Go" :action (emit "go" 7)))

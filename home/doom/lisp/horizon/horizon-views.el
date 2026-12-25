@@ -45,8 +45,8 @@
 (defvar horizon-views--current nil "The function that draws the overview shown.")
 
 (defun horizon-views--bar ()
-  (list (list "b" "back" #'horizon "back to the home view")
-        (list "g" "again" #'horizon-views-refresh "read everything again")))
+  (list (list "q" "back" #'horizon "back to the home view")
+        (list "g r" "again" #'horizon-views-refresh "read everything again")))
 
 (defun horizon-views-refresh ()
   "Read and draw the overview shown again."

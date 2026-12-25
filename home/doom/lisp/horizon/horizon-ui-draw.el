@@ -265,6 +265,23 @@ areas; nil when the view has no room for more."
 (defvar horizon-ui-draw-errors 'off
   "When a list: what went wrong while parts were drawn, newest first.")
 
+(defun horizon-ui--mark-part (block node)
+  "BLOCK with NODE's name on every piece of text no part inside it has drawn.
+So the view knows for any character which part wrote it: what the cursor
+or the mouse is on can be asked about, a place or not."
+  (let ((id (horizon-ui-id node)))
+    (if (null id) block
+      (mapcar (lambda (row)
+                (if (or (not (stringp row)) (string-empty-p row)) row
+                  (let ((row (copy-sequence row)) (at 0) (end (length row)))
+                    (while (< at end)
+                      (let ((next (next-single-property-change at 'horizon-ui-part row end)))
+                        (unless (get-text-property at 'horizon-ui-part row)
+                          (put-text-property at next 'horizon-ui-part id row))
+                        (setq at next)))
+                    row)))
+              block))))
+
 (defun horizon-ui-draw (node context)
   "NODE as a block, by its part.  A part that fails draws its failure."
   (let* ((part (horizon-ui-part (horizon-ui-type node)))
@@ -274,7 +291,7 @@ areas; nil when the view has no room for more."
           ((not (horizon-expr--truth (horizon-ui-value node :when context t))) nil)
           ((null draw) nil)
           (t (condition-case err
-                 (funcall draw node context)
+                 (horizon-ui--mark-part (funcall draw node context) node)
                (error
                 (when (listp horizon-ui-draw-errors)
                   (push (format "%s: %s" (horizon-ui-type node) (error-message-string err))

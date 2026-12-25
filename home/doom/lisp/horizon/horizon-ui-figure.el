@@ -762,7 +762,7 @@ together decide a third, or for a pattern over rows and columns."
   (let (found)
     (dolist (window (window-list-1 nil 'never 'visible))
       (with-current-buffer (window-buffer window)
-        (when (derived-mode-p 'special-mode)
+        (when (derived-mode-p 'horizon-ui-view-mode)
           (let ((at (window-start window)) (end (or (window-end window) (point-max)))
                 (inhibit-read-only t) (modified (buffer-modified-p)))
             (while (and at (< at end)

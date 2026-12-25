@@ -34,9 +34,10 @@
 (declare-function evil-normalize-keymaps "ext:evil-core")
 (require 'transient)
 (defvar evil-snipe-disabled-modes)
-(defvar evil-normal-state-cursor)
-(defvar evil-emacs-state-cursor)
-(defvar evil-motion-state-cursor)
+(declare-function evil-visual-refresh "ext:evil-states")
+(declare-function evil-visual-state-p "ext:evil-states")
+(declare-function evil-mouse-drag-region "ext:evil-commands")
+(declare-function evil-define-key* "ext:evil-core")
 
 (defcustom horizon-ui-max-width 96
   "How many columns a view is wide at most; it sits in the middle."
@@ -174,15 +175,29 @@ Arguments that are expressions are worked out first."
            (top (and window (count-lines (point-min) (window-start window))))
            (line (count-lines (point-min) (line-beginning-position)))
            (column (current-column))
-           (inhibit-read-only t))
+           ;; A selection is kept: its other end goes back where it was.
+           (other (and (region-active-p) (mark t)
+                       (save-excursion
+                         (goto-char (mark t))
+                         (cons (count-lines (point-min) (line-beginning-position)) (current-column)))))
+           (inhibit-read-only t)
+           (deactivate-mark nil))
       (erase-buffer)
       (insert "\n")
       (dolist (row block)
         (insert (if (string-empty-p row) "" margin) row "\n"))
       (setq horizon-ui--spots (car spots))
       (goto-char (point-min))
+      (when other
+        (forward-line (car other))
+        (move-to-column (cdr other))
+        (set-marker (mark-marker) (point))
+        (goto-char (point-min)))
       (forward-line line)
       (move-to-column column)
+      (when (and other (fboundp 'evil-visual-refresh) (bound-and-true-p evil-local-mode)
+                 (evil-visual-state-p))
+        (evil-visual-refresh (mark t) (point)))
       (when window
         (save-excursion
           (goto-char (point-min))
@@ -238,14 +253,73 @@ A place inside a picture has the position of the picture."
       (setq horizon-ui--focus (horizon-ui--key (cddr entry))))))
 
 (defun horizon-ui--show-focus ()
-  "Mark the place the keyboard is on and put point there."
+  "Mark the place the keyboard is on and have the cursor on it.
+A cursor that stands inside the place already stays where it is."
   (horizon-ui--settle-focus)
   (when horizon-ui--focus-overlay (delete-overlay horizon-ui--focus-overlay))
   (when-let* ((entry (and horizon-ui--focus (horizon-ui--place horizon-ui--focus))))
     (unless (plist-get (cddr entry) :spot)
       (setq horizon-ui--focus-overlay (make-overlay (car entry) (cadr entry)))
       (overlay-put horizon-ui--focus-overlay 'face 'horizon-ui-focus))
-    (goto-char (car entry))))
+    ;; Nor is it taken away from a selection.
+    (unless (or (region-active-p)
+                (and (<= (car entry) (point)) (< (point) (cadr entry))))
+      (goto-char (car entry)))))
+
+(defun horizon-ui--key-at (position)
+  "The place at POSITION as a (NODE . SUB), or nil: there is none.
+On a picture it is the place in it the keyboard is on already, else its
+first one."
+  (let ((place (get-text-property position 'horizon-ui-place))
+        (areas (get-text-property position 'horizon-ui-areas)))
+    (cond ((and place (not (plist-get place :skip))) (horizon-ui--key place))
+          (areas
+           (let ((keys (delq nil (mapcar (lambda (area)
+                                           (when-let* ((spot (cdr (assq area horizon-ui--spots))))
+                                             (horizon-ui--key spot)))
+                                         areas))))
+             (if (member horizon-ui--focus keys) horizon-ui--focus (car keys)))))))
+
+(defun horizon-ui--follow ()
+  "The place the cursor stands on is the place the keyboard is on.
+The cursor is the learner's and goes anywhere; while something is
+selected nothing changes, the selection is what counts then."
+  (when (and horizon-ui--tree (not (region-active-p)))
+    (let ((key (and (< (point) (point-max)) (horizon-ui--key-at (point)))))
+      (unless (equal key horizon-ui--focus)
+        ;; A picture draws the mark itself.
+        (let ((picture (or (plist-get (horizon-ui-focused) :spot)
+                           (get-text-property (point) 'horizon-ui-areas))))
+          (setq horizon-ui--focus key)
+          (if picture (horizon-ui-render) (horizon-ui--show-focus) (horizon-ui--set-header))
+          (horizon-ui--say (horizon-ui-focused) t))))))
+
+(defun horizon-ui-part-at (position)
+  "The part the text at POSITION was drawn by, as a place, or nil.
+For what has no place of its own (a paragraph, a heading): it can be
+asked about and copied all the same."
+  (when-let* ((id (get-text-property position 'horizon-ui-part))
+              (node (and horizon-ui--index (gethash id horizon-ui--index))))
+    (unless (eq node horizon-ui--tree)
+      (let ((line (save-excursion
+                    (goto-char position)
+                    (string-trim (buffer-substring-no-properties (line-beginning-position)
+                                                                 (line-end-position))))))
+        (list :node id :plain t
+              :title (capitalize (symbol-name (horizon-ui-type node)))
+              :info (truncate-string-to-width line 60 nil nil "…")
+              :text (or (and (stringp (horizon-ui-prop node :text)) (horizon-ui-prop node :text))
+                        line))))))
+
+(defun horizon-ui-selection ()
+  "The text selected in this view without its margins, or nil."
+  (when (and horizon-ui--tree (use-region-p))
+    (let ((text (string-join
+                 (mapcar #'string-trim
+                         (split-string (buffer-substring-no-properties (region-beginning) (region-end))
+                                       "\n"))
+                 "\n")))
+      (unless (string-blank-p text) (string-trim text)))))
 
 (defun horizon-ui-describe (place &optional keyboard)
   "Words for the echo area about PLACE; with KEYBOARD, the keys are named."
@@ -259,7 +333,7 @@ A place inside a picture has the position of the picture."
     (concat (propertize (horizon-ui-markup title) 'face 'bold)
             (and info (not (string-empty-p info)) (concat ": " (horizon-ui-markup info)))
             (propertize (concat (and does (format "   %s: %s" (if keyboard "RET" "click") does))
-                                (and keyboard keys "   ←/→: change")
+                                (and keyboard keys "   arrows: change")
                                 (format "   %s: menu" (if keyboard "m" "right click")))
                         'face 'shadow))))
 
@@ -324,18 +398,25 @@ A place inside a picture has the position of the picture."
           ((plist-get place :act) (horizon-ui-run (plist-get place :act)))
           (t (horizon-ui--say place t)))))
 
-(defun horizon-ui--arrow (direction fallback)
-  (let ((action (alist-get direction (plist-get (horizon-ui-focused) :keys))))
-    (if action (horizon-ui--do action) (funcall fallback))))
+(defun horizon-ui--arrow (direction step move)
+  "What an arrow key does: the place's own change, a STEP in a picture, or MOVE.
+A place with keys of its own (a slider, a list to order) takes the arrow;
+inside a picture it goes STEP places on; anywhere else the cursor moves by
+the command MOVE."
+  (let* ((place (horizon-ui-focused))
+         (action (alist-get direction (plist-get place :keys))))
+    (cond (action (horizon-ui--do action))
+          ((plist-get place :spot) (horizon-ui--step step))
+          (t (setq this-command move) (call-interactively move)))))
 
-(defun horizon-ui-left () "Less, or the place before." (interactive)
-       (horizon-ui--arrow 'left #'horizon-ui-previous-place))
-(defun horizon-ui-right () "More, or the next place." (interactive)
-       (horizon-ui--arrow 'right #'horizon-ui-next-place))
-(defun horizon-ui-up () "Up in the part, or the place before." (interactive)
-       (horizon-ui--arrow 'up #'horizon-ui-previous-place))
-(defun horizon-ui-down () "Down in the part, or the next place." (interactive)
-       (horizon-ui--arrow 'down #'horizon-ui-next-place))
+(defun horizon-ui-left () "Less, the place before in a picture, or a character back."
+       (interactive) (horizon-ui--arrow 'left -1 #'left-char))
+(defun horizon-ui-right () "More, the next place in a picture, or a character on."
+       (interactive) (horizon-ui--arrow 'right 1 #'right-char))
+(defun horizon-ui-up () "Up in the part, the place before in a picture, or a line up."
+       (interactive) (horizon-ui--arrow 'up -1 #'previous-line))
+(defun horizon-ui-down () "Down in the part, the next place in a picture, or a line down."
+       (interactive) (horizon-ui--arrow 'down 1 #'next-line))
 
 (defun horizon-ui-digit ()
   "Act on the place that has the digit typed.
@@ -366,6 +447,22 @@ The part the keyboard is on comes first, then the first one in the view."
   `(let ((window (posn-window (event-start ,event))))
      (when (and (windowp window) (buffer-local-value 'horizon-ui--tree (window-buffer window)))
        (with-selected-window window ,@body))))
+
+(defun horizon-ui-press (event)
+  "Begin a selection where the button goes down on text; EVENT is the press.
+On a place nothing begins: a click there is a click however the hand
+moves.  Anywhere else the mouse puts the cursor and selects, as it does
+in every buffer."
+  (interactive "e")
+  (unless (horizon-ui--in-window event (horizon-ui--place-at event))
+    (call-interactively (if (and (bound-and-true-p evil-local-mode)
+                                 (fboundp 'evil-mouse-drag-region))
+                            #'evil-mouse-drag-region
+                          #'mouse-drag-region))
+    ;; A click that selected nothing leaves nothing selected.  (Evil keeps
+    ;; the mark active when the click has a command of its own, as here.)
+    (when (and (region-active-p) (eql (mark t) (point)))
+      (deactivate-mark))))
 
 (defun horizon-ui-click (event)
   "Do what the place clicked on does; EVENT is the click."
@@ -410,7 +507,11 @@ The part the keyboard is on comes first, then the first one in the view."
                       unless (member (car entry) '("RET" "m"))
                       collect (cons (format "%s  (%s)" (capitalize (nth 1 entry)) (nth 0 entry))
                                     (nth 2 entry)))))
-    (append (and place (plist-get place :act)
+    (append (when-let* ((selected (horizon-ui-selection)))
+              (list (cons "Copy the selection"
+                          (lambda () (kill-new selected) (message "Copied the selection")))
+                    "--"))
+            (and place (plist-get place :act)
                  (list (cons (capitalize (or (plist-get place :does) "do it")) (plist-get place :act))))
             own
             (and (or own (plist-get place :act)) host (list "--"))
@@ -450,17 +551,30 @@ The part the keyboard is on comes first, then the first one in the view."
   "Show what can be done with the place under the mouse; EVENT is the press."
   (interactive "e")
   (horizon-ui--in-window event
-    (let ((place (horizon-ui--place-at event)))
-      (when place (setq horizon-ui--focus (horizon-ui--key place)) (horizon-ui--show-focus))
-      (horizon-ui--popup event (if place (substring-no-properties (horizon-ui-describe place)) "Horizon")
-                         (horizon-ui--menu-items place)))))
+    (let* ((place (horizon-ui--place-at event))
+           (point (posn-point (event-start event)))
+           (selected (horizon-ui-selection))
+           ;; Plain text is something too: the part that wrote it.
+           (part (and (null place) (integerp point) (null (posn-area (event-start event)))
+                      (horizon-ui-part-at point))))
+      (cond (selected)
+            (place (setq horizon-ui--focus (horizon-ui--key place)) (horizon-ui--show-focus))
+            ((integerp point) (goto-char point)))
+      (horizon-ui--popup event
+                         (cond (selected "Selection")
+                               (place (substring-no-properties (horizon-ui-describe place)))
+                               (part (plist-get part :title))
+                               (t "Horizon"))
+                         (horizon-ui--menu-items (or place part))))))
 
 (defun horizon-ui-menu-here ()
-  "Show what can be done with the place the keyboard is on."
+  "Show what can be done with what the cursor is on, or with the selection."
   (interactive)
-  (let ((place (horizon-ui-focused)))
+  (let ((place (or (horizon-ui-focused) (horizon-ui-part-at (point)))))
     (horizon-ui--popup (if (display-graphic-p) (posn-at-point) t)
-                       (if place (plist-get place :title) "Horizon")
+                       (cond ((horizon-ui-selection) "Selection")
+                             (place (plist-get place :title))
+                             (t "Horizon"))
                        (horizon-ui--menu-items place))))
 
 ;;;; The line at the top
@@ -475,8 +589,7 @@ The part the keyboard is on comes first, then the first one in the view."
      (and place (plist-get place :keys)
           (list (list "←/→" "change" #'horizon-ui-right)))
      (list (list "TAB" "next part" #'horizon-ui-next "go to the next part one can act on")
-           (list "j/k" "next place" #'horizon-ui-next-place "go to the next place, inside a part too")
-           (list "m" "menu" #'horizon-ui-menu-here "what can be done with the place the keyboard is on")
+           (list "m" "menu" #'horizon-ui-menu-here "what can be done with what the cursor is on, or the selection")
            (list "?" "all keys" #'horizon-ui-help "everything that can be done here")))))
 
 (defun horizon-ui--bar-item (entry)
@@ -530,14 +643,18 @@ The part the keyboard is on comes first, then the first one in the view."
   "Everything that can be done in this view, with its keys."
   [["Now" :class transient-column :setup-children horizon-ui--help-now]
    ["Move"
-    ("j" "Next place" horizon-ui-next-place :transient t)
-    ("k" "Place before" horizon-ui-previous-place :transient t)
-    ("l" "More, right" horizon-ui-right :transient t)
-    ("h" "Less, left" horizon-ui-left :transient t)
-    ("<backtab>" "Part before" horizon-ui-previous :transient t)]
+    ("h j k l" "The cursor goes anywhere" ignore :inapt-if always)
+    ("<backtab>" "Part before" horizon-ui-previous :transient t)
+    ("C-j" "Next place" horizon-ui-next-place :transient t)
+    ("C-k" "Place before" horizon-ui-previous-place :transient t)
+    ("<right>" "More, right" horizon-ui-right :transient t)
+    ("<left>" "Less, left" horizon-ui-left :transient t)]
+   ["Text"
+    ("v" "Select, then ask (a) or copy (y)" ignore :inapt-if always)
+    ("m" "Menu for it" horizon-ui-menu-here)]
    ["View"
-    ("g" "Draw again" horizon-ui-redraw)
-    ("1…9" "Choose by number" ignore :inapt-if (lambda () t))]])
+    ("gr" "Draw again" horizon-ui-redraw)
+    ("1…9" "Choose by number" ignore :inapt-if always)]])
 
 (defun horizon-ui-help ()
   "Show everything that can be done in this view, with its keys."
@@ -551,21 +668,26 @@ The part the keyboard is on comes first, then the first one in the view."
 
 (defvar horizon-ui-view-mode-map
   (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map special-mode-map)
-    (dolist (binding '(("TAB" . horizon-ui-next) ("<tab>" . horizon-ui-next)
+    ;; No parent: the keys of `special-mode' (h, g, <, >) would take
+    ;; letters that move the cursor.
+    (dolist (binding '(("q" . quit-window)
+                       ("TAB" . horizon-ui-next) ("<tab>" . horizon-ui-next)
                        ("<backtab>" . horizon-ui-previous) ("S-TAB" . horizon-ui-previous)
-                       ("n" . horizon-ui-next) ("p" . horizon-ui-previous)
-                       ("j" . horizon-ui-down) ("k" . horizon-ui-up)
+                       ;; The letters that move the cursor, select and search
+                       ;; are left to Evil and Emacs: the cursor is the
+                       ;; learner's.  Arrows change what has something to
+                       ;; change and move the cursor everywhere else.
+                       ("C-j" . horizon-ui-next-place) ("C-k" . horizon-ui-previous-place)
                        ("<down>" . horizon-ui-down) ("<up>" . horizon-ui-up)
-                       ("h" . horizon-ui-left) ("l" . horizon-ui-right)
                        ("<left>" . horizon-ui-left) ("<right>" . horizon-ui-right)
                        ("RET" . horizon-ui-activate) ("<return>" . horizon-ui-activate)
                        ("m" . horizon-ui-menu-here) ("?" . horizon-ui-help)
-                       ("g" . horizon-ui-redraw)
+                       ("g r" . horizon-ui-redraw)
                        ("<mouse-1>" . horizon-ui-click) ("<mouse-2>" . horizon-ui-click)
-                       ;; Nothing begins when the button goes down: a click is a
-                       ;; click however the hand moves, and marks no region.
-                       ("<down-mouse-1>" . ignore) ("<drag-mouse-1>" . horizon-ui-click)
+                       ;; On a place nothing begins when the button goes down:
+                       ;; a click is a click however the hand moves.  On text
+                       ;; the mouse selects.
+                       ("<down-mouse-1>" . horizon-ui-press) ("<drag-mouse-1>" . horizon-ui-click)
                        ("<down-mouse-3>" . horizon-ui-menu) ("<mouse-3>" . ignore)
                        ("<mouse-movement>" . horizon-ui-hover)))
       (define-key map (kbd (car binding)) (cdr binding)))
@@ -583,25 +705,28 @@ The part the keyboard is on comes first, then the first one in the view."
     map)
   "Keys of a Horizon view.")
 
-(define-derived-mode horizon-ui-view-mode special-mode "Horizon"
+(define-derived-mode horizon-ui-view-mode nil "Horizon"
   "A view made of Horizon's parts.
 \\{horizon-ui-view-mode-map}"
+  (setq buffer-read-only t)
   ;; The place the keyboard is on keeps some lines around it in sight.
   (setq-local scroll-margin 4 scroll-conservatively 101)
+  ;; The cursor is seen and goes anywhere: text is read, selected, copied
+  ;; and asked about where it stands.
   (setq-local truncate-lines t
-              cursor-type nil
               cursor-in-non-selected-windows nil
               track-mouse t
               line-spacing 0.15
               show-trailing-whitespace nil
               mouse-highlight t)
-  (setq-local evil-normal-state-cursor (list nil)
-              evil-motion-state-cursor (list nil)
-              evil-emacs-state-cursor (list nil))
   (setq horizon-ui--values (make-hash-table :test #'equal))
-  ;; A line lit up under an unseen cursor says nothing.
+  ;; The cursor says where one is; a whole line lit up across pictures and
+  ;; margins says nothing more.
   (setq-local hl-line-range-function (lambda () (cons (point-min) (point-min))))
+  (add-hook 'post-command-hook #'horizon-ui--follow nil t)
   (add-hook 'window-size-change-functions #'horizon-ui--resized nil t))
+
+(put 'horizon-ui-view-mode 'mode-class 'special)
 
 (defun horizon-ui--resized (window)
   (when (window-live-p window)
@@ -611,6 +736,8 @@ The part the keyboard is on comes first, then the first one in the view."
 (with-eval-after-load 'evil
   (evil-set-initial-state 'horizon-ui-view-mode 'normal)
   (evil-make-overriding-map horizon-ui-view-mode-map 'normal)
+  ;; With something selected the menu is about the selection.
+  (evil-define-key* 'visual horizon-ui-view-mode-map (kbd "m") #'horizon-ui-menu-here)
   (add-hook 'horizon-ui-view-mode-hook #'evil-normalize-keymaps))
 (with-eval-after-load 'evil-snipe
   (add-to-list 'evil-snipe-disabled-modes 'horizon-ui-view-mode))

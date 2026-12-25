@@ -367,10 +367,10 @@
       (should (string-match-p "Have an introduction written" (horizon-views-test--text)))
       ;; A key does what the line at the top says it does in this view.
       (with-current-buffer horizon-home-buffer
-        (should (equal "begin the next lesson" (nth 1 (assoc "b" (horizon-ui--bar-entries)))))
+        (should (equal "begin the next lesson" (nth 1 (assoc "c" (horizon-ui--bar-entries)))))
         (cl-letf* ((opened nil)
                    ((symbol-function 'horizon-open-lesson) (lambda (_course id) (setq opened id))))
-          (funcall (lookup-key horizon-home-mode-map "b"))
+          (funcall (lookup-key horizon-home-mode-map "c"))
           (should (equal opened (plist-get (car (horizon-course-lessons (horizon-course "garden"))) :id)))))
       ;; Written on request: what asked something is sent back once, then kept.
       (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'write))
