@@ -25,6 +25,12 @@
 (defvar +neomacs-p (and (getenv "NEOMACS_DOOM") t)
   "Non-nil when this Emacs is neomacs running this config.")
 
+(defun +neomacs-share-grammars (path)
+  "Look for tree-sitter grammars in the directories of PATH as well.
+PATH is like $PATH; the wrapper names the main Emacs's (home/neomacs.nix)."
+  (dolist (dir (split-string (or path "") path-separator t))
+    (add-to-list 'treesit-extra-load-path dir t)))
+
 (defvar +neomacs--initial-height nil "The default face's :height before zooming.")
 
 (defun +neomacs-adjust-font-size-a (_fn increment &optional fixed-size-p _font-alist)
@@ -122,6 +128,7 @@ then scale it by `+neomacs-scroll-speed'."
                                          :enabled nil)))))
 
 (when +neomacs-p
+  (+neomacs-share-grammars (getenv "NEOMACS_GRAMMARS"))
   (if (featurep 'neomacs-effects)
       (+neomacs-calm)
     (with-eval-after-load 'neomacs-effects (+neomacs-calm)))

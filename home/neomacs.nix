@@ -23,12 +23,20 @@ lib.mkIf (config.home.username == "wap") (let
   local = "${config.xdg.dataHome}/neomacs-doom/";
   # The Mesa it was built with (already part of the package).
   inherit (neomacs.inputs.nixpkgs.legacyPackages.${pkgs.stdenv.hostPlatform.system}) mesa;
+  # The grammars the main Emacs gets from Nix (home/common.nix).
+  grammars = (pkgs.emacsPackagesFor pkgs.emacs-git-pgtk).treesit-grammars.with-grammars (g: [
+    g.tree-sitter-zig
+    g.tree-sitter-lua
+  ]);
   setup = ''
     local=${lib.escapeShellArg local}
     mkdir -p "$local/straight"
     # The main Emacs's package checkouts, shared (builds stay separate).
     [ -e "$local/straight/repos" ] || ln -s "$HOME/.config/emacs/.local/straight/repos" "$local/straight/repos"
     export DOOMLOCALDIR="$local" NEOMACS_DOOM=1
+    # Tree-sitter grammars: the main Emacs's, those it installed and those
+    # from Nix (lisp/+neomacs.el).  Else each such file asks to install one.
+    export NEOMACS_GRAMMARS="$HOME/.config/emacs/.local/etc/tree-sitter:${grammars}/lib"
     # Upstream defaults to RUST_LOG=info: some 125 KB/s into the terminal while
     # you work (205 MB in half an hour), each line written as it happens, so
     # a busy terminal makes neomacs wait.  Warnings and errors only; set

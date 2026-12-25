@@ -3721,6 +3721,14 @@ in the background; nothing synchronous."
     (should (= 1 (n #'+org-lint-several-titles "#+title: A\n#+title: B\n")))
     (should (= 0 (n #'+org-lint-several-titles "#+title: A\n")))))
 
+(ert-deftest neomacs/shares-the-main-emacs-s-grammars ()
+  (load (expand-file-name "+neomacs" test-lisp-dir) nil t)
+  (let ((treesit-extra-load-path '("/own")))
+    (+neomacs-share-grammars nil)
+    (should (equal treesit-extra-load-path '("/own")))
+    (+neomacs-share-grammars "/a:/b")
+    (should (equal treesit-extra-load-path '("/own" "/a" "/b")))))
+
 (ert-deftest neomacs/zoom-by-face-height ()
   (load (expand-file-name "+neomacs" test-lisp-dir) nil t)
   (let ((+neomacs--initial-height nil)
