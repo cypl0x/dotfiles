@@ -3,7 +3,7 @@
 ;; In code and Org, the window's top line names where point is:
 ;;
 ;;   dotfiles › home/doom/lisp/+nav.el › +buffer/reopen-closed
-;;   vault › mess.org › Quality of life, round 3 › 7. Where you are
+;;   vault › inbox.org › Quality of life, round 3 › 7. Where you are
 ;;
 ;; The function comes from tree-sitter where the buffer has a parser, else
 ;; from the mode's own defun finder (add-log); in Org the outline path.

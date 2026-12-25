@@ -20,8 +20,8 @@ describes, so the two change together; your notes live in =~/vault/roam=.
 |-----------------------+------------------------------------------------------|
 | The graph             | all of =~/vault= (=org-roam-directory=)                |
 | New notes             | =~/vault/roam/=                                         |
-| Concepts, references  | =roam/concepts/=, =roam/refs/=                          |
-| Turm notes            | =roam/turm/=                                            |
+| Concepts, refs, Turm  | there too, told apart by their tags                  |
+| Not in the graph      | =vocabulary.org=: its flashcards hid the notes          |
 | Daily notes           | =roam/daily/=, one file per day                         |
 | The database          | =~/vault/roam/org-roam.db=, kept current on save       |
 
@@ -64,9 +64,9 @@ Manual: [[info:org-roam#Creating and Linking Nodes][Creating and Linking Nodes]]
 | Key | Kind      | File                          | Starts with                                   |
 |-----+-----------+-------------------------------+-----------------------------------------------|
 | =d= | default   | =TIMESTAMP-slug.org=          | the title and an empty =#+filetags:=          |
-| =c= | concept   | =concepts/TIMESTAMP-slug.org= | Definition, Properties, Examples, Related     |
-| =r= | reference | =refs/TIMESTAMP-slug.org=     | Source (author, URL, year), Summary, Key Points, Quotes |
-| =t= | turm      | =turm/TIMESTAMP-slug.org=     | Context, Type Theory, Implementation Notes, Proof Sketch |
+| =c= | concept   | =TIMESTAMP-slug.org=          | Definition, Properties, Examples, Related     |
+| =r= | reference | =TIMESTAMP-slug.org=          | Source (author, URL, year), Summary, Key Points, Quotes |
+| =t= | turm      | =TIMESTAMP-slug.org=          | Context, Type Theory, Implementation Notes, Proof Sketch |
 
 Concepts, references and Turm notes are tagged =concept=, =reference= and
 =turm dtt=, so =SPC n r f= can narrow by tag.
@@ -137,9 +137,9 @@ Your Org files become a graph in three steps; nothing about them moves.
 1. =SPC n r I= in dired on =~/vault= (or anywhere, then pick the directory):
    it counts the Org files and asks; each gets an =:ID:= drawer at the top
    and a =#+title:= if it had none.  They are notes now.
-2. Open =mess.org=.  Where a line talks about another note, type =[[=, a
-   few letters of its title (=vocab=), RET: a link.  Save.
-3. Open =vocabulary.org=, =SPC n r b=: =mess.org= shows as a backlink, with
+2. Open =inbox.org=.  Where a line talks about another note, type =[[=, a
+   few letters of its title (=obsi=), RET: a link.  Save.
+3. Open =roam/obsidian.org=, =SPC n r b=: =inbox.org= shows as a backlink, with
    the line the link sits in.
 
 From then on: =SPC n r m= in any note shows its backlinks, aliases and

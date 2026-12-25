@@ -181,7 +181,7 @@ modules append to existing prefixes, never re-create them.
 | =SPC s B=       | Brave search region                              | +brave-search |
 | =SPC n r=       | Org-roam prefix                                  | +org-power    |
 | =SPC n v=       | Org-ql views                                     | +org-power    |
-| =SPC n V=       | Vellumory feedback file                          | +vellumory    |
+| =SPC n V=       | The inbox, where Vellumory feedback goes         | +vellumory    |
 | =SPC p h/u/P/G= | History run · peer pull · pull&run · git-closure | +workflow     |
 | =SPC q R=       | Sync, restart, restore                           | +daemon       |
 
@@ -345,11 +345,11 @@ file with a unique ID.  Links between notes create a knowledge graph.
 #+begin_example
 ~/notes/
 ├── roam/               org-roam root
-│   ├── concepts/       Concept notes (definitions, properties)
-│   ├── refs/           Reference notes (papers, books, URLs)
-│   ├── turm/           Turm language notes
+│   ├── *.org           Every note: concepts, references, Turm (by tag)
 │   └── daily/          Daily journal
-├── inbox.org           Quick capture inbox
+├── inbox.org           Every capture and the only task list
+├── questions.org       Answered questions
+├── archive/            Finished tasks, out of the agenda's sight
 └── bibliography.bib    BibTeX references
 #+end_example
 
@@ -1033,7 +1033,7 @@ Pages default to theme colours (=vellumory-theme= = =tint=).
 |-----------+---------------------------------------------------------------------------|
 | =SPC m F= | capture feedback: page link, selection, build under test                  |
 | =SPC m U= | is a newer GitHub release than the pinned one out? (tells what to change) |
-| =SPC n V= | open =~/vault/vellumory-feedback.org=                                     |
+| =SPC n V= | open the inbox, where the feedback goes                                   |
 
 ** =+pdf-ask.el= — Questions about PDFs
 :PROPERTIES:

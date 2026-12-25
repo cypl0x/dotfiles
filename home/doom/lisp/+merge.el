@@ -20,7 +20,7 @@
 ;;
 ;; For agents: `+merge-edit-file' edits a file through its buffer, so a
 ;; file you're editing is never written behind your back:
-;;   emacsclient -e '(+merge-edit-file "~/vault/mess.org" (lambda () ...))'
+;;   emacsclient -e '(+merge-edit-file "~/vault/inbox.org" (lambda () ...))'
 ;;
 ;;; Code:
 

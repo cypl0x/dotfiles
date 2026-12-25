@@ -585,13 +585,13 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
 ;;;; SPC n A — what you gave the agents
 
 ;; Tasks tagged :agent: (by hand; the capture template for them is gone, as
-;; one inbox takes everything since 2026-12-24) and mess.org's list, in one
-;; view: open ones first, then those done in the last two weeks with the
-;; agent's note under them (RET goes there, TAB shows it).
+;; one inbox takes everything since 2026-12-24), in one view: open ones
+;; first, then those done in the last two weeks with the agent's note under
+;; them (RET goes there, TAB shows it).
 (declare-function org-ql-search "ext:org-ql-search" (buffers-files query &rest args))
 
 (defun +org-vault--agent-files ()
-  "The vault's top-level Org files (inbox.org, mess.org, …)."
+  "The vault's top-level Org files (inbox.org, questions.org, …)."
   (directory-files org-directory t "\\`[^.#].*\\.org\\'"))
 
 ;;;###autoload
@@ -600,7 +600,7 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
   (interactive)
   (require 'org-ql)
   (org-ql-search (+org-vault--agent-files)
-    '(and (or (tags "agent") (path "mess\\.org"))
+    '(and (tags "agent")
           (or (todo) (done))
           (or (not (done)) (closed :from -14)))
     :title "Agent tasks (open, then done in 14 days)"

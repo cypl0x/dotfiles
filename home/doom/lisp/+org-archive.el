@@ -1,6 +1,6 @@
 ;;; lisp/+org-archive.el --- Finished tasks move to archive.org once they are old -*- lexical-binding: t; -*-
 ;;
-;; The task lists (inbox, mess) fill up with done items.  Here
+;; The task list (inbox.org) fills up with done items.  Here
 ;; they go to one file, ~/vault/archive/archive.org, under "From FILE"
 ;; headings (a directory below, so that the agenda doesn't read it):
 ;;
@@ -31,7 +31,7 @@
 (defvar org-heading-regexp)
 (declare-function outline-next-heading "outline" ())
 
-(defvar +org-archive-files '("inbox.org" "mess.org")
+(defvar +org-archive-files '("inbox.org")
   "Files whose old finished entries go to the archive, in `org-directory'.")
 
 (defvar +org-archive-days 30 "Finished for this many days or more: archived.")

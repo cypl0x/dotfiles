@@ -14,7 +14,7 @@
 ;; Font configuration moved to lisp/+fonts.el (Maple Mono NF, all 5 slots).
 (setq doom-theme 'doom-vibrant)
 ;; modus-operandi until doom-modus-vibrant-light is polished end to end
-;; (mess.org); then back to it.
+;; (a task in the vault's inbox); then back to it.
 ;; (setq doom-theme 'modus-operandi)
 (setq display-line-numbers-type t)
 

@@ -1,6 +1,6 @@
 #+title: Tasks (from the user's /goal list, 2026-11-04)
 #
-# Open tasks live in ~/vault/mess.org ("Migrated from ~/dotfiles"); this file is history.
+# Open tasks live in ~/vault/inbox.org; this file is history.
 #+startup: overview
 
 Kept up to date by Claude while implementing, so the plan survives context
