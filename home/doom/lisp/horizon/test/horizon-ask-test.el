@@ -59,6 +59,45 @@ What was sent is in `sent', newest first, as (PROMPT . SYSTEM)."
       (setq horizon-ask--loaded nil)
       (should (= 1 (length (plist-get (horizon-ask--thread (horizon-ask-context)) :turns)))))))
 
+(ert-deftest horizon/tutor-made-by-wish-answers-with-what-it-knows ()
+  (horizon-ask-test--with
+      (list "{\"name\": \"Mara\", \"icon\": \"🦉\", \"role\": \"A gardener of thirty years\", \"manner\": \"Patient, dry.\", \"rules\": [\"Ask what was seen first.\"], \"mantra\": \"Look at the plant.\", \"language\": \"English\"}"
+            horizon-ask-test--reply horizon-ask-test--reply)
+    (let ((horizon-tutor-directory (expand-file-name "tutors/" root)))
+      ;; The plain tutor, with the manner wished for.
+      (horizon-set-pref :tutor "with dry humour")
+      (should (equal (horizon-tutor-label) "The tutor"))
+      (should (string-match-p "as the learner wished: with dry humour" (horizon-tutor-persona)))
+      ;; One made by a wish, with something to know.
+      (horizon-new-tutor "a patient old gardener" "Tomatoes want eight hours of sun.\n* A heading of its own\nBeans climb.")
+      (should (string-match-p "patient old gardener" (car (car sent))))
+      (let ((tutor (horizon-tutor "mara")))
+        (should (equal "Mara" (plist-get tutor :name)))
+        (should (equal '("Ask what was seen first.") (plist-get tutor :rules)))
+        (should (equal "Patient, dry." (plist-get tutor :manner)))
+        (should (string-match-p "Beans climb" (plist-get tutor :knowledge)))
+        ;; Written and read again it is the same.
+        (should (equal (horizon-tutor-text tutor)
+                       (horizon-tutor-text (horizon-tutor-read (horizon-tutor-write tutor))))))
+      ;; It answers from now on: its name, its rules and what it knows are told.
+      (should (equal (horizon-pref :tutor-id) "mara"))
+      (should (equal (horizon-tutor-label) "🦉 Mara"))
+      (horizon-ask-about 'explain)
+      (let ((system (cdr (car sent))))
+        (should (string-match-p "You are Mara: A gardener of thirty years" system))
+        (should (string-match-p "Ask what was seen first" system))
+        (should (string-match-p "<knowledge>\nTomatoes want eight hours" system))
+        (should (string-match-p "with dry humour" system)))
+      (with-current-buffer horizon-ask-buffer
+        (should (string-match-p "🦉 Mara" (buffer-string))))
+      ;; None chosen: the plain tutor again.  A course can name its own.
+      (horizon-choose-tutor "")
+      (should-not (horizon-pref :tutor-id))
+      (should-not (string-match-p "Mara" (or (horizon-tutor-persona) "")))
+      (should (string-match-p "You are Mara" (horizon-tutor-persona "Mara")))
+      (should (equal "How you are, as the learner wished: strict"
+                     (let ((horizon--state (horizon--fresh-state))) (horizon-tutor-persona "strict")))))))
+
 (ert-deftest horizon/ask-knows-where-the-learner-is ()
   (horizon-ask-test--with (list horizon-ask-test--reply)
     (horizon-session-continue)

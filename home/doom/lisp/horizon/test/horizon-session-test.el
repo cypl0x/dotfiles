@@ -10,6 +10,7 @@
 (require 'ert)
 (add-to-list 'load-path (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))
 (require 'horizon-session)
+(require 'horizon-tutor)
 
 (defun horizon-test--course ()
   "A small course about a garden."
@@ -46,6 +47,7 @@
   `(let* ((root (make-temp-file "horizon-test" t))
           (horizon-state-directory (expand-file-name "state/" root))
           (horizon-directory (expand-file-name "courses/" root))
+          (horizon-tutor-directory (expand-file-name "tutors/" root))
           (horizon--state nil)
           (horizon--course-cache (make-hash-table :test #'equal))
           (horizon-home-function #'ignore))

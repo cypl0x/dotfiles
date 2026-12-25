@@ -29,6 +29,7 @@
 (require 'horizon-learner)
 (require 'horizon-course)
 (require 'horizon-author)
+(require 'horizon-tutor)
 (require 'transient)
 
 (declare-function evil-make-overriding-map "ext:evil-core")
@@ -325,9 +326,11 @@ not what still waits, and nothing that belongs to this Emacs only."
 (defun horizon-ask--system (context)
   (concat
    "You are the tutor of one learner in Horizon, a learning environment inside Emacs."
-   (if-let* ((tutor (or (plist-get context :tutor) (horizon-pref :tutor)))
-             ((stringp tutor)) ((not (string-blank-p tutor))))
-       (concat " How you are, as the learner wished: " tutor)
+   ;; Who answers: a tutor with a name and things it knows, or the plain
+   ;; one with the manner the learner wished.
+   (if-let* ((persona (horizon-tutor-persona (plist-get context :tutor)))
+             ((not (string-blank-p persona))))
+       (concat "\n" persona "\n")
      "")
    " The learner stopped at something on their screen and asks about it. You are given the screen, what they did on it, the thing they point at, and what the two of you said before.
 
@@ -446,7 +449,8 @@ the keyboard is on, or the whole of what is shown."
     `(:type stack :id "ask-root"
       :children
       ((:type text :id "ask-where"
-        :props (:text ,(format "%s  ·  %d of %d%s" (or (plist-get thread :title) "")
+        :props (:text ,(format "%s  ·  %s  ·  %d of %d%s" (horizon-tutor-label (plist-get thread :tutor))
+                               (or (plist-get thread :title) "")
                                (if turns (1+ at) 0) (length turns)
                                (if (plist-get turn :kept) "  ·  kept" ""))
                 :tone plain))
@@ -460,8 +464,9 @@ the keyboard is on, or the whole of what is shown."
               :props (:tone question :title ,(format "%s" (or (plist-get turn :about) "This"))
                       :text ,(format "%s" (plist-get turn :question))))
              ,(cond ((plist-get turn :waiting)
-                     '(:type callout :id "ask-waiting"
-                       :props (:tone note :title "The tutor is thinking"
+                     `(:type callout :id "ask-waiting"
+                       :props (:tone note :title ,(format "%s is thinking"
+                                                           (horizon-tutor-label (plist-get thread :tutor)))
                                :text "The answer appears here. You can go on with the lesson meanwhile.")))
                     ((plist-get turn :failed)
                      `(:type callout :id "ask-failed"
