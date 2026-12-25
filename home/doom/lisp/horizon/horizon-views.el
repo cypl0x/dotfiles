@@ -80,6 +80,7 @@
     ('map-all (setq horizon-views--map-hidden nil) (horizon-map))
     ('pref (horizon-set-pref (nth 0 arguments) (nth 1 arguments)) (horizon-save)
            (horizon-apply-prefs) (horizon-views-refresh))
+    ('select-model (call-interactively #'horizon-select-model))
     ('tutor (let ((words (read-string "How should the tutor be? (empty: as it is) "
                                       (horizon-pref :tutor))))
               (horizon-set-pref :tutor (unless (string-blank-p words) words))
@@ -614,6 +615,50 @@ The examples in the descriptions are also sent to the model; these are not.")
 
 ;;;; The settings
 
+(defun horizon--choose (prompt choices now)
+  "Read one of CHOICES, each (NAME LABEL WORDS), with PROMPT; NOW is marked.
+Returns the name; what is typed and not among them, as a symbol."
+  (let* ((table (mapcar (lambda (choice) (cons (nth 1 choice) choice)) choices))
+         (completion-extra-properties
+          (list :annotation-function
+                (lambda (label)
+                  (when-let* ((choice (cdr (assoc label table))))
+                    (concat (propertize (format "  %s" (nth 2 choice)) 'face 'completions-annotations)
+                            (and (equal (car choice) now) (propertize "  (now)" 'face 'success)))))))
+         (answer (completing-read prompt (lambda (string predicate action)
+                                           (if (eq action 'metadata) '(metadata (display-sort-function . identity))
+                                             (complete-with-action action table string predicate)))
+                                  nil nil nil nil (nth 1 (assoc now choices)))))
+    (cond ((assoc answer table) (car (cdr (assoc answer table))))
+          ((string-blank-p answer) now)
+          (t (intern (string-trim answer))))))
+
+;;;###autoload
+(defun horizon-select-model (model)
+  "Choose MODEL, which everything in Horizon is made and answered with.
+One of `horizon-models', or any name the agent takes, typed.  It is
+remembered.  What is being composed right now goes on with the old one."
+  (interactive
+   (list (horizon--choose "Horizon asks the model: "
+                          (cons (list nil "The strongest familiar knows"
+                                      (format "Now %s" (let ((horizon-model nil)) (horizon-model-label))))
+                                horizon-models)
+                          (horizon-pref :model horizon-model))))
+  (horizon-set-pref :model model)
+  (horizon-apply-prefs)
+  (horizon-views-refresh)
+  (message "Horizon asks %s from now on" (horizon-model-label)))
+
+;;;###autoload
+(defun horizon-select-effort (effort)
+  "Choose EFFORT, how hard the model thinks for Horizon; it is remembered."
+  (interactive (list (horizon--choose "The model thinks: " horizon-efforts (horizon-pref :effort horizon-effort))))
+  (unless (assq effort horizon-efforts) (user-error "There is no effort %s" effort))
+  (horizon-set-pref :effort effort)
+  (horizon-apply-prefs)
+  (horizon-views-refresh)
+  (message "The model thinks %s for Horizon" (downcase (nth 1 (assq effort horizon-efforts)))))
+
 ;;;###autoload
 (defun horizon-settings ()
   "Show what can be set, and set it."
@@ -657,6 +702,16 @@ The examples in the descriptions are also sent to the model; these are not.")
        ,@(options "Emacs Lisp in lessons" :lisp (horizon-pref :lisp horizon-author-lisp)
                   '((t "Allowed" "The model may write Emacs Lisp where the parts do not reach")
                     (nil "Parts only" "Lessons are composed from the parts and expressions only")))
+       ,@(options (format "The model: %s" (horizon-model-label)) :model (horizon-pref :model horizon-model)
+                  (cons (list nil "The strongest familiar knows" "Whatever the last tier of familiar's models is")
+                        (append horizon-models
+                                ;; One typed in by name is shown too.
+                                (when-let* ((own (horizon-pref :model horizon-model))
+                                            ((not (assq own horizon-models))))
+                                  (list (list own (symbol-name own) "Named by you"))))))
+       (:type button :props (:label "Another model, by name…" :action (emit select-model)
+                             :info "Any name the agent takes; also M-x horizon-select-model"))
+       ,@(options "How hard it thinks" :effort (horizon-pref :effort horizon-effort) horizon-efforts)
        (:type text :props (:text "*The tutor*"))
        (:type text :props (:tone dim :text ,(or (horizon-pref :tutor)
                                                 "As it is: plain and direct. Say how it should be, in your words: patient, strict, with dry humour, in another language.")))

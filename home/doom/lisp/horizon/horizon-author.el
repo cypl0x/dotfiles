@@ -43,9 +43,49 @@
 (declare-function familiar-agent-available-p "ext:familiar-agent")
 (defvar familiar-models)
 
-(defcustom horizon-author-model nil
-  "The model that composes; nil: the strongest tier `familiar' knows."
-  :type '(choice (const nil) symbol) :group 'horizon)
+(define-obsolete-variable-alias 'horizon-author-model 'horizon-model "2026-12-25")
+
+(defcustom horizon-model nil
+  "The model everything in Horizon is made and answered with.
+Courses, lessons, icons, the tutor's answers: one place for all of them.
+nil: the strongest tier `familiar' knows.  Else the name of a model as the
+agent takes it, one of `horizon-models' or any other.  `horizon-select-model'
+sets and remembers it."
+  :type '(choice (const :tag "The strongest familiar knows" nil) symbol) :group 'horizon)
+
+(defcustom horizon-effort nil
+  "How hard the model thinks for Horizon: low, medium, high, xhigh or max.
+nil leaves it to the agent.  `horizon-select-effort' sets and remembers it."
+  :type '(choice (const :tag "As the agent does" nil)
+                 (const low) (const medium) (const high) (const xhigh) (const max))
+  :group 'horizon)
+
+(defcustom horizon-models
+  '((claude-fable-5-2 "Fable 5.2" "The most capable; slow, and it uses the subscription up soonest")
+    (claude-opus-5-6 "Opus 5.6" "Strong and quicker; composes well")
+    (claude-opus-5-5 "Opus 5.5" "The Opus before")
+    (claude-sonnet-5-6 "Sonnet 5.6" "Fast; lighter lessons, quick answers")
+    (claude-haiku-5-5 "Haiku 5.5" "Fastest; short answers, weak at composing"))
+  "The models `horizon-select-model' offers: a name, a label, a word on it."
+  :type '(repeat (list symbol string string)) :group 'horizon)
+
+(defconst horizon-efforts
+  '((nil "As the agent does" "Nothing is asked for")
+    (low "Low" "Quick, little thought")
+    (medium "Medium" "A balance")
+    (high "High" "Thorough")
+    (xhigh "Very high" "More thorough, slower")
+    (max "Most" "As hard as it can; slowest"))
+  "How hard the model may think: a name, a label, a word on it.")
+
+(defun horizon-model-id ()
+  "The name of the model Horizon asks now."
+  (or horizon-model (cdr (car (last (bound-and-true-p familiar-models))))))
+
+(defun horizon-model-label (&optional model)
+  "MODEL, or the one Horizon asks now, in words for the learner."
+  (let ((id (or model (horizon-model-id))))
+    (or (nth 1 (assq id horizon-models)) (and id (symbol-name id)) "none")))
 
 (defcustom horizon-author-lisp t
   "Non-nil: the model may put Emacs Lisp into lessons and define parts.
@@ -71,12 +111,13 @@ the answer as text, or nil and a word on why.")
 
 (defun horizon-author--familiar (prompt system callback)
   "Send PROMPT with SYSTEM by familiar's agent backend; CALLBACK gets the answer."
-  (unless (require 'familiar nil t) (user-error "Horizon composes with familiar, which is not there"))
-  (require 'familiar-agent nil t)
+  (unless (or (fboundp 'familiar-request) (require 'familiar nil t))
+    (user-error "Horizon composes with familiar, which is not there"))
+  (unless (fboundp 'familiar-agent-available-p) (require 'familiar-agent nil t))
   (unless (and (fboundp 'familiar-agent-available-p) (familiar-agent-available-p))
     (user-error "The agent backend of familiar is not available; nothing was sent"))
   (familiar-request prompt :task 'horizon :via 'agent :system system :silent t
-                    :model (or horizon-author-model (cdr (car (last familiar-models))))
+                    :model (horizon-model-id) :effort horizon-effort
                     :callback (lambda (response info)
                                 (cond ((stringp response) (funcall callback response nil))
                                       ((null response)

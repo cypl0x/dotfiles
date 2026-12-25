@@ -295,7 +295,9 @@ there, drawn again."
 What was never chosen there stays as the options say."
   (setq horizon-gamification (horizon-pref :gamification horizon-gamification)
         horizon-ui-frontend (horizon-pref :frontend horizon-ui-frontend)
-        horizon-author-lisp (horizon-pref :lisp horizon-author-lisp)))
+        horizon-author-lisp (horizon-pref :lisp horizon-author-lisp)
+        horizon-model (horizon-pref :model horizon-model)
+        horizon-effort (horizon-pref :effort horizon-effort)))
 
 ;;;###autoload
 (defun horizon ()

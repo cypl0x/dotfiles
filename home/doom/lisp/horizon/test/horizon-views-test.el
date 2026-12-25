@@ -454,6 +454,46 @@ next of its remarks, and its menu has what it can do."
               (should (= 5 (length sent)))))
         (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
 
+(ert-deftest horizon/one-model-for-everything ()
+  ;; inbox 2026-12-25: a global model variable and a command to select.
+  "The model and how hard it thinks are chosen in one place, remembered, shown
+in the settings, and every request is sent with them."
+  (defvar familiar-models)
+  (horizon-views-test--with
+    (let ((horizon-model nil) (horizon-effort nil) (familiar-models '((fast . small) (deep . large))) sent)
+      (cl-letf (((symbol-function 'familiar-agent-available-p) (lambda (&rest _) t))
+                ((symbol-function 'familiar-request)
+                 (lambda (_prompt &rest keys) (push (list (plist-get keys :model) (plist-get keys :effort) (plist-get keys :via)) sent))))
+        ;; Nothing chosen: the strongest tier familiar knows, no effort asked for.
+        (horizon-author--familiar "p" "s" #'ignore)
+        (should (equal '(large nil agent) (car sent)))
+        (should (equal "large" (horizon-model-label)))
+        (horizon-select-model 'claude-sonnet-5-6)
+        (horizon-select-effort 'low)
+        (should (eq 'claude-sonnet-5-6 horizon-model))
+        (should (equal "Sonnet 5.6" (horizon-model-label)))
+        (horizon-author--familiar "p" "s" #'ignore)
+        (should (equal '(claude-sonnet-5-6 low agent) (car sent)))
+        ;; The old name of the option still means it.
+        (should (eq 'claude-sonnet-5-6 (symbol-value 'horizon-author-model)))
+        ;; Remembered: forgotten here, it is back from the state.
+        (setq horizon-model nil horizon-effort nil horizon--state nil)
+        (horizon-apply-prefs)
+        (should (equal '(claude-sonnet-5-6 low) (list horizon-model horizon-effort)))
+        (should-error (horizon-select-effort 'frantic))
+        ;; The settings say which, offer the others, and one named by hand.
+        (horizon-select-model 'some-model-of-tomorrow)
+        (horizon-settings)
+        (should-not problems)
+        (with-current-buffer horizon-home-buffer
+          (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+            (dolist (words '("The model: some-model-of-tomorrow" "Fable 5.2" "Haiku 5.5" "How hard it thinks" "Another model, by name"))
+              (should (string-search words text)))))
+        (horizon-views--emit 'pref :model nil)
+        (should-not horizon-model)
+        (horizon-author--familiar "p" "s" #'ignore)
+        (should (equal '(large low agent) (car sent)))))))
+
 (ert-deftest horizon/a-course-has-an-icon ()
   "A course wears an icon of the library until the model has drawn one;
 what is drawn is text in the course file and is refused when it is none."
