@@ -218,6 +218,19 @@ the same concept twice in a row where another can come between."
              table)
     (sort out (lambda (a b) (string< (car a) (car b))))))
 
+(defun horizon-forget-lesson (course-id lesson-id)
+  "Drop what is remembered of the exercises of a lesson: it is composed anew.
+Returns how many memories went."
+  (let ((memories (plist-get (horizon-state) :memories)) gone)
+    (maphash (lambda (key memory)
+               (when (and (equal (plist-get memory :course) course-id)
+                          (equal (plist-get memory :lesson) lesson-id))
+                 (push key gone)))
+             memories)
+    (dolist (key gone) (remhash key memories))
+    (when gone (horizon-save))
+    (length gone)))
+
 (defun horizon-grade-of-credit (credit)
   "The grade from 1 to 4 the schedule gets for CREDIT, from 0 to 1."
   (cond ((>= credit 1) 3) ((>= credit 0.5) 2) (t 1)))

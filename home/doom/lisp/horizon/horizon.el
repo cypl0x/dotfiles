@@ -255,6 +255,19 @@ What was never chosen there stays as the options say."
                        (horizon-open-lesson now id))
                       (t (message "Horizon: \"%s\" is ready" (plist-get lesson :title))))))))))
 
+(defun horizon-lesson-anew (course lesson wish)
+  "Have LESSON of COURSE composed anew, following WISH, and open it.
+What was remembered of its exercises goes: they are no longer there."
+  (let* ((course (horizon-course (plist-get course :id)))
+         (lesson (horizon-course-lesson course (plist-get lesson :id))))
+    (dolist (key '(:steps :lisp :scheme)) (plist-put lesson key nil))
+    (plist-put lesson :wishes wish)
+    (horizon-course-write course)
+    (horizon-forget-lesson (plist-get course :id) (plist-get lesson :id))
+    (horizon-open-lesson (horizon-course (plist-get course :id)) (plist-get lesson :id))))
+
+(setq horizon-anew-function #'horizon-lesson-anew)
+
 (setq horizon-next-lesson-function
       (lambda (course)
         (let* ((course (horizon-course (plist-get course :id)))

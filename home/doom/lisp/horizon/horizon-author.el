@@ -394,6 +394,8 @@ What makes a lesson teach, whatever its shape:
      (horizon-author--material (plist-get course :material))
      (when-let* ((wishes (plist-get course :wishes)))
        (format "\nHow the learner wants lessons to be, in their words (follow it): %s\n" wishes))
+     (when-let* ((always (horizon-pref :wishes)))
+       (format "\nHow this learner wants every lesson to be, in their words (follow it): %s\n" always))
      (when-let* ((wishes (plist-get lesson :wishes)))
        (format "\nFor this lesson the learner asked: %s\n" wishes))
      (format "\nThe lesson to compose: %s\nObjective: %s\nIts concepts:\n%s\n"

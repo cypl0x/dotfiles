@@ -62,7 +62,11 @@
     ('tutor (let ((words (read-string "How should the tutor be? (empty: as it is) "
                                       (horizon-pref :tutor))))
               (horizon-set-pref :tutor (unless (string-blank-p words) words))
-              (horizon-save) (horizon-views-refresh)))))
+              (horizon-save) (horizon-views-refresh)))
+    ('wishes (let ((words (read-string "How should every lesson be for you? (empty: no wish) "
+                                       (horizon-pref :wishes))))
+               (horizon-set-pref :wishes (unless (string-blank-p words) words))
+               (horizon-save) (horizon-views-refresh)))))
 
 (defun horizon-views--show (title draw children)
   "Show the overview TITLE made of CHILDREN; DRAW draws it again."
@@ -557,6 +561,10 @@ The examples in the descriptions are also sent to the model; these are not.")
        (:type text :props (:tone dim :text ,(or (horizon-pref :tutor)
                                                 "As it is: plain and direct. Say how it should be, in your words: patient, strict, with dry humour, in another language.")))
        (:type button :props (:label "Say how the tutor should be" :action (emit tutor)))
+       (:type text :props (:text "*Every lesson*"))
+       (:type text :props (:tone dim :text ,(or (horizon-pref :wishes)
+                                                "No standing wish. Say how you learn best: reading first, an example from real life before the theory, more pictures, no multiple choice. Lessons composed from then on follow it; one lesson can be composed anew from its last view or with R.")))
+       (:type button :props (:label "Say how every lesson should be" :action (emit wishes)))
        (:type text :props (:tone dim :text ,(format "Courses are Org files in %s. What you learned is in %s."
                                                     (abbreviate-file-name horizon-directory)
                                                     (abbreviate-file-name horizon-state-directory))))))))

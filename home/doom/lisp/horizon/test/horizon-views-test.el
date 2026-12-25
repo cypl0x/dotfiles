@@ -208,5 +208,36 @@
               (should (= 3 (length sent)))))
         (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
 
+(ert-deftest horizon/lesson-composed-anew-on-a-wish ()
+  (horizon-views-test--with
+    (let* ((sent nil)
+           (horizon-author-function
+            (lambda (prompt system callback)
+              (push (cons prompt system) sent)
+              (funcall callback
+                       "{\"scheme\": \"One small step.\", \"steps\": [{\"type\": \"stack\", \"children\": [{\"type\": \"number\", \"id\": \"easy\", \"prompt\": \"How many suns?\", \"concept\": \"sun\", \"answer\": 1}]}]}"
+                       nil)))
+           (course (horizon-course "garden"))
+           (lesson (horizon-course-lesson course "light")))
+      (puthash "garden/light/2/q1" (list :course "garden" :lesson "light" :step 2 :exercise "q1" :concept "sun")
+               (plist-get (horizon-state) :memories))
+      (puthash "garden/water/1/q9" (list :course "garden" :lesson "water" :step 1 :exercise "q9" :concept "water")
+               (plist-get (horizon-state) :memories))
+      (horizon-set-pref :wishes "An example from real life first.")
+      (horizon-lesson-anew course lesson "Easier, please.")
+      ;; The model got the wish for this lesson and the standing one.
+      (should (string-match-p "For this lesson the learner asked: Easier, please\\." (car (car sent))))
+      (should (string-match-p "every lesson to be.*An example from real life first" (car (car sent))))
+      ;; The lesson is the new one, in the file too; the wish stays with it.
+      (let ((now (horizon-course-lesson (horizon-course "garden") "light")))
+        (should (equal (plist-get now :scheme) "One small step."))
+        (should (equal (plist-get now :wishes) "Easier, please."))
+        (should (= 1 (length (plist-get now :steps)))))
+      ;; What was remembered of the old exercises is gone, the rest stays.
+      (should-not (horizon-memory "garden/light/2/q1"))
+      (should (horizon-memory "garden/water/1/q9"))
+      ;; It opened.
+      (should (get-buffer "*horizon*")))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

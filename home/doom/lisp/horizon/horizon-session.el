@@ -50,6 +50,9 @@ quietly.  `full': also the days in a row and what was reached."
   :type '(choice (const off) (const minimal) (const full)) :group 'horizon)
 
 (defvar horizon-home-function nil "Called with no argument to show the home view.")
+(defvar horizon-anew-function nil
+  "Called with a course, a lesson and a wish to have the lesson composed anew.")
+
 (defvar horizon-next-lesson-function nil
   "Called with a course to go on with its next lesson, which may have to be made.")
 
@@ -248,6 +251,7 @@ done), :timer.")
     ('next-lesson (when horizon-next-lesson-function
                     (funcall horizon-next-lesson-function (horizon-session--get :course))))
     ('again (horizon-session-start (horizon-session--get :course) (horizon-session--get :lesson)))
+    ('anew (horizon-session-anew (car arguments)))
     ('liked (let ((lesson (horizon-session--get :lesson)) (course (horizon-session--get :course)))
               (puthash (horizon-lesson-key course lesson)
                        (list :liked (car arguments) :scheme (plist-get lesson :scheme)
@@ -327,7 +331,16 @@ done), :timer.")
                                         :action (emit next-lesson) :tone good))))
             ,@(when (eq kind 'lesson)
                 `((:type button :props (:label "Once more" :action (emit again)))))
-            (:type button :props (:label "Home" :action (emit home)))))))))
+            (:type button :props (:label "Home" :action (emit home)))))
+          ,@(when (and (eq kind 'lesson) horizon-anew-function)
+              `((:type text :props (:tone dim :text "Too hard, too easy, or not your way? Have this lesson composed anew:"))
+                (:type row :children
+                 ((:type button :props (:label "Easier" :action (emit anew easier)
+                                        :info "Smaller steps, more worked examples; takes a minute or two"))
+                  (:type button :props (:label "Harder" :action (emit anew harder)
+                                        :info "Less guidance, questions that need more thought"))
+                  (:type button :props (:label "Differently…" :action (emit anew nil)
+                                        :info "Say in your words how this lesson should be"))))))))))
     (goto-char (point-min))
     (setq horizon-ui--focus nil)))
 
@@ -341,6 +354,7 @@ done), :timer.")
     (define-key map (kbd "S") #'horizon-session-skip)
     (define-key map (kbd "q") #'horizon-session-leave)
     (define-key map (kbd "a") #'horizon-ask)
+    (define-key map (kbd "R") #'horizon-session-anew)
     map)
   "Keys of a session.")
 
@@ -354,6 +368,28 @@ done), :timer.")
   (evil-make-overriding-map horizon-session-mode-map 'normal))
 (with-eval-after-load 'evil-snipe
   (add-to-list 'evil-snipe-disabled-modes 'horizon-session-mode))
+
+(defconst horizon-session-wishes
+  '((easier . "Easier than the version before, which was too hard for this learner: smaller steps, a worked example before each question, simpler numbers and cases, more hints.")
+    (harder . "Harder than the version before, which was too easy for this learner: less guidance, fewer hints, questions that need two steps of thought, a transfer to a case not shown before."))
+  "Wishes for a lesson composed anew, by name.")
+
+(defun horizon-session-anew (&optional how)
+  "Have the lesson composed anew.
+HOW is `easier', `harder', or nil to say in words how it should be."
+  (interactive
+   (list (pcase (completing-read "Compose this lesson anew: " '("easier" "harder" "differently, in my words") nil t)
+           ("easier" 'easier) ("harder" 'harder))))
+  (let* ((course (horizon-session--get :course)) (lesson (horizon-session--get :lesson))
+         (wish (or (cdr (assq how horizon-session-wishes))
+                   (read-string "How should this lesson be? "))))
+    (unless (and course lesson horizon-anew-function) (user-error "Only a lesson can be composed anew"))
+    (when (string-blank-p wish) (user-error "Nothing said"))
+    (horizon-session--cancel-timer)
+    (funcall horizon-anew-function course lesson
+             ;; What it was like goes along, so that \"easier\" has something to be easier than.
+             (concat wish (when-let* ((scheme (plist-get lesson :scheme)))
+                            (format " The version before went like this: %s" scheme))))))
 
 (defun horizon-session--bar ()
   (append
