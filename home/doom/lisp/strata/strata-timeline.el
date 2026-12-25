@@ -112,7 +112,10 @@ seconds; nil: there is no such button."
                   ;; Further ones around the circle, far from their neighbours.
                   (apply #'color-rgb-to-hex
                          (append (color-hsl-to-rgb (mod (* n 0.618034) 1.0) 0.55 0.65) '(2))))))
-    (if (strata-timeline--dark-p) colour (color-darken-name colour 30))))
+    (if (strata-timeline--dark-p) colour
+      ;; Two digits for each part: SVG takes longer ones for black.
+      (pcase-let ((`(,h ,s ,l) (apply #'color-rgb-to-hsl (color-name-to-rgb colour))))
+        (apply #'color-rgb-to-hex (append (color-hsl-to-rgb h s (* l 0.65)) '(2)))))))
 
 (defun strata-timeline--collect (turns)
   "Set the agents from TURNS, which are newest first."
@@ -446,7 +449,7 @@ NUMBER is the lane.  Return (SVG . AREAS)."
                 (add (strata-timeline--text cx y2 small (cadr piece) text))
                 (cl-incf cx (+ (wide text small) (* 0.8 size))))))
           (add (strata-timeline--text left (+ y2 (* 1.35 size)) small front
-                                      (strata-timeline--cut (concat (if strata--everywhere "" "§ ") (string-join (cdr places) " · ")) inner small))))
+                                      (strata-timeline--cut (concat (if (or strata--everywhere (null (cdr places))) "" "§ ") (string-join (cdr places) " · ")) inner small))))
         ;; What was written, or in its place what can be done.
         (let ((y3 (+ at (* 4.25 size))))
           (unless state

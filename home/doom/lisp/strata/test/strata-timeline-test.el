@@ -77,5 +77,12 @@ Its buffer is bound to `document'."
       (strata-timeline--toggle 'user)
       (should (= all (length strata--turns))))))
 
+(ert-deftest strata/timeline-colours ()
+  "The colours are ones SVG knows, in the dark and in the light."
+  (dolist (dark '(t nil))
+    (cl-letf (((symbol-function 'strata-timeline--dark-p) (lambda () dark)))
+      (dotimes (n 30)
+        (should (string-match-p "\\`#[0-9a-f]\\{6\\}\\'" (strata-timeline--colour n)))))))
+
 (provide 'strata-timeline-test)
 ;;; strata-timeline-test.el ends here

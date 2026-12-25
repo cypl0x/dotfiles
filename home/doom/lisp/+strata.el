@@ -209,15 +209,31 @@ Doom loads these files as source, which is three times as slow here."
     (with-eval-after-load 'evil-snipe
       (add-to-list 'evil-snipe-disabled-modes 'strata-list-mode))))
 
+(defun +strata--session-directory (session)
+  "Where the conversation SESSION of Claude Code was held, or nil."
+  (when-let* ((file (car (file-expand-wildcards
+                          (expand-file-name (format "~/.claude/projects/*/%s.jsonl" session))))))
+    (with-temp-buffer
+      (insert-file-contents file nil 0 50000)
+      (when (re-search-forward "\"cwd\":\\(\"[^\"]*\"\\)" nil t)
+        (let ((directory (json-parse-string (match-string 1))))
+          (and (file-directory-p directory) (file-name-as-directory directory)))))))
+
 (defun +strata-session (who time)
   "Show the conversation of WHO, an author, or what it said at TIME."
   (let* ((session (plist-get who :session))
          (buffer (cl-find-if (lambda (buffer)
-                               (and (eq 'agent-shell-mode (buffer-local-value 'major-mode buffer))
+                               (and session (eq 'agent-shell-mode (buffer-local-value 'major-mode buffer))
                                     (equal session (alist-get :id (alist-get :session (buffer-local-value 'agent-shell--state buffer))))))
                              (buffer-list))))
     (cond (buffer (pop-to-buffer buffer)
                   (message "The turn was at %s" (format-time-string "%F %H:%M" time)))
+          ((not session) (user-error "No conversation is known for this turn"))
+          ((and (fboundp 'agent-shell-resume-session)
+                (y-or-n-p "That conversation is closed.  Open it again (a long one takes a while)? "))
+           ;; Claude Code finds a conversation only from where it was held.
+           (let ((default-directory (or (+strata--session-directory session) default-directory)))
+             (agent-shell-resume-session session)))
           (t (user-error "That conversation is not open; its session is %s" session)))))
 
 (with-eval-after-load 'strata-timeline
