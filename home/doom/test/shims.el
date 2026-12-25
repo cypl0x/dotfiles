@@ -50,6 +50,7 @@
 (add-to-list (quote load-path) (expand-file-name "../lisp/well-formed" (file-name-directory (or load-file-name buffer-file-name))))
 (add-to-list 'load-path (expand-file-name "../lisp/strata" (file-name-directory (or load-file-name buffer-file-name))))
 (add-to-list 'load-path (expand-file-name "../lisp/horizon" (file-name-directory (or load-file-name buffer-file-name))))
+(add-to-list 'load-path (expand-file-name "../lisp/easel" (file-name-directory (or load-file-name buffer-file-name))))
 
 (provide 'shims)
 ;;; shims.el ends here

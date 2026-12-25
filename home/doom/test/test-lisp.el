@@ -4952,6 +4952,68 @@ paints a file of the right size and signals an error on a bad list."
     (easel-clear s)
     (should (= 0 (easel-shapes-end s)))))
 
+(ert-deftest easel/stage-camera-and-hands ()
+  "What is under the mouse stays there when the stage comes nearer, the limits
+hold, all of it fits, and the nearer of two things is the one pointed at."
+  (load (expand-file-name "easel/easel" test-lisp-dir) nil t)
+  (load (expand-file-name "easel/easel-stage" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (let* ((things (list (list 'a 0.0 0.0 10.0) (list 'b 100.0 50.0 10.0) (list 'dot 104.0 50.0 0.5)))
+           (drawn 0)
+           (stage (easel-stage-insert 400 300 :items (lambda (_) things)
+                                      :draw (lambda (_stage _shapes) (cl-incf drawn))))
+           (near (lambda (a b) (< (abs (- a b)) 1e-6))))
+      (should (eq stage (get-text-property (point-min) 'easel-stage)))
+      (goto-char (point-min))
+      (should (eq stage (easel-stage--of)))
+      ;; The place under a pixel is the same before and after.
+      (easel-stage-zoom-by stage 2.0 0 0)
+      (easel-stage-pan stage 30.0 -12.0)
+      (let ((before (easel-stage-world stage 123 77)))
+        (easel-stage-zoom-by stage 1.7 123 77)
+        (let ((after (easel-stage-world stage 123 77)))
+          (should (funcall near (car before) (car after)))
+          (should (funcall near (cdr before) (cdr after))))
+        (should (funcall near 3.4 (easel-stage-zoom stage))))
+      ;; World to screen and back, in quarters of a pixel.
+      (let ((w (easel-stage-world stage 200 100)))
+        (should (= 800 (easel-stage-x stage (car w))))
+        (should (= 400 (easel-stage-y stage (cdr w)))))
+      (should (= 1 (easel-stage-length stage 0.0)))
+      ;; No nearer than the most, no further than the least.
+      (easel-stage-zoom-by stage 1e9)
+      (should (funcall near (easel-stage-most stage) (easel-stage-zoom stage)))
+      (easel-stage-zoom-by stage 1e-12)
+      (should (funcall near (easel-stage-least stage) (easel-stage-zoom stage)))
+      ;; All of it: every thing inside, the box in the middle.
+      (should (equal '(-10.0 -10.0 110.0 60.0) (easel-stage-bounds stage)))
+      (easel-stage-fit stage)
+      (should (> drawn 0))
+      (pcase-dolist (`(,_ ,x ,y ,r) things)
+        (should (<= 0 (/ (easel-stage-x stage (- x r)) 4) (/ (easel-stage-x stage (+ x r)) 4) 400))
+        (should (<= 0 (/ (easel-stage-y stage (- y r)) 4) (/ (easel-stage-y stage (+ y r)) 4) 300)))
+      (let ((middle (easel-stage-world stage 200 150)))
+        (should (funcall near 50.0 (car middle)))
+        (should (funcall near 25.0 (cdr middle))))
+      ;; Pointing: on a thing, beside all, and of two the nearer; a dot is as
+      ;; wide as a fingertip.
+      (let ((px (lambda (x) (/ (easel-stage-x stage x) 4.0))) (py (lambda (y) (/ (easel-stage-y stage y) 4.0))))
+        (should (eq 'a (easel-stage-at stage (funcall px 2.0) (funcall py 1.0))))
+        (should (eq 'b (easel-stage-at stage (funcall px 97.0) (funcall py 50.0))))
+        (should (eq 'dot (easel-stage-at stage (funcall px 104.5) (funcall py 50.0))))
+        (should (eq 'dot (easel-stage-at stage (+ 8 (funcall px 104.0)) (funcall py 50.0))))
+        (should-not (easel-stage-at stage (funcall px 50.0) (funcall py -5.0))))
+      ;; The view moved: the thing is where it went.
+      (let ((x (easel-stage-x stage 0.0)))
+        (easel-stage-pan stage 10 -5)
+        (should (= (+ x 40) (easel-stage-x stage 0.0))))
+      (easel-stage-centre stage 100.0 50.0)
+      (should (= 800 (easel-stage-x stage 100.0)))
+      (should (= 600 (easel-stage-y stage 50.0)))
+      ;; The keys are there, and the mode's map knows them too.
+      (should (eq #'easel-stage-wheel (lookup-key easel-stage-map [wheel-up])))
+      (should (eq #'easel-stage-press (lookup-key easel-stage-mode-map [down-mouse-1]))))))
+
 (ert-deftest org-vault/collect-copies-linked-files-and-fixes-the-links ()
   ;; inbox 2026-12-24: the vault should be self-contained, screenshots first.
   (require 'org)

@@ -421,6 +421,8 @@ under CENTER belong to it, and what is kept brings the nodes it is under."
   "The graph around this note." t)
 (autoload '+vault/graph (expand-file-name "+org-graph-menu" +org-graph--directory)
   "The graph of the whole vault with headings as nodes of their own." t)
+(autoload 'easel-demo (expand-file-name "easel/easel-stage" +org-graph--directory)
+  "A picture to zoom, move and pull at: what easel's stage can do." t)
 
 (map! :leader :desc "Graph of the vault" "n r g" #'+org/graph
       :leader :desc "Graph of the vault, by headings" "n r G" #'+vault/graph)
