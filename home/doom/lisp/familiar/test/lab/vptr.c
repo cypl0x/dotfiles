@@ -1,5 +1,5 @@
 /* vptr: a virtual pointer on the Wayland display named by WAYLAND_DISPLAY.
-   vptr W H move X Y | click X Y [BUTTON] | scroll X Y STEPS
+   vptr W H move X Y | click X Y [BUTTON] | scroll X Y STEPS | drag X Y X2 Y2
    Coordinates are absolute in a W x H output.  BUTTON: 1 left, 2 middle, 3 right. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +30,7 @@ static uint32_t now(void) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 6) { fprintf(stderr, "usage: vptr W H move|click|scroll X Y [N]\n"); return 2; }
+  if (argc < 6) { fprintf(stderr, "usage: vptr W H move|click|scroll|drag X Y [N | X2 Y2]\n"); return 2; }
   uint32_t w = atoi(argv[1]), h = atoi(argv[2]), x = atoi(argv[4]), y = atoi(argv[5]);
   int n = argc > 6 ? atoi(argv[6]) : 1;
   struct wl_display *dpy = wl_display_connect(NULL);
@@ -52,6 +52,20 @@ int main(int argc, char **argv) {
     wl_display_roundtrip(dpy);
     usleep(60000);
     zwlr_virtual_pointer_v1_button(p, now(), button, WL_POINTER_BUTTON_STATE_RELEASED);
+    zwlr_virtual_pointer_v1_frame(p);
+  } else if (!strcmp(argv[3], "drag") && argc > 7) {
+    /* In sixty steps, a second in all, as a hand does it. */
+    int x2 = atoi(argv[6]), y2 = atoi(argv[7]);
+    zwlr_virtual_pointer_v1_button(p, now(), 0x110, WL_POINTER_BUTTON_STATE_PRESSED);
+    zwlr_virtual_pointer_v1_frame(p);
+    for (int i = 1; i <= 60; i++) {
+      zwlr_virtual_pointer_v1_motion_absolute(p, now(), (int)x + (x2 - (int)x) * i / 60,
+                                              (int)y + (y2 - (int)y) * i / 60, w, h);
+      zwlr_virtual_pointer_v1_frame(p);
+      wl_display_roundtrip(dpy);
+      usleep(16000);
+    }
+    zwlr_virtual_pointer_v1_button(p, now(), 0x110, WL_POINTER_BUTTON_STATE_RELEASED);
     zwlr_virtual_pointer_v1_frame(p);
   } else if (!strcmp(argv[3], "scroll")) {
     zwlr_virtual_pointer_v1_axis_source(p, WL_POINTER_AXIS_SOURCE_WHEEL);
