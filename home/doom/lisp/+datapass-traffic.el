@@ -45,7 +45,8 @@
 (defun +datapass-network ()
   "The connection in use, by name; `unknown' when NetworkManager can't say."
   (condition-case nil
-      (let* ((nm "org.freedesktop.NetworkManager")
+      (let* ((inhibit-interaction nil) ; D-Bus waits for its answer by reading events
+             (nm "org.freedesktop.NetworkManager")
              (path (progn (require 'dbus)
                           (dbus-get-property :system nm "/org/freedesktop/NetworkManager"
                                              nm "PrimaryConnection"))))
@@ -177,16 +178,17 @@ DAYS: only that many days back; 0 today."
   "Count from now on; safe to call again."
   (+datapass-traffic-stop)
   (+datapass-traffic-sample)
-  (setq +datapass-traffic--timer (run-with-timer 300 300 #'+datapass-traffic-sample)
-        +datapass-traffic--signal
-        (ignore-errors
-          (require 'dbus)
-          (dbus-register-signal
-           :system "org.freedesktop.NetworkManager" "/org/freedesktop/NetworkManager"
-           "org.freedesktop.DBus.Properties" "PropertiesChanged"
-           (lambda (_interface changed &rest _)
-             (when (assoc "PrimaryConnection" changed)
-               (+datapass-traffic-sample)))))))
+  (let ((inhibit-interaction nil))
+    (setq +datapass-traffic--timer (run-with-timer 300 300 #'+datapass-traffic-sample)
+          +datapass-traffic--signal
+          (ignore-errors
+            (require 'dbus)
+            (dbus-register-signal
+             :system "org.freedesktop.NetworkManager" "/org/freedesktop/NetworkManager"
+             "org.freedesktop.DBus.Properties" "PropertiesChanged"
+             (lambda (_interface changed &rest _)
+               (when (assoc "PrimaryConnection" changed)
+		 (+datapass-traffic-sample))))))))
 
 (defun +datapass-traffic-stop ()
   "Stop counting."
