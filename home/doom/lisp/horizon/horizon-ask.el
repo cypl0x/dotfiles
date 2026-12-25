@@ -69,7 +69,8 @@ The last is nil where the learner types the question."
 
 (defvar horizon-ask--threads (make-hash-table :test #'equal)
   "The conversations: a key to a plist :turns :at :course :lesson :title.
-A turn is a plist :question :about :tree :text :kept :step :waiting :failed.")
+A turn is a plist :question :about :tree :text :kept :step :waiting :failed.
+They are written to a file and are there again in the next Emacs.")
 
 (defvar-local horizon-ask--shown nil "The conversation this buffer shows.")
 (defvar-local horizon-ask--turn nil "What tells the turn shown from the others.")
@@ -238,8 +239,54 @@ non-nil while an exercise in sight is not answered."
 
 ;;;; Conversations
 
+(defcustom horizon-ask-remembered '(150 . 30)
+  "How much of what was asked stays from one Emacs to the next.
+A cons of how many conversations, the ones last added to, and how many
+turns of each, the last ones."
+  :type '(cons integer integer))
+
+(defvar horizon-ask--loaded nil "The file the conversations were read from.")
+
+(defun horizon-ask--file () (expand-file-name "asked.eld" horizon-state-directory))
+
+(defun horizon-ask--load ()
+  "Read the conversations of earlier days, once for the place they are kept in."
+  (let ((file (horizon-ask--file)))
+    (unless (equal file horizon-ask--loaded)
+      (setq horizon-ask--loaded file)
+      (clrhash horizon-ask--threads)
+      (dolist (thread (and (file-readable-p file)
+                           (ignore-errors
+                             (with-temp-buffer
+                               (insert-file-contents file)
+                               (read (current-buffer))))))
+        (when (and (consp thread) (plist-get thread :key))
+          (puthash (plist-get thread :key) thread horizon-ask--threads))))))
+
+(defun horizon-ask--save ()
+  "Write the conversations down, whole or not at all: what was answered,
+not what still waits, and nothing that belongs to this Emacs only."
+  (let* ((threads (sort (hash-table-values horizon-ask--threads)
+                        (lambda (a b) (> (or (plist-get a :changed) 0) (or (plist-get b :changed) 0)))))
+         (kept (cl-loop for thread in (seq-take threads (car horizon-ask-remembered))
+                        for turns = (last (cl-remove-if (lambda (turn) (plist-get turn :waiting))
+                                                        (plist-get thread :turns))
+                                          (cdr horizon-ask-remembered))
+                        when turns
+                        collect (append (list :turns turns :at (1- (length turns)))
+                                        (cl-loop for (key value) on thread by #'cddr
+                                                 unless (memq key '(:turns :at :origin))
+                                                 append (list key value)))))
+         (file (horizon-ask--file))
+         (print-length nil) (print-level nil) (coding-system-for-write 'utf-8-unix))
+    (make-directory horizon-state-directory t)
+    (let ((temp (make-temp-file (expand-file-name "asked" horizon-state-directory))))
+      (with-temp-file temp (prin1 kept (current-buffer)) (insert "\n"))
+      (rename-file temp file t))))
+
 (defun horizon-ask--thread (context)
   "The conversation CONTEXT belongs to; a new one starts with what was kept."
+  (horizon-ask--load)
   (let ((key (plist-get context :key)))
     (or (gethash key horizon-ask--threads)
         (puthash key
@@ -360,6 +407,8 @@ the keyboard is on, or the whole of what is shown."
                  (if tree (setq turn (plist-put turn :tree tree))
                    (setq turn (plist-put turn :failed (or why "the answer could not be read"))))
                  (horizon-ask--replace thread turn)
+                 (plist-put thread :changed (float-time))
+                 (when tree (ignore-errors (horizon-ask--save)))
                  (horizon-log :what 'asked :kind kind :course (plist-get context :course)
                               :lesson (plist-get context :lesson) :step (plist-get context :step)
                               :ok (and tree t)
@@ -376,6 +425,8 @@ the keyboard is on, or the whole of what is shown."
       (plist-put thread :tutor (plist-get context :tutor)))
     (plist-put thread :turns (append (plist-get thread :turns) (list turn)))
     (plist-put thread :at (1- (length (plist-get thread :turns))))
+    ;; An answer that came at once was not in the conversation when it came.
+    (when (plist-get turn :tree) (ignore-errors (horizon-ask--save)))
     (horizon-ask--show thread)))
 
 (defun horizon-ask--replace (thread turn)
@@ -528,6 +579,7 @@ the keyboard is on, or the whole of what is shown."
                                           :at (format-time-string "%Y-%m-%d")))))
            (horizon-course-write course)
            (plist-put turn :kept t)
+           (ignore-errors (horizon-ask--save))
            (horizon-ask--show thread)
            (message "Kept in \"%s\"" (plist-get lesson :title))))))
 

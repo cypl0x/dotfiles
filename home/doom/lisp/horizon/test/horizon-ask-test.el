@@ -37,6 +37,28 @@ What was sent is in `sent', newest first, as (PROMPT . SYSTEM)."
 (defconst horizon-ask-test--reply
   "{\"answer\": {\"type\": \"stack\", \"children\": [{\"type\": \"text\", \"text\": \"South beds get the noon sun.\"}]}}")
 
+(ert-deftest horizon/ask-is-there-again-in-the-next-emacs ()
+  (horizon-ask-test--with (list horizon-ask-test--reply horizon-ask-test--reply)
+    (horizon-ask-about 'explain)
+    (should (file-exists-p (horizon-ask--file)))
+    ;; A new Emacs: nothing in memory, the file is all there is.
+    (clrhash horizon-ask--threads)
+    (setq horizon-ask--loaded nil)
+    (let* ((thread (horizon-ask--thread (horizon-ask-context)))
+           (turns (plist-get thread :turns)))
+      (should (= 1 (length turns)))
+      (should (plist-get (car turns) :tree))
+      (should-not (plist-member thread :origin))
+      ;; The next question is told what was answered before.
+      (horizon-ask-about 'example)
+      (should (string-match-p "South beds get the noon sun" (car (car sent))))
+      (should (= 2 (length (plist-get thread :turns)))))
+    ;; Only so much is kept.
+    (let ((horizon-ask-remembered '(150 . 1)))
+      (horizon-ask--save)
+      (setq horizon-ask--loaded nil)
+      (should (= 1 (length (plist-get (horizon-ask--thread (horizon-ask-context)) :turns)))))))
+
 (ert-deftest horizon/ask-knows-where-the-learner-is ()
   (horizon-ask-test--with (list horizon-ask-test--reply)
     (horizon-session-continue)
