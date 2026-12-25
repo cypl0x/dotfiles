@@ -43,6 +43,8 @@
 (defface horizon-ui-chosen '((t :inherit (bold highlight))) "What is chosen.")
 ;; Quiet, with a line around it: dim words on the colour of what is
 ;; chosen could not be read.
+(defface horizon-ui-button '((t :inherit horizon-ui-live :weight bold :box (:line-width (-1 . -1))))
+  "A button that is one of several: a line around it, no filling.")
 (defface horizon-ui-slot '((t :inherit shadow :box (:line-width (-1 . -1))))
   "A place that waits to be filled, a button that cannot be pressed yet.")
 (defface horizon-ui-good '((t :inherit success :weight bold)) "Right, done, good.")

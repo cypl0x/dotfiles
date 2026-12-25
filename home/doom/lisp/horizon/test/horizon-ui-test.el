@@ -187,6 +187,17 @@
                       (:text "The south bed" :right t :why "Yes.")
                       (:text "The cellar" :why "No sun there at all.")))))
 
+(ert-deftest horizon/row-of-buttons-flows ()
+  "Seven buttons are one line where there is room, and more lines where not."
+  (let* ((tree `(:type row :children
+                 ,(mapcar (lambda (n) `(:type button :props (:label ,(format "Button %d" n) :action (say "x"))))
+                          (number-sequence 1 7))))
+         (checked (car (horizon-ui-check tree))))
+    (should (= 1 (length (horizon-ui-draw checked (list :width 96 :frontend 'terminal :spots (list nil))))))
+    (let ((narrow (horizon-ui-draw checked (list :width 40 :frontend 'terminal :spots (list nil)))))
+      (should (> (length narrow) 1))
+      (should (cl-every (lambda (line) (<= (string-width line) 40)) narrow)))))
+
 (ert-deftest horizon/prose-with-a-list-after-a-line ()
   "A list or a heading right after a plain line: a model wrote that, and it failed."
   (let ((block (horizon-ui-prose "Two kinds:\n- *By looking:* the value.\n- By order: a bound.\n## After\nDone." 40)))

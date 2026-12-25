@@ -101,7 +101,35 @@ the index a label has in LABELS)."
   :draw (lambda (node context)
           (horizon-ui-draw-children node context (horizon-ui-prop node :gap 1))))
 
+(defconst horizon-ui-small-parts '(button badge link toggle keys)
+  "Parts that are a few words on one line: a row sets them one after the
+other and goes on in the next line, instead of giving each a column.")
+
+(defun horizon-ui--draw-flow (node context)
+  "The children of NODE one after the other, in as many lines as it takes."
+  (let ((gap (horizon-ui-prop node :gap 3)) (width (plist-get context :width))
+        lines line (used 0))
+    (dolist (child (horizon-ui-children node))
+      (when-let* ((block (horizon-ui-draw child context))
+                  (text (string-join block " "))
+                  (wide (string-width text)))
+        (when (and line (> (+ used gap wide) width))
+          (push (string-join (nreverse line) (make-string gap ?\s)) lines)
+          (push "" lines)
+          (setq line nil used 0))
+        (setq used (+ used (if line gap 0) wide))
+        (push text line)))
+    (when line (push (string-join (nreverse line) (make-string gap ?\s)) lines))
+    (nreverse lines)))
+
 (defun horizon-ui--draw-beside (node context weights)
+  (if (and (null weights) (horizon-ui-children node)
+           (cl-every (lambda (child) (memq (horizon-ui-type child) horizon-ui-small-parts))
+                     (horizon-ui-children node)))
+      (horizon-ui--draw-flow node context)
+    (horizon-ui--draw-columns node context weights)))
+
+(defun horizon-ui--draw-columns (node context weights)
   (let* ((children (horizon-ui-children node))
          (gap (horizon-ui-prop node :gap 3))
          (width (plist-get context :width))
@@ -126,7 +154,8 @@ the index a label has in LABELS)."
 (horizon-ui-define row
     "Children side by side, each as wide as the others.  Falls back to a
 stack when the window is too narrow.  Good for a picture's controls, for
-two things to compare, for a few numbers."
+two things to compare, for a few numbers.  Buttons, badges, links, toggles
+and keys are set one after the other instead, however many there are."
   :group layout :children nodes
   :props ((gap integer "Columns between the children." :default 3))
   :draw (lambda (node context) (horizon-ui--draw-beside node context nil)))
@@ -433,15 +462,20 @@ each step before it is shown."
   :group input
   :props ((label string "The words on it." :required t :live t)
           (action action "What a click does, such as [\"set\", \"speed\", 0]." :required t)
-          (tone (enum plain note tip warning good bad example insight question) "Its colour." :default plain)
+          (tone (enum plain note tip warning good bad example insight question)
+                "Its weight: with a tone it is filled, the one thing to do next; plain it is quiet."
+                :default plain)
           (info string "Words for the echo area: what it does."))
   :example (:type button :props (:label "Start over" :action (set "speed" 0)))
   :draw (lambda (node context)
           (let ((label (horizon-ui-value node :label context "")))
             (list (horizon-ui-live (format " %s " label) node
                                    :act (horizon-ui-prop node :action)
-                                   :face (list 'horizon-ui-chosen
-                                               (or (horizon-ui-tone-face (horizon-ui-prop node :tone)) 'default))
+                                   ;; One filled button says what comes next;
+                                   ;; six of them say nothing.
+                                   :face (if (memq (horizon-ui-prop node :tone 'plain) '(plain nil))
+                                             'horizon-ui-button
+                                           'horizon-ui-chosen)
                                    :title label :info (horizon-ui-prop node :info) :does "do it")))))
 
 (horizon-ui-define choice
