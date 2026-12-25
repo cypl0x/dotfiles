@@ -1682,7 +1682,15 @@ colon: a model name (the current backend's first) or an agent."
               (when-let* ((c (seq-find (lambda (c) (equal (cadr (split-string (car c) ":")) name))
                                        choices)))
                 (concat "  " (car (split-string (car c) ":")))))
-            :company-kind (lambda (_) 'module)
+            :company-kind
+            (lambda (name)
+              (if (seq-some (lambda (c) (and (eq (cadr c) 'agent)
+                                             (equal (cadr (split-string (car c) ":")) name)))
+                            choices)
+                  'interface
+                'magic))
+            ;; Offered at once after the colon: who there is, is the question.
+            :company-prefix-length t
             :exclusive 'no))))
 
 (defun familiar-ask--hand-off (prompt target origin)

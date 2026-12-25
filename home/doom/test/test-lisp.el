@@ -1736,6 +1736,28 @@ not look; it deleted the window (or its frame) or left it unreachable."
       (should-not (+completion-path-capf)))
     (delete-directory dir t)))
 
+(ert-deftest completion/popup-stands-before-a-hint ()
+  ;; With an overlay's words at point Emacs gives the place behind them.
+  (with-temp-buffer
+    (insert "@model:")
+    (let ((behind (list nil (point) '(900 . 20) 0)) (hint (make-overlay (point) (point))))
+      (cl-letf (((symbol-function 'posn-at-point)
+                 (lambda (at &rest _) (list nil at '(60 . 20) 0 nil at '(6 . 0) nil '(3 . 5) '(10 . 22)))))
+        ;; No words there: corfu's own place stays.
+        (should (equal (+corfu--before-words (list behind 'rest)) (list behind 'rest)))
+        (overlay-put hint 'after-string "  C-r earlier prompts")
+        (let ((args (+corfu--before-words (list behind 'rest))))
+          (should (equal (posn-x-y (car args)) '(70 . 20)))
+          (should (eq (cadr args) 'rest))
+          ;; The caller's own list is not written to.
+          (should (equal (posn-x-y behind) '(900 . 20))))
+        ;; At the start of a line there is nothing before it.
+        (insert "\n")
+        (move-overlay hint (point) (point))
+        (let ((args (list (list nil (point) '(900 . 20) 0))))
+          (should (eq (+corfu--before-words args) args)))
+        (should (equal (+corfu--before-words '(nil 1)) '(nil 1)))))))
+
 (ert-deftest completion/popup-colors-come-from-the-theme ()
   ;; No color named for corfu's faces: they inherit the theme's tooltip and
   ;; selection (inbox: the blue tint clashed with doom-vibrant).  Faces are

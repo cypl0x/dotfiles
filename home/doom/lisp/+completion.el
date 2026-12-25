@@ -566,6 +566,25 @@ after the path completion, which recognizes a path wherever it is."
   (setq corfu-popupinfo-delay '(nil . 0.5))
   (corfu-popupinfo-mode 1))
 
+;; The popup belongs under the text it completes.  corfu asks where that
+;; character is; with words of an overlay there (the hint in the question's
+;; prompt, a suggestion in grey) Emacs answers with the place behind them.
+(defun +corfu--before-words (args)
+  "ARGS of `corfu--popup-show', with the place before an overlay's words."
+  (let* ((posn (car args)) (at (and posn (posn-point posn))))
+    (or (when-let* (((integerp at)) ((> at (point-min))) ((/= (char-before at) ?\n))
+                    ((cl-some (lambda (overlay) (or (overlay-get overlay 'after-string) (overlay-get overlay 'before-string)))
+                              (overlays-in at at)))
+                    (before (posn-at-point (1- at))) (xy (posn-x-y before))
+                    (width (car (posn-object-width-height before)))
+                    (place (copy-sequence posn)))
+          (setf (nth 2 place) (cons (+ (car xy) width) (cdr xy)))
+          (cons place (cdr args)))
+        args)))
+
+(with-eval-after-load 'corfu
+  (advice-add 'corfu--popup-show :filter-args #'+corfu--before-words))
+
 ;; M-h in the corfu popup toggles the info popup (default is M-d which
 ;; conflicts with evil-delete-backward-word in some states).
 (with-eval-after-load 'corfu-popupinfo

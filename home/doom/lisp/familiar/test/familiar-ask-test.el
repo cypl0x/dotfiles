@@ -448,6 +448,21 @@ du -sh .
       (should (string-match-p "continue" (funcall (plist-get (nthcdr 3 capf) :annotation-function)
                                                   "follow-up"))))))
 
+(ert-deftest familiar-ask/models-are-offered-after-the-colon ()
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (insert "why @model:")
+    (cl-letf (((symbol-function 'familiar-ask--model-choices)
+               (lambda () '(("Claude:some-model" . (b . some-model))
+                            ("agent:a-shell" . (agent . a-shell))))))
+      (let* ((capf (familiar-ask--keywords-capf)) (props (nthcdr 3 capf))
+             (kind (plist-get props :company-kind)))
+        ;; At once, without a letter.
+        (should (eq t (plist-get props :company-prefix-length)))
+        (should (equal (all-completions "" (nth 2 capf)) '("some-model" "a-shell")))
+        ;; An agent looks different from a model.
+        (should-not (eq (funcall kind "some-model") (funcall kind "a-shell")))))))
+
 (ert-deftest familiar-ask/a-follow-up-completes-as-the-prompt-does ()
   ;; A conversation had only Org's completion: @ offered nothing there.
   (skip-unless test-familiar-available)
