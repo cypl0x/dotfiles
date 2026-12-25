@@ -231,25 +231,65 @@ its menu has what it can do."
 
 (defconst horizon-mascot--system
   (concat "A learner describes a small figure that keeps them company in a learning environment inside Emacs. Draw it. It has three moods: glad (the learner did something today), waiting (something is due) and asleep (nothing for days). For each mood give two to four frames that differ a little (a blink, a wave, a bounce, a z rising), so that shown one after the other it lives. "
-          "Each frame is the INSIDE of an SVG picture 140 units wide and 110 high: shapes, paths and text only; no <svg> element, no script, no image, no link, nothing from outside; under 6000 characters. Flat colours that read on a dark and on a light background; no background rectangle. Keep the figure the same in every frame and mood, so it is one character. "
-          "JSON: {\"name\": \"what it is called\", \"moods\": {\"glad\": [\"frame\", …], \"waiting\": [ … ], \"asleep\": [ … ]}}. "
+          "Draw the figure ONCE, as named parts, and let each frame only say which parts it shows and how they are moved; so the figure is the same in every frame and mood, one character, and nothing is written twice. "
+          "A part is the INSIDE of an SVG picture 140 units wide and 110 high: shapes, paths and text only; no <svg> element, no script, no image, no link, nothing from outside; under 6000 characters. Flat colours that read on a dark and on a light background; no background rectangle. Cut the parts where the figure moves or changes: what never changes as one part (or a few, if something has to lie between them), and one part for each thing that moves or comes and goes (eyes open, eyes shut, a wing, a z). "
+          "A frame is a list of parts, drawn in that order, the later over the earlier. An entry is the name of a part, or the name and after a space an SVG transform for it, like \"wing rotate(-14 96 58)\" or \"body translate(0 -3)\". "
+          "JSON: {\"name\": \"what it is called\", \"parts\": {\"body\": \"…\", \"eyes\": \"…\", …}, \"moods\": {\"glad\": [[\"body\", \"eyes\", \"wing\"], [\"body\", \"eyes\", \"wing rotate(-14 96 58)\"], …], \"waiting\": [ … ], \"asleep\": [ … ]}}. "
           horizon-author--json-only)
   "What the model is told when it draws a mascot.")
 
+(defun horizon-mascot--frame (entries parts)
+  "The frame that ENTRIES make of PARTS, as (FRAME) or (nil . WHAT-IS-WRONG).
+PARTS is an alist of name and drawing.  An entry is the name of a part, or
+the name, a space and an SVG transform."
+  (catch 'wrong
+    (cons (mapconcat
+           (lambda (entry)
+             (unless (stringp entry) (throw 'wrong (cons nil "has an entry that is no text")))
+             (let* ((space (string-search " " entry))
+                    (name (if space (substring entry 0 space) entry))
+                    (move (and space (string-trim (substring entry space))))
+                    (part (cdr (assoc name parts))))
+               (cond ((not (stringp part))
+                      (throw 'wrong (cons nil (format "names the part \"%s\", which there is not" name))))
+                     ((or (null move) (string-empty-p move)) part)
+                     ;; Only what a transform is made of: it is put into an attribute.
+                     ((not (string-match-p "\\`[A-Za-z0-9(),. -]+\\'" move))
+                      (throw 'wrong (cons nil (format "moves \"%s\" by what is no transform" name))))
+                     (t (format "<g transform=\"%s\">%s</g>" move part)))))
+           entries "")
+          nil)))
+
 (defun horizon-mascot--from-json (json)
-  "The mascot in JSON as a plist, or nil and what is wrong with it."
+  "The mascot in JSON as a plist, or nil and what is wrong with it.
+A frame is a list of parts (see `horizon-mascot--frame') or, as mascots
+were drawn before, a whole drawing.  The plist has the frames whole in
+:moods, as they are shown, and, where it was drawn in parts, :parts and
+:made-of, the frames as lists, for the one who customizes it."
   (let* ((moods (horizon-author--get json 'moods))
          (name (horizon-author--get json 'name))
-         problems made)
+         (parts (cl-loop for (key . value) in (let ((given (horizon-author--get json 'parts))) (and (listp given) given))
+                         collect (cons (format "%s" key) value)))
+         problems made made-of)
+    (cl-loop for (part . drawing) in parts
+             for problem = (horizon-ui--drawing-problem drawing)
+             when problem do (push (format "the part %s %s" part problem) problems))
     (dolist (mood horizon-mascot-moods)
-      (let ((frames (cl-remove-if-not #'stringp (cdr (assq mood moods)))))
-        (if (null frames) (push (format "%s has no frames" mood) problems)
-          (cl-loop for frame in frames for n from 1
-                   for problem = (horizon-ui--drawing-problem frame)
-                   when problem do (push (format "%s, frame %d %s" mood n problem) problems))
-          (setq made (plist-put made mood frames)))))
+      (let* ((given (append (cdr (assq mood moods)) nil))
+             (given (cl-remove-if-not (lambda (frame) (or (stringp frame) (consp frame) (vectorp frame))) given))
+             frames)
+        (if (null given) (push (format "%s has no frames" mood) problems)
+          (cl-loop for one in given for n from 1
+                   for built = (if (stringp one) (list one) (horizon-mascot--frame (append one nil) parts))
+                   for problem = (or (cdr built) (horizon-ui--drawing-problem (car built)))
+                   do (if problem (push (format "%s, frame %d %s" mood n problem) problems)
+                        (push (car built) frames)))
+          (setq made (plist-put made mood (nreverse frames)))
+          (setq made-of (plist-put made-of mood (mapcar (lambda (one) (if (stringp one) one (append one nil))) given))))))
     (if problems (cons nil (string-join (nreverse problems) "; "))
-      (cons (list :name (if (stringp name) name "Your mascot") :moods made) nil))))
+      (cons (append (list :name (if (stringp name) name "Your mascot") :moods made)
+                    (and parts (list :parts parts :made-of made-of)))
+            nil))))
 
 ;;;; Every mascot is kept
 
@@ -466,10 +506,19 @@ of one, and see each while you choose.  What comes of it is worn."
     (message "Horizon: the mascot is being customized …")
     (horizon-author-ask
      (concat "The mascot as it is now:\n"
-             (json-encode `((name . ,(plist-get own :name))
-                            (moods . ,(cl-loop for (mood frames) on (plist-get own :moods) by #'cddr
-                                               collect (cons mood (vconcat frames))))))
-             "\n\nChange it like this, and leave everything else about it as it is: " wish)
+             ;; As it was drawn: in parts where it has them, which is far
+             ;; less to read and to write again than every frame whole.
+             (json-encode
+              (let ((made-of (plist-get own :made-of)))
+                `((name . ,(plist-get own :name))
+                  ,@(when made-of `((parts . ,(mapcar (lambda (part) (cons (intern (car part)) (cdr part)))
+                                                      (plist-get own :parts)))))
+                  (moods . ,(cl-loop for (mood frames) on (or made-of (plist-get own :moods)) by #'cddr
+                                     collect (cons mood (vconcat (mapcar (lambda (frame) (if (stringp frame) frame (vconcat frame)))
+                                                                         frames))))))))
+             "\n\nChange it like this, and leave everything else about it as it is"
+             (if (plist-get own :made-of) "" " (but give it in parts, as described)")
+             ": " wish)
      horizon-mascot--system
      (lambda (json why) (horizon-mascot--drawn json why wish (plist-get own :name))))))
 

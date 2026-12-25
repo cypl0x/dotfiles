@@ -159,6 +159,48 @@ off the map and puts them back, and the map follows the mouse on it."
       (should-not problems)
       (should (string-match-p "Nothing is due\\|due" (horizon-views-test--text))))))
 
+(ert-deftest horizon/a-mascot-is-drawn-once-and-its-frames-say-what-moves ()
+  "The figure comes as parts; a frame names parts and how they are moved.
+What is shown are whole frames; the parts are kept for customizing."
+  (horizon-views-test--with
+    (let* ((body "<circle cx='70' cy='55' r='20' fill='#888'/>")
+           (wing "<path d='M90 55 l14 6' stroke='#444'/>")
+           (reply (lambda (moods)
+                    (json-encode `((name . "Pip") (parts . ((body . ,body) (wing . ,wing))) (moods . ,moods)))))
+           (good `((glad . [["body" "wing"] ["body translate(0 -3)" "wing rotate(-14 96 58)"]])
+                   (waiting . [["body"]]) (asleep . [["body" "wing"]])))
+           asked
+           (replies (list (funcall reply `((glad . [["body" "tail"]]) (waiting . [["body"]]) (asleep . [["body"]])))
+                          (funcall reply `((glad . [["body" "wing <b>"]]) (waiting . [["body"]]) (asleep . [["body"]])))
+                          (funcall reply good)
+                          (funcall reply good)))
+           (horizon-author-function (lambda (prompt system callback)
+                                      (push (cons prompt system) asked)
+                                      (funcall callback (pop replies) nil))))
+      ;; A part that is not there, and a move that is no transform: no mascot.
+      (horizon-mascot-make "a small owl")
+      (should-not (horizon-pref :mascot-own))
+      (horizon-mascot-make "a small owl")
+      (should-not (horizon-pref :mascot-own))
+      (horizon-mascot-make "a small owl")
+      (let ((own (horizon-pref :mascot-own)))
+        (should (equal (list (concat body wing)
+                             (concat "<g transform=\"translate(0 -3)\">" body "</g>"
+                                     "<g transform=\"rotate(-14 96 58)\">" wing "</g>"))
+                       (plist-get (plist-get own :moods) 'glad)))
+        (should (equal (list body) (plist-get (plist-get own :moods) 'waiting)))
+        (dolist (mood horizon-mascot-moods)
+          (dolist (frame (plist-get (plist-get own :moods) mood))
+            (should-not (horizon-ui--drawing-problem frame))))
+        (should (equal '("body" "wing") (car (plist-get (plist-get own :made-of) 'glad))))
+        (should (string-match-p "ONCE" (cdr (car asked))))
+        ;; Customized, it is sent as it was drawn: each part once.
+        (horizon-mascot-customize "a red wing" own)
+        (let ((sent (car (car asked))))
+          (should (string-match-p "\"parts\"" sent))
+          (should-not (string-search "M90 55" sent (1+ (string-search "M90 55" sent))))
+          (should (string-match-p "a red wing" sent)))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")
