@@ -41,6 +41,7 @@
 (require 'horizon-ui-parts)
 (require 'horizon-ui-figure)
 (require 'horizon-ui-scene)
+(require 'horizon-ui-days)
 (require 'horizon-ui-exercise)
 (require 'horizon-icon)
 

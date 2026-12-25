@@ -1633,5 +1633,35 @@ again and left out, one that is wanted now is not asked for twice."
       (should (= 3 (length (horizon-notebook-notes))))
       (should-not problems))))
 
+(ert-deftest horizon/days-are-a-calendar-one-can-touch ()
+  "The part days shows a number per day; every day is a place and can be chosen."
+  (let* ((example (plist-get (horizon-ui-part 'days) :example))
+         (checked (horizon-ui-check (copy-tree example))))
+    (should-not (cdr checked))
+    ;; Eight weeks up to Sunday 2026-03-29, from Monday on.
+    (let ((weeks (horizon-ui-days--weeks "2026-03-29" 8)))
+      (should (= 8 (length weeks)))
+      (should (equal "2026-02-02" (car (car weeks))))
+      (should (equal "2026-03-29" (car (last (car (last weeks)))))))
+    ;; A week that is not over has no days to come.
+    (should (equal '("2026-03-23" "2026-03-24" "2026-03-25" nil nil nil nil)
+                   (car (last (horizon-ui-days--weeks "2026-03-25" 2)))))
+    (should (= 0 (horizon-ui-days--level 0 40)))
+    (should (= 1 (horizon-ui-days--level 5 40)))
+    (should (= 4 (horizon-ui-days--level 40 40)))
+    (should (equal "Tue 10 Mar 2026" (horizon-ui-days--words "2026-03-10")))
+    (with-temp-buffer
+      (horizon-ui-view-mode)
+      (horizon-ui-set-tree (copy-tree example))
+      (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+        (should (string-search "Minutes practised" text))
+        (should (string-search "Point at a day" text))
+        ;; Seven lines of days, a character each; the fullest day is full.
+        (should (string-search "Mon " text))
+        (should (string-search "█" text)))
+      (horizon-ui-run '(set "practice" "2026-03-10"))
+      (should (string-search "Tue 10 Mar 2026 40 minutes · a long session"
+                             (buffer-substring-no-properties (point-min) (point-max)))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here
