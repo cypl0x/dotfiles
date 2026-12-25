@@ -142,7 +142,22 @@ of giving each a column.")
          (total (float (max 1 (apply #'+ weights))))
          (narrow (and children (/ free (length children)))))
     (if (or (null children) (< narrow 18))
-        (horizon-ui-draw-children node context 1)
+        ;; Too many to stand beside each other: as many in a line as fit,
+        ;; the lines alike in length, before each gets a line of its own.
+        (let* ((fit (/ (+ width gap) (+ 18 gap)))
+               (lines (and (> fit 1) (ceiling (length children) (float fit))))
+               (each (and lines (ceiling (length children) (float lines)))))
+          (if (or (null each) (< each 2) (= (length weights) 0)
+                  (not (apply #'= weights)))
+              (horizon-ui-draw-children node context 1)
+            (let (blocks)
+              (dolist (some (seq-partition children each))
+                (when blocks (push (list "") blocks))
+                (push (horizon-ui--draw-columns
+                       (list :type (horizon-ui-type node) :props (plist-get node :props) :children some)
+                       context nil)
+                      blocks))
+              (apply #'append (nreverse blocks)))))
       (let ((blocks (cl-loop for child in children for weight in weights
                              collect (horizon-ui-draw
                                       child (plist-put (copy-sequence context) :width
