@@ -107,6 +107,38 @@ nil and a word on why."
 (defconst horizon-author--json-only
   "Return ONLY one JSON object as described. No prose before or after it, no markdown fences, no commentary.")
 
+;;;; Judging an answer in the learner's own words
+
+(defvar horizon-ui-judge-function)
+(declare-function horizon-ui-prop "horizon-ui")
+
+(defconst horizon-author--judge-system
+  (concat "You are the tutor in a lesson and read what a learner wrote in answer to an open question. Judge the understanding, not the wording: an answer in other words, shorter, or with small slips of language is right when it says what counts. What counts is given as points. Do not ask for more than the points. Answer in the language of the question. "
+          "Return ONLY one JSON object, no prose around it, no markdown fences: {\"met\": [the numbers of the points the answer says, starting at 0], \"credit\": a number from 0 to 1, the share of what counts that the answer says, \"words\": \"two or three sentences to the learner, as `you`: what in their answer holds, and what is missing or wrong, named exactly; no praise for its own sake\"}.")
+  "What the model is told when it judges an answer.")
+
+(defun horizon-author-judge (node given callback)
+  "Let the model judge GIVEN, the learner's answer to the exercise NODE.
+CALLBACK gets the credit from 0 to 1 and words for the learner, or nil
+and a word on why nothing came."
+  (horizon-author-ask
+   (format "Question:\n%s\n\nA model answer:\n%s\n\nWhat counts:\n%s\n\nThe learner's answer:\n%s"
+           (horizon-ui-prop node :prompt "")
+           (horizon-ui-prop node :answer "")
+           (let ((n -1))
+             (mapconcat (lambda (point) (format "%d. %s" (cl-incf n) point))
+                        (horizon-ui-prop node :points) "\n"))
+           given)
+   horizon-author--judge-system
+   (lambda (json why)
+     (let ((credit (and json (horizon-author--get json 'credit))))
+       (if (numberp credit)
+           (funcall callback credit (let ((words (horizon-author--get json 'words)))
+                                      (and (stringp words) words)))
+         (funcall callback nil (or why "the answer could not be read")))))))
+
+(setq horizon-ui-judge-function #'horizon-author-judge)
+
 ;;;; Intake
 
 (defconst horizon-author--intake-system

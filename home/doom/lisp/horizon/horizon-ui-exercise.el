@@ -34,6 +34,7 @@
 (declare-function horizon-ui-held "horizon-ui-view")
 (declare-function horizon-ui-hold "horizon-ui-view")
 (declare-function horizon-ui-run "horizon-ui-view")
+(declare-function horizon-ui-render "horizon-ui-view")
 (defvar horizon-ui--focus)
 (defvar horizon-ui--index)
 (defvar horizon-ui--values)
@@ -54,7 +55,9 @@ exercise has, and besides: :body, a function of the node, the context and
 whether it is locked, that draws where the answer is given; :grade, a
 function of the node and what it holds that returns (CREDIT . WORDS);
 :ready, a function of the node and what it holds, non-nil when there is an
-answer to check; :solution, a function of the node that says the answer."
+answer to check; :solution, a function of the node that says the answer;
+:check, a function of the node that returns the action of its check, where
+that is more than judging at once."
   (declare (indent 2) (doc-string 2))
   (let ((props (plist-get plist :props)))
     `(horizon-ui-define ,name ,doc
@@ -90,10 +93,17 @@ answer to check; :solution, a function of the node that says the answer."
 (defun horizon-ui-exercise-reset (id)
   "Let the exercise ID of this view be answered anew."
   (dolist (key (list id (horizon-ui--sub id "checked") (horizon-ui--sub id "credit")
-                     (horizon-ui--sub id "feedback") (horizon-ui--sub id "shown")))
+                     (horizon-ui--sub id "feedback") (horizon-ui--sub id "shown")
+                     (horizon-ui--sub id "waiting") (horizon-ui--sub id "self")
+                     (horizon-ui--sub id "judged") (horizon-ui--sub id "met")))
     (remhash key horizon-ui--values)))
 
 (defun horizon-ui--node (id) (and horizon-ui--index (gethash id horizon-ui--index)))
+
+(defun horizon-ui--check-action (node)
+  "The action that checks the exercise NODE."
+  (let ((own (plist-get (horizon-ui-part (horizon-ui-type node)) :check)))
+    (if own (funcall own node) (list 'check (horizon-ui-id node)))))
 
 ;;;; Actions
 
@@ -219,7 +229,8 @@ well one knew something."
      (if (not checked)
          (list (concat
                 (if ready
-                    (horizon-ui--button "Check" node "check" (list 'check id) "see how it went")
+                    (horizon-ui--button "Check" node "check" (horizon-ui--check-action node)
+                                        "see how it went")
                   (propertize " Check " 'face 'horizon-ui-slot))
                 (when (< shown (length hints))
                   (concat "  " (horizon-ui--button (if (= shown 0) "Hint" "Another hint") node "hint"
@@ -703,7 +714,7 @@ asked.  For keyboard commands, where the hands have to learn."
     (when-let* ((window (get-buffer-window view))) (select-window window))
     (with-current-buffer view
       (horizon-ui-run (list 'answer id text))
-      (horizon-ui-run (list 'check id)))))
+      (horizon-ui-run (horizon-ui--check-action (horizon-ui--node id))))))
 
 (defun horizon-ui-practice-restart ()
   "Put the practice buffer back to how the task began."
@@ -734,7 +745,10 @@ The buffer belongs to no file and is thrown away afterwards."
 (horizon-ui-define-action practise (id)
   "[\"practise\", ID]: the practice buffer of the task ID opens below the lesson."
   (let* ((node (horizon-ui--node id)) (view (current-buffer))
-         (start (horizon-ui-prop node :start ""))
+         (writing (eq (horizon-ui-type node) 'write))
+         ;; An answer in one's own words begins with what was written so far.
+         (start (if writing (let ((held (horizon-ui-held id))) (if (stringp held) held ""))
+                  (horizon-ui-prop node :start "")))
          (mode (intern (format "%s-mode" (horizon-ui-prop node :mode "text"))))
          (buffer (get-buffer-create horizon-ui-practice-buffer)))
     (with-current-buffer buffer
@@ -745,7 +759,9 @@ The buffer belongs to no file and is thrown away afterwards."
       (horizon-ui-practice-mode 1)
       (setq header-line-format
             (substitute-command-keys
-             " Practice buffer, nothing of yours is touched.   \\[horizon-ui-practice-done] done   \\[horizon-ui-practice-restart] start over   \\[horizon-ui-practice-leave] leave")))
+             (concat (if writing " Your answer, in your own words."
+                       " Practice buffer, nothing of yours is touched.")
+                     "   \\[horizon-ui-practice-done] done   \\[horizon-ui-practice-restart] start over   \\[horizon-ui-practice-leave] leave"))))
     (pop-to-buffer buffer '((display-buffer-below-selected) (window-height . 0.45)))))
 
 (horizon-ui-define-exercise task
@@ -783,6 +799,119 @@ to reach, not which keys to press, unless the keys are what is taught."
                        (funcall lines (or value "")))
                (list (horizon-ui--button (if value "Practise again" "Open the practice buffer") node "practise"
                                          (list 'practise id) "edit it there, then C-c C-c")))))))
+
+;;;; write: an answer in one's own words
+
+(defvar horizon-ui-judge-function nil
+  "Judges an answer in the learner's own words, where the host has no :judge.
+Called with the exercise's node, the answer and a callback; the callback
+gets the credit from 0 to 1 and words for the learner, or nil and a word on
+why nothing came.  Without one the learner compares for themselves.")
+
+(horizon-ui-define-action judge (id)
+  "[\"judge\", ID]: the tutor reads the answer the exercise ID holds.
+Where no tutor can be reached the learner gets a model answer and what
+counts in it, and says which of it their own answer has."
+  (let* ((node (horizon-ui--node id)) (view (current-buffer))
+         (judge (or (plist-get horizon-ui-host :judge) horizon-ui-judge-function))
+         (key (lambda (what) (horizon-ui--sub id what)))
+         (self (lambda (&optional why)
+                 (horizon-ui-hold (funcall key "waiting") nil)
+                 (horizon-ui-hold (funcall key "self") (if (stringp why) why t)))))
+    (if (not judge) (funcall self)
+      (horizon-ui-hold (funcall key "waiting") t)
+      (condition-case err
+          (funcall judge node (horizon-ui-held id)
+                   (lambda (credit words)
+                     (when (buffer-live-p view)
+                       (with-current-buffer view
+                         ;; Unless it was begun anew in the meantime.
+                         (when (horizon-ui-held (funcall key "waiting"))
+                           (if (numberp credit)
+                               (progn (horizon-ui-hold (funcall key "waiting") nil)
+                                      (horizon-ui-hold (funcall key "judged") (cons credit words))
+                                      (horizon-ui-run (list 'check id)))
+                             (funcall self words)
+                             (horizon-ui-render)))))))
+        (error (funcall self (error-message-string err)))))))
+
+(horizon-ui-define-action met (id point)
+  "[\"met\", ID, POINT]: the learner says their answer has the point numbered POINT, or takes that back."
+  (let* ((key (horizon-ui--sub id "met")) (met (horizon-ui-held key)))
+    (horizon-ui-hold key (if (memq point met) (remq point met) (cons point met)))))
+
+(horizon-ui-define-exercise write
+    "A question answered in the learner's own words: a sentence or a few
+that explain, compare, give a reason, say what would happen.  The tutor
+reads the answer and says what holds and what is missing; without a
+connection the learner compares it with the model answer, point by point.  The
+hardest and most telling kind: for understanding, not for facts."
+  :props ((answer text "A model answer, as good as a learner's could be." :required t)
+          (points (list text) "What a good answer says, one short point each; it is judged by them."
+                  :required t))
+  :ready (lambda (node value)
+           (and (stringp value) (not (string-blank-p value))
+                (not (horizon-ui-held (horizon-ui--sub (horizon-ui-id node) "waiting")))))
+  :check (lambda (node)
+           (let ((id (horizon-ui-id node)))
+             (if (or (horizon-ui-held (horizon-ui--sub id "self"))
+                     (horizon-ui-held (horizon-ui--sub id "judged")))
+                 (list 'check id)
+               (list 'judge id))))
+  :solution (lambda (node) (horizon-ui-prop node :answer))
+  :grade (lambda (node _value)
+           (let* ((id (horizon-ui-id node))
+                  (judged (horizon-ui-held (horizon-ui--sub id "judged")))
+                  (points (horizon-ui-prop node :points)))
+             (or judged
+                 (cons (/ (float (length (horizon-ui-held (horizon-ui--sub id "met"))))
+                          (max 1 (length points)))
+                       nil))))
+  :body (lambda (node context locked)
+          (let* ((id (horizon-ui-id node)) (value (horizon-ui-state context id))
+                 (width (plist-get context :width))
+                 (waiting (horizon-ui-state context (horizon-ui--sub id "waiting")))
+                 (self (horizon-ui-state context (horizon-ui--sub id "self")))
+                 (met (horizon-ui-state context (horizon-ui--sub id "met")))
+                 (written (and (stringp value) (not (string-blank-p value))))
+                 (points (horizon-ui-prop node :points)))
+            (append
+             (when written (horizon-ui-frame (horizon-ui-prose value (- width 4)) width "Your answer"))
+             (cond
+              (locked nil)
+              (waiting (list "" (propertize "The tutor is reading your answer …" 'face 'horizon-ui-dim)))
+              (t (list (horizon-ui--button (if written "Write it anew" "Write your answer")
+                                           node "practise" (list 'practise id)
+                                           "write it below, then C-c C-c"
+                                           (and written 'horizon-ui-live)))))
+             (when (and self (or (not locked) met))
+               (append
+                (unless locked
+                  (append
+                   (list "")
+                   (horizon-ui-prose
+                    (concat (if (stringp self) (format "The tutor could not be reached (%s). " self) "")
+                            "Compare it with this answer, and mark what yours says too.")
+                    width)
+                   (list "")
+                   (horizon-ui-frame (horizon-ui-prose (horizon-ui-prop node :answer "") (- width 4))
+                                     width "An answer")))
+                (list "")
+                (cl-loop for point in points for n from 0
+                         for has = (memq n met)
+                         for lines = (horizon-ui-prose point (- width 4))
+                         for mark = (if has "☑ " "☐ ")
+                         collect (concat
+                                  (if locked (propertize mark 'face (if has 'horizon-ui-good 'horizon-ui-dim))
+                                    (horizon-ui-live mark node :sub (format "met-%d" n)
+                                                     :act (list 'met id n)
+                                                     :face (if has 'horizon-ui-chosen 'horizon-ui-live)
+                                                     :title point
+                                                     :info (if has "Your answer says this."
+                                                             "Your answer does not say this.")
+                                                     :does "mark"))
+                                  " " (car lines))
+                         append (mapcar (lambda (line) (concat "   " line)) (cdr lines)))))))))
 
 ;;;; goal
 

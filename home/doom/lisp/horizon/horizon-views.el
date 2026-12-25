@@ -486,7 +486,12 @@ NAMES is an alist of what KEY holds to the words shown for it."
     (task :type task
           :props (:prompt "Make the second word the first, with as few keys as you can."
                   :start "▮world hello" :goal "hello world" :mode "text"
-                  :hints ("Emacs has a command that swaps two words."))))
+                  :hints ("Emacs has a command that swaps two words.")))
+    (write :type write
+           :props (:prompt "Why does a bed in the shade need less water than one in the sun?"
+                   :answer "In the shade less water leaves the soil and the leaves, because both stay cooler; so the same watering lasts longer."
+                   :points ("Less water evaporates from cool soil."
+                            "The plants themselves lose less through their leaves."))))
   "Examples for the gallery, for the parts whose description has none.
 The examples in the descriptions are also sent to the model; these are not.")
 

@@ -383,5 +383,48 @@ has units, a unit has lessons, a lesson has steps.")
     (should (= 1 (horizon-ui-test--credit node "B")))
     (should (= 0 (horizon-ui-test--credit node "a")))))
 
+(ert-deftest horizon/write-is-judged-by-the-tutor-or-by-oneself ()
+  (let ((tree '(:type write :id "w" :props (:prompt "Why?" :answer "Because of a and b."
+                                            :points ("a" "b")))))
+    ;; With a tutor: the answer goes there, and what comes back is the result.
+    (let* ((sent nil) (answer nil)
+           (horizon-ui-judge-function
+            (lambda (node given callback) (setq sent (list (horizon-ui-id node) given) answer callback))))
+      (horizon-ui-test--with-view (copy-tree tree)
+        (horizon-ui-run '(answer "w" "It is a."))
+        (should (equal (horizon-ui--check-action (horizon-ui--node "w")) '(judge "w")))
+        (horizon-ui-run '(judge "w"))
+        (should (equal sent '("w" "It is a.")))
+        (should (string-match-p "is reading your answer" (buffer-string)))
+        (should-not (horizon-ui-exercise-checked-p "w"))
+        (funcall answer 0.5 "You name a; b is missing.")
+        (should (horizon-ui-exercise-checked-p "w"))
+        (should (= 0.5 (horizon-ui-exercise-credit "w")))
+        (should (string-match-p "b is missing" (buffer-string)))
+        ;; Anew: nothing of the first round is left.
+        (horizon-ui-exercise-reset "w")
+        (should-not (horizon-ui-held "w/judged"))))
+    ;; The tutor does not answer: the learner compares for themselves.
+    (let ((horizon-ui-judge-function (lambda (_node _given callback) (funcall callback nil "no connection"))))
+      (horizon-ui-test--with-view (copy-tree tree)
+        (horizon-ui-run '(answer "w" "It is a."))
+        (horizon-ui-run '(judge "w"))
+        (should (string-match-p "could not be reached (no connection)" (buffer-string)))
+        (should (string-match-p "Because of a and b" (buffer-string)))
+        (should (equal (horizon-ui--check-action (horizon-ui--node "w")) '(check "w")))
+        (horizon-ui-run '(met "w" 0))
+        (horizon-ui-run '(check "w"))
+        (should (= 0.5 (horizon-ui-exercise-credit "w")))))
+    ;; No tutor at all, and one that fails at once: the same way.
+    (dolist (judge (list nil (lambda (&rest _) (error "Not there"))))
+      (let ((horizon-ui-judge-function judge))
+        (horizon-ui-test--with-view (copy-tree tree)
+          (horizon-ui-run '(answer "w" "a and b"))
+          (horizon-ui-run '(judge "w"))
+          (horizon-ui-run '(met "w" 0)) (horizon-ui-run '(met "w" 1))
+          (horizon-ui-run '(met "w" 1)) (horizon-ui-run '(met "w" 1))
+          (horizon-ui-run '(check "w"))
+          (should (= 1.0 (horizon-ui-exercise-credit "w"))))))))
+
 (provide 'horizon-ui-test)
 ;;; horizon-ui-test.el ends here
