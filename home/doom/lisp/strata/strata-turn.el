@@ -42,7 +42,7 @@
 
 (defun strata-turn--key (who number)
   "What the steps of one turn have in common, from the author WHO, NUMBER."
-  (cond ((plist-get who :takes) number)
+  (cond ((or (plist-get who :takes) (and number (plist-get who :rest))) number)
         ((eq (plist-get who :author) 'agent)
          (or (plist-get who :id) (plist-get who :name)))
         (t (plist-get who :author))))
@@ -74,7 +74,21 @@
     (dolist (turn turns)
       (setf (strata-turn-commands turn)
             (mapcar #'car (sort (strata-turn-commands turn) (lambda (a b) (> (cdr a) (cdr b)))))))
-    (sort turns (lambda (a b) (> (strata-turn-end a) (strata-turn-end b))))))
+    ;; Within one moment the step written last is the newest.
+    (cl-flet ((last-step (turn) (cl-reduce #'max (cdar (strata-turn-parts turn)))))
+      (sort turns (lambda (a b)
+                    (if (= (strata-turn-end a) (strata-turn-end b)) (> (last-step a) (last-step b))
+                      (> (strata-turn-end a) (strata-turn-end b))))))))
+
+(defun strata-turn-steps (store doc turn)
+  "The steps of TURN in DOC, as STORE has them.
+A turn that took back a part of another also did the rest of that again."
+  (let* ((who (strata-turn-who turn)) (at (plist-get who :at)) numbers)
+    (when (and at (plist-get who :part))
+      (maphash (lambda (number other) (when (eql at (plist-get other :rest)) (push number numbers)))
+               (strata-store-who store)))
+    (append (alist-get doc (strata-turn-parts turn))
+            (and numbers (mapcar #'car (strata-store-by store doc numbers))))))
 
 ;;;; Ranges of numbers
 
@@ -147,7 +161,7 @@ TEXT is the one before step FROM.  Only edits are in STEPS."
 RANGES are the steps that did it, TAKEN those that it took back."
   (let ((takes (make-hash-table)) (seqs (make-hash-table)) pairs)
     (maphash (lambda (number who)
-               (when (and (plist-get who :takes) (not (plist-get who :part)))
+               (when (plist-get who :takes)
                  (puthash number (plist-get who :takes) takes)))
              (strata-store-who store))
     (unless (zerop (hash-table-count takes))
@@ -203,6 +217,24 @@ A plist as `strata-weave' gives it."
         (error "The record does not lead to the text as it is"))
       result)))
 
+(defun strata--sections (text)
+  "TEXT cut before each Org heading in it."
+  (let ((from 0) (at 0) pieces)
+    (while (setq at (string-match "^\\*+ " text at))
+      (push (substring text from at) pieces)
+      (setq from at at (match-end 0)))
+    (nreverse (cons (substring text from) pieces))))
+
+(defun strata--by-section (part)
+  "PART, a change (POS DEL INS), as a list of one for each section it covers."
+  (pcase-let* ((`(,at ,del ,ins) part)
+               (old (strata--sections del)) (new (strata--sections ins)))
+    (if (or (null (cdr old)) (/= (length old) (length new))) (list part)
+      (cl-loop for gone in old for back in new
+               unless (equal gone back) collect (list at gone back)
+               ;; Positions count what the pieces before have become.
+               do (cl-incf at (length back))))))
+
 (defun strata-differences (now text)
   "What to change in NOW to get TEXT: a list of (POS DEL INS), in order.
 Positions are in NOW."
@@ -222,25 +254,58 @@ Positions are in NOW."
         (mapcar (pcase-lambda (`(,at ,del ,ins))
                   (prog1 (list (+ 1 start (- at shift)) del ins)
                     (cl-incf shift (- (length ins) (length del)))))
-                (strata-weave--parts (substring now start (- old end))
-                                     (substring text start (- new end))))))))
+                (cl-mapcan #'strata--by-section
+                           (strata-weave--parts (substring now start (- old end))
+                                                (substring text start (- new end)))))))))
 
-(defun strata-apply (differences takes &optional part)
+(defvar strata-turn--last-at 0)
+
+(defun strata-apply (differences takes &optional all author)
   "Make DIFFERENCES in the current buffer; note that it TAKES back these steps.
-TAKES is a list of ranges.  PART non-nil: not all of them."
-  (let ((strata-note (append (list :takes takes) (and part '(:part t))
-                             ;; Two takings of the same are still two.
-                             (list :at (strata--now)))))
-    (save-restriction
-      (widen)
-      (undo-boundary)
-      (with-undo-amalgamate
-        (save-excursion
-          (pcase-dolist (`(,pos ,del ,ins) (reverse differences))
-            (goto-char pos)
-            (insert ins)
-            (delete-region (point) (+ (point) (length del))))))
-      (undo-boundary))))
+TAKES is a list of ranges.  If DIFFERENCES are only a part, ALL are those
+that taking TAKES back needs, and AUTHOR is who did it.  What is recorded
+then is that all was taken back and AUTHOR did the rest again: so what
+is gone and what is left can each be told, and taken back, later on."
+  (let* ((part (and all (< (length differences) (length all))))
+         ;; Two takings of the same are still two.
+         (at (setq strata-turn--last-at (max (1+ strata-turn--last-at) (strata--now))))
+         (strata-note (append (list :takes takes) (and part '(:part t)) (list :at at))))
+    (when part
+      (strata--redone (cl-remove-if (lambda (difference) (memq difference differences)) all)
+                      all (append (strata-turn--plain author) (list :rest at))))
+    ;; Recorded already, if it is a part.
+    (let ((strata--busy (or part strata--busy)))
+      (save-restriction
+        (widen)
+        (undo-boundary)
+        (with-undo-amalgamate
+          (save-excursion
+            (pcase-dolist (`(,pos ,del ,ins) (reverse differences))
+              (goto-char pos)
+              (insert ins)
+              (delete-region (point) (+ (point) (length del))))))
+        (undo-boundary)))
+    (when part (strata-record-compare))))
+
+(defun strata-turn--plain (who)
+  "The author WHO without what is said of one of its turns."
+  (cl-loop for (key value) on who by #'cddr
+           unless (memq key '(:takes :part :at :rest)) append (list key value)))
+
+(defun strata--redone (rest all author)
+  "Record for the current buffer that ALL was changed and REST undone by AUTHOR.
+Both are differences, as `strata-differences' gives them."
+  (strata--safely 'redone
+    (let ((doc (gethash (current-buffer) strata--docs)) (shift 0) places)
+      (pcase-dolist (`(,pos ,del ,ins) (reverse all))
+        (strata--replace doc 'edit (strata--signed) pos del ins))
+      (dolist (difference all)
+        (pcase-let ((`(,pos ,del ,ins) difference))
+          (when (memq difference rest) (push (list (+ pos shift) ins del) places))
+          (cl-incf shift (- (length ins) (length del)))))
+      ;; The last first, so that the places before stay where they are.
+      (pcase-dolist (`(,pos ,del ,ins) places)
+        (strata--replace doc 'edit author pos del ins)))))
 
 (provide 'strata-turn)
 ;;; strata-turn.el ends here

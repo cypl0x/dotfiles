@@ -30,6 +30,7 @@
 (defvar familiar-footprint--actor)
 (defvar familiar-mcp-rpc--call)
 (declare-function strata-record-mode "strata-record")
+(declare-function strata-refresh "strata")
 (declare-function familiar-mcp-rpc-call-conn "familiar-mcp-rpc")
 (declare-function familiar-mcp-rpc-call-tool "familiar-mcp-rpc")
 (declare-function familiar-mcp-rpc-call-started "familiar-mcp-rpc")
@@ -75,6 +76,9 @@ Doom loads these files as source, which is three times as slow here."
 (map! :leader :desc "Undo by turn: who changed what" "U" #'strata)
 
 (defvar strata-list-mode-map)
+(defvar strata-view-mode-map)
+(declare-function strata-view-quit "strata")
+(declare-function evil-normalize-keymaps "ext:evil-core" (&optional state))
 (defvar evil-snipe-disabled-modes)
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
 (declare-function evil-make-overriding-map "ext:evil-core" (keymap &optional state copy))
@@ -85,6 +89,10 @@ Doom loads these files as source, which is three times as slow here."
     (evil-set-initial-state 'strata-list-mode 'normal)
     ;; Its letters are its own; j, k and the like stay Evil's.
     (evil-make-overriding-map strata-list-mode-map 'normal)
+    ;; There g is the beginning of other keys.
+    (map! :map strata-list-mode-map :n "gr" #'strata-refresh)
+    (map! :map strata-view-mode-map :n "q" #'strata-view-quit)
+    (add-hook 'strata-view-mode-hook #'evil-normalize-keymaps)
     (with-eval-after-load 'evil-snipe
       (add-to-list 'evil-snipe-disabled-modes 'strata-list-mode))))
 

@@ -10,7 +10,8 @@
 ;; `strata' shows the turns of this document, newest first: what each agent
 ;; did, what you did.  The change a turn made is shown in the text itself:
 ;; what taking it back would remove is struck out, what would come back is
-;; green, what stays because you wrote in it too is yellow.
+;; green, what stays because you wrote in it too is yellow.  Text that only
+;; goes back to another place has one colour of its own at both ends.
 ;;
 ;;   u  take this turn back (here again: bring it back)   m  mark several
 ;;   x  only this place        s  only this section       n p  next, previous place
@@ -32,6 +33,10 @@
   "Text that taking back removes." :group 'strata)
 (defface strata-back '((t :inherit diff-added))
   "Text that taking back brings back." :group 'strata)
+(defface strata-moved '((t :inherit diff-changed))
+  "Text that taking back moves, where it goes to." :group 'strata)
+(defface strata-moved-away '((t :inherit strata-moved :strike-through t))
+  "Text that taking back moves, where it is now." :group 'strata)
 (defface strata-stays '((t :inherit warning :inverse-video t))
   "Text that stays though a part of the turn, or whose place was a choice."
   :group 'strata)
@@ -41,7 +46,7 @@
 (defface strata-other '((t :inherit shadow)) "The turns of others." :group 'strata)
 
 (defcustom strata-list-height 14
-  "Lines of the window with the turns."
+  "Lines the window with the turns has at most."
   :type 'natnum
   :group 'strata)
 
@@ -117,8 +122,11 @@
                 (format " %5s %-6s %-6s " (strata-turn-count turn)
                         (strata--amount (strata-turn-new turn) "+")
                         (strata--amount (strata-turn-gone turn) "−"))
-                (cond (takes (propertize "took back  " 'face 'success))
-                      (taken (propertize "taken back  " 'face 'success)) (t ""))
+                (cond (taken (propertize "taken back  " 'face 'success))
+                      (takes (propertize (if (plist-get who :part) "took back a part  " "took back  ")
+                                         'face 'success))
+                      ((plist-get who :rest) (propertize "what is left  " 'face 'success))
+                      (t ""))
                 (if strata--everywhere
                     (concat (propertize
                              (mapconcat (lambda (part)
@@ -144,14 +152,20 @@
   (let* ((store (strata--store)) (inhibit-read-only t)
          (doc (and (not strata--everywhere) (strata-doc-id (strata--document))))
          (pairs (and doc (strata--pairs store doc))) (line (line-number-at-pos)))
-    (setq strata--turns (strata-turns store doc strata--most) strata--marked nil)
+    ;; What was left of a turn and is taken back too is in the lines around.
+    (setq strata--turns (cl-remove-if (lambda (turn)
+                                        (and (plist-get (strata-turn-who turn) :rest)
+                                             doc (strata--taken-p turn pairs)))
+                                      (strata-turns store doc strata--most))
+          strata--marked nil)
     (erase-buffer)
     (dolist (turn strata--turns) (insert (strata--line turn pairs)))
     (when (bobp)
       (insert "  Nothing changed here since strata records.  a: all documents\n"))
     (goto-char (point-min))
     (forward-line (1- line))
-    (when (eobp) (goto-char (point-min)))))
+    (when (eobp) (goto-char (point-min)))
+    (strata--fit)))
 
 (defun strata--turn ()
   "The turn at point."
@@ -178,8 +192,11 @@ With a prefix argument EVERYWHERE, the turns in all documents."
       (strata-refresh)
       ;; Most often it is an agent's last turn one is after.
       (goto-char (point-min))
-      (when-let* ((turn (cl-find-if (lambda (turn)
-                                      (eq 'agent (plist-get (strata-turn-who turn) :author)))
+      (when-let* ((pairs (or everywhere (strata--pairs (strata--store) (strata-doc-id (strata--document)))
+                             t))
+                  (turn (cl-find-if (lambda (turn)
+                                      (and (eq 'agent (plist-get (strata-turn-who turn) :author))
+                                           (not (and (consp pairs) (strata--taken-p turn pairs)))))
                                     strata--turns)))
         (forward-line (cl-position turn strata--turns))))
     (select-window
@@ -187,7 +204,15 @@ With a prefix argument EVERYWHERE, the turns in all documents."
                               (window-height . ,strata-list-height)
                               (dedicated . t))))
     (hl-line-highlight)
+    (strata--fit)
     (strata--moved)))
+
+(defun strata--fit ()
+  "Make the window of the list as high as its lines need."
+  (when-let* ((window (get-buffer-window "*strata*")))
+    (unless (window-full-height-p window)
+      (let ((window-min-height 3))
+        (fit-window-to-buffer window strata-list-height 4)))))
 
 (defun strata-quit ()
   "Close the list and the preview."
@@ -244,7 +269,16 @@ With a prefix argument EVERYWHERE, the turns in all documents."
 
 (defun strata--seqs (turns doc)
   "The steps of TURNS in the document with number DOC."
-  (cl-loop for turn in turns append (alist-get doc (strata-turn-parts turn))))
+  (cl-loop with store = (strata--store)
+           for turn in turns append (strata-turn-steps store doc turn)))
+
+(defun strata--one-author (turns)
+  "The author of TURNS, or nil if there are several."
+  (let ((who (strata-turn-who (car turns))))
+    (and (cl-every (lambda (turn) (equal (strata-turn--key (strata-turn-who turn) nil)
+                                         (strata-turn--key who nil)))
+                   turns)
+         who)))
 
 (defun strata--compute (buffer turns)
   "What taking TURNS back does to BUFFER.
@@ -256,7 +290,7 @@ A plist: :differences, :stays (places in the buffer) and :takes."
       (when seqs
         (let* ((result (strata-without (strata--store) (strata-doc-id doc) now seqs))
                (differences (strata-differences now (plist-get result :text))))
-          (list :differences differences :takes (strata--ranges seqs)
+          (list :differences differences :author (strata--one-author turns) :takes (strata--ranges seqs)
                 :stays (strata--places (append (plist-get result :kept) (plist-get result :unsure))
                                        differences)
                 :kept (length (plist-get result :kept))
@@ -273,10 +307,17 @@ A plist: :differences, :stays (places in the buffer) and :takes."
                                 finally return shift)
            collect (cons (max 1 (- pos shift)) len)))
 
+(defun strata--moved-p (text others)
+  "Non-nil if TEXT is among OTHERS, so that it only changes its place."
+  (let ((text (string-trim text)))
+    (and (> (length text) 15)
+         (cl-some (lambda (other) (string-search text other)) others))))
+
 (defun strata--show (buffer computed turns)
   "Show in BUFFER what was COMPUTED for TURNS."
   (strata--clear)
-  (let (overlays)
+  (let* ((differences (plist-get computed :differences)) overlays
+         (gone (mapcar #'cadr differences)) (back (mapcar #'caddr differences)))
     (with-current-buffer buffer
       (save-restriction
         (widen)
@@ -286,14 +327,17 @@ A plist: :differences, :stays (places in the buffer) and :takes."
                       (while properties
                         (overlay-put overlay (pop properties) (pop properties)))
                       (push overlay overlays))))
-          (pcase-dolist (`(,pos ,del ,ins) (plist-get computed :differences))
+          (pcase-dolist (`(,pos ,del ,ins) differences)
             (add pos (+ pos (length del))
-                 'face (and (not (equal del "")) 'strata-gone)
+                 'face (cond ((equal del "") nil)
+                             ((strata--moved-p del back) 'strata-moved-away)
+                             (t 'strata-gone))
                  'before-string
                  (and (not (equal ins ""))
                       (propertize (if (< (length ins) 3000) ins
                                     (concat (substring ins 0 3000) "…\n"))
-                                  'face 'strata-back))))
+                                  'face (if (strata--moved-p ins gone) 'strata-moved
+                                          'strata-back)))))
           (pcase-dolist (`(,pos . ,len) (plist-get computed :stays))
             (add (min pos (point-max)) (+ pos len) 'face 'strata-stays)))))
     (setq strata--shown (append (list :turns turns :buffer buffer :overlays overlays :at 0) computed)))
@@ -313,15 +357,21 @@ A plist: :differences, :stays (places in the buffer) and :takes."
               (if (zerop unsure) ""
                 (format "; %d have a place that had to be chosen" unsure))))))
 
-(defun strata--moved ()
-  "Show the turn at point, if it is another one."
+(defun strata--moved (&optional act)
+  "Show the turn at point, if it is another one or the text is.
+ACT non-nil: also if it was left out after something was taken back."
   (when-let* (((derived-mode-p 'strata-list-mode))
               (turn (get-text-property (line-beginning-position) 'strata-turn))
               (turns (or strata--marked (list turn)))
-              ((not (equal turns (plist-get strata--shown :turns)))))
-    (let ((buffer (strata--buffer-of turns)))
+              (buffer (or (strata--buffer-of turns) t))
+              ((not (and (equal turns (plist-get strata--shown :turns))
+                         (if-let* ((tick (plist-get strata--shown :tick)))
+                             (and (buffer-live-p buffer)
+                                  (eql tick (buffer-chars-modified-tick buffer)))
+                           (not act))))))
+    (progn
       (strata--clear)
-      (if (not buffer)
+      (if (eq buffer t)
           (let ((message-log-max nil)) (message "RET opens the document of this turn"))
         ;; A key typed meanwhile comes first.
         (let ((computed (while-no-input
@@ -373,6 +423,7 @@ A plist: :differences, :stays (places in the buffer) and :takes."
 (defun strata-next-place (&optional n)
   "Show the next place this turn changed, or the Nth."
   (interactive "p" strata-list-mode)
+  (strata--moved t)
   (strata--to-place (+ (or n 1) (or (plist-get strata--shown :at) 0)))
   (strata--tell))
 
@@ -388,11 +439,14 @@ A plist: :differences, :stays (places in the buffer) and :takes."
   (with-current-buffer buffer
     (when buffer-read-only (user-error "%s is read-only" (buffer-name)))
     (unless (eql (plist-get computed :tick) (buffer-chars-modified-tick))
-      (user-error "The text has changed meanwhile; press g")))
+      (user-error "The text has changed meanwhile")))
   (strata--clear)
   (let ((part (< (length differences) (length (plist-get computed :differences)))))
+    (when (and part (null (plist-get computed :author)))
+      (user-error "These turns are of several authors: take a part of one at a time"))
     (with-current-buffer buffer
-      (strata-apply differences (plist-get computed :takes) part)
+      (strata-apply differences (plist-get computed :takes)
+                    (plist-get computed :differences) (plist-get computed :author))
       (strata-document))
     (strata--count :taken)
     (when strata--opened
@@ -400,11 +454,15 @@ A plist: :differences, :stays (places in the buffer) and :takes."
     (goto-char (point-min))
     (strata-refresh)
     (goto-char (point-min))
-    (setq strata--shown (list :turns (list (get-text-property (point) 'strata-turn)))) ; quiet
-    (message (if (string-prefix-p "Brought" what) "%s%s.  u here takes it back again%s"
-               "Took back %s%s.  u here brings it back%s")
+    ;; After a part, what is left of the turn is the first line: one goes
+    ;; on there with the next place.  Else the preview would only confuse.
+    (if part (strata--moved)
+      (setq strata--shown (list :turns (list (get-text-property (point) 'strata-turn)))))
+    (message (cond (part "Took back %s%s; the rest is shown.  u one line below brings it back%s")
+                   ((string-prefix-p "Brought" what) "%s%s.  u here takes it back again%s")
+                   (t "Took back %s%s.  u here brings it back%s"))
              what
-             (if part (format " in %d of %d places" (length differences)
+             (if part (format ", %d of %d places" (length differences)
                               (length (plist-get computed :differences)))
                "")
              (if (zerop (or (plist-get computed :kept) 0)) ""
@@ -462,52 +520,99 @@ On a turn that took something back, this brings it back."
 
 (defun strata--take-some (test)
   "Take back the places for which TEST, called with a difference, holds."
-  (strata--moved)
-  (let* ((shown strata--shown) (differences (plist-get shown :differences)))
+  (strata--moved t)
+  (let* ((shown strata--shown) (differences (plist-get shown :differences))
+         (chosen (cl-remove-if-not test differences)))
     (unless differences (user-error "Nothing of this is left to take back"))
-    (strata--take (plist-get shown :buffer) shown (cl-remove-if-not test differences)
+    ;; Moved text goes back with both ends, else it would be there twice.
+    (dolist (difference differences)
+      (unless (memq difference chosen)
+        (when (cl-some (lambda (other)
+                         (or (strata--moved-p (nth 1 difference) (list (nth 2 other)))
+                             (strata--moved-p (nth 2 difference) (list (nth 1 other)))
+                             (strata--moved-p (nth 1 other) (list (nth 2 difference)))
+                             (strata--moved-p (nth 2 other) (list (nth 1 difference)))))
+                       chosen)
+          (push difference chosen))))
+    (strata--take (plist-get shown :buffer) shown
+                  (cl-remove-if-not (lambda (difference) (memq difference chosen)) differences)
                   (strata--what (plist-get shown :turns)))))
 
 (defun strata-take-back-place ()
   "Take back only the place shown (n and p choose it)."
   (interactive nil strata-list-mode)
-  (strata--moved)
+  (strata--moved t)
   (let ((place (nth (or (plist-get strata--shown :at) 0) (plist-get strata--shown :differences))))
     (strata--take-some (lambda (difference) (eq difference place)))))
+
+(defun strata--lines-only-p (difference)
+  "Non-nil if DIFFERENCE only brings text back, and no heading first."
+  (and (equal (nth 1 difference) "") (not (string-prefix-p "*" (nth 2 difference)))))
 
 (defun strata-take-back-section ()
   "Take back only what is in the section of the place shown.
 That is the Org heading, or the function."
   (interactive nil strata-list-mode)
-  (strata--moved)
+  (strata--moved t)
+  (unless (plist-get strata--shown :differences) (user-error "Nothing of this is left to take back"))
   (let* ((place (nth (or (plist-get strata--shown :at) 0) (plist-get strata--shown :differences)))
          (bounds (with-current-buffer (or (plist-get strata--shown :buffer) (user-error "Nothing is shown"))
                    (save-excursion
                      (save-restriction
                        (widen)
                        (goto-char (car place))
+                       ;; Lines that come back before a heading belong above it.
+                       (when (and (strata--lines-only-p place) (bolp) (not (bobp)))
+                         (forward-char -1))
                        (if (derived-mode-p 'org-mode)
-                           (cons (if (re-search-backward "^\\*+ " nil t) (point) (point-min))
-                                 (progn (goto-char (min (point-max) (1+ (car place))))
-                                        (if (re-search-forward "^\\*+ " nil t) (match-beginning 0)
-                                          (point-max))))
+                           (progn
+                             (end-of-line) ; a change of the heading itself is in its section
+                             (cons (save-excursion
+                                     (if (re-search-backward "^\\*+ " nil t) (point) (point-min)))
+                                   (progn (end-of-line)
+                                          (if (re-search-forward "^\\*+ " nil t) (match-beginning 0)
+                                            (point-max)))))
                          (or (bounds-of-thing-at-point 'defun)
                              (cons (line-beginning-position) (line-end-position)))))))))
-    (strata--take-some (lambda (difference)
-                         (<= (car bounds) (car difference) (cdr bounds))))))
+    (strata--take-some
+     (lambda (difference)
+       (let ((pos (car difference)))
+         (or (eq difference place)
+             (if (strata--lines-only-p difference) (and (< (car bounds) pos) (<= pos (cdr bounds)))
+               (and (<= (car bounds) pos) (< pos (cdr bounds))))))))))
 
 (defun strata--later (turn)
   "The steps of the target after TURN, all authors."
-  (let ((last (cl-reduce #'max (cdar (strata-turn-parts turn)))) (doc (strata-doc-id (strata--document))))
+  (let* ((doc (strata-doc-id (strata--document))) (last (cl-reduce #'max (strata--seqs (list turn) doc))))
     (cl-loop for step in (strata-store-steps (strata--store) doc (1+ last))
              when (plist-get step :ins) collect (plist-get step :seq))))
+
+(defvar strata-view-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map "q" #'strata-view-quit)
+    map)
+  "Keys where a text is shown as it was.")
+
+(define-minor-mode strata-view-mode
+  "A text as it was; \\<strata-view-mode-map>\\[strata-view-quit] closes it."
+  :lighter " as it was"
+  (setq header-line-format
+        (and strata-view-mode
+             (substitute-command-keys
+              " \\<strata-view-mode-map>As it was then, only to read and copy.  \\[strata-view-quit] close"))))
+
+(defun strata-view-quit ()
+  "Close the text as it was and go back to the list."
+  (interactive nil strata-view-mode)
+  (quit-window t)
+  (when-let* ((window (get-buffer-window "*strata*"))) (select-window window)))
 
 (defun strata-as-it-was ()
   "Show the text as it was after this turn, in a buffer of its own."
   (interactive nil strata-list-mode)
   (when strata--everywhere (user-error "Only in one document (a)"))
   (let* ((turn (strata--turn)) (doc (strata-doc-id (strata--document)))
-         (last (cl-reduce #'max (cdar (strata-turn-parts turn))))
+         (last (cl-reduce #'max (strata--seqs (list turn) doc)))
          (now (with-current-buffer strata--target
                 (save-restriction (widen) (buffer-substring-no-properties 1 (point-max)))))
          (steps (strata--edits (strata--store) doc (1+ last) now))
@@ -515,16 +620,18 @@ That is the Org heading, or the function."
          (name (format "*%s as of %s*" (buffer-name strata--target)
                        (format-time-string "%F %H:%M" (/ (strata-turn-end turn) 1000)))))
     (with-current-buffer (get-buffer-create name)
-      (let ((inhibit-read-only t)) (erase-buffer) (insert (car steps)))
+      ;; It is in the record already.
+      (let ((inhibit-read-only t) (strata--busy t)) (erase-buffer) (insert (car steps)))
       (delay-mode-hooks (funcall mode))
       (setq buffer-read-only t)
+      (strata-view-mode)
       (goto-char (point-min))
       (pop-to-buffer (current-buffer) '((display-buffer-use-some-window) (inhibit-same-window . t))))))
 
 (defun strata-diff ()
   "Show what taking back would change as a diff."
   (interactive nil strata-list-mode)
-  (strata--moved)
+  (strata--moved t)
   (let* ((shown strata--shown) (buffer (plist-get shown :buffer)))
     (unless (plist-get shown :differences) (user-error "Nothing of this is left to take back"))
     (let ((now (generate-new-buffer " *now*")) (then (generate-new-buffer " *without*")))

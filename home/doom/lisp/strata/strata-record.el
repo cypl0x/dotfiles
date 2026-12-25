@@ -418,6 +418,14 @@ It is up to date with the buffer."
                    (puthash (current-buffer) doc strata--docs)
                    doc)))))))
 
+(defun strata-record-compare ()
+  "Compare the current buffer with the record, after steps were entered by hand."
+  (strata--safely 'compare
+    (let ((doc (gethash (current-buffer) strata--docs)))
+      (when (strata--compare doc 'gap '(:author unknown :from "found when compared"))
+        (strata--count :wrong))
+      (setf (strata-doc-tick doc) (buffer-chars-modified-tick)))))
+
 (defun strata--mark (kind)
   "Compare the whole text with the record and write a step of KIND."
   (strata--safely kind
