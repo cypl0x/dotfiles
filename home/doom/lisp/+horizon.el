@@ -66,6 +66,9 @@
 (autoload 'horizon-progress "horizon-views" nil t)
 (autoload 'horizon-usage "horizon-usage" nil t)
 (autoload 'horizon-itself "horizon-views" nil t)
+(autoload 'horizon-removed "horizon-views" nil t)
+(autoload 'horizon-remove-course "horizon" nil t)
+(autoload 'horizon-restore-course "horizon" nil t)
 (autoload 'horizon-indicator-mode "horizon-indicator" nil t)
 (autoload 'horizon-introduce-yourself "horizon-views" nil t)
 (autoload 'horizon-select-effort "horizon-views" nil t)
@@ -201,6 +204,9 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "What is being made, in detail"  "P" #'horizon-progress
        :desc "What the model took, in depth"  "U" #'horizon-usage
        :desc "Horizon itself: what, where"    "?" #'horizon-itself
+       :desc "Remove a course (it is kept)"   "x" #'horizon-remove-course
+       :desc "Bring a removed course back"    "z" #'horizon-restore-course
+       :desc "Removed courses"                "X" #'horizon-removed
        :desc "Introduce yourself"             "y" #'horizon-introduce-yourself
        :desc "How hard the model thinks"      "E" #'horizon-select-effort
        :desc "The questions for a new course" "q" #'horizon-resume-intake

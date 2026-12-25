@@ -138,7 +138,9 @@ button that has all of them made at once, so that nothing waits later."
          (:type button :props (:label "Open the file" :action (emit file ,id)
                                :info "The course is an Org file you can read and change"))
          (:type button :props (:label "Give away" :action (emit export ,id)
-                               :info "Write the course to a file for someone else: the lessons, without your answers, questions and progress"))))
+                               :info "Write the course to a file for someone else: the lessons, without your answers, questions and progress"))
+         (:type button :props (:label "Remove" :tone plain :action (emit remove ,id)
+                               :info "Take the course off your courses. Nothing is lost: it lies among the removed ones and comes back with what you did in it"))))
        (:type fold :id ,(concat "lessons-" id) :props (:label "All lessons")
         :children
         ,(cl-loop for unit in (plist-get course :units)
@@ -226,7 +228,11 @@ A plist :request :topic :questions :material.")
          (:type button :props (:label "Shelves" :tone plain :action (emit shelves)
                                :info "Courses others made, in git repositories you add; take one in with a click"))
          (:type button :props (:label "Take in a course from a file" :tone plain :action (emit import)
-                               :info "A course someone gave you; it begins without progress"))))
+                               :info "A course someone gave you; it begins without progress"))
+         ,@(when-let* ((removed (horizon-removed-courses)))
+             `((:type button :props (:label ,(format "Removed (%d)" (length removed)) :tone plain
+                                     :action (emit removed)
+                                     :info "The courses you removed: bring one back, or delete it for good"))))))
        ,@(when todo
            `((:type heading :props (:level 2 :text "Wanted to learn"))
              ,@(mapcar (lambda (topic)
@@ -271,6 +277,41 @@ Horizon is; the right click offers every view."
                         :menu (horizon-places-menu)))))))
 
 (declare-function horizon-itself "horizon-views")
+(declare-function horizon-removed "horizon-views")
+
+;;;###autoload
+(defun horizon-remove-course (course)
+  "Take COURSE off your courses.
+Nothing is lost by it: the course lies among the removed ones
+\(`horizon-removed') with all its lessons, strata is given its text where
+it records, and what you did in it is there again when it comes back
+\(`horizon-restore-course').  Lessons still to be composed are not."
+  (interactive (list (horizon--read-course "Remove the course: ")))
+  (unless course (user-error "No such course"))
+  (horizon-author-stop course)
+  (horizon-course-remove course)
+  (when (get-buffer horizon-home-buffer) (horizon--refresh-home))
+  (message "Removed \"%s\". %s brings it back." (plist-get course :title)
+           (substitute-command-keys "\\[horizon-restore-course]")))
+
+;;;###autoload
+(defun horizon-restore-course (removed)
+  "Bring the removed course REMOVED back: the last one removed, when called
+by its key; with a prefix argument one is chosen."
+  (interactive
+   (let* ((all (or (horizon-removed-courses) (user-error "No course was removed")))
+          (names (mapcar (lambda (one)
+                           (cons (format "%s  (removed %s)" (plist-get one :title)
+                                         (format-time-string "%F %R" (plist-get one :time)))
+                                 one))
+                         all)))
+     (list (if current-prefix-arg
+               (cdr (assoc (completing-read "Bring back: " names nil t) names))
+             (car all)))))
+  (let ((course (horizon-course-restore removed)))
+    (when (get-buffer horizon-home-buffer) (horizon--refresh-home))
+    (message "\"%s\" is back, with what you did in it." (plist-get course :title))
+    course))
 
 (defun horizon--home-emit (name &rest arguments)
   (pcase name
@@ -296,6 +337,8 @@ Horizon is; the right click offers every view."
     ('export (let ((course (horizon-course (car arguments))))
                (horizon-export-course course (horizon--read-export-file course))))
     ('import (call-interactively #'horizon-import-course))
+    ('remove (horizon-remove-course (horizon-course (car arguments))))
+    ('removed (require 'horizon-views) (horizon-removed))
     ('material (call-interactively #'horizon-write-material))
     ('shelves (require 'horizon-views) (horizon-shelves))
     ('map (require 'horizon-views) (horizon-map))

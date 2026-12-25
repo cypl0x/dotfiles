@@ -38,6 +38,7 @@
 (declare-function horizon-apply-prefs "horizon")
 (declare-function horizon-new-course "horizon")
 (declare-function horizon-import-course "horizon")
+(declare-function horizon-restore-course "horizon")
 (declare-function horizon-open-lesson "horizon")
 (declare-function horizon-want "horizon")
 (declare-function horizon-ask-menu "horizon-ask")
@@ -71,6 +72,11 @@
 (defun horizon-views--emit (name &rest arguments)
   (pcase name
     ('home (horizon))
+    ('restore (horizon-restore-course (nth (car arguments) (horizon-removed-courses))) (horizon-removed))
+    ('forget (let ((one (nth (car arguments) (horizon-removed-courses))))
+               (when (yes-or-no-p (format "Delete \"%s\" for good? " (plist-get one :title)))
+                 (horizon-course-forget one))
+               (horizon-removed)))
     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
     ('new (horizon-new-course (car arguments)))
     ('want (horizon-want (car arguments)) (message "Noted for later: %s" (car arguments)))
@@ -788,6 +794,40 @@ while it is in sight."
   (add-hook 'horizon-author-request-functions #'horizon--progress-refresh)
   (unless (or horizon--progress-timer noninteractive)
     (setq horizon--progress-timer (run-with-timer 5 5 #'horizon--progress-refresh))))
+
+;;;; Removed courses
+
+;;;###autoload
+(defun horizon-removed ()
+  "Show the courses that were removed: bring one back, or delete it for good."
+  (interactive)
+  (let ((removed (horizon-removed-courses)))
+    (horizon-views--show
+     "Removed courses" #'horizon-removed
+     (if (null removed)
+         '((:type callout :props (:tone note :title "Nothing was removed"
+                                  :text "A course you remove lies here until you bring it back or delete it for good.")))
+       (cons
+        '(:type text :props (:tone dim :text "Nothing of these is lost: every lesson is kept, and what you did in a course is there again when it comes back."))
+        (cl-loop
+         for one in removed for n from 0
+         collect
+         `(:type card
+           :props (:title ,(plist-get one :title))
+           :children
+           ((:type text
+             :props (:tone dim
+                     :text ,(format "%d lessons · removed %s · %s"
+                                    (plist-get one :lessons)
+                                    (format-time-string "%F %R" (plist-get one :time))
+                                    (if (plist-get one :file) "kept as a file"
+                                      "only in strata's record now"))))
+            (:type row :children
+             ((:type button :props (:label "Bring back" :tone good :action (emit restore ,n)
+                                    :info "It is among your courses again, with what you did in it"))
+              ,@(when (plist-get one :file)
+                  `((:type button :props (:label "Delete for good" :tone plain :action (emit forget ,n)
+                                          :info "The file is deleted. What strata recorded of it stays in its record"))))))))))))))
 
 ;;;; Horizon itself
 

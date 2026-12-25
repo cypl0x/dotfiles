@@ -153,11 +153,18 @@ that suits its title, topic and summary, the same every time."
   (or (plist-get course :file)
       (expand-file-name (concat (plist-get course :id) ".org") horizon-directory)))
 
+(defvar horizon--removed-now nil
+  "The names of the courses removed while Emacs runs and not brought back.
+A lesson that was under way when its course went does not write it anew.")
+
 (defun horizon-course-write (course)
-  "Write COURSE to its file, whole or not at all; the file."
+  "Write COURSE to its file, whole or not at all; the file.
+A course that was removed is not written."
   (let* ((file (horizon-course-file course))
          (directory (file-name-directory file))
          (coding-system-for-write 'utf-8-unix))
+    (when (member (plist-get course :id) horizon--removed-now)
+      (error "The course \"%s\" was removed" (plist-get course :title)))
     (make-directory directory t)
     (let ((temp (make-temp-file (expand-file-name ".course" directory))))
       (with-temp-file temp (insert (horizon-course-text course)))
@@ -284,6 +291,106 @@ that suits its title, topic and summary, the same every time."
     (while (file-exists-p (expand-file-name (concat id ".org") horizon-directory))
       (setq id (format "%s-%d" base (cl-incf n))))
     id))
+
+;;;; Removing a course, and having it back
+
+(declare-function strata-record-file "strata-record")
+(declare-function strata-file-texts "strata-record")
+(declare-function strata-file-text "strata-record")
+(declare-function strata-files-under "strata-record")
+
+(defun horizon-removed-directory ()
+  "Where the files of removed courses lie."
+  (expand-file-name ".removed/" horizon-directory))
+
+(defun horizon-course-remove (course)
+  "Take COURSE off the learner's courses; where its file lies from now on.
+Nothing is deleted: the file moves to `horizon-removed-directory' under the
+time, and strata, where it records, is given the text first.  What the
+learner did in the course stays in the state and is there again when the
+course comes back."
+  (let* ((file (horizon-course-file course))
+         (to (expand-file-name (format "%s--%s" (format-time-string "%Y%m%dT%H%M%S")
+                                       (file-name-nondirectory file))
+                               (horizon-removed-directory))))
+    (when (fboundp 'strata-record-file) (ignore-errors (strata-record-file file)))
+    (make-directory (file-name-directory to) t)
+    (rename-file file to)
+    (remhash file horizon--course-cache)
+    (cl-pushnew (plist-get course :id) horizon--removed-now :test #'equal)
+    to))
+
+(defun horizon--stamp-time (stamp)
+  "The time STAMP names, written as 20261225T224800, in seconds."
+  (cl-flet ((number (from to) (string-to-number (substring stamp from to))))
+    (float-time (encode-time (list (number 13 15) (number 11 13) (number 9 11)
+                                   (number 6 8) (number 4 6) (number 0 4) nil -1 nil)))))
+
+(defun horizon--removed-entry (id time text &rest where)
+  "What is told of a removed course named ID, removed at TIME, from its TEXT."
+  (let ((course (ignore-errors (horizon-course-parse text))))
+    (append (list :id id :time time
+                  :title (or (plist-get course :title) id)
+                  :lessons (length (and course (horizon-course-lessons course))))
+            where)))
+
+(defun horizon-removed-courses ()
+  "The courses that were removed, newest first.
+Each is a plist with :id, :title, :lessons, :time and :file, where it lies;
+one that only strata's record still has holds :strata, the name of its text
+there, instead of :file."
+  (let* ((directory (horizon-removed-directory))
+         (kept (when (file-directory-p directory)
+                 (delq nil
+                       (mapcar
+                        (lambda (file)
+                          (when (string-match "\\`\\([0-9]\\{8\\}T[0-9]\\{6\\}\\)--\\(.+\\)\\.org\\'"
+                                              (file-name-nondirectory file))
+                            (let ((id (match-string 2 (file-name-nondirectory file)))
+                                  (stamp (match-string 1 (file-name-nondirectory file))))
+                              (horizon--removed-entry
+                               id (horizon--stamp-time stamp)
+                               (with-temp-buffer (insert-file-contents file) (buffer-string))
+                               :file file))))
+                        (directory-files directory t "\\.org\\'")))))
+         (names (mapcar (lambda (entry) (plist-get entry :id)) kept))
+         (recorded (when (and (fboundp 'strata-files-under) (bound-and-true-p strata-record-mode))
+                     (delq nil
+                           (mapcar
+                            (lambda (file)
+                              (let ((id (file-name-base file)))
+                                (unless (or (file-exists-p file) (member id names)
+                                            (not (string-suffix-p ".org" file)))
+                                  (when-let* ((newest (car (ignore-errors (strata-file-texts file))))
+                                              (text (strata-file-text (cdr newest))))
+                                    (horizon--removed-entry id (car newest) text :strata (cdr newest))))))
+                            (ignore-errors (strata-files-under horizon-directory)))))))
+    (sort (append kept recorded)
+          (lambda (a b) (> (or (plist-get a :time) 0) (or (plist-get b :time) 0))))))
+
+(defun horizon-course-restore (removed)
+  "Bring back REMOVED, one of `horizon-removed-courses'; the course."
+  (let* ((id (plist-get removed :id))
+         (file (expand-file-name (concat id ".org") horizon-directory)))
+    (when (file-exists-p file)
+      (user-error "There is a course \"%s\" again; remove or rename that one first" id))
+    (make-directory horizon-directory t)
+    (cond ((plist-get removed :file) (rename-file (plist-get removed :file) file))
+          ((plist-get removed :strata)
+           (let ((coding-system-for-write 'utf-8-unix)
+                 (text (or (strata-file-text (plist-get removed :strata))
+                           (user-error "strata has that text no more"))))
+             (with-temp-file file (insert text))))
+          (t (user-error "Nothing to bring it back from")))
+    (setq horizon--removed-now (delete id horizon--removed-now))
+    (remhash file horizon--course-cache)
+    (horizon-course-read file)))
+
+(defun horizon-course-forget (removed)
+  "Delete the file of REMOVED, a removed course, for good.
+What strata recorded of it stays in its record."
+  (when-let* ((file (plist-get removed :file)))
+    (delete-file file)))
 
 ;;;; Badges: what was reached, for those who like to see it
 

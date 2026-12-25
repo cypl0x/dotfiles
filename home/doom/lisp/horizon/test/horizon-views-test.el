@@ -1467,5 +1467,62 @@ again and left out, one that is wanted now is not asked for twice."
         (should (member "The model" (mapcar (lambda (thing) (plist-get thing :name)) named)))
         (dolist (thing named) (should (plist-get thing :info)))))))
 
+(defvar strata-record-mode)
+
+(ert-deftest horizon/a-removed-course-is-kept-and-comes-back ()
+  "Removing moves the course aside; it comes back whole, also from strata."
+  (horizon-views-test--with
+    (let* ((horizon--removed-now nil)
+           (course (car (horizon-courses)))
+           (id (plist-get course :id))
+           (file (horizon-course-file course))
+           (text (with-temp-buffer (insert-file-contents file) (buffer-string)))
+           (given nil))
+      (cl-letf (((symbol-function 'strata-record-file) (lambda (file &rest _) (push file given) t)))
+        (horizon-remove-course course))
+      ;; strata was given the text before the file went.
+      (should (equal given (list file)))
+      (should-not (file-exists-p file))
+      (should-not (horizon-courses))
+      ;; A lesson that was under way does not write the course anew.
+      (should-error (horizon-course-write course))
+      (should-not (file-exists-p file))
+      (let ((removed (horizon-removed-courses)))
+        (should (= 1 (length removed)))
+        (should (equal id (plist-get (car removed) :id)))
+        (should (equal (plist-get course :title) (plist-get (car removed) :title)))
+        (should (= (length (horizon-course-lessons course)) (plist-get (car removed) :lessons)))
+        (should (< (abs (- (float-time) (plist-get (car removed) :time))) 5)))
+      ;; The home view offers the removed ones, their view lists them.
+      (horizon)
+      (should (string-search "Removed (1)" (horizon-views-test--text)))
+      (horizon-removed)
+      (should (string-search "Bring back" (horizon-views-test--text)))
+      (should (string-search "kept as a file" (horizon-views-test--text)))
+      (should-not problems)
+      ;; Back, byte for byte.
+      (call-interactively #'horizon-restore-course)
+      (should (equal text (with-temp-buffer (insert-file-contents file) (buffer-string))))
+      (should (= 1 (length (horizon-courses))))
+      (should-not (horizon-removed-courses))
+      (should (horizon-course-write (car (horizon-courses))))
+      ;; Deleted for good, it is still had back from what strata recorded.
+      (let ((text (with-temp-buffer (insert-file-contents file) (buffer-string))))
+        (horizon-remove-course (car (horizon-courses)))
+        (horizon-course-forget (car (horizon-removed-courses)))
+        (should-not (horizon-removed-courses))
+        (let ((strata-record-mode t))
+          (cl-letf (((symbol-function 'strata-files-under) (lambda (_) (list file)))
+                    ((symbol-function 'strata-file-texts) (lambda (_) (list (cons 1798240000.0 "h1"))))
+                    ((symbol-function 'strata-file-text) (lambda (hash) (and (equal hash "h1") text))))
+            (let ((removed (horizon-removed-courses)))
+              (should (= 1 (length removed)))
+              (should (equal "h1" (plist-get (car removed) :strata)))
+              (horizon-removed)
+              (should (string-search "only in strata's record now" (horizon-views-test--text)))
+              (horizon-course-restore (car removed)))))
+        (should (equal text (with-temp-buffer (insert-file-contents file) (buffer-string))))
+        (should (= 1 (length (horizon-courses))))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here
