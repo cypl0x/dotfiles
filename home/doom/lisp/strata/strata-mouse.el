@@ -163,6 +163,13 @@ The text is made only when the mouse gets over something else."
           (unless (equal said (current-message)) (message "%s" said))
         (when (current-message) (message nil))))))
 
+(defun strata-mouse--light-author (key)
+  "Light up the author KEY in the head, or none."
+  (unless (equal key strata-timeline--chip)
+    (setq strata-timeline--chip key)
+    (strata-timeline--set-head)
+    (force-mode-line-update)))
+
 (defun strata-mouse-hover (event)
   "Light up the card under the mouse and say what is there; EVENT is the movement."
   (interactive "e")
@@ -172,6 +179,7 @@ The text is made only when the mouse gets over something else."
         (if (strata-mouse--in-head-p event)
             (let ((there (strata-mouse--head-at event)))
               (strata-mouse--light nil nil)
+              (strata-mouse--light-author (and (eq 'author (car there)) (cdr there)))
               (strata-mouse--say there
                                  (lambda ()
                                    (pcase there
@@ -181,6 +189,7 @@ The text is made only when the mouse gets over something else."
           (let* ((now (strata-timeline--under event)) (area (and now (posn-area (event-start event))))
                  (button (and area (string-prefix-p "strata-button-" (symbol-name area)) area))
                  (row (strata-mouse--row event)))
+            (strata-mouse--light-author nil)
             (strata-mouse--light now button)
             (strata-mouse--say
              (cond (now (list now button (plist-get (aref strata-timeline--rows (car now)) (cdr now))

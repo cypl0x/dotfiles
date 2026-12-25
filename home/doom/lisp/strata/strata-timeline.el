@@ -598,6 +598,8 @@ Long pauses are cut short: else a night would take most of the room."
 
 (defvar-local strata-timeline--head nil "What is where in the head: (:spots LIST :chips LIST :split Y).")
 
+(defvar-local strata-timeline--chip nil "The author under the mouse in the head, as its key, or nil.")
+
 (defun strata-timeline--head-image ()
   "Draw the head and note in `strata-timeline--head' what is where."
   (let* ((width strata-timeline--width) (size (float (strata-timeline--base-size))) (small (* 0.82 size))
@@ -631,7 +633,7 @@ Long pauses are cut short: else a night would take most of the room."
         (add (strata-timeline--box (+ left (* room (- 1 (/ 1.0 bins)) (car spot)) 1) 2 3 (* 2 (+ half 2)) 1.5 front)))
       (let ((x left) (y (+ base half (* 1.55 size))))
         (pcase-dolist (`(,key ,count ,who ,colour) strata-timeline--agents)
-          (let* ((hidden (member key strata-timeline--hidden)) (model (strata-timeline-model (plist-get who :model)))
+          (let* ((hidden (member key strata-timeline--hidden)) (over (equal key strata-timeline--chip)) (model (strata-timeline-model (plist-get who :model)))
                  (text (concat (truncate-string-to-width (strata--name who) 26 nil nil "…")
                                (and model (format " · %s" model))
                                (and (plist-get who :version) (format " · v%s" (plist-get who :version)))
@@ -639,8 +641,9 @@ Long pauses are cut short: else a night would take most of the room."
                  (wide (+ (* small advance (string-width text)) (* 1.7 size))))
             (when (and (> (+ x wide) (- width left)) (> x left))
               (setq x left) (cl-incf y (* 1.6 size)))
-            (add (format "<g opacity=\"%s\">" (if hidden 0.4 1)))
-            (add (strata-timeline--box x (- y size) wide (* 1.35 size) (* 0.65 size) (strata-timeline--mix back colour 0.14)))
+            (add (format "<g opacity=\"%s\">" (cond ((not hidden) 1) (over 0.75) (t 0.4))))
+            (add (strata-timeline--box x (- y size) wide (* 1.35 size) (* 0.65 size) (strata-timeline--mix back colour (if over 0.36 0.14))
+                                       (if over (format "stroke=\"%s\" stroke-width=\"1.5\"" colour) "")))
             (add (format "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"%.1f\" fill=\"%s\" stroke=\"%s\" stroke-width=\"1.5\"/>"
                          (+ x (* 0.7 size)) (- y (* 0.32 size)) (* 0.32 size) (if hidden back colour) colour))
             (add (strata-timeline--text (+ x (* 1.3 size)) y small front text
@@ -654,7 +657,8 @@ Long pauses are cut short: else a night would take most of the room."
 (defun strata-timeline--set-head ()
   "Draw the head anew."
   (setq header-line-format
-        (if (display-graphic-p) `(:propertize " " display ,(strata-timeline--head-image))
+        (if (display-graphic-p) ;; All of it can be clicked, so the pointer is a hand.
+            `(:propertize " " display ,(append (strata-timeline--head-image) '(:pointer hand)))
           (concat " " (mapconcat
                        (lambda (entry)
                          (pcase-let ((`(,key ,count ,who ,colour) entry))

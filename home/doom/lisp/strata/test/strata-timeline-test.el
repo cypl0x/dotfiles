@@ -207,5 +207,19 @@ Its buffer is bound to `document'."
         (let ((symbol (intern (match-string 1))))
           (ert-info ((format "%s exists" symbol)) (should (or (fboundp symbol) (boundp symbol)))))))))
 
-(provide 'strata-timeline-test)
 ;;; strata-timeline-test.el ends here
+
+(ert-deftest strata-timeline/the-author-under-the-mouse-lights-up ()
+  "The head is drawn anew once per author under the mouse, not per movement."
+  (with-temp-buffer
+    (let ((drawn 0))
+      (cl-letf (((symbol-function 'strata-timeline--set-head) (lambda () (cl-incf drawn))))
+        (strata-mouse--light-author '("a" "m"))
+        (strata-mouse--light-author (list "a" "m"))
+        (should (equal '("a" "m") strata-timeline--chip))
+        (should (= 1 drawn))
+        (strata-mouse--light-author nil)
+        (should-not strata-timeline--chip)
+        (should (= 2 drawn))))))
+
+(provide 'strata-timeline-test)
