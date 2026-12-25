@@ -63,7 +63,8 @@ Git cleans the files as for a commit; the project's index is not used."
         (let ((environment (list (concat "GIT_INDEX_FILE=" index)))
               (own (expand-file-name (or (strata-commit--line root "rev-parse" "--git-path" "index") "") root)))
           ;; Its own index knows which files are as before: much quicker.
-          (when (file-regular-p own) (copy-file own index))
+          ;; With its time: git looks into files changed since that second.
+          (when (file-regular-p own) (copy-file own index nil t))
           (strata-commit--git root environment nil "add" "-A" ".")
           (string-trim (strata-commit--git root environment nil "write-tree")))
       (ignore-errors (delete-file index)))))
@@ -781,7 +782,7 @@ That is looked at once for each state of the project, beside Emacs."
       (strata-commit--run
        ;; The tree too: with large files that is most of the work.
        (list "sh" "-c" "cd \"$1\" && export GIT_OPTIONAL_LOCKS=0 && index=$(mktemp) &&
-trap 'rm -f \"$index\"' EXIT && cp \"$(git rev-parse --git-path index)\" \"$index\" &&
+trap 'rm -f \"$index\"' EXIT && cp -p \"$(git rev-parse --git-path index)\" \"$index\" &&
 export GIT_INDEX_FILE=$index && git add -A . 2>/dev/null && git write-tree && git diff --cached HEAD --numstat" "sh" root)
        ""
        (lambda (status text)

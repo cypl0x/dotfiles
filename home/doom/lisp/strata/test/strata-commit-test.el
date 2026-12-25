@@ -58,6 +58,23 @@
                      (cl-loop for part in parts when (equal "n.org" (strata-part-file part))
                               collect (strata-part-section part)))))))
 
+(ert-deftest strata/commit-same-second ()
+  "A change of the same length in the second of the commit is seen.
+Git tells it by the time of the index; a copy of it with a time of its own
+said that nothing had changed."
+  (strata-commit-test--in
+    (let ((file (concat root "gone.txt")) (index (concat root ".git/index"))
+          (then (time-subtract nil 100)))
+      (set-file-times file then)
+      (strata-backend-test--git root "add" ".")
+      (write-region "y\n" nil file nil 'silent)
+      (set-file-times file then)
+      ;; The time a change of the file's state can't be set: git is told not to look.
+      (strata-backend-test--git root "config" "core.trustctime" "false")
+      (set-file-times index then)
+      (should (equal "y\n" (strata-commit--git root nil nil "show"
+                                               (concat (strata-commit-tree root) ":gone.txt")))))))
+
 (ert-deftest strata/commit-any-order ()
   "However the pieces are sorted, all commits together give the files as they are."
   (random "strata commit")
