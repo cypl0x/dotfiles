@@ -1467,6 +1467,26 @@ again and left out, one that is wanted now is not asked for twice."
   (horizon-views-test--with
     ;; Horizon has an icon of its own, and every view one of the library.
     (should (assoc "horizon" horizon-icon-library))
+    ;; Its own moves in a way of its own: it stands as drawn, then the sun
+    ;; comes up from under the line and the rays grow.  Every frame is a
+    ;; drawing as good as one the model may send.
+    (let* ((drawn (nth 3 (assoc "horizon" horizon-icon-library)))
+           (frames (horizon-icon--bodies '(:name "horizon"))))
+      (should (equal drawn (car frames)))
+      (should (> (length frames) 12))
+      (should-not (cl-some #'horizon-icon--frame-problem frames))
+      (should-not (string-search "M12 7.500v" (nth 1 frames)))
+      (should (string-search "M12 7.500v-2.000" (nth 12 frames)))
+      ;; Another one of the library moves by its move, as before.
+      (should (= 4 (length (horizon-icon--bodies '(:name "star" :move pulse))))))
+    ;; When icons move is the learner's to say, before what a view asked.
+    (should (eq 'hover (horizon-icon-moving nil)))
+    (should (eq 'always (horizon-icon-moving 'always)))
+    (horizon-set-pref :icons-moving 'never)
+    (should (eq 'never (horizon-icon-moving 'always)))
+    (horizon-set-pref :icons-moving 'always)
+    (should (eq 'always (horizon-icon-moving 'hover)))
+    (horizon-set-pref :icons-moving nil)
     (dolist (place horizon-places)
       (should (assoc (nth 1 place) horizon-icon-library))
       (should (commandp (car place))))

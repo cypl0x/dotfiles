@@ -382,6 +382,10 @@ alters one in your words; the one before is kept.  Every mascot that was
 ever drawn can be worn again: =M-x horizon-mascot-back= shows each in its
 three moods while you choose.  The settings have a button for each.
 
+Icons move while the mouse or the keyboard is on them.  "Icons" in the
+settings lets them move all the time (the sun of Horizon's own icon then
+keeps coming up) or never.
+
 * Where things lie
 
 "Horizon itself" (=SPC L ?=) shows the directories with what is in them

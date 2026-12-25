@@ -22,7 +22,9 @@
 ;;
 ;; An icon moves while the mouse is on it: through its frames when it has
 ;; several, else by its :move (spin, wiggle, pulse, bounce), which makes the
-;; frames from the one drawing.
+;; frames from the one drawing.  The learner can have all of them move all
+;; the time, or none ever (`horizon-icon-moving').  Horizon's own icon has
+;; frames of its own: the sun comes up.
 ;;
 ;; The part `icon' shows one anywhere in a view; `card' takes one in its
 ;; title.
@@ -33,6 +35,8 @@
 (require 'subr-x)
 (require 'horizon-ui-draw)
 (require 'horizon-ui-figure)
+
+(declare-function horizon-pref "horizon-learner")
 
 ;;;; The library
 
@@ -223,10 +227,49 @@ stands in without one.")
 
 ;;;; Showing one
 
+(defun horizon-icon--sunrise (body)
+  "The frames of Horizon's own icon: BODY, then the sun coming up to it.
+The first is BODY, which is what stands while nothing moves.  Then the sun
+is under the line and comes up, its rays grow, and it rests a while with
+the rays breathing before it begins again."
+  (cl-flet ((frame (below rays)
+              ;; The sun is a circle of 5.5 around a point BELOW the line at
+              ;; 15.5; what is over the line is the arc on the chord there.
+              (let ((half (sqrt (max 0.0 (- (* 5.5 5.5) (* below below))))))
+                (concat
+                 (format "<path stroke=\"accent\" fill=\"soft\" d=\"M%.3f 15.500a5.500 5.500 0 0 1 %.3f 0z\"/>"
+                         (- 12 half) (* 2 half))
+                 (if (> rays 0)
+                     (let ((slant (* 0.7 rays)))
+                       (format "<path stroke=\"accent\" d=\"M12 7.500v%.3f M6.700 10.200l%.3f %.3f M17.300 10.200l%.3f %.3f\"/>"
+                               (- rays) (- slant) (- slant) slant (- slant)))
+                   "")
+                 "<path d=\"M2.500 15.500h19 M6 18.500h12 M9.500 21.500h5\"/>"))))
+    (append (list body)
+            (mapcar (lambda (below) (frame below 0)) '(5.0 4.3 3.5 2.7 1.9 1.1 0.4 0))
+            (mapcar (lambda (rays) (frame 0 rays)) '(0.6 1.2 1.7 2.0))
+            (mapcar (lambda (rays) (frame 0 rays)) '(2.3 2.5 2.3 2.0 1.8 2.0 2.3 2.5 2.3 2.0)))))
+
+(defconst horizon-icon-library-frames '(("horizon" . horizon-icon--sunrise))
+  "Icons of the library that move in a way of their own: NAME and a function.
+The function is given the icon's drawing and returns its frames, the first
+of them the drawing itself.")
+
+(defun horizon-icon-moving (asked)
+  "When an icon moves that was ASKED to move `hover', `always' or `never'.
+The learner's word in the settings goes before what a view asked for."
+  (pcase (and (fboundp 'horizon-pref) (horizon-pref :icons-moving))
+    ('never 'never)
+    ('always 'always)
+    (_ (or asked 'hover))))
+
 (defun horizon-icon--bodies (icon)
   "The frames ICON goes through while it moves, each the inside of a picture."
   (let* ((entry (assoc (plist-get icon :name) horizon-icon-library))
+         (own (and entry (not (plist-get icon :frames))
+                   (cdr (assoc (car entry) horizon-icon-library-frames))))
          (frames (or (cl-remove-if #'horizon-icon--frame-problem (plist-get icon :frames))
+                     (and own (funcall own (nth 3 entry)))
                      (and entry (list (nth 3 entry)))
                      (list (nth 3 (assoc "star" horizon-icon-library)))))
          (move (or (plist-get icon :move) (and entry (not (plist-get icon :frames)) (nth 1 entry)) 'none))
@@ -279,7 +322,7 @@ place takes: :act, :title, :info, :does, :menu."
   (when (horizon-ui--graphical-p context)
     (let* ((size (max 12 (min 256 (or (plist-get plist :size) (cdr (horizon-ui--cell))))))
            (sub (or (plist-get plist :sub) "icon"))
-           (moving (or (plist-get plist :moving) 'hover))
+           (moving (horizon-icon-moving (plist-get plist :moving)))
            (accent (horizon-icon--accent icon))
            (bodies (horizon-icon--bodies icon))
            (area (horizon-ui-spot context node :sub sub :skip (not (plist-get plist :act))
