@@ -121,6 +121,21 @@ Written at its very end it might belong to what follows: that is told."
     (should (equal text (plist-get (strata-weave text steps '(0 1)) :text)))
     (should (equal "" (plist-get (strata-weave "" '((:pos 1 :del "" :ins "a")) '(0)) :text)))))
 
+(ert-deftest strata/weave-long ()
+  "In a long text only the part touched is woven; the result is the same."
+  (let* ((lines (cl-loop for i below 3000 collect (format "line number %d\n" i)))
+         (text (apply #'concat lines))
+         (at (string-search "line number 1500\n" text))
+         (steps (list (list :pos (1+ at) :del "line number 1500\n" :ins "")
+                      (list :pos (+ 1 at (length "line number 1501\n")) :del "" :ins "line number 1500\n")
+                      (list :pos (+ at (* 2 (length "line number 1500\n"))) :del "" :ins " mine"))))
+    (cl-destructuring-bind (front . end) (strata-weave--untouched text steps)
+      (should (> (+ front end) (* 0.9 (length text)))))
+    (should (equal (strata-weave--all text steps '(0 1) '((0 1) (2)))
+                   (strata-weave text steps '(0 1) :groups '((0 1) (2)))))
+    (should (equal (string-replace "number 1500\n" "number 1500 mine\n" text)
+                   (plist-get (strata-weave text steps '(0 1) :groups '((0 1) (2))) :text)))))
+
 (ert-deftest strata/weave-anything ()
   "Sections moved and lines written at random: right, or told, and complete."
   (random "strata weave")

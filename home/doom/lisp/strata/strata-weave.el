@@ -335,6 +335,19 @@ Return a vector: for each character's number the one it had before."
 
 ;;;; Taking back
 
+(defun strata-weave--untouched (text steps)
+  "How much of TEXT at its beginning and end no step of STEPS comes near.
+Return (BEGINNING . END), in characters; some lines beside are left."
+  (let* ((size (length text)) (front size) (back size))
+    (dolist (step steps)
+      (let ((at (1- (plist-get step :pos))) (del (length (plist-get step :del))))
+        (setq front (min front at) back (min back (- size at del)))
+        (cl-incf size (- (length (plist-get step :ins)) del))))
+    (setq front (max 0 (- front 500)) back (max 0 (- back 500)))
+    (while (and (> front 0) (/= ?\n (aref text (1- front)))) (cl-decf front))
+    (while (and (> back 0) (/= ?\n (aref text (- (length text) back 1)))) (cl-decf back))
+    (cons front back)))
+
 (cl-defun strata-weave (text steps back &key groups)
   "TEXT after STEPS (a list), but without those numbers in the list BACK.
 Steps are numbered from 0.  GROUPS are lists of numbers: what was done in
@@ -347,6 +360,25 @@ Return a plist:
          they are because others had rewritten them
 :unsure  the same, text of others whose place had to be chosen: what it
          was written between does not stand together any more"
+  (pcase-let ((`(,front . ,end) (strata-weave--untouched text steps)))
+    ;; What nobody touched is long and makes everything slow: not woven.
+    (if (< (+ front end) 5000) (strata-weave--all text steps back groups)
+      (let* ((result (strata-weave--all
+                      (substring text front (- (length text) end))
+                      (mapcar (lambda (step)
+                                (list :pos (- (plist-get step :pos) front)
+                                      :del (plist-get step :del) :ins (plist-get step :ins)))
+                              steps)
+                      back groups))
+             (before (substring text 0 front)) (after (substring text (- (length text) end))))
+        (cl-flet ((moved (spots) (mapcar (lambda (spot) (cons (+ front (car spot)) (cdr spot))) spots)))
+          (list :text (concat before (plist-get result :text) after)
+                :now (concat before (plist-get result :now) after)
+                :kept (moved (plist-get result :kept))
+                :unsure (moved (plist-get result :unsure))))))))
+
+(defun strata-weave--all (text steps back groups)
+  "Do what `strata-weave' says for TEXT, STEPS, BACK and GROUPS."
   (let* ((weave (strata-weave--make :deleted (make-hash-table) :inserted (make-hash-table)))
          (total (length steps)) (gone (make-bool-vector (1+ total) nil))
          (head (strata-piece--make :id -1 :len 0 :by -1)) (strata-weave--texts nil))
