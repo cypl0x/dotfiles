@@ -142,8 +142,7 @@ was done at the same time stands side by side.
   leads from a turn that took something back to what it took.
 
 The card under the mouse, and the chosen one, show what can be done as
-buttons, each with its key.  A double click goes to the place, the right
-mouse button offers everything.  In a terminal the same is shown as text.
+buttons, each with its key.  In a terminal the same is shown as text.
 
 All keys of the list work here too, and these:
 
@@ -166,8 +165,27 @@ All keys of the list work here too, and these:
   author, model, command or file.
 - strata-timeline-filter (f) :: Choose whose turns are shown.
 - strata-timeline-zoom (z) :: Change between cards and one line for each.
+- strata-timeline-larger (C-+), strata-timeline-smaller (C--) :: Larger or
+  smaller cards; the smallest are one line for each turn.
 - strata-timeline-to-list (L) :: Back to the plain list; =T= does the same.
 - strata-list-timeline (T) :: In the list: show the timeline.
+
+** The mouse
+
+The echo area says what is under the mouse and what a click there does: a
+card, a button, a pause, a name in the legend, a moment in the strip above, a
+line of the list, and the coloured places in the text.
+
+- left :: Choose a card and show its change; on a button: do it; on a name:
+  hide or show that author; on the strip: go to that moment.
+- left, twice :: Go to the place in the document.
+- left, dragged over the strip :: Run through the time.
+- middle :: Mark a card or a line, to take back several; on a name: show only
+  that author, or all again.
+- right :: A menu for the card, the line or the name; beside them, one for
+  the whole timeline.
+- wheel with Ctrl, or two fingers moved apart :: Larger or smaller.
+- the buttons for back and forward :: The same author's turn before or after.
 
 * The past
 

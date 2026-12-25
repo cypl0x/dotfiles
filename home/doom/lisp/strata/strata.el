@@ -90,8 +90,12 @@
         (substitute-command-keys
          " \\<strata-list-mode-map>\\[strata-take-back] take back  \\[strata-take-back-place] this place  \\[strata-take-back-section] this section  \\[strata-next-place]/\\[strata-previous-place] places  \\[strata-mark] mark  \\[strata-as-it-was] then  \\[strata-diff] diff  \\[strata-everywhere] everywhere  \\[strata-versions] versions  \\[strata-list-commit] commit  \\[strata-help] help  \\[strata-quit] close"))
   (hl-line-mode)
+  (require 'strata-mouse)
   (add-hook 'post-command-hook #'strata--moved nil t)
   (add-hook 'kill-buffer-hook #'strata--clear nil t))
+
+(defface strata-under-mouse '((t :inherit region))
+  "The line of the list the mouse is over." :group 'strata)
 
 (defun strata--name (who)
   "What to call the author WHO."
@@ -152,7 +156,9 @@
                 (propertize (truncate-string-to-width what 22 nil ?\s t) 'face 'shadow) "  " sample)))
     (when taken (setq line (propertize line 'face 'shadow)))
     (propertize (concat (if (memq turn strata--marked) (propertize "*" 'face 'warning) " ") line "\n")
-                'strata-turn turn)))
+                'strata-turn turn 'help-echo #'strata-mouse-help-line
+                ;; A new list for each: lines with the same one light up together.
+                'mouse-face (list 'strata-under-mouse))))
 
 (defun strata--document (&optional buffer)
   "The document of BUFFER or the target."
@@ -274,10 +280,12 @@ With a prefix argument EVERYWHERE, the turns in all documents."
       (goto-char at)
       (delete-char 1)
       (insert (propertize (if (memq turn strata--marked) "*" " ")
-                          'face 'warning 'strata-turn turn)))
+                          'face 'warning 'strata-turn turn 'mouse-face (get-text-property (point) 'mouse-face)
+                          'help-echo #'strata-mouse-help-line)))
     (forward-line 1)))
 
 (declare-function info "info" (&optional file-or-node buffer))
+(autoload 'strata-mouse-help-line "strata-mouse")
 
 ;;;###autoload
 (defun strata-info ()
@@ -361,7 +369,8 @@ A plist: :differences, :stays (places in the buffer) and :takes."
   (strata--clear)
   (add-hook 'window-configuration-change-hook #'strata--out-of-sight)
   (let* ((differences (plist-get computed :differences)) overlays
-         (gone (mapcar #'cadr differences)) (back (mapcar #'caddr differences)))
+         (gone (mapcar #'cadr differences)) (back (mapcar #'caddr differences))
+         (whose (strata--whose turns)))
     (with-current-buffer buffer
       (save-restriction
         (widen)
@@ -376,17 +385,28 @@ A plist: :differences, :stays (places in the buffer) and :takes."
                  'face (cond ((equal del "") nil)
                              ((strata--moved-p del back) 'strata-moved-away)
                              (t 'strata-gone))
+                 'help-echo (if (strata--moved-p del back) (concat whose " moved this here; taking it back moves it to where it was")
+                              (concat whose " wrote this; taking it back removes it"))
                  'before-string
                  (and (not (equal ins ""))
                       (propertize (if (< (length ins) 3000) ins
                                     (concat (substring ins 0 3000) "…\n"))
                                   'face (if (strata--moved-p ins gone) 'strata-moved
-                                          'strata-back)))))
+                                          'strata-back)
+                                  'help-echo (if (strata--moved-p ins gone) (concat whose " moved this away; taking it back brings it here")
+                                               (concat whose " removed this; taking it back puts it here again"))))))
           (pcase-dolist (`(,pos . ,len) (plist-get computed :stays))
-            (add (min pos (point-max)) (+ pos len) 'face 'strata-stays)))))
+            (add (min pos (point-max)) (+ pos len) 'face 'strata-stays
+                 'help-echo (concat "Others wrote here after " whose "; this stays as it is"))))))
     (setq strata--shown (append (list :turns turns :buffer buffer :overlays overlays :at 0) computed)))
   (strata--to-place 0)
   (strata--tell))
+
+(defun strata--whose (turns)
+  "Whose TURNS these are and when, for the help of the preview."
+  (let ((who (strata-turn-who (car turns))))
+    (if (cdr turns) "These turns"
+      (format "%s (%s)" (strata--name who) (format-time-string "%F %H:%M" (/ (strata-turn-end (car turns)) 1000))))))
 
 (defun strata--tell ()
   "Say what the preview shows."

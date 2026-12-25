@@ -77,6 +77,57 @@ Its buffer is bound to `document'."
       (strata-timeline--toggle 'user)
       (should (= all (length strata--turns))))))
 
+(ert-deftest strata/mouse-says-what-is-there ()
+  "Cards, buttons, authors, pauses and lines say what they are, in one line."
+  (strata-timeline-test--in
+    (let ((one (cl-find "One" strata--turns :test #'equal :key (lambda (turn) (plist-get (strata-turn-who turn) :name)))))
+      (cl-letf (((symbol-function 'frame-width) (lambda (&rest _) 200)))
+        (let ((text (strata-mouse--about-card one)))
+          (dolist (part '("One" "Opus 5.6" "version 2.1" "in 2 edits" "§ Top" "right: menu")) (should (string-search part text)))
+          (should-not (string-search "\n" text)))
+        (let ((text (strata-mouse--about-button 'strata-timeline-restore one)))
+          (dolist (part '("Restore" "M-x strata-timeline-restore" "click or r")) (should (string-search part text))))
+        (should (string-search "claude-opus-5-6" (strata-mouse--about-author (strata-timeline--key one))))
+        (should (string-search "without an edit" (strata-mouse--about-gap (cl-find-if (lambda (row) (and (plist-get row :gap) (not (plist-get row :day)))) strata-timeline--rows))))
+        (strata-timeline--to-turn one)
+        (strata-timeline-take-back)
+        (strata-timeline--to-turn (cl-find-if (lambda (turn) (equal (strata-turn-begin turn) (strata-turn-begin one))) strata--turns))
+        (let ((turn (strata--turn)))
+          (should (string-search "taken back" (strata-mouse--about-card turn)))
+          (should (string-search "Bring back" (strata-mouse--about-button 'strata-timeline-take-back turn)))))
+      ;; However narrow, it stays one line that fits.
+      (cl-letf (((symbol-function 'frame-width) (lambda (&rest _) 100)))
+        (should (<= (string-width (strata-mouse--about-card one)) 100)))
+      (with-current-buffer document
+        (strata)
+        (should (string-search "right: menu" (strata-mouse-help-line nil (current-buffer) (point))))
+        (should (eq #'strata-mouse-list-menu (lookup-key strata-list-mode-map [down-mouse-3])))
+        (strata-quit)))))
+
+(ert-deftest strata/timeline-sizes ()
+  "Zooming goes through all sizes and stops at both ends."
+  (strata-timeline-test--in
+    (should-error (dotimes (_ 9) (strata-timeline-smaller)) :type 'user-error)
+    (should strata-timeline--compact)
+    (let ((small (strata-timeline--font-size)))
+      (should-error (dotimes (_ 9) (strata-timeline-larger)) :type 'user-error)
+      (should-not strata-timeline--compact)
+      (should (> (strata-timeline--font-size) small)))
+    (strata-timeline-zoom)
+    (should (= 1.0 strata-timeline--factor))))
+
+(ert-deftest strata/timeline-only-one ()
+  "Only one author is shown, then all again."
+  (strata-timeline-test--in
+    (let ((all (length strata--turns)))
+      (strata-mouse--only 'user)
+      (should (cl-notany #'strata-timeline--agent-p strata--turns))
+      (strata-mouse--only 'user)
+      (should (= all (length strata--turns)))
+      (strata-timeline-search "haiku")
+      (strata-mouse-all)
+      (should (= all (length strata--turns))))))
+
 (ert-deftest strata/timeline-colours ()
   "The colours are ones SVG knows, in the dark and in the light."
   (dolist (dark '(t nil))
@@ -103,8 +154,8 @@ Its buffer is bound to `document'."
     (dolist (map (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map strata-view-mode-map))
       (map-keymap (lambda (_ command)
                     (when (and (symbolp command) (string-prefix-p "strata-" (symbol-name command))
-                               (not (memq command '(strata-timeline-hover strata-timeline-menu strata-timeline-click
-                                                    strata-timeline-click-go strata-timeline-head-click))))
+                               (not (string-prefix-p "strata-mouse-" (symbol-name command)))
+                               (not (memq command '(strata-timeline-click strata-timeline-click-go))))
                       (ert-info ((format "%s has a key" command)) (should (assq command told)))))
                   map))
     (mapatoms (lambda (symbol)

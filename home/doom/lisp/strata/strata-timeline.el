@@ -17,8 +17,7 @@
 ;;
 ;; The card under the mouse, and the chosen one, show what can be done with
 ;; them as buttons, each with its key.  Above is the activity of the whole
-;; time, a click there goes to that moment; a click on a name in the legend
-;; hides or shows that author.
+;; time and the legend.  What the mouse does and says is in strata-mouse.el.
 ;;
 ;; All keys of the list of turns (strata.el) work here too.  In a terminal
 ;; the same is shown as text.
@@ -69,6 +68,9 @@ seconds; nil: there is no such button."
 (defvar-local strata-timeline--compact nil "Non-nil: one line for each turn.")
 (defvar-local strata-timeline--hover nil "What the mouse is on: (LINE . SIDE), or nil.")
 (defvar-local strata-timeline--size nil "The font's size, asked for once: that is slow.")
+(defconst strata-timeline--sizes '((t . 0.85) (t . 1.0) (nil . 0.85) (nil . 1.0) (nil . 1.2) (nil . 1.45) (nil . 1.75))
+  "What one can zoom through: (ONE-LINE-EACH . FACTOR of the font's size).")
+(defvar-local strata-timeline--factor 1.0 "The factor in use, of `strata-timeline--sizes'.")
 (defvar-local strata-timeline--button nil "The button the mouse is on, or nil.")
 (defvar-local strata-timeline--chosen nil "The chosen card's (LINE . SIDE).")
 (defvar-local strata-timeline--all nil "All turns, also hidden ones.")
@@ -320,9 +322,13 @@ row's own; :links the taking back that begins, passes and ends here."
 
 (defun strata-timeline--advance ()
   "The width of a letter of the default font, in font sizes."
-  (/ (float (frame-char-width)) (strata-timeline--font-size)))
+  (/ (float (frame-char-width)) (strata-timeline--base-size)))
 
 (defun strata-timeline--font-size ()
+  "The size of the letters on the cards in pixels."
+  (* strata-timeline--factor (strata-timeline--base-size)))
+
+(defun strata-timeline--base-size ()
   "The size of the default font in pixels."
   (or strata-timeline--size
       (setq strata-timeline--size
@@ -464,12 +470,12 @@ NUMBER is the lane.  Return (SVG . AREAS)."
                                       (face-foreground 'success nil t) text))))
       (when (and state (not strata-timeline--compact))
         (let ((bx left) (by (+ at (* 3.35 size))) (bh (* 1.3 size)))
-          (pcase-dolist (`(,command ,key ,label ,help) (strata-timeline--buttons-for turn))
+          (pcase-dolist (`(,command ,key ,label . ,_) (strata-timeline--buttons-for turn))
             (let* ((label (if (and (or taken (gethash turn strata-timeline--took)) (eq command 'strata-timeline-take-back))
                               "Bring back" label))
                    (key-width (wide key small)) (bw (+ key-width (wide label small) (* 1.3 size))))
               (when (> (+ bx bw) (+ left inner))
-                ;; Too narrow: the key alone, its help says the rest.
+                ;; Too narrow: the key alone, the echo area says the rest.
                 (setq label "" bw (+ key-width (* 0.8 size))))
               (when (<= (+ bx bw) (+ left inner 2))
                 (let ((under (and (eq state 'hover) (eq strata-timeline--button (intern (format "strata-button-%s" command))))))
@@ -479,7 +485,7 @@ NUMBER is the lane.  Return (SVG . AREAS)."
                 (add (strata-timeline--text (+ bx key-width (* 0.8 size)) (+ by (* 0.92 size)) small front label))
                 (push (list (cons 'rect (cons (cons (round bx) (round by)) (cons (round (+ bx bw)) (round (+ by bh)))))
                             (intern (format "strata-button-%s" command))
-                            (list 'pointer 'hand 'help-echo (format "%s: %s" key help)))
+                            '(pointer hand))
                       areas)
                 (cl-incf bx (+ bw (* 0.4 size))))))))
       ;; The node, over the lane.
@@ -489,10 +495,7 @@ NUMBER is the lane.  Return (SVG . AREAS)."
             (nconc (nreverse areas)
                    (list (list (cons 'rect (cons (cons (round x) y) (cons (round (+ x width)) (+ y h))))
                                (if right 'strata-card-right 'strata-card-left)
-                               (list 'pointer 'hand 'help-echo
-                                     (concat (strata--name who) (and model (format ", %s" (plist-get who :model)))
-                                             (and (plist-get who :version) (format ", version %s" (plist-get who :version)))
-                                             "\n" (truncate-string-to-width sample 300 nil nil "…"))))))))))
+                               '(pointer hand))))))))
 
 (defun strata-timeline--image (svg width height &optional map)
   "The image of SVG, WIDTH by HEIGHT, with the areas MAP."
@@ -586,7 +589,7 @@ Long pauses are cut short: else a night would take most of the room."
 
 (defun strata-timeline--head-image ()
   "Draw the head and note in `strata-timeline--head' what is where."
-  (let* ((width strata-timeline--width) (size (float (strata-timeline--font-size))) (small (* 0.82 size))
+  (let* ((width strata-timeline--width) (size (float (strata-timeline--base-size))) (small (* 0.82 size))
          (back (face-background 'default nil t)) (front (face-foreground 'default nil t))
          (half (* 1.35 size)) (base (+ 4 half)) (left (* 0.8 size)) (room (- width left left))
          (spots (strata-timeline--spots)) (advance (strata-timeline--advance))
@@ -650,22 +653,6 @@ Long pauses are cut short: else a night would take most of the room."
                                        'face (list :foreground colour :strike-through (and (member key strata-timeline--hidden) t)))))
                        strata-timeline--agents "  ")))))
 
-(defun strata-timeline-head-click (event)
-  "Go to the moment clicked on, or hide or show the author; EVENT is the click."
-  (interactive "e" strata-timeline-mode)
-  (select-window (posn-window (event-start event)))
-  (pcase-let ((`(,x . ,y) (posn-object-x-y (event-start event))))
-    (when (and x strata-timeline--head)
-      (if (> y (plist-get strata-timeline--head :split))
-          (when-let* ((chip (cl-find-if (lambda (chip) (and (<= (nth 0 chip) x (nth 2 chip)) (<= (nth 1 chip) y (nth 3 chip))))
-                                        (plist-get strata-timeline--head :chips))))
-            (strata-timeline--toggle (nth 4 chip)))
-        (let* ((part (/ (- x (plist-get strata-timeline--head :left)) (float (plist-get strata-timeline--head :room))))
-               (spots (cl-remove-if-not (lambda (spot) (strata-timeline--shown-p (cdr spot))) (plist-get strata-timeline--head :spots))))
-          (when spots
-            (strata-timeline--to-turn
-             (cdr (cl-reduce (lambda (a b) (if (< (abs (- (car a) part)) (abs (- (car b) part))) a b)) spots)))))))))
-
 ;;;; The buffer
 
 (defvar strata-timeline-mode-map
@@ -682,24 +669,18 @@ Long pauses are cut short: else a night would take most of the room."
                      ("P" . strata-timeline-play) ("z" . strata-timeline-zoom)
                      ("/" . strata-timeline-search) ("f" . strata-timeline-filter)
                      ("m" . strata-timeline-mark) ("L" . strata-timeline-to-list)
-                     ("<down-mouse-3>" . strata-timeline-menu) ("<mouse-3>" . ignore)
-                     ("<header-line> <mouse-1>" . strata-timeline-head-click)
-                     ("<mouse-movement>" . strata-timeline-hover)))
+                     ("C-=" . strata-timeline-larger) ("C-+" . strata-timeline-larger)
+                     ("C--" . strata-timeline-smaller)))
       (define-key map (kbd key) command))
     (dolist (area '(strata-card-left strata-card-right))
       (define-key map (vector area 'mouse-1) #'strata-timeline-click)
-      (define-key map (vector area 'double-mouse-1) #'strata-timeline-click-go)
-      (define-key map (vector area 'down-mouse-3) #'strata-timeline-menu)
-      (define-key map (vector area 'mouse-3) #'ignore)
-      (define-key map (vector area 'mouse-movement) #'strata-timeline-hover))
+      (define-key map (vector area 'double-mouse-1) #'strata-timeline-click-go))
     (dolist (button strata-timeline--buttons)
       (let ((area (intern (format "strata-button-%s" (car button)))))
-        (define-key map (vector area 'mouse-1) #'strata-timeline-press)
-        (define-key map (vector area 'down-mouse-3) #'strata-timeline-menu)
-        (define-key map (vector area 'mouse-3) #'ignore)
-        (define-key map (vector area 'mouse-movement) #'strata-timeline-hover)))
+        (define-key map (vector area 'mouse-1) #'strata-timeline-press)))
     map)
-  "Keys in the timeline, beside those of the list of turns.")
+  "Keys in the timeline, beside those of the list of turns.
+Those of the mouse are in strata-mouse.el.")
 
 (define-derived-mode strata-timeline-mode strata-list-mode "Timeline"
   "Who edited a document, along the time.  Yours to the left, agents to the right.
@@ -948,19 +929,6 @@ Long pauses are cut short: else a night would take most of the room."
                       (_ (if (< (or (car (posn-object-x-y posn)) 0) (/ strata-timeline--width 2)) :left :right)))))
           (and (or area (not (display-graphic-p))) (plist-get row side) (cons n side)))))))
 
-(defun strata-timeline-hover (event)
-  "Show the card under the mouse with its buttons; EVENT is the movement."
-  (interactive "e")
-  (let ((window (posn-window (event-start event))))
-    (when (and (windowp window) (with-current-buffer (window-buffer window) (derived-mode-p 'strata-timeline-mode)))
-      (with-current-buffer (window-buffer window)
-        (let* ((now (strata-timeline--under event)) (old strata-timeline--hover) (area (and now (posn-area (event-start event))))
-               (button (and area (string-prefix-p "strata-button-" (symbol-name area)) area)))
-          (unless (and (equal now old) (eq button strata-timeline--button))
-            (setq strata-timeline--hover now strata-timeline--button button)
-            (strata-timeline--redraw (car old) (car now)))))))
-  (setq this-command last-command))
-
 (defun strata-timeline-click (event)
   "Choose the card clicked on and show its change; EVENT is the click."
   (interactive "e")
@@ -984,26 +952,6 @@ Long pauses are cut short: else a night would take most of the room."
     (when (strata-timeline-click event)
       (strata--moved)
       (call-interactively command))))
-
-(defun strata-timeline-menu (event)
-  "Offer all that can be done with the card under EVENT."
-  (interactive "e")
-  (when (strata-timeline-click event)
-    (strata--moved)
-    (redisplay)
-    (let* ((turn (strata--turn))
-           (command (x-popup-menu
-                     event
-                     (list (strata--name (strata-turn-who turn))
-                           (cons "Turn"
-                                 (append (mapcar (lambda (button) (cons (format "%s  (%s)" (nth 2 button) (nth 1 button)) (car button)))
-                                                 (strata-timeline--buttons-for turn))
-                                         '(("--")
-                                           ("Take back all of this author since then  (U)" . strata-take-back-since)
-                                           ("Mark, to take back several  (m)" . strata-timeline-mark)
-                                           ("Only this author  (f)" . strata-timeline-only)
-                                           ("Play from here to now  (P)" . strata-timeline-play))))))))
-      (when command (call-interactively command)))))
 
 ;;;; What to show
 
@@ -1054,8 +1002,29 @@ Long pauses are cut short: else a night would take most of the room."
 (defun strata-timeline-zoom ()
   "Change between cards and one line for each turn."
   (interactive nil strata-timeline-mode)
-  (setq strata-timeline--compact (not strata-timeline--compact))
+  (setq strata-timeline--compact (not strata-timeline--compact) strata-timeline--factor 1.0)
   (strata-timeline--redraw-all)
+  (when (get-buffer-window) (recenter)))
+
+(defun strata-timeline--zoom-by (step)
+  "Go STEP sizes up or down; return nil if there is none."
+  (let* ((at (or (cl-position (cons strata-timeline--compact strata-timeline--factor) strata-timeline--sizes :test #'equal) 3))
+         (new (and (< -1 (+ at step) (length strata-timeline--sizes)) (nth (+ at step) strata-timeline--sizes))))
+    (when new
+      (setq strata-timeline--compact (car new) strata-timeline--factor (cdr new))
+      (strata-timeline--redraw-all)
+      t)))
+
+(defun strata-timeline-larger (&optional n)
+  "Make the cards larger by N sizes; from one line for each they become cards."
+  (interactive "p" strata-timeline-mode)
+  (unless (strata-timeline--zoom-by (or n 1)) (user-error "They don't get larger"))
+  (when (get-buffer-window) (recenter)))
+
+(defun strata-timeline-smaller (&optional n)
+  "Make the cards smaller by N sizes, down to one line for each."
+  (interactive "p" strata-timeline-mode)
+  (unless (strata-timeline--zoom-by (- (or n 1))) (user-error "They don't get smaller"))
   (when (get-buffer-window) (recenter)))
 
 (defun strata-timeline-mark ()
@@ -1208,4 +1177,5 @@ argument EVERYWHERE, those in all documents."
 (define-key strata-timeline-mode-map "T" #'strata-timeline-to-list)
 
 (provide 'strata-timeline)
+(require 'strata-mouse)
 ;;; strata-timeline.el ends here
