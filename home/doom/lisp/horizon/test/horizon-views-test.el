@@ -333,10 +333,101 @@
             (let ((course (car (horizon-courses))))
               ;; It is kept in the course file, and every lesson is composed with it.
               (should (equal (plist-get course :material) "The bed by the wall is 120 cm wide."))
-              (should (cl-every (lambda (request) (string-match-p "120 cm wide" (car request))) sent))
-              ;; Questions, plan, introduction, the one lesson.
-              (should (= 4 (length sent)))))
+              ;; The icon alone is drawn from what the course is, not from it.
+              (should (cl-every (lambda (request)
+                                  (or (eq (cdr request) horizon-author--icon-system)
+                                      (string-match-p "120 cm wide" (car request))))
+                                sent))
+              ;; Questions, plan, introduction, icon, the one lesson.
+              (should (= 5 (length sent)))))
         (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
+
+(ert-deftest horizon/a-course-has-an-icon ()
+  "A course wears an icon of the library until the model has drawn one;
+what is drawn is text in the course file and is refused when it is none."
+  ;; The library: more than the 25 asked for, every one fit to be shown.
+  (should (>= (length horizon-icon-library) 25))
+  (should (= (length horizon-icon-library) (length (delete-dups (horizon-icon-names)))))
+  (dolist (entry horizon-icon-library)
+    (should-not (horizon-icon-problems (list :name (car entry))))
+    (should-not (horizon-icon--frame-problem (nth 3 entry)))
+    (should (memq (nth 1 entry) horizon-icon-moves))
+    ;; It moves: more than one frame under the mouse.
+    (should (cdr (horizon-icon--bodies (list :name (car entry))))))
+  ;; One that suits the words, the same every time.
+  (should (equal "code" (plist-get (horizon-icon-for "Evil editing for code in Emacs") :name)))
+  (should (equal "note" (plist-get (horizon-icon-for "Harmony and melody on the piano") :name)))
+  (should (equal (horizon-icon-for "Zzz qqq") (horizon-icon-for "Zzz qqq")))
+  (should (assoc (plist-get (horizon-icon-for "Zzz qqq") :name) horizon-icon-library))
+  ;; What is no icon is said so.
+  (should (horizon-icon-problems '(:frames ("<circle cx=\"12\" cy=\"12\" r=\"9\" stroke=\"#ff0000\"/>"))))
+  (should (horizon-icon-problems '(:frames ("<text x=\"2\" y=\"12\">A</text>"))))
+  (should (horizon-icon-problems '(:frames ("<circle cx=\"12\""))))
+  (should (horizon-icon-problems '(:name "no-such-icon")))
+  (should (horizon-icon-problems '(:frames ("<path d=\"M2 2h20\"/>") :move jump)))
+  (should-not (horizon-icon-problems
+               '(:frames ("<circle cx=\"12\" cy=\"12\" r=\"9\" stroke=\"accent\" fill=\"soft\"/>")
+                 :move pulse :hue 3)))
+  (horizon-test--with-state
+    (let* ((good "{\"icon\": {\"frames\": [\"<circle cx='12' cy='12' r='8' stroke='accent'/><path d='M12 7v5l3 2'/>\"], \"move\": \"wiggle\", \"hue\": 4, \"text\": \"A raised bed\"}}")
+           (bad "{\"icon\": {\"frames\": [\"<circle cx='12' cy='12' r='8' stroke='red'/>\"], \"move\": \"wiggle\"}}")
+           (answers nil) (sent nil)
+           (horizon-author-function
+            (lambda (prompt _system callback)
+              (push prompt sent)
+              (funcall callback (pop answers) nil)))
+           (course (list :id "beds" :title "Beds for a small garden" :topic "garden beds"
+                         :summary "Two beds." :concepts '((:id "bed" :name "Bed"))
+                         :units '((:title "One" :lessons ((:id "l1" :title "A bed" :objective "Build one."
+                                                            :concepts ("bed")))))))
+           got)
+      (horizon-course-write course)
+      ;; Without one of its own: one of the library, by its words.
+      (should (equal "leaf" (plist-get (horizon-course-icon (horizon-course "beds")) :name)))
+      (should-not (plist-get (horizon-course "beds") :icon))
+      ;; A drawing with a colour of its own is sent back once, then taken.
+      (setq answers (list bad good))
+      (horizon-author-icon (horizon-course "beds") (lambda (now why) (setq got (or now why))) "with a spade")
+      (should (= 2 (length sent)))
+      (should (string-match-p "with a spade" (car (last sent))))
+      (should (string-match-p "has the colour red" (car sent)))
+      (should (equal "A raised bed" (plist-get (plist-get got :icon) :text)))
+      ;; It lies in the file as text and comes back from it.
+      (remhash (horizon-course-file course) horizon--course-cache)
+      (let ((icon (plist-get (horizon-course "beds") :icon)))
+        (should (equal 'wiggle (plist-get icon :move)))
+        (should (equal 4 (plist-get icon :hue)))
+        (should (string-match-p "stroke='accent'" (car (plist-get icon :frames))))
+        (should (equal icon (horizon-course-icon (horizon-course "beds"))))
+        ;; Its colours are the theme's, however the attribute was quoted.
+        (let ((svg (horizon-icon--svg (car (plist-get icon :frames)) 24 "#123456")))
+          (should (string-match-p "stroke=\"#123456\"" svg))
+          (should-not (string-match-p "accent" svg))))
+      (should (string-match-p ":icon" (with-temp-buffer
+                                         (insert-file-contents (horizon-course-file course))
+                                         (buffer-string))))
+      ;; One that cannot be shown twice is not kept: the course keeps its own.
+      (setq answers (list bad bad) got nil)
+      (horizon-author-icon (horizon-course "beds") (lambda (now why) (setq got (or now why))))
+      (should (stringp got))
+      (should (equal "A raised bed" (plist-get (plist-get (horizon-course "beds") :icon) :text)))
+      ;; The home view shows it before the title, and the view of the icons
+      ;; gives the course one of the library by a click.
+      (let ((horizon-ui-frontend 'graphical))
+        (unwind-protect
+            (progn
+              (horizon)
+              (with-current-buffer horizon-home-buffer
+                (should (cl-find-if (lambda (spot) (equal (plist-get (cdr spot) :act) '(emit icon "beds")))
+                                    horizon-ui--spots)))
+              (horizon-icons (horizon-course "beds"))
+              (with-current-buffer horizon-home-buffer
+                (should (string-match-p "hourglass" (buffer-string)))
+                (horizon-ui-run '(emit take "rocket")))
+              (should (equal '(:name "rocket" :hue 4) (plist-get (horizon-course "beds") :icon)))
+              (with-current-buffer horizon-home-buffer (horizon-ui-run '(emit hue 1)))
+              (should (equal 1 (plist-get (plist-get (horizon-course "beds") :icon) :hue))))
+          (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer)))))))
 
 (defconst horizon-views-test--introduction
   "{\"introduction\": {\"type\": \"stack\", \"children\": [{\"type\": \"text\", \"text\": \"A bed that gets water at noon loses half of it to the air before a root has seen it. The same bed watered at six in the morning needs a third less, and the leaves stay dry when the sun comes. That is the whole of this course in one picture: when and how much decide more than how often.\"}, {\"type\": \"heading\", \"level\": 2, \"text\": \"Where you will use it\"}, {\"type\": \"table\", \"columns\": [\"Who\", \"Does what\"], \"rows\": [[\"On a balcony\", \"keeps herbs alive over a hot week\"], [\"In an allotment\", \"plans the cans for a dry month\"]]}, {\"type\": \"flow\", \"title\": \"From the can to the root\", \"steps\": [{\"label\": \"Pour\"}, {\"label\": \"Seep\"}, {\"label\": \"Root\"}]}%s]}}"

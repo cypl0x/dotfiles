@@ -41,6 +41,7 @@
 (require 'horizon-ui-parts)
 (require 'horizon-ui-figure)
 (require 'horizon-ui-exercise)
+(require 'horizon-icon)
 
 (defvar horizon--course-cache (make-hash-table :test #'equal)
   "Courses read: a file to (MODIFIED . COURSE).")
@@ -83,6 +84,16 @@
   "Non-nil when LESSON has its steps, so it can be worked through."
   (and (plist-get lesson :steps) t))
 
+;;;; The icon
+
+(defun horizon-course-icon (course)
+  "The icon of COURSE, a plist: the one in its file, drawn for it or chosen.
+Without one, or with one that cannot be shown: the icon of the library
+that suits its title, topic and summary, the same every time."
+  (or (horizon-icon-checked (plist-get course :icon))
+      (horizon-icon-for (format "%s %s %s" (or (plist-get course :title) "")
+                                (or (plist-get course :topic) "") (or (plist-get course :summary) "")))))
+
 ;;;; Writing
 
 (defun horizon--print (data)
@@ -101,7 +112,7 @@
     (dolist (key '(:topic :summary :created :origin :tutor))
       (when-let* ((value (plist-get course key)))
         (insert (format "#+%s: %s\n" (substring (symbol-name key) 1) (horizon--one-line value)))))
-    (let ((more (cl-loop for key in '(:profile :concepts :asked :wishes :material)
+    (let ((more (cl-loop for key in '(:icon :profile :concepts :asked :wishes :material)
                          when (plist-get course key) append (list key (plist-get course key)))))
       (when more
         (insert "\n#+name: about\n#+begin_src lisp-data\n" (horizon--print more) "\n#+end_src\n")))
@@ -194,7 +205,7 @@
                      ;; Only what such a block is for: a file from
                      ;; someone else does not set where the course is kept.
                      (cl-loop for (key value) on data by #'cddr
-                              when (memq key '(:profile :concepts :asked :wishes :material :introduction
+                              when (memq key '(:icon :profile :concepts :asked :wishes :material :introduction
                                                :introduction-kind :introductions :reading))
                               do (setq course (plist-put course key value)))))))
            ((and lesson (looking-at "^#\\+begin_src emacs-lisp"))

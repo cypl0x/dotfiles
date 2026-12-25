@@ -77,8 +77,12 @@ state of CONTEXT.  DEFAULT when there is none or it goes wrong."
 ;;;; Lines and blocks
 
 (defun horizon-ui-width (string)
-  "How many columns STRING takes.  A picture says so itself."
-  (or (get-text-property 0 'horizon-ui-columns string) (string-width string)))
+  "How many columns STRING takes.  A picture in it says how many it takes."
+  (let ((width (string-width string)) (end (length string)) (at 0))
+    (while (setq at (text-property-not-all at end 'horizon-ui-columns nil string))
+      (setq width (+ width (1- (get-text-property at 'horizon-ui-columns string)))
+            at (1+ at)))
+    width))
 
 (defun horizon-ui-block-width (block)
   (if block (apply #'max (mapcar #'horizon-ui-width block)) 0))
@@ -120,10 +124,16 @@ state of CONTEXT.  DEFAULT when there is none or it goes wrong."
          (title (if (and title (not (string-empty-p title)))
                     (concat " " (truncate-string-to-width title (- inner 2) nil nil "…") " ")
                   ""))
+         ;; A picture in the title is wider than the one character it is.
+         (wide (+ (string-width title)
+                  (if-let* ((columns (and (not (string-empty-p title))
+                                          (get-text-property 1 'horizon-ui-columns title))))
+                      (1- columns)
+                    0)))
          (line (lambda (s) (propertize s 'face face))))
     (append
      (list (concat (funcall line "╭─") title
-                   (funcall line (concat (make-string (max 0 (- inner (string-width title))) ?─) "─╮"))))
+                   (funcall line (concat (make-string (max 0 (- inner wide)) ?─) "─╮"))))
      (mapcar (lambda (row)
                (concat (funcall line "│ ") (horizon-ui-pad row inner) (funcall line " │")))
              block)

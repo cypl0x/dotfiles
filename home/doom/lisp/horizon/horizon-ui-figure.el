@@ -57,9 +57,24 @@
     font-lock-constant-face font-lock-type-face warning)
   "The faces series take their colours from, in this order, always.")
 
+(defconst horizon-ui-series-spare-faces
+  '(error font-lock-builtin-face font-lock-variable-name-face success font-lock-doc-face)
+  "Faces a series takes its colour from when a theme gives two of
+`horizon-ui-series-faces' the same colour.")
+
 (defun horizon-ui-series-colour (n)
-  (horizon-ui-colour (nth (mod n (length horizon-ui-series-faces)) horizon-ui-series-faces)
-                     :foreground (nth (mod n 6) '("#3b6ea5" "#4f8a4f" "#a5673b" "#7a5fa5" "#3b9a9a" "#b8860b"))))
+  "The colour of series N, #rrggbb: six that differ, from the theme."
+  (let* ((fallback '("#3b6ea5" "#4f8a4f" "#a5673b" "#7a5fa5" "#3b9a9a" "#b8860b"))
+         (spare horizon-ui-series-spare-faces)
+         (colours nil))
+    (cl-loop for face in horizon-ui-series-faces for standby in fallback
+             do (let ((colour (horizon-ui-colour face :foreground standby)))
+                  ;; A theme may paint two of the faces alike: then another
+                  ;; face stands in, so two series never look the same.
+                  (while (and (member colour colours) spare)
+                    (setq colour (horizon-ui-colour (pop spare) :foreground standby)))
+                  (push colour colours)))
+    (nth (mod n 6) (nreverse colours))))
 
 (defun horizon-ui--tone-colour (tone)
   (if-let* ((face (horizon-ui-tone-face tone))) (horizon-ui-colour face)
@@ -766,8 +781,18 @@ together decide a third, or for a pattern over rows and columns."
 
 (defvar horizon-ui--animation nil "The timer that moves the drawings, while one is in sight.")
 
+(defvar horizon-ui--tick 0 "How often the timer of the drawings ran.")
+
+(defun horizon-ui-animate ()
+  "Let what has frames move from now on, while it is in sight.
+A line with the property `horizon-ui-frames', a list of images, shows one
+after the other, each for `horizon-ui-every' seconds (0.6 without)."
+  (unless (or horizon-ui--animation noninteractive)
+    (setq horizon-ui--animation (run-with-timer 0.1 0.1 #'horizon-ui--animate))))
+
 (defun horizon-ui--animate ()
   "Show the next frame of every moving drawing in sight; rest when there is none."
+  (cl-incf horizon-ui--tick)
   (let (found)
     (dolist (window (window-list-1 nil 'never 'visible))
       (with-current-buffer (window-buffer window)
@@ -778,11 +803,14 @@ together decide a third, or for a pattern over rows and columns."
                         (setq at (text-property-not-all at end 'horizon-ui-frames nil)))
               (let* ((frames (get-text-property at 'horizon-ui-frames))
                      (stop (or (next-single-property-change at 'horizon-ui-frames nil end) end))
-                     (n (mod (1+ (or (get-text-property at 'horizon-ui-frame) 0)) (length frames))))
+                     (n (mod (1+ (or (get-text-property at 'horizon-ui-frame) 0)) (length frames)))
+                     ;; The timer runs ten times a second; a frame stays its time.
+                     (ticks (max 1 (round (* 10 (or (get-text-property at 'horizon-ui-every) 0.6))))))
                 (setq found t)
-                (with-silent-modifications
-                  (put-text-property at stop 'horizon-ui-frame n)
-                  (put-text-property at stop 'display (nth n frames)))
+                (when (zerop (mod horizon-ui--tick ticks))
+                  (with-silent-modifications
+                    (put-text-property at stop 'horizon-ui-frame n)
+                    (put-text-property at stop 'display (nth n frames))))
                 (setq at stop)))
             (set-buffer-modified-p modified)))))
     (unless found
@@ -829,9 +857,9 @@ request if any; say in `text' what it shows, for who has no pictures."
                      (images (mapcar (lambda (line) (get-text-property 0 'display line)) lines))
                      (line (car lines)))
                 (when (and (cdr images) (numberp every) (> every 0))
-                  (setq line (propertize line 'horizon-ui-frames images 'horizon-ui-frame 0))
-                  (unless (or horizon-ui--animation noninteractive)
-                    (setq horizon-ui--animation (run-with-timer every every #'horizon-ui--animate))))
+                  (setq line (propertize line 'horizon-ui-frames images 'horizon-ui-frame 0
+                                         'horizon-ui-every every))
+                  (horizon-ui-animate))
                 (list line))))))
 
 (provide 'horizon-ui-figure)

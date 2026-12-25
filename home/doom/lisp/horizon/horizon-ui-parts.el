@@ -19,6 +19,8 @@
 
 (declare-function horizon-ui-held "horizon-ui-view")
 (declare-function horizon-ui-hold "horizon-ui-view")
+(declare-function horizon-icon-picture "horizon-icon")
+(declare-function horizon-icon-problems "horizon-icon")
 
 ;;;; Helpers
 
@@ -101,9 +103,10 @@ the index a label has in LABELS)."
   :draw (lambda (node context)
           (horizon-ui-draw-children node context (horizon-ui-prop node :gap 1))))
 
-(defconst horizon-ui-small-parts '(button badge link toggle keys)
-  "Parts that are a few words on one line: a row sets them one after the
-other and goes on in the next line, instead of giving each a column.")
+(defconst horizon-ui-small-parts '(button badge link toggle keys icon)
+  "Parts that are a few words or a small picture on one line.
+A row sets them one after the other and goes on in the next line, instead
+of giving each a column.")
 
 (defun horizon-ui--draw-flow (node context)
   "The children of NODE one after the other, in as many lines as it takes."
@@ -112,7 +115,7 @@ other and goes on in the next line, instead of giving each a column.")
     (dolist (child (horizon-ui-children node))
       (when-let* ((block (horizon-ui-draw child context))
                   (text (string-join block " "))
-                  (wide (string-width text)))
+                  (wide (horizon-ui-block-width block)))
         (when (and line (> (+ used gap wide) width))
           (push (string-join (nreverse line) (make-string gap ?\s)) lines)
           (push "" lines)
@@ -173,12 +176,27 @@ and keys are set one after the other instead, however many there are."
   :group layout :children nodes
   :props ((title string "Words in the top line of the frame." :live t)
           (tone (enum plain note tip warning good bad example insight question)
-                "What kind of thing it sets apart; gives the colour." :default plain))
+                "What kind of thing it sets apart; gives the colour." :default plain)
+          (icon (object (name string "An icon of the library; see the part icon.")
+                        (frames (list string) "The frames of one drawn here; see the part icon.")
+                        (move (enum none spin wiggle pulse bounce) "How it moves under the mouse.")
+                        (hue integer "Its own colour, 0 to 5.")
+                        (text string "What it shows, in words.")
+                        (action any "What a click on it does.")
+                        (does string "What a click on it does, in words."))
+                "A small picture before the title."))
   :draw (lambda (node context)
-          (let ((tone (horizon-ui-prop node :tone 'plain)))
+          (let* ((tone (horizon-ui-prop node :tone 'plain))
+                 (title (horizon-ui-value node :title context))
+                 (icon (horizon-ui-prop node :icon))
+                 (picture (and icon (fboundp 'horizon-icon-picture) (null (horizon-icon-problems icon))
+                               (horizon-icon-picture icon node context
+                                                     :act (plist-get icon :action)
+                                                     :does (plist-get icon :does)
+                                                     :title (or title "Icon")))))
             (horizon-ui-frame (horizon-ui-draw-children node (horizon-ui-narrower context 4) 1)
                               (plist-get context :width)
-                              (horizon-ui-value node :title context)
+                              (if picture (concat picture " " (or title "")) title)
                               (horizon-ui-tone-face tone)))))
 
 (horizon-ui-define tabs

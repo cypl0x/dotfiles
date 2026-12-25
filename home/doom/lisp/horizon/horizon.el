@@ -90,7 +90,9 @@ button that has all of them made at once, so that nothing waits later."
                (id (plist-get course :id))
                (busy (cdr (assoc id horizon--busy))))
     `(:type card :id ,(concat "course-" id)
-      :props (:title ,(plist-get course :title))
+      :props (:title ,(plist-get course :title)
+              :icon (,@(horizon-course-icon course) :action (emit icon ,id)
+                     :does "choose another, or have one drawn"))
       :children
       (,@(when (plist-get course :summary)
            `((:type text :props (:tone dim :text ,(plist-get course :summary)))))
@@ -103,6 +105,8 @@ button that has all of them made at once, so that nothing waits later."
                                      :tone good :action (emit lesson ,id ,(plist-get next :id))))))
          (:type button :props (:label "Introduction" :action (emit introduction ,id)
                                :info "Why it is worth it, where it is used, and the plan of the course"))
+         (:type button :props (:label "Icon" :action (emit icon ,id)
+                               :info "The picture the course is known by: have one drawn, or choose one"))
          (:type button :props (:label "Open the file" :action (emit file ,id)
                                :info "The course is an Org file you can read and change"))
          (:type button :props (:label "Give away" :action (emit export ,id)
@@ -197,6 +201,7 @@ A plist :request :topic :questions :material.")
     ('new (horizon-new-course (car arguments)))
     ('questions (horizon-resume-intake))
     ('introduction (horizon-introduction (horizon-course (car arguments))))
+    ('icon (horizon-icons (horizon-course (car arguments))))
     ('compose (horizon-compose-all (horizon-course (car arguments))))
     ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
@@ -553,6 +558,9 @@ Whoever writes a question tends to write the right option first."
            ;; What the course is for and where it leads, with its plan at
            ;; once; all its lessons are composed beside that, from now on.
            (horizon--write-introduction course nil how)
+           ;; Its icon is drawn beside all that; until then it wears one of
+           ;; the library.
+           (horizon--draw-icon course)
            (horizon-author-rest (or (horizon-course (plist-get course :id)) course)))))
      (plist-get intake :material))))
 
@@ -609,7 +617,9 @@ package as they are in this Emacs."
          (begun (> (car (horizon-course-progress course)) 0)))
     `(:type stack :id ,(concat "introduction-of-" id) :props (:gap 1)
       :children
-      ((:type heading :props (:text ,(plist-get course :title)))
+      ((:type icon :id ,(concat "icon-of-" id)
+        :props (,@(horizon-course-icon course) :size 64 :action (emit icons)))
+       (:type heading :props (:text ,(plist-get course :title)))
        ,@(when (plist-get course :summary)
            `((:type text :props (:tone dim :text ,(plist-get course :summary)))))
        ,@(horizon--composing-nodes course)
@@ -683,6 +693,7 @@ KEEP: it is there already and drawn again."
                              (horizon-course id)
                              (read-string "What should the introduction be like? ") 'here))
                      ('kinds (horizon-introduction-kinds (horizon-course id)))
+                     ('icons (horizon-icons (horizon-course id)))
                      ('as (horizon-introduction-show-as (horizon-course id) (car arguments)))
                      ('read (horizon--open-reading (nth (car arguments)
                                                         (plist-get (horizon-course id) :reading))))
@@ -814,6 +825,124 @@ There one chooses the way its introduction is written."
                                                       (horizon--introduction-show (horizon-course id))))))
            :menu #'horizon-ask-menu))
     (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))))
+
+;;;; The icon of a course
+
+(defvar horizon--icon-drawing nil "The ids of the courses whose icon is being drawn.")
+
+(defun horizon--icons-tree (course)
+  "The icon of COURSE and what it could be instead, as a view."
+  (let* ((id (plist-get course :id))
+         (icon (horizon-course-icon course))
+         (drawn (plist-get (plist-get course :icon) :frames))
+         (drawing (member id horizon--icon-drawing)))
+    `(:type stack :id ,(concat "icons-of-" id) :props (:gap 1)
+      :children
+      ((:type heading :props (:text ,(format "The icon of \"%s\"" (plist-get course :title))))
+       (:type columns :props (:weights (1 6))
+        :children
+        ((:type icon :id "icon-now" :props (,@icon :size 96 :moving always))
+         (:type stack
+          :children
+          ((:type text
+            :props (:text ,(cond (drawing "An icon is being drawn for this course…")
+                                 (drawn (format "Drawn for this course: %s."
+                                                (or (plist-get icon :text) "an icon of its own")))
+                                 ((plist-get course :icon)
+                                  (format "From the library: %s." (plist-get icon :name)))
+                                 (t (format "From the library, until one is drawn: %s."
+                                            (plist-get icon :name))))))
+           (:type text
+            :props (:tone dim
+                    :text "The course is known by it on the home view and over its introduction. It lies in the course file as text, a few lines of SVG, and takes its colours from your theme."))
+           (:type row :children
+            ((:type button
+              :props (:label ,(if drawn "Have another drawn" "Have one drawn") :tone good :action (emit draw)
+                      :info "The model draws an icon for this very topic"))
+             (:type button
+              :props (:label "Draw it my way…" :action (emit wish)
+                      :info "Say what it should show or how it should look"))
+             (:type button :props (:label "Back" :tone plain :action (emit back)))))))))
+       (:type heading :props (:level 2 :text "Its colour"))
+       (:type row :props (:gap 1)
+        :children
+        ,(mapcar (lambda (hue)
+                   `(:type icon :id ,(format "hue-%d" hue)
+                     :props (,@(plist-put (copy-sequence icon) :hue hue) :size 40 :action (emit hue ,hue)
+                             :text ,(format "Colour %d of your theme%s" (1+ hue)
+                                            (if (eql hue (plist-get icon :hue)) ", the one it has" "")))))
+                 (number-sequence 0 5)))
+       (:type heading :props (:level 2 :text "The library"))
+       (:type text
+        :props (:tone dim
+                :text "Icons that come with Horizon, for a course that has none of its own or should have a plain one. A click gives it to the course; the mouse on it shows how it moves."))
+       ,@(cl-loop for names on (horizon-icon-names) by (lambda (list) (nthcdr 5 list))
+                  collect
+                  `(:type row :props (:gap 1)
+                    :children
+                    ,(mapcar (lambda (name)
+                               `(:type icon :id ,(concat "take-" name)
+                                 :props (:name ,name :hue ,(plist-get icon :hue) :size 40
+                                         :text ,name :label ,(format "%-11s" name)
+                                         :marked ,(and (not drawn) (equal name (plist-get icon :name)) t)
+                                         :action (emit take ,name))))
+                             (cl-subseq names 0 (min 5 (length names))))))))))
+
+(defun horizon--icons-shown-p (id)
+  "Non-nil when the home buffer shows the icons of the course ID."
+  (when-let* ((buffer (get-buffer horizon-home-buffer)))
+    (equal (plist-get (buffer-local-value 'horizon-ui--tree buffer) :id) (concat "icons-of-" id))))
+
+;;;###autoload
+(defun horizon-icons (course)
+  "Show the icon of COURSE, and what it could be instead.
+There the model draws one for the topic, or one of the library is chosen."
+  (interactive (list (horizon--read-course "The icon of which course: ")))
+  (let ((id (plist-get course :id))
+        (keep (horizon--icons-shown-p (plist-get course :id))))
+    (cl-flet ((give (change)
+                (let ((now (horizon-course id)))
+                  (horizon-course-write (plist-put now :icon (funcall change (horizon-course-icon now))))
+                  (horizon-icons (horizon-course id)))))
+      (horizon--show
+       (horizon--icons-tree course)
+       (list :emit (lambda (name &rest arguments)
+                     (pcase name
+                       ('draw (horizon--draw-icon (horizon-course id)))
+                       ('wish (horizon--draw-icon (horizon-course id)
+                                                  (read-string "What should the icon show, or be like? ")))
+                       ('take (give (lambda (icon) (list :name (car arguments) :hue (plist-get icon :hue)))))
+                       ('hue (give (lambda (icon) (plist-put (copy-sequence icon) :hue (car arguments)))))
+                       ('back (horizon))))
+             :bar (lambda () (list (list "q" "back" #'horizon)))
+             :menu #'horizon-ask-menu)
+       keep))
+    (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))))
+
+(defun horizon--draw-icon (course &optional wish)
+  "Have the icon of COURSE drawn by the model, following WISH if there is one.
+What shows the course is drawn again when it is there."
+  (let ((id (plist-get course :id)))
+    (cl-flet ((again ()
+                (let ((now (horizon-course id)))
+                  (when now
+                    (when (horizon--icons-shown-p id)
+                      (let ((horizon--in-place (not (eq (current-buffer) (get-buffer horizon-home-buffer)))))
+                        (horizon-icons now)))
+                    (horizon--refresh-home)
+                    (horizon--refresh-introduction now)))))
+      (cl-pushnew id horizon--icon-drawing :test #'equal)
+      (again)
+      (horizon-author-icon
+       course
+       (lambda (now why)
+         (setq horizon--icon-drawing (delete id horizon--icon-drawing))
+         (again)
+         (if now (message "Horizon: \"%s\" has its icon: %s" (plist-get now :title)
+                          (or (plist-get (plist-get now :icon) :text) "drawn for it"))
+           (message "Horizon: no icon could be drawn for \"%s\" (%s); it keeps the one it has"
+                    (plist-get course :title) why)))
+       wish))))
 
 (defun horizon-introduction-as (course kind &optional wish)
   "Begin COURSE as KIND, a name from `horizon-introduction-kinds'.

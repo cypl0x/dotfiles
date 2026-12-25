@@ -472,6 +472,87 @@ the one written now is shown, the others stay in the course."
                               (t (funcall callback nil "the introduction could not be drawn"))))))))))))
       (horizon-author-ask prompt system #'accept))))
 
+;;;; The icon
+
+(defconst horizon-author--icon-system
+  (concat
+   "You draw the icon of a course in Horizon, a learning environment inside Emacs. The learner knows the course again by it among their others: on its card, over its introduction. So it shows ONE thing that belongs to this topic and to no other (for sourdough a round loaf with its scored crust, not a book; for binary search a row of cells with the middle one marked, not a magnifier), reduced to what is still recognised when it is as small as a letter.
+
+How it is drawn:
+- A frame is the inside of an SVG picture 24 by 24 units large, made of path, circle, ellipse, rect, line, polyline, polygon and g elements. No <svg> around it, no text, no image, no style attribute, nothing from outside.
+- It is made of lines. Every element is already drawn with stroke-width 1.7, round ends and joins, no fill, in the colour of the text: write none of that. Give an element stroke=\"accent\" to draw it in the icon's own colour, fill=\"soft\" to fill it lightly with that colour, fill=\"accent\" for a small solid dot. There are no other colours, so that the icon fits a light and a dark theme.
+- Keep 2 units free at every edge. Use 3 to 7 elements; one to three of them carry the accent. Few bold shapes are known again more easily than many fine ones; what is smaller than 2 units is lost.
+- Under the mouse it moves. Either give one frame and `move`: \"spin\" (it turns around its middle; only for what is round with spokes, teeth or rays), \"wiggle\" (it rocks left and right), \"pulse\" (it grows and shrinks a little), \"bounce\" (it hops) or \"none\". Or draw 2 to 4 frames that tell a tiny story when shown in a row, a tenth of a second each (a flame that flickers, a hand that goes on, a wave that passes): the same drawing with one part changed, not different drawings.
+- `hue` is its own colour: a number from 0 to 5, one of the six colours of the learner's theme. Take one the learner's other courses do not have, if there are others.
+- `text` says in a few words what it shows.
+
+JSON: {\"icon\": {\"frames\": [\"…\"], \"move\": \"wiggle\", \"hue\": 2, \"text\": \"…\"}}
+
+"
+   horizon-author--json-only)
+  "What the model is told when it draws the icon of a course.")
+
+(defun horizon-author--icon-prompt (course wish others)
+  "The request for the icon of COURSE, by WISH; OTHERS are the other courses."
+  (concat
+   (format "# The course\nTitle: %s\nTopic: %s\nIn short: %s\nIts concepts: %s\n"
+           (plist-get course :title) (or (plist-get course :topic) "") (or (plist-get course :summary) "")
+           (mapconcat (lambda (concept) (or (plist-get concept :name) (plist-get concept :id)))
+                      (plist-get course :concepts) ", "))
+   (when-let* ((icons (delq nil (mapcar (lambda (other)
+                                          (when-let* ((icon (plist-get other :icon)))
+                                            (format "- %s: %s, hue %s" (plist-get other :title)
+                                                    (or (plist-get icon :text) (plist-get icon :name) "an icon")
+                                                    (or (plist-get icon :hue) "unknown"))))
+                                        others))))
+     (concat "\n# The icons of the learner's other courses; yours must not be taken for one of them\n"
+             (string-join icons "\n") "\n"))
+   (when (and wish (not (string-blank-p wish)))
+     (format "\n# What the learner wants of the icon\n%s\n" wish))))
+
+(defun horizon-author-icon (course callback &optional wish)
+  "Have the icon of COURSE drawn.
+CALLBACK gets the course as it is then, with the icon in its file, or nil
+and why.  WISH is what the learner wants of it, or nil."
+  (let* ((id (plist-get course :id))
+         (system horizon-author--icon-system)
+         (prompt (horizon-author--icon-prompt
+                  course wish
+                  (cl-remove id (horizon-courses) :key (lambda (other) (plist-get other :id)) :test #'equal)))
+         (started (float-time)))
+    (cl-labels
+        ((icon (json)
+           (when-let* ((object (and json (horizon-author--get json 'icon)))
+                       ((consp object)))
+             ;; The library is for the learner to choose from; the model draws.
+             (cl-loop for (key value) on (horizon-icon-from-json object) by #'cddr
+                      unless (eq key :name) append (list key value))))
+         (store (made first repaired)
+           (let* ((file (horizon-course-file course))
+                  ;; The file as it is now: lessons may have been made meanwhile.
+                  (now (progn (remhash file horizon--course-cache)
+                              (if (file-exists-p file) (horizon-course-read file) course))))
+             (horizon-course-write (plist-put now :icon made))
+             (horizon-log :what 'composed :kind 'icon :course id :problems-first first :repaired repaired
+                          :frames (length (plist-get made :frames)) :seconds (round (- (float-time) started)))
+             (funcall callback (horizon-course id) nil)))
+         (accept (json why)
+           (let* ((made (icon json)) (problems (and made (horizon-icon-problems made))))
+             (cond ((null made) (funcall callback nil (or why "no icon came back")))
+                   ((null problems) (store made 0 nil))
+                   (t (horizon-author-ask
+                       (concat prompt "\n\nYour icon was:\n" (json-encode json)
+                               "\n\nIt has these problems. Send the whole icon again without them:\n- "
+                               (string-join problems "\n- "))
+                       system
+                       (lambda (again why-again)
+                         (let ((made-again (icon again)))
+                           (if (and made-again (null (horizon-icon-problems made-again)))
+                               (store made-again (length problems) t)
+                             (funcall callback nil
+                                      (or why-again (format "the icon could not be shown: %s" (car problems)))))))))))))
+      (horizon-author-ask prompt system #'accept))))
+
 ;;;; Lessons
 
 (defconst horizon-author--lisp

@@ -37,6 +37,7 @@
 (autoload 'horizon-introduction "horizon" nil t)
 (autoload 'horizon-introduction-kinds "horizon" nil t)
 (autoload 'horizon-compose-all "horizon" nil t)
+(autoload 'horizon-icons "horizon" nil t)
 (autoload 'horizon-open-lesson "horizon")
 (autoload 'horizon-export-course "horizon" nil t)
 (autoload 'horizon-import-course "horizon" nil t)
@@ -172,6 +173,7 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "Introduction of a course"       "I" #'horizon-introduction
        :desc "Begin a course another way"     "b" #'horizon-introduction-kinds
        :desc "Compose all lessons of a course" "A" #'horizon-compose-all
+       :desc "The icon of a course"           "o" #'horizon-icons
        :desc "Learn later"                    "w" #'horizon-want
        :desc "Something to read, written"     "d" #'horizon-write-material
        :desc "Open what was written"          "D" #'horizon-open-material
