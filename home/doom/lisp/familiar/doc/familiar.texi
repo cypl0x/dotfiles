@@ -60,6 +60,7 @@ Asking
 
 * What goes along::
 * Naming files in the prompt::
+* PDF documents::
 * Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
@@ -204,6 +205,7 @@ minibuffer included.
 @menu
 * What goes along::
 * Naming files in the prompt::
+* PDF documents::
 * Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
@@ -235,7 +237,7 @@ image itself with the tool @samp{view_image}.
 
 What the prompt names with @samp{@@} goes along with it@comma{} as it is when you send it:
 
-@multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
 @headitem You type
 @tab What goes along
 @item @samp{@@~/notes.org} @samp{@@./rel} @samp{@@/abs}
@@ -250,6 +252,8 @@ What the prompt names with @samp{@@} goes along with it@comma{} as it is when yo
 @tab names with spaces
 @item @samp{@@~/src/}
 @tab a directory's listing
+@item @samp{@@paper.pdf} @samp{@@paper.pdf:3-8}
+@tab a PDF's text@comma{} or these pages (@ref{PDF documents, , PDF documents})
 @item @samp{@@*Messages*:10-20}
 @tab a buffer without a file
 @item @samp{[[file:notes.org::*Heading]]} @samp{[[id:…]]} @samp{@@id:UUID}
@@ -273,6 +277,46 @@ What can't be read@comma{} or was cut (@samp{familiar-mention-max-chars})@comma{
 and in the echo area.  A remote host gets @samp{familiar-mention-remote-timeout}
 seconds.  The API and Claude Code get the text with the question; an ACP agent
 gets it as embedded resources@comma{} or links to whole files@comma{} as it takes them.
+
+@node PDF documents
+@section PDF documents
+
+A PDF is asked about like anything else.  Asked from its buffer@comma{} the model
+knows the table of contents and the page on screen@comma{} ``this'' is the selection@comma{}
+and it reads the pages it needs.  Anywhere else name it:
+
+@multitable {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa} {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+@headitem You type
+@tab What goes along
+@item @samp{@@paper.pdf}
+@tab all of it@comma{} up to @samp{familiar-mention-max-chars}
+@item @samp{@@paper.pdf:3-8}
+@tab pages 3 to 8
+@item @samp{@@"paper.pdf::normal form"}
+@tab the pages that say so
+@item @samp{compare @@a.pdf with @@"my other.pdf"}
+@tab both
+@end multitable
+
+For what did not fit@comma{} and for later questions in the same conversation@comma{} the
+model has the tools @samp{document_outline}@comma{} @samp{document_search} and
+@samp{document_read}.  They read the documents this conversation is about and no
+others.  The agent can look at a page as a picture (@samp{view_image}): figures@comma{}
+scans.
+
+Answers cite pages.  When an answer is complete@comma{} @samp{[p. 3]} in it becomes a
+link to that page@comma{} in DocView or where @samp{familiar-document-link-function} says.
+A page the document does not have stays plain text.
+
+@samp{familiar-document-ask} (@samp{Q} in the menu) asks the usual things: summarize@comma{}
+key points@comma{} explain@comma{} review@comma{} translate@comma{} glossary@comma{} quiz@comma{} tasks and dates@comma{}
+references; about all of it@comma{} the page on screen@comma{} some pages or the selection.
+In Dired it takes the marked PDFs@comma{} and with a prefix argument you choose
+several of the open ones: ``Compare'' is then the first on the list.  The
+questions are in @samp{familiar-document-actions}.
+
+The text comes from Poppler (@samp{pdftotext}@comma{} @samp{pdftohtml}@comma{} @samp{pdftoppm}).  A scan has
+none@comma{} and you are told; @samp{ocrmypdf} adds it.
 
 @node Keys in the prompt and the conversation
 @section Keys in the prompt and the conversation
@@ -374,7 +418,8 @@ what was said so far.
 @node The conversation
 @section The conversation
 
-An Org buffer.  It is saved under @samp{familiar-ask-directory}@comma{} one file a
+An Org buffer.  Links the model writes in Markdown (web pages@comma{} files with a
+line) are made Org's.  It is saved under @samp{familiar-ask-directory}@comma{} one file a
 conversation.  Once the prompt is sent its window is selected@comma{} at the end@comma{}
 so the answer can be read and followed up at once; with
 @samp{familiar-ask-select} nil you stay where you asked.  A window follows the

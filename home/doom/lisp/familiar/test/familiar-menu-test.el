@@ -22,7 +22,7 @@
   (require 'familiar-menu))
 
 (defconst test-familiar-menu--keys
-  '("?" "+" "N" "A" "m" "c" "e" "p"
+  '("?" "+" "N" "A" "m" "c" "e" "p" "Q"
     "x" "d" "E" "F" "v" "C" "TAB" "R"
     "B" "1" "2" "3" "f" "O" "V" "K"
     "J" "q" "U" "D" "g" "n" "."

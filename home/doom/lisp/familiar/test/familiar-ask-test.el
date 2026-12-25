@@ -1970,6 +1970,25 @@ prompt turns and the callback)."
     (search-forward "(/")
     (should (eq (get-text-property (1- (point)) 'gptel) 'response))))
 
+(ert-deftest familiar-ask/markdown-links-become-org-links ()
+  (skip-unless test-familiar-available)
+  (with-temp-buffer
+    (org-mode)
+    (insert "** q  [2026-12-05 Sat 01:30]\n")
+    (insert (propertize (concat "See [the page](https://x.org/a_(b)), [x.el:12](/tmp/x.el:12) and [y](~/y.c#L3-L9).\n"
+                                "Not f[i](n), =[a](https://b)=, [[https://c][c]].\n"
+                                "#+begin_src md\n[a](https://b)\n#+end_src\n")
+                        'gptel 'response))
+    (insert "\n** ")
+    (familiar-ask--mend-links)
+    (should (string-search (concat "See [[https://x.org/a_(b)][the page]], [[file:/tmp/x.el::12][x.el:12]] and [[file:~/y.c::3][y]].\n"
+                                   "Not f[i](n), =[a](https://b)=, [[https://c][c]].\n"
+                                   "#+begin_src md\n[a](https://b)\n")
+                           (buffer-string)))
+    (goto-char (point-min))
+    (search-forward "[[file")
+    (should (eq (get-text-property (1- (point)) 'gptel) 'response))))
+
 (ert-deftest familiar-ask/raise-shows-the-conversation-in-a-window ()
   (skip-unless test-familiar-available)
   (test-familiar-ask--asking

@@ -45,6 +45,7 @@ Asking
 
 * What goes along::
 * Naming files in the prompt::
+* PDF documents::
 * Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
@@ -184,6 +185,7 @@ active minibuffer included.
 
 * What goes along::
 * Naming files in the prompt::
+* PDF documents::
 * Keys in the prompt and the conversation::
 * Words in the prompt::
 * The conversation::
@@ -213,7 +215,7 @@ API's model through gptel (‘gptel-track-media’), if it reads images.
 The agent can also open an image itself with the tool ‘view_image’.
 
 
-File: familiar.info,  Node: Naming files in the prompt,  Next: Keys in the prompt and the conversation,  Prev: What goes along,  Up: Asking
+File: familiar.info,  Node: Naming files in the prompt,  Next: PDF documents,  Prev: What goes along,  Up: Asking
 
 3.2 Naming files in the prompt
 ==============================
@@ -222,13 +224,15 @@ What the prompt names with ‘@’ goes along with it, as it is when you
 send it:
 
 You type                                                 What goes along
-----------------------------------------------------------------------------------------------------------------
+----------------------------------------------------------------------------------------------------------------------------
 ‘@~/notes.org’ ‘@./rel’ ‘@/abs’                          the file; an open buffer's text wins over the disk
 ‘@src/main.c’                                            a file beside the buffer's, or in the project's root
 ‘@FILE:10-20’ ‘@FILE:10’ ‘@FILE#L10-20’                  those lines
 ‘@FILE::*Heading’ ‘::#custom-id’ ‘::text’ ‘::/regexp/’   the subtree, or the paragraph found
 ‘@"My notes.org":3-8’ ‘@"My notes.org::*Two words"’      names with spaces
 ‘@~/src/’                                                a directory's listing
+‘@paper.pdf’ ‘@paper.pdf:3-8’                            a PDF's text, or these pages
+                                                         (*note PDF documents: PDF documents.)
 ‘@*Messages*:10-20’                                      a buffer without a file
 ‘[[file:notes.org::*Heading]]’ ‘[[id:…]]’ ‘@id:UUID’     Org's links, an entry by its ID
 ‘@/ssh:host:/etc/hosts’                                  a remote file
@@ -252,9 +256,47 @@ Claude Code get the text with the question; an ACP agent gets it as
 embedded resources, or links to whole files, as it takes them.
 
 
-File: familiar.info,  Node: Keys in the prompt and the conversation,  Next: Words in the prompt,  Prev: Naming files in the prompt,  Up: Asking
+File: familiar.info,  Node: PDF documents,  Next: Keys in the prompt and the conversation,  Prev: Naming files in the prompt,  Up: Asking
 
-3.3 Keys in the prompt and the conversation
+3.3 PDF documents
+=================
+
+A PDF is asked about like anything else.  Asked from its buffer, the
+model knows the table of contents and the page on screen, "this" is the
+selection, and it reads the pages it needs.  Anywhere else name it:
+
+You type                                What goes along
+----------------------------------------------------------------------------------------
+‘@paper.pdf’                            all of it, up to ‘familiar-mention-max-chars’
+‘@paper.pdf:3-8’                        pages 3 to 8
+‘@"paper.pdf::normal form"’             the pages that say so
+‘compare @a.pdf with @"my other.pdf"’   both
+
+   For what did not fit, and for later questions in the same
+conversation, the model has the tools ‘document_outline’,
+‘document_search’ and ‘document_read’.  They read the documents this
+conversation is about and no others.  The agent can look at a page as a
+picture (‘view_image’): figures, scans.
+
+   Answers cite pages.  When an answer is complete, ‘[p. 3]’ in it
+becomes a link to that page, in DocView or where
+‘familiar-document-link-function’ says.  A page the document does not
+have stays plain text.
+
+   ‘familiar-document-ask’ (‘Q’ in the menu) asks the usual things:
+summarize, key points, explain, review, translate, glossary, quiz, tasks
+and dates, references; about all of it, the page on screen, some pages
+or the selection.  In Dired it takes the marked PDFs, and with a prefix
+argument you choose several of the open ones: "Compare" is then the
+first on the list.  The questions are in ‘familiar-document-actions’.
+
+   The text comes from Poppler (‘pdftotext’, ‘pdftohtml’, ‘pdftoppm’).
+A scan has none, and you are told; ‘ocrmypdf’ adds it.
+
+
+File: familiar.info,  Node: Keys in the prompt and the conversation,  Next: Words in the prompt,  Prev: PDF documents,  Up: Asking
+
+3.4 Keys in the prompt and the conversation
 ===========================================
 
 The keys of agent-shell, where familiar has the thing they are for;
@@ -283,7 +325,7 @@ change them.
 
 File: familiar.info,  Node: Words in the prompt,  Next: The conversation,  Prev: Keys in the prompt and the conversation,  Up: Asking
 
-3.4 Words in the prompt
+3.5 Words in the prompt
 =======================
 
 A word starting with ‘@’ anywhere in the prompt says how to answer.  It
@@ -312,16 +354,18 @@ what was said so far.
 
 File: familiar.info,  Node: The conversation,  Next: While an answer is written,  Prev: Words in the prompt,  Up: Asking
 
-3.5 The conversation
+3.6 The conversation
 ====================
 
-An Org buffer.  It is saved under ‘familiar-ask-directory’, one file a
-conversation.  Once the prompt is sent its window is selected, at the
-end, so the answer can be read and followed up at once; with
-‘familiar-ask-select’ nil you stay where you asked.  A window follows
-the answer while its cursor is in the last line written, like ‘tail -f’:
-move up to read and it stays, go back to the end and it follows again
-(‘familiar-ask-auto-scroll’: ‘tail’, ‘t’ for always, ‘nil’ for never).
+An Org buffer.  Links the model writes in Markdown (web pages, files
+with a line) are made Org's.  It is saved under
+‘familiar-ask-directory’, one file a conversation.  Once the prompt is
+sent its window is selected, at the end, so the answer can be read and
+followed up at once; with ‘familiar-ask-select’ nil you stay where you
+asked.  A window follows the answer while its cursor is in the last line
+written, like ‘tail -f’: move up to read and it stays, go back to the
+end and it follows again (‘familiar-ask-auto-scroll’: ‘tail’, ‘t’ for
+always, ‘nil’ for never).
 
 Key         Command
 ----------------------------------------------------------------------------
@@ -356,7 +400,7 @@ conversation, which is shown first; in ‘familiar-menu’ it is the entry
 
 File: familiar.info,  Node: While an answer is written,  Next: An answer that waits to be read,  Prev: The conversation,  Up: Asking
 
-3.6 While an answer is written
+3.7 While an answer is written
 ==============================
 
 A follow-up asked while an answer is still being written is not lost and
@@ -374,7 +418,7 @@ what was asked next may no longer hold.
 
 File: familiar.info,  Node: An answer that waits to be read,  Next: What an answer took and how it is answered,  Prev: While an answer is written,  Up: Asking
 
-3.7 An answer that waits to be read
+3.8 An answer that waits to be read
 ===================================
 
 ‘M-x familiar-ask-attention-mode’ says in the mode line when a
@@ -389,7 +433,7 @@ answer counts as read once a window showed its conversation.
 
 File: familiar.info,  Node: What an answer took and how it is answered,  Next: Earlier conversations,  Prev: An answer that waits to be read,  Up: Asking
 
-3.8 What an answer took, and how it is answered
+3.9 What an answer took, and how it is answered
 ===============================================
 
 ‘M-x familiar-ask-usage’ says what the last answer took: the model, the
@@ -405,8 +449,8 @@ waits to be asked.
 
 File: familiar.info,  Node: Earlier conversations,  Next: Tools,  Prev: What an answer took and how it is answered,  Up: Asking
 
-3.9 Earlier conversations
-=========================
+3.10 Earlier conversations
+==========================
 
 ‘M-x familiar-ask-sessions’ lists them: title, who answered, when, how
 many turns, whether an agent process still runs for it.  They are
@@ -428,7 +472,7 @@ the conversation at point.
 
 File: familiar.info,  Node: Tools,  Prev: Earlier conversations,  Up: Asking
 
-3.10 Tools
+3.11 Tools
 ==========
 
 The model may call Emacs: ‘describe’, ‘apropos’, ‘buffer_text’,
@@ -1109,44 +1153,45 @@ work, without touching your session.  See ‘test/lab/README.org’.
 
 Tag Table:
 Node: Top215
-Node: Overview1561
-Node: Installation3121
-Node: Vanilla Emacs3928
-Node: Doom Emacs4703
-Node: Asking5152
-Node: What goes along5777
-Node: Naming files in the prompt6685
-Node: Keys in the prompt and the conversation9002
-Node: Words in the prompt10790
-Node: The conversation12401
-Node: While an answer is written14634
-Node: An answer that waits to be read15487
-Node: What an answer took and how it is answered16182
-Node: Earlier conversations16942
-Node: Tools18057
-Node: The agent19422
-Node: What it is19786
-Node: Choosing who answers20652
-Node: Models and effort21297
-Node: Emacs' tools for the agent21979
-Node: Starting ahead22956
-Node: Processes nobody waits for23386
-Node: The subscription's limits24405
-Node: Billing24861
-Node: Running a particular Claude Code25543
-Node: Another agent over ACP25983
-Node: Tasks26802
-Node: Completion27785
-Node: Org source blocks28889
-Node: Magit30334
-Node: The menu33417
-Node: Cost and analytics34988
-Node: History and prompts36263
-Node: Bridges38826
-Node: Org headings40906
-Node: The socket and the bridge42858
-Node: Writing a transport46391
-Node: Development48361
+Node: Overview1579
+Node: Installation3139
+Node: Vanilla Emacs3946
+Node: Doom Emacs4721
+Node: Asking5170
+Node: What goes along5813
+Node: Naming files in the prompt6721
+Node: PDF documents9213
+Node: Keys in the prompt and the conversation11126
+Node: Words in the prompt12901
+Node: The conversation14512
+Node: While an answer is written16828
+Node: An answer that waits to be read17681
+Node: What an answer took and how it is answered18376
+Node: Earlier conversations19136
+Node: Tools20253
+Node: The agent21618
+Node: What it is21982
+Node: Choosing who answers22848
+Node: Models and effort23493
+Node: Emacs' tools for the agent24175
+Node: Starting ahead25152
+Node: Processes nobody waits for25582
+Node: The subscription's limits26601
+Node: Billing27057
+Node: Running a particular Claude Code27739
+Node: Another agent over ACP28179
+Node: Tasks28998
+Node: Completion29981
+Node: Org source blocks31085
+Node: Magit32530
+Node: The menu35613
+Node: Cost and analytics37184
+Node: History and prompts38459
+Node: Bridges41022
+Node: Org headings43102
+Node: The socket and the bridge45054
+Node: Writing a transport48587
+Node: Development50557
 
 End Tag Table
 

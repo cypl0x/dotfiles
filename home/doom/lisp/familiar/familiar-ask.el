@@ -175,6 +175,11 @@ Called in the buffer asked from (e.g. MCP servers known for its project).")
   "Functions returning gptel tools for a turn, besides `familiar-ask-tools'.
 Each is called with the turn's keywords (symbols) and its origin plist.")
 
+(defvar familiar-ask-answer-functions nil
+  "Functions called on each complete answer, in its conversation.
+With its beginning and end, before it is saved.  Text they insert has to
+keep the properties of the text around it, by which the answer is known.")
+
 (defvar familiar-ask-prompt-capfs nil
   "Completion functions in the prompt, after @keyword completion.")
 
@@ -1332,6 +1337,11 @@ gptel itself leaves the next prompt heading (`gptel-prompt-prefix-alist')."
                            (with-current-buffer buf
                              (familiar-ask--align-tables)
                              (familiar-ask--mend-emphasis)
+                             (familiar-ask--mend-links)
+                             (when-let* ((bounds (familiar-ask--last-answer-bounds)))
+                               ;; One that fails must not keep the answer from being saved.
+                               (with-demoted-errors "familiar: %S"
+                                 (run-hook-with-args 'familiar-ask-answer-functions (car bounds) (cdr bounds))))
                              ;; Who answered, for when it is reopened.
                              (when-let* ((backend familiar-ask--backend)
                                          (name (symbol-name backend))
@@ -1395,6 +1405,31 @@ row); aligned they read as tables.  The rows stay part of the answer
               (ignore-errors (org-table-align))
               (goto-char (org-table-end))
               (when prop (put-text-property beg (point) 'gptel prop)))))
+        (set-marker end nil)))))
+
+(defun familiar-ask--mend-links ()
+  "Make Org links of the Markdown links in the latest answer.
+gptel's converter leaves them.  Web and mail addresses, and files by their
+full name, with a line (FILE:12, FILE#L12) if they have one."
+  (when-let* ((bounds (familiar-ask--last-answer-bounds)))
+    (save-excursion
+      (goto-char (car bounds))
+      (let ((end (copy-marker (cdr bounds) t)))
+        (while (re-search-forward
+                "\\(\\[\\([^][\n]+\\)\\](\\(\\(?:https?://\\|mailto:\\|~?/\\)[^() \t\n]*\\(?:([^() \t\n]*)[^() \t\n]*\\)*\\))\\)" end t)
+          (let* ((beg (match-beginning 1)) (after (match-end 1)) (text (match-string-no-properties 2))
+                 (target (match-string-no-properties 3)) (properties (text-properties-at beg)))
+            (unless (or (eq (char-before beg) ?!)
+                        (org-in-block-p '("src" "example" "tool"))
+                        (save-excursion
+                          (goto-char beg)
+                          (memq (org-element-type (org-element-context)) '(code verbatim inline-src-block link))))
+              (when (string-match "\\`\\(~?/.+?\\)\\(?:\\(?::\\|#L\\)\\([0-9]+\\)[-:0-9L]*\\)?\\'" target)
+                (setq target (concat "file:" (match-string 1 target)
+                                     (if (match-string 2 target) (concat "::" (match-string 2 target)) ""))))
+              (goto-char beg)
+              (delete-region beg after)
+              (insert (apply #'propertize (format "[[%s][%s]]" target text) properties)))))
         (set-marker end nil)))))
 
 (defun familiar-ask--mend-emphasis ()
@@ -1834,15 +1869,19 @@ the images a question names (`familiar-ask-images')."
       (setq familiar-ask--view-image-tool
             (gptel-make-tool
              :name "view_image" :category "familiar"
-             :description "Look at an image file (png, jpg, gif, webp): a screenshot, a plot, a picture linked in a buffer. You get the image itself."
+             :description "Look at an image file (png, jpg, gif, webp): a screenshot, a plot, a picture linked in a buffer. Or at a page of a PDF: a figure, a table, a scan. You get the image itself."
              :args '((:name "file" :type string
-                      :description "The file's name; ~ and names relative to the conversation's directory work"))
+                      :description "The file's name; ~ and names relative to the conversation's directory work")
+                     (:name "page" :type integer :optional t :description "Of a PDF: which page, from 1"))
              :function
-             (lambda (file)
-               (let ((image (or (familiar-ask--image-file file default-directory)
+             (lambda (file &optional page)
+               (let ((image (or (if (familiar-document-p file)
+                                    (familiar-document-image (expand-file-name (substitute-in-file-name file)) (or page 1))
+                                  (familiar-ask--image-file file default-directory))
                                 (error "No image to show at %s (missing, not png/jpg/gif/webp, or over %d bytes)"
                                        file familiar-ask-image-max-bytes))))
-                 (propertize (format "The image %s" (abbreviate-file-name image))
+                 (propertize (if (familiar-document-p file) (format "Page %d of %s" (or page 1) file)
+                               (format "The image %s" (abbreviate-file-name image)))
                              'familiar-image image)))))))
 
 (defun familiar-ask--agent-offer-for (cell)

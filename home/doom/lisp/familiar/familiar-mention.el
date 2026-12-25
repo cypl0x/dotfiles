@@ -15,6 +15,8 @@
 ;;   @~/notes.org:10-20      lines 10 to 20 (:10 one line; #L10-20 too)
 ;;   @~/notes.org::*Tasks    the subtree under a heading (::#custom-id, ::text,
 ;;                           ::/regexp/ as in Org's links)
+;;   @~/paper.pdf:3-8        pages 3 to 8 of a PDF; without them all of it
+;;                           (familiar-document.el)
 ;;   @"~/My notes.org":3-8   a name with spaces; with a heading that has some:
 ;;                           @"~/notes.org::*Two words"
 ;;   @~/src/                 a directory's listing
@@ -37,6 +39,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'url-util)
+(require 'familiar-document)
 
 (declare-function org-mode "org" ())
 (declare-function org-get-heading "org" (&optional no-tags no-todo no-priority no-comment))
@@ -427,6 +430,7 @@ FROM is nil for the whole."
            (list :title (format "Directory %s" (directory-file-name file)) :name file :file file :directory t
                  :lang "text" :text text :note (or note ""))))
         ((not (or (file-exists-p file) (get-file-buffer file))) (error "There is no such file"))
+        ((familiar-document-p file) (familiar-document-resolve mention))
         ((and (familiar-mention--image-p file) (not (plist-get mention :from)))
          (list :title file :file file :note ""
                :image (if (file-remote-p file) (file-local-copy file) file)))

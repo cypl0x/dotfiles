@@ -134,6 +134,7 @@ and shortcuts for what you actually do.  Best after a few days of use.
     ├── +workflow.el     atuin-ranked runs, peer pull, git-closure
     ├── +daemon.el       SPC q R: sync, restart, restore
     ├── +vellumory.el    Vellumory feedback, updates, theme
+    ├── +pdf-ask.el      Questions about PDFs in Vellumory (familiar-document)
     ├── +perf.el         Measured performance fixes
     ├── +usage.el        Opt-in command/key usage counter
     ├── +lsp-fallback.el Missing LSP server → quiet fallback
@@ -1033,6 +1034,20 @@ Pages default to theme colours (=vellumory-theme= = =tint=).
 | =SPC m F= | capture feedback: page link, selection, build under test                  |
 | =SPC m U= | is a newer GitHub release than the pinned one out? (tells what to change) |
 | =SPC n V= | open =~/vault/vellumory-feedback.org=                                     |
+
+** =+pdf-ask.el= — Questions about PDFs
+:PROPERTIES:
+:CUSTOM_ID: pdf-ask
+:END:
+
+=familiar-document.el= does the work (its manual: "PDF documents"); this ties
+it to Vellumory: the page, selection and annotations on screen, and cited
+pages open there.
+
+| Key       | What                                                                       |
+|-----------+----------------------------------------------------------------------------|
+| =SPC m A= | in a PDF or on Dired's marked ones: summarize, review, translate, compare… |
+| =M-ß=     | any question about the PDF you read; =@a.pdf= names others                 |
 
 ** =+perf.el= — Measured Performance Fixes
 :PROPERTIES:

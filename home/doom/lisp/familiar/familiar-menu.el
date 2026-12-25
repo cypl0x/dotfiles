@@ -58,6 +58,7 @@
                   familiar-ask-jump familiar-ask-queue familiar-ask-usage familiar-ask-inspect
                   familiar-ask-abort familiar-ask-attention-mode familiar-ask-fork)
                  ("familiar-prompts" familiar-prompts-insert familiar-prompts-update)
+                 ("familiar-document" familiar-document-ask)
                  ("familiar-complete" familiar-complete)
                  ("familiar-peers" familiar-peers familiar-peers-send
                   familiar-peers-send-heading familiar-peers-send-region)
@@ -221,7 +222,8 @@ Their conversations stay and are resumed when you follow one up."
    ("m" "Show the conversation in a window" familiar-ask-raise)
    ("c" "Compose a long prompt" familiar-ask-compose)
    ("e" "Export a conversation" familiar-ask-export)
-   ("p" "Insert a saved prompt" familiar-prompts-insert)])
+   ("p" "Insert a saved prompt" familiar-prompts-insert)
+   ("Q" "PDFs: summarize, review…" familiar-document-ask)])
 
 (transient-define-group familiar-menu-code-group
   ["Code"

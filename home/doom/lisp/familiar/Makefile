@@ -21,7 +21,8 @@ test:
 	  -l test/familiar-magit-test.el -l test/familiar-agent-acp-test.el \
 	  -l test/familiar-babel-test.el -l test/familiar-mcp-rpc-test.el \
 	  -l test/familiar-mcp-org-test.el \
-	  -l test/familiar-trace-test.el -l test/familiar-mention-test.el
+	  -l test/familiar-trace-test.el -l test/familiar-mention-test.el \
+	  -l test/familiar-document-test.el
 
 compile:
 	$(EMACS) -Q --batch $(LOAD_PATH) -l test/familiar-test-helper.el \

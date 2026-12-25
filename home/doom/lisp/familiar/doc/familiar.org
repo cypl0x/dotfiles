@@ -120,6 +120,7 @@ What the prompt names with =@= goes along with it, as it is when you send it:
 | =@FILE::*Heading= =::#custom-id= =::text= =::/regexp/= | the subtree, or the paragraph found |
 | =@"My notes.org":3-8= =@"My notes.org::*Two words"= | names with spaces     |
 | =@~/src/=                       | a directory's listing                        |
+| =@paper.pdf= =@paper.pdf:3-8=   | a PDF's text, or these pages ([[*PDF documents][PDF documents]]) |
 | =@*Messages*:10-20=             | a buffer without a file                      |
 | =[[file:notes.org::*Heading]]= =[[id:…]]= =@id:UUID= | Org's links, an entry by its ID |
 | =@/ssh:host:/etc/hosts=         | a remote file                                |
@@ -139,6 +140,39 @@ What can't be read, or was cut (=familiar-mention-max-chars=), is said there
 and in the echo area.  A remote host gets =familiar-mention-remote-timeout=
 seconds.  The API and Claude Code get the text with the question; an ACP agent
 gets it as embedded resources, or links to whole files, as it takes them.
+
+** PDF documents
+
+A PDF is asked about like anything else.  Asked from its buffer, the model
+knows the table of contents and the page on screen, "this" is the selection,
+and it reads the pages it needs.  Anywhere else name it:
+
+| You type                              | What goes along                          |
+|---------------------------------------+------------------------------------------|
+| =@paper.pdf=                          | all of it, up to =familiar-mention-max-chars= |
+| =@paper.pdf:3-8=                      | pages 3 to 8                             |
+| =@"paper.pdf::normal form"=           | the pages that say so                    |
+| =compare @a.pdf with @"my other.pdf"= | both                                     |
+
+For what did not fit, and for later questions in the same conversation, the
+model has the tools =document_outline=, =document_search= and
+=document_read=.  They read the documents this conversation is about and no
+others.  The agent can look at a page as a picture (=view_image=): figures,
+scans.
+
+Answers cite pages.  When an answer is complete, =[p. 3]= in it becomes a
+link to that page, in DocView or where =familiar-document-link-function= says.
+A page the document does not have stays plain text.
+
+=familiar-document-ask= (=Q= in the menu) asks the usual things: summarize,
+key points, explain, review, translate, glossary, quiz, tasks and dates,
+references; about all of it, the page on screen, some pages or the selection.
+In Dired it takes the marked PDFs, and with a prefix argument you choose
+several of the open ones: "Compare" is then the first on the list.  The
+questions are in =familiar-document-actions=.
+
+The text comes from Poppler (=pdftotext=, =pdftohtml=, =pdftoppm=).  A scan has
+none, and you are told; =ocrmypdf= adds it.
 
 ** Keys in the prompt and the conversation
 
@@ -191,7 +225,8 @@ what was said so far.
 
 ** The conversation
 
-An Org buffer.  It is saved under =familiar-ask-directory=, one file a
+An Org buffer.  Links the model writes in Markdown (web pages, files with a
+line) are made Org's.  It is saved under =familiar-ask-directory=, one file a
 conversation.  Once the prompt is sent its window is selected, at the end,
 so the answer can be read and followed up at once; with
 =familiar-ask-select= nil you stay where you asked.  A window follows the

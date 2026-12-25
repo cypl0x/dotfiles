@@ -44,6 +44,7 @@ The manual: =M-x familiar-info= ([[file:doc/familiar.org][doc/familiar.org]]).
 | =familiar-rate.el=       | prompts rated as you type them; =familiar-rate-prompts= reviews your habits, quoting only your prompts |
 | =familiar-prompts.el=    | a prompt library: yours ({{vars}}) and Fabric's 266 patterns; =@p:NAME= in M-ß, several compose like pipes |
 | =familiar-complete.el=   | AI completions at point, ranked by fit, each explained in the popup |
+| =familiar-document.el=   | PDFs in a question: whole, pages, several; tools to search and read them; cited pages become links |
 | =familiar-mention.el=    | what a prompt names with @ goes along: files, lines, headings, buffers, Org links; the selection as a token you can delete |
 | =familiar-ask-keys.el=   | agent-shell's keys in the prompt and the conversation (g c, g v, g s …) |
 | =familiar-footprint.el=  | a ledger of what the model changed (tools, @inline), apart from your edits; take a change back |
