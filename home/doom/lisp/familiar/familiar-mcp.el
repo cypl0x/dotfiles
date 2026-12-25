@@ -90,6 +90,10 @@ Only while Emacs waits: a busy loop can't be cut short."
 It returns `saved' or `in-buffer'.  For a buffer that merges what changed
 on disk with unsaved edits (for instance Doom's +merge-edit-file).")
 
+(defvar familiar-mcp-stale-files-function nil
+  "A function that lists files loaded in this Emacs but edited since, or nil.
+`load_files' names them, so that an agent sees which it forgot.")
+
 (defun familiar-mcp--throw (fmt &rest args)
   "Fail the tool call with a message from FMT and ARGS, as `format' does.
 The error is mcp-server-lib's when that serves the call (the old stdio
@@ -312,7 +316,10 @@ MCP Parameters:
                                     (if done (format " (loaded before: %d)" (length done))
                                       ""))))
       (push path done))
-    (format "Loaded %d file%s" (length done) (if (cdr done) "s" ""))))
+    (concat (format "Loaded %d file%s" (length done) (if (cdr done) "s" ""))
+            (when-let* ((stale (and familiar-mcp-stale-files-function
+                                    (ignore-errors (funcall familiar-mcp-stale-files-function)))))
+              (format "\nStill the old version here, edited since: %s" (string-join stale ", "))))))
 
 (defun familiar-mcp--edit-in-buffer (file fn)
   "Call FN in FILE's buffer; save unless it had unsaved edits.

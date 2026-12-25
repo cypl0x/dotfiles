@@ -894,7 +894,8 @@ For other programs to reach Emacs:
 @samp{outline}).  @samp{familiar-mcp-powers} adds more for every agent that starts
 with the server: @samp{buffers} (@samp{buffer_text}@comma{} @samp{messages})@comma{} @samp{eval}
 (@samp{eval_elisp}; a question in the minibuffer fails the call@comma{} it doesn't
-wait; @samp{load_files})@comma{} @samp{edit} (@samp{edit_file}: one exact replacement through the
+wait; @samp{load_files}@comma{} which also names what @samp{familiar-mcp-stale-files-function}
+finds still old)@comma{} @samp{edit} (@samp{edit_file}: one exact replacement through the
 file's buffer; unsaved edits there are kept and then nothing is saved) and
 @samp{org} (below).  @samp{familiar-mcp-edit-function} can merge with unsaved edits
 instead.  None is on by default.

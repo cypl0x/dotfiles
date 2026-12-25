@@ -322,6 +322,9 @@ Received while a call runs: answered after it, in order."
           (setq familiar-mcp-rpc-test--loaded nil)
           (should (equal (familiar-mcp-load-files (format "%s\n %s\n" a b)) "Loaded 2 files"))
           (should (equal familiar-mcp-rpc-test--loaded '(b a)))
+          (let ((familiar-mcp-stale-files-function (lambda () '("/x/c.el" "/x/d.el"))))
+            (should (equal (familiar-mcp-load-files a)
+                           "Loaded 1 file\nStill the old version here, edited since: /x/c.el, /x/d.el")))
           (setq familiar-mcp-rpc-test--loaded nil)
           (should (string-match-p "bad.el: Broken (loaded before: 1)"
                                   (cadr (should-error (familiar-mcp-load-files (string-join (list a bad b) "\n"))

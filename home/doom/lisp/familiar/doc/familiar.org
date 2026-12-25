@@ -631,7 +631,8 @@ For other programs to reach Emacs:
 =outline=).  =familiar-mcp-powers= adds more for every agent that starts
 with the server: =buffers= (=buffer_text=, =messages=), =eval=
 (=eval_elisp=; a question in the minibuffer fails the call, it doesn't
-wait; =load_files=), =edit= (=edit_file=: one exact replacement through the
+wait; =load_files=, which also names what =familiar-mcp-stale-files-function=
+finds still old), =edit= (=edit_file=: one exact replacement through the
 file's buffer; unsaved edits there are kept and then nothing is saved) and
 =org= (below).  =familiar-mcp-edit-function= can merge with unsaved edits
 instead.  None is on by default.

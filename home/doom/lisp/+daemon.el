@@ -171,6 +171,10 @@ every home-manager generation, whichever file changed.")
             (push (cons src mtime) out)))))
     (sort out (lambda (a b) (time-less-p (cdr b) (cdr a))))))
 
+;; An agent that loads its edits into this Emacs is told which it forgot.
+(defvar familiar-mcp-stale-files-function)
+(setq familiar-mcp-stale-files-function (lambda () (mapcar #'car (+daemon--stale-files))))
+
 (defun +daemon--store-name (path)
   "The /nix/store entry PATH lies in, or PATH."
   (if (string-match "\\`/nix/store/[^/]+-\\([^/]+\\)" path) (match-string 1 path) path))

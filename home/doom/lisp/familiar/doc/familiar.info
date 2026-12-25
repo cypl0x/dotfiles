@@ -856,10 +856,12 @@ File                    What
 ‘references’, ‘outline’).  ‘familiar-mcp-powers’ adds more for every
 agent that starts with the server: ‘buffers’ (‘buffer_text’,
 ‘messages’), ‘eval’ (‘eval_elisp’; a question in the minibuffer fails
-the call, it doesn't wait; ‘load_files’), ‘edit’ (‘edit_file’: one exact
-replacement through the file's buffer; unsaved edits there are kept and
-then nothing is saved) and ‘org’ (below).  ‘familiar-mcp-edit-function’
-can merge with unsaved edits instead.  None is on by default.
+the call, it doesn't wait; ‘load_files’, which also names what
+‘familiar-mcp-stale-files-function’ finds still old), ‘edit’
+(‘edit_file’: one exact replacement through the file's buffer; unsaved
+edits there are kept and then nothing is saved) and ‘org’ (below).
+‘familiar-mcp-edit-function’ can merge with unsaved edits instead.  None
+is on by default.
 
    ‘M-x familiar-mcp-menu’ (‘z’ in ‘M-x familiar-menu’) shows whether
 Emacs listens, how many agents are connected and what they may do, and
@@ -1063,10 +1065,10 @@ Node: The menu29129
 Node: Cost and analytics30700
 Node: History and prompts31975
 Node: Bridges34538
-Node: Org headings36540
-Node: The socket and the bridge38492
-Node: Writing a transport42025
-Node: Development43789
+Node: Org headings36618
+Node: The socket and the bridge38570
+Node: Writing a transport42103
+Node: Development43867
 
 End Tag Table
 
