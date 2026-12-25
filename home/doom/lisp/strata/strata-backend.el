@@ -57,6 +57,33 @@
   :type '(repeat directory)
   :group 'strata)
 
+(defcustom strata-user-name t
+  "What you are called beside your own edits.
+t takes your name from Emacs (`user-full-name'), else from git, else your
+login name.  A string is used as it is.  nil shows just \"you\"."
+  :type '(choice (const :tag "Your name from Emacs, git or the system" t)
+                 (string :tag "This name") (const :tag "Just \"you\"" nil))
+  :group 'strata)
+
+(defvar strata--git-name nil "Your name in git, once it was looked up; `none' if there is none.")
+
+(defun strata-user-name ()
+  "Your name as `strata-user-name' says, or nil."
+  (cl-flet ((name (string) (and (stringp string) (not (string-blank-p string)) (string-trim string))))
+    (if (not (eq t strata-user-name)) (name strata-user-name)
+      (or (name user-full-name)
+          (progn
+            (unless strata--git-name
+              (setq strata--git-name
+                    (or (ignore-errors
+                          (with-temp-buffer
+                            (setq default-directory (expand-file-name "~/"))
+                            (and (eq 0 (call-process "git" nil t nil "config" "--global" "user.name"))
+                                 (name (buffer-string)))))
+                        'none)))
+            (name strata--git-name))
+          (name user-login-name)))))
+
 (defvar strata-backend-roots-functions nil
   "Functions that return directories in which other programs are at work.")
 
@@ -321,7 +348,7 @@ restic backup --json --skip-if-unchanged --exclude-file \"$list\" --tag strata -
                (pcase-dolist (`(,who ,count) (strata-store-authors store id from seq))
                  (let* ((who (gethash who (or authors (setq authors (strata-store-who store)))))
                         (name (pcase (plist-get who :author)
-                                ('user "you") ('agent (or (plist-get who :name) "agent"))
+                                ('user (or (strata-user-name) "you")) ('agent (or (plist-get who :name) "agent"))
                                 ('disk "disk") ('program (or (plist-get who :name) "Emacs")) (_ "unknown"))))
                    (cl-incf (alist-get name counts 0 nil #'equal) count)))
                (when counts

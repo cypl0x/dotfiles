@@ -615,7 +615,7 @@ Long pauses are cut short: else a night would take most of the room."
       (let ((x left) (y (+ base half (* 1.55 size))))
         (pcase-dolist (`(,key ,count ,who ,colour) strata-timeline--agents)
           (let* ((hidden (member key strata-timeline--hidden)) (model (strata-timeline-model (plist-get who :model)))
-                 (text (concat (truncate-string-to-width (if (eq key 'user) "you" (strata--name who)) 26 nil nil "…")
+                 (text (concat (truncate-string-to-width (strata--name who) 26 nil nil "…")
                                (and model (format " · %s" model))
                                (and (plist-get who :version) (format " · v%s" (plist-get who :version)))
                                (format " · %d" count)))
@@ -641,7 +641,7 @@ Long pauses are cut short: else a night would take most of the room."
           (concat " " (mapconcat
                        (lambda (entry)
                          (pcase-let ((`(,key ,count ,who ,colour) entry))
-                           (propertize (format "● %s%s %d" (if (eq key 'user) "you" (strata--name who))
+                           (propertize (format "● %s%s %d" (strata--name who)
                                                (if-let* ((model (strata-timeline-model (plist-get who :model)))) (concat " " model) "")
                                                count)
                                        'face (list :foreground colour :strike-through (and (member key strata-timeline--hidden) t)))))
@@ -723,7 +723,7 @@ Long pauses are cut short: else a night would take most of the room."
     (cl-flet ((half (turn)
                 (if (not turn) (make-string 42 ?\s)
                   (truncate-string-to-width
-                   (concat (propertize (truncate-string-to-width (strata--name (strata-turn-who turn)) 18 nil nil "…")
+                   (concat (propertize (truncate-string-to-width (strata--name (strata-turn-who turn)) 24 nil nil "…")
                                        'face (list :foreground (strata-timeline--colour-of turn)))
                            (if-let* ((model (strata-timeline-model (plist-get (strata-turn-who turn) :model)))) (concat " " model) "")
                            (format " %s %s" (strata--amount (strata-turn-new turn) "+") (strata--amount (strata-turn-gone turn) "−"))
@@ -1033,7 +1033,7 @@ Long pauses are cut short: else a night would take most of the room."
   "Choose whose turns are shown: all, yours, all agents or one."
   (interactive nil strata-timeline-mode)
   (let* ((keys (mapcar #'car strata-timeline--agents))
-         (choices (append `(("everyone" . nil) ("you" . ,(remq 'user keys)) ("all agents" . (user)))
+         (choices (append `(("everyone" . nil) (,(strata--name '(:author user)) . ,(remq 'user keys)) ("all agents" . (user)))
                           (cl-loop for (key _ who) in strata-timeline--agents unless (eq key 'user)
                                    collect (cons (string-trim (format "%s  %s %s" (strata--name who) (or (strata-timeline-model (plist-get who :model)) "")
                                                                       (or (plist-get who :version) "")))

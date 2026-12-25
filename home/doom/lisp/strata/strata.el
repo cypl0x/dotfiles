@@ -94,7 +94,10 @@
 (defun strata--name (who)
   "What to call the author WHO."
   (pcase (plist-get who :author)
-    ('user "you")
+    ;; A long name is cut, not the "(you)" behind it.
+    ('user (if-let* ((name (strata-user-name)))
+               (concat (truncate-string-to-width name 18 nil nil "…") " (you)")
+             "you"))
     ('agent (or (plist-get who :name) "agent"))
     ('disk "file on disk")
     ('program (or (plist-get who :name) "Emacs"))

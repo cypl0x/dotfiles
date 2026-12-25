@@ -264,6 +264,19 @@
           (should-not (strata-document)) (kill-buffer))
         (set-buffer "*strata*") (strata-quit)))))
 
+(ert-deftest strata/user-name ()
+  "One's own name: the one set, that of Emacs, of git, or the login name."
+  (cl-flet ((name (setting full git)
+              (let ((strata-user-name setting) (user-full-name full) (strata--git-name git)
+                    (user-login-name "login"))
+                (strata--name '(:author user)))))
+    (should (equal "Ada Full (you)" (name t "Ada Full" "Ada Git")))
+    (should (equal "Ada Git (you)" (name t "" "Ada Git")))
+    (should (equal "login (you)" (name t nil 'none)))
+    (should (equal "Ada (you)" (name "Ada" "Ada Full" 'none)))
+    (should (equal "you" (name nil "Ada Full" "Ada Git")))
+    (should (string-suffix-p "… (you)" (name t "A name that is much longer than there is room" 'none)))))
+
 (ert-deftest strata/differences ()
   "What `strata-differences' gives makes one text of the other."
   (random "strata differences")

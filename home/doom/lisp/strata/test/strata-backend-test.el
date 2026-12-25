@@ -153,7 +153,7 @@
 (ert-deftest strata/backend-note ()
   "A version says who edited what, and which steps are in it."
   (strata-backend-test--in
-    (let ((strata-backend-delay 0.05) (file (concat root "a.org")))
+    (let ((strata-backend-delay 0.05) (file (concat root "a.org")) (strata-user-name "Ada"))
       (strata-backend-test--write root "a.org" "* One\n")
       (strata-backend-mode 1)
       (unwind-protect
@@ -168,7 +168,7 @@
                 (accept-process-output nil 0.01)))
             (strata-backend-test--wait)
             (let ((note (nth 2 (car (strata-backend-versions 'git root)))))
-              (should (string-prefix-p "a.org: 2 by Bot, 1 by you\n" note))
+              (should (string-prefix-p "a.org: 2 by Bot, 1 by Ada\n" note))
               (should (string-match-p "^Strata-Steps: [0-9]+ [0-9]+-[0-9]+$" note)))
             ;; Written by another program: found by the regular look.
             (strata-backend-test--write root "b.org" "outside\n")
