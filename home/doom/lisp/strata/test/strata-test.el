@@ -73,6 +73,26 @@
                        (edit agent 1 "one\n" "") (mark user nil nil nil))))
       (should (= 1 (alist-get 'mark (plist-get (strata-test--right) :kinds)))))))
 
+(defun strata-test-program (text)
+  "Insert TEXT as a program does by itself."
+  (insert text))
+
+(ert-deftest strata/record-programs ()
+  "A program's change is its own, a timer's unknown, a command's the user's."
+  (strata-test--recording
+    (with-current-buffer (find-file-noselect (expand-file-name "a.txt" work))
+      (let ((strata-program-authors '(("\\`strata-test-program" :author agent :name "p")))
+            (this-command nil) (buffer (current-buffer)))
+        (run-at-time 0 nil (lambda () (with-current-buffer buffer (strata-test-program "a"))))
+        (sleep-for 0.02)
+        (run-at-time 0 nil (lambda () (with-current-buffer buffer (insert "b"))))
+        (sleep-for 0.02)
+        ;; The user gives the command: it is theirs, whatever it calls.
+        (call-interactively (lambda () (interactive) (strata-test-program "c")))))
+    (should (equal '((agent "a") (unknown "b") (user "c"))
+                   (cl-loop for (kind who _ _ ins) in (strata-test--steps)
+                            when (eq kind 'edit) collect (list who ins))))))
+
 (ert-deftest strata/record-visit-alone ()
   "A file only looked at, and a buffer a program fills, leave nothing."
   (strata-test--recording

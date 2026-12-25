@@ -19,6 +19,7 @@
 ;;   - the file was read again: `disk';
 ;;   - a command the user gave is running: `user';
 ;;   - else `unknown', with the name of the timer or process that ran.
+;;   - of these, what `strata-program-authors' know by the function's name.
 ;; Nothing is guessed: `unknown' is written as that.
 ;;
 ;; It never stands in the way: an error in here is counted and noted
@@ -36,6 +37,15 @@ Each is called without arguments and returns nil or a plist: :author (a
 symbol such as `agent'), and what else is known, as strings or numbers,
 such as :id, :name, :call and :command."
   :type 'hook
+  :group 'strata)
+
+(defcustom strata-program-authors nil
+  "Whose work it is when a program changes a buffer by itself.
+A list of (REGEXP . AUTHOR).  When no command of the user explains a
+change, the functions running are looked at from the innermost on; the
+first whose name matches REGEXP gives AUTHOR, a plist as in
+`strata-author-functions'."
+  :type '(alist :key-type regexp :value-type plist)
   :group 'strata)
 
 (defcustom strata-exclude-modes
@@ -131,12 +141,12 @@ WHERE says which part it is."
 (defun strata--frames ()
   "Who runs the code that changes the buffer, told from the calls under way.
 From the innermost call outwards, the first that settles it."
-  (let ((last nil) found)
+  (let ((last "a function without a name") found)
     (catch 'found
       (mapbacktrace
        (lambda (_evald fn _args _flags)
          (cond
-          ((not (symbolp fn)) (setq last "a function without a name"))
+          ((not (symbolp fn)))
           ((memq fn '(command-execute call-interactively funcall-interactively))
            (setq found '(:author user))
            (throw 'found nil))
@@ -157,10 +167,25 @@ From the innermost call outwards, the first that settles it."
         (if this-command (list :author 'user :from (format "%s" last))
           (list :author 'unknown :from (format "%s" last))))))
 
+(defun strata--program ()
+  "The author `strata-program-authors' give for the functions running, or nil."
+  (when strata-program-authors
+    (catch 'found
+      (mapbacktrace
+       (lambda (_evald fn _args _flags)
+         (when (and fn (symbolp fn))
+           (when-let* ((entry (cl-assoc-if (lambda (regexp)
+                                             (string-match-p regexp (symbol-name fn)))
+                                           strata-program-authors)))
+             (throw 'found (cdr entry))))))
+      nil)))
+
 (defun strata--author ()
   "Who is changing the buffer: a plist."
   (or (run-hook-with-args-until-success 'strata-author-functions)
       (let ((who (strata--frames)))
+        (when (eq (plist-get who :author) 'unknown)
+          (setq who (or (strata--program) who)))
         (if (and this-command (symbolp this-command) (eq (plist-get who :author) 'user))
             (append who (list :command (symbol-name this-command)))
           who))))

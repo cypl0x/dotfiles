@@ -21,6 +21,7 @@
 (autoload 'strata-record-status "strata-record" nil t)
 
 (defvar strata-author-functions)
+(defvar strata-program-authors)
 (defvar strata-directory)
 (defvar strata-record-mode)
 (defvar familiar-footprint--actor)
@@ -57,6 +58,9 @@ Doom loads these files as source, which is three times as slow here."
   "Record, in the Emacs that is used: the daemon, not one started for a test."
   (require 'strata-record)
   (add-hook 'strata-author-functions #'+strata-agent)
+  ;; Answers stream into a conversation from timers and process output.
+  (setq strata-program-authors
+        '(("\\`familiar-\\(ask\\|document\\|acp\\|agent\\)-" :author agent :name "familiar")))
   (+strata-compile)
   (strata-record-mode 1))
 
