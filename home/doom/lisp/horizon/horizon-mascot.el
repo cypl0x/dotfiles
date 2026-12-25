@@ -16,7 +16,7 @@
 ;; The learner can have one of their own drawn by saying what it should be
 ;; (`horizon-mascot-make'): the model draws frames for each mood as SVG,
 ;; they are checked like any `drawing', and kept with the learner's state.
-;; `horizon-mascot-reset' brings the sun back.  `horizon-mascot-change'
+;; `horizon-mascot-reset' brings the sun back.  `horizon-mascot-customize'
 ;; changes the one there is, again by saying how.
 ;;
 ;; Every mascot that was drawn is kept in a file of its own
@@ -217,9 +217,9 @@ its menu has what it can do."
                          ,(if still '("Move again" . (emit mascot-how t))
                             '("Stand still" . (emit mascot-how still)))
                          ("Have one of my own drawn…" . (emit mascot-make))
-                         ,@(when own '(("Change it, in my words…" . (emit mascot-change))))
+                         ,@(when own '(("Customize it, in my words…" . (emit mascot-customize))))
                          ,@(when (cdr (horizon-mascot-kept))
-                             '(("Change another one…" . (emit mascot-change-other))))
+                             '(("Customize another one…" . (emit mascot-customize-other))))
                          ,@(when (horizon-mascot-kept) '(("Wear another one…" . (emit mascot-earlier))))
                          ,@(when own '(("The sun again" . (emit mascot-reset))))
                          ("Go away (the settings bring it back)" . (emit mascot-how nil))
@@ -443,27 +443,27 @@ WISH is what was asked for; FROM the name of the one it was changed from."
         (message "Horizon: %s is on the home view from now on" (plist-get mascot :name))))))
 
 ;;;###autoload
-(defvar horizon-mascot-change-worn nil
-  "Non-nil: `horizon-mascot-change' asked for by its key changes the worn one
+(defvar horizon-mascot-customize-worn nil
+  "Non-nil: `horizon-mascot-customize' asked for by its key changes the worn one
 without asking which.  Bound by the mascot's own menu.")
 
-(defun horizon-mascot-change (wish &optional mascot)
-  "Change a mascot as you say in WISH; the one before is kept.
+(defun horizon-mascot-customize (wish &optional mascot)
+  "Customize a mascot as you say in WISH; the one before is kept.
 MASCOT is the one to change; without it, the one worn.  Asked for by its
 key, you choose which of all that were ever drawn, also an earlier state
 of one, and see each while you choose.  What comes of it is worn."
   (interactive
-   (let ((which (cond (horizon-mascot-change-worn nil)
-                      ((cdr (horizon-mascot-all)) (horizon-mascot-read "Change which mascot: "))
+   (let ((which (cond (horizon-mascot-customize-worn nil)
+                      ((cdr (horizon-mascot-all)) (horizon-mascot-read "Customize which mascot: "))
                       (t (car (horizon-mascot-all))))))
-     (list (horizon-prompt-read (format "Change %s (what should be different): "
+     (list (horizon-prompt-read (format "Customize %s (what should be different): "
                                         (or (plist-get (or which (horizon-pref :mascot-own)) :name)
                                             "the mascot")))
            which)))
   (let ((own (or mascot (horizon-pref :mascot-own)
                  (user-error "There is only the sun; have one of your own drawn first"))))
     (when (string-blank-p wish) (user-error "Nothing said about the mascot"))
-    (message "Horizon: the mascot is being changed …")
+    (message "Horizon: the mascot is being customized …")
     (horizon-author-ask
      (concat "The mascot as it is now:\n"
              (json-encode `((name . ,(plist-get own :name))

@@ -1630,12 +1630,12 @@ again and left out, one that is wanted now is not asked for twice."
                                       (push prompt sent)
                                       (funcall callback (pop replies) nil))))
       (cl-letf (((symbol-function 'strata-record-file) (lambda (file &rest _) (push file given) t)))
-        (should-error (horizon-mascot-change "a hat"))
+        (should-error (horizon-mascot-customize "a hat"))
         (horizon-mascot-make "a small owl")
         (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))
         (should (equal "a small owl" (plist-get (horizon-pref :mascot-own) :wish)))
         ;; Changed by words: the model gets the one there is and the wish.
-        (horizon-mascot-change "give it a hat")
+        (horizon-mascot-customize "give it a hat")
         (should (string-search "r='20'" (car sent)))
         (should (string-search "give it a hat" (car sent)))
         (let ((own (horizon-pref :mascot-own)))
@@ -1695,16 +1695,16 @@ again and left out, one that is wanted now is not asked for twice."
           (should (equal "Pip" (plist-get (horizon-mascot-read "Which: ") :name)))
           ;; Changed is the one chosen, not the one worn; what comes of it is worn.
           (cl-letf (((symbol-function 'horizon-prompt-read) (lambda (&rest _) "make it red")))
-            (call-interactively #'horizon-mascot-change))
+            (call-interactively #'horizon-mascot-customize))
           (should (string-search "r='20'" (car sent)))
           (should (string-search "make it red" (car sent)))
           (should (equal "Pip in red" (plist-get (horizon-pref :mascot-own) :name)))
           (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :from)))
           ;; From its own menu the worn one is changed without a question.
-          (let ((asked nil) (horizon-mascot-change-worn t))
+          (let ((asked nil) (horizon-mascot-customize-worn t))
             (cl-letf (((symbol-function 'horizon-mascot-read) (lambda (&rest _) (setq asked t) nil))
                       ((symbol-function 'horizon-prompt-read) (lambda (&rest _) "")))
-              (should-error (call-interactively #'horizon-mascot-change) :type 'user-error))
+              (should-error (call-interactively #'horizon-mascot-customize) :type 'user-error))
             (should-not asked)))
         (cl-letf (((symbol-function 'completing-read)
                    (lambda (_prompt lines &rest _) (seq-find (lambda (line) (string-prefix-p "The sun" line)) lines))))
@@ -1750,7 +1750,7 @@ again and left out, one that is wanted now is not asked for twice."
         (should-not problems)
         (should (string-search "Choose among all" (horizon-views-test--text)))
         (cl-letf (((symbol-function 'horizon-prompt-read) (lambda (&rest _) "")))
-          (should-error (horizon-views--emit 'mascot-change-one 0) :type 'user-error))))))
+          (should-error (horizon-views--emit 'mascot-customize-one 0) :type 'user-error))))))
 
 (ert-deftest horizon/days-in-a-row-are-shown-only-where-wanted ()
   "The days in a row go with the full game, unless the learner says otherwise."

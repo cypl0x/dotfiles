@@ -128,11 +128,11 @@
     ('shelf-put (call-interactively #'horizon-shelf-put) (horizon-views-refresh))
     ('take (horizon-import-course (car arguments)) (horizon))
     ('mascot-make (call-interactively #'horizon-mascot-make))
-    ('mascot-change (let ((horizon-mascot-change-worn t)) (call-interactively #'horizon-mascot-change)))
-    ('mascot-change-other (call-interactively #'horizon-mascot-change))
-    ('mascot-change-one (let ((one (nth (car arguments) (horizon-mascot-kept))))
-                          (horizon-mascot-change
-                           (horizon-prompt-read (format "Change %s (what should be different): "
+    ('mascot-customize (let ((horizon-mascot-customize-worn t)) (call-interactively #'horizon-mascot-customize)))
+    ('mascot-customize-other (call-interactively #'horizon-mascot-customize))
+    ('mascot-customize-one (let ((one (nth (car arguments) (horizon-mascot-kept))))
+                          (horizon-mascot-customize
+                           (horizon-prompt-read (format "Customize %s (what should be different): "
                                                         (plist-get one :name)))
                            one)))
     ('mascot-earlier (call-interactively #'horizon-mascot-back) (horizon-views-refresh))
@@ -1094,7 +1094,7 @@ remembered.  What is being composed right now goes on with the old one."
         ((:type button :props (:label "Have a mascot of your own drawn" :action (emit mascot-make)
                                :info "Say what it is and how it looks; it is drawn for you in three moods"))
          ,@(when (horizon-pref :mascot-own)
-             '((:type button :props (:label "Change it, in your words" :action (emit mascot-change)
+             '((:type button :props (:label "Customize it, in your words" :action (emit mascot-customize)
                                      :info "Say what should be different; the one you have is kept"))
                (:type button :props (:label "The sun again" :action (emit mascot-reset)))))
          ,@(when (horizon-mascot-kept)
@@ -1125,7 +1125,7 @@ remembered.  What is being composed right now goes on with the old one."
                      (:type row :children
                       (,@(unless (equal (plist-get one :kept) (plist-get (horizon-pref :mascot-own) :kept))
                            `((:type button :props (:label "Wear again" :tone plain :action (emit mascot-back ,n)))))
-                       (:type button :props (:label "Change" :tone plain :action (emit mascot-change-one ,n)
+                       (:type button :props (:label "Customize" :tone plain :action (emit mascot-customize-one ,n)
                                              :info "Say what should be different about this one; what comes of it is worn, this one stays"))))))))))))
        ,@(options "Energy" :energy (horizon-pref :energy)
                   '((nil "Not counted" "Lessons can always be started")

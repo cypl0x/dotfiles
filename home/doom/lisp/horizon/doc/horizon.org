@@ -376,6 +376,12 @@ Energy (a miss costs one, time and reviews bring it back) and a mascot on
 the home view are further switches in the settings, both off unless you
 want them.
 
+The mascot is a sun until you have one of your own drawn by saying what
+it should be (=M-x horizon-mascot-make=).  =M-x horizon-mascot-customize=
+alters one in your words; the one before is kept.  Every mascot that was
+ever drawn can be worn again: =M-x horizon-mascot-back= shows each in its
+three moods while you choose.  The settings have a button for each.
+
 * Where things lie
 
 "Horizon itself" (=SPC L ?=) shows the directories with what is in them
