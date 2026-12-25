@@ -41,7 +41,7 @@ SESSION/subagents/AGENT.jsonl.")
 (defvar +agent-logs-chunk (* 256 1024 1024)
   "Bytes of a transcript read in one go; stopped, the next run goes on there.")
 
-(defconst +agent-logs--version 1
+(defconst +agent-logs--version 2
   "Changed with `+agent-logs--jq': extracts of another version are made anew.")
 
 (defconst +agent-logs--jq
@@ -63,9 +63,9 @@ if .type==\"user\" or .type==\"assistant\" then
      usage:(.usage | if type==\"object\" then {input_tokens,output_tokens,cache_creation_input_tokens,
                                              cache_read_input_tokens,cache_creation} else null end)})}
 elif .type==\"attachment\" and .attachment.type?==\"queued_command\" then
-  {type,timestamp,sessionId,cwd,attachment:(.attachment|{type,commandMode,origin,prompt:(.prompt|parts)})}
+  {type,timestamp,sessionId,cwd,isSidechain,attachment:(.attachment|{type,commandMode,origin,prompt:(.prompt|parts)})}
 elif .type==\"system\" and .subtype==\"compact_boundary\" then
-  {type,subtype,timestamp,compactMetadata:{trigger:.compactMetadata.trigger?,preTokens:.compactMetadata.preTokens?}}
+  {type,subtype,timestamp,isSidechain,compactMetadata:{trigger:.compactMetadata.trigger?,preTokens:.compactMetadata.preTokens?}}
 elif .type==\"ai-title\" then {type,timestamp,aiTitle}
 else empty end
 | with_entries(select(.value!=null))"
@@ -83,11 +83,13 @@ grep drops the largest lines nobody reads before jq has to parse them.")
 ;;;; Where
 
 (defun +agent-logs--root (file)
-  "The entry of `+agent-logs-roots' that FILE is under, its directory expanded."
-  (let ((file (expand-file-name file)))
-    (cl-loop for (machine . directory) in +agent-logs-roots
-             for root = (file-name-as-directory (expand-file-name directory))
-             when (string-prefix-p root file) return (cons machine root))))
+  "The entry of `+agent-logs-roots' that FILE is under, its directory expanded.
+Of a directory and one inside it, the inner one."
+  (let ((file (expand-file-name file)) best)
+    (pcase-dolist (`(,machine . ,directory) +agent-logs-roots best)
+      (let ((root (file-name-as-directory (expand-file-name directory))))
+        (when (and (string-prefix-p root file) (> (length root) (length (cdr best))))
+          (setq best (cons machine root)))))))
 
 (defun +agent-logs-machine (file)
   "The machine the transcript FILE is from; nil for this one."
@@ -157,8 +159,9 @@ SIZE has no whole line after FROM."
 
 (defun +agent-logs--with-lock (file fn)
   "Call FN while no other Emacs works on FILE; wait for one that does.
-Emacs's own lock: it does not count any more when its owner is gone."
-  (let ((create-lockfiles t) mine)
+Emacs's own lock: it does not count any more when its owner is gone.  It is
+on another name, since writing FILE itself would release it."
+  (let ((create-lockfiles t) (file (concat file ".lock")) mine)
     (while (not mine)
       (if (stringp (file-locked-p file)) (sleep-for 0.3)
         (condition-case nil (progn (lock-file file) (setq mine t))

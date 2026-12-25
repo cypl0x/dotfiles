@@ -1009,6 +1009,19 @@ pages open there.
 | =SPC m A= | in a PDF or on Dired's marked ones: summarize, review, translate, compare… |
 | =M-ß=     | any question about the PDF you read; =@a.pdf= names others                 |
 
+** =+agent-logs.el= — Claude Code's Transcripts, of Every Machine
+
+The pages about prompts, sessions and =CLAUDE.md= read the transcripts of this
+machine and those copied from inari every hour (=home/tallystick.nix=).
+=+agent-logs-roots= names a directory for each machine; what ran elsewhere
+carries its name, =inari:dotfiles=, in lists, tables and as a project to limit
+a page to (=s=).
+
+A transcript can have gigabytes, nearly all of it output of tools.  A batch
+Emacs keeps an extract of each in =~/.cache/emacs-agent-logs= (about a
+twentieth of the size, readable only by you) and later reads only what was
+appended.
+
 ** =+analytics-overview.el= — All Analytics Pages at a Glance
 :PROPERTIES:
 :CUSTOM_ID: analytics-overview

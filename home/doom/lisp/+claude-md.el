@@ -62,7 +62,6 @@
 (defvar +claude-md-char-limit)
 (defvar +claude-md-quiet-days)
 (defvar +claude-md-cache-directory)
-(defvar +claude-md-log-directory)
 (declare-function +claude-md-chain "+claude-md-data" (root))
 (declare-function +claude-md-sources-of "+claude-md-data" (file))
 (declare-function +claude-md-suggestions "+claude-md-data" (result))
@@ -90,7 +89,7 @@
   "The file the batch Emacs loads.")
 
 (defconst +claude-md--settings
-  '(+claude-md-log-directory +claude-md-cache-directory +claude-md-global-file
+  '(+agent-logs-roots +agent-logs-directory +claude-md-cache-directory +claude-md-global-file
     +claude-md-sources +claude-md-line-budget +claude-md-char-limit +claude-md-chars-per-token
     +claude-md-quiet-days +claude-md-checks +claude-md-ignored-entrypoints
     +claude-md-ignored-directories)
@@ -1318,7 +1317,7 @@ look for itself instead of answering from the digest alone."
            (cons "what jq took out of each session log, one JSON array a line: [kind, time, session, directory, tool or flag, text, model, entrypoint]; kind P is a prompt, T a tool call (text: the command or file), E a failed call"
                  (concat (file-name-as-directory +claude-md-cache-directory) "*.jsonl"))
            (cons "Claude Code's own session logs (large; JSON lines)"
-                 (concat (file-name-as-directory +claude-md-log-directory)
+                 (concat (file-name-as-directory (cdr (assq nil +agent-logs-roots)))
                          (if (plist-get target :root)
                              (concat (+claude-md--slug (plist-get target :root)) "*/*.jsonl")
                            "*/*.jsonl"))))

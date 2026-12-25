@@ -1,16 +1,17 @@
 ;;; lisp/+prompt-analytics-agents.el --- Agent sessions in prompt analytics -*- lexical-binding: t; -*-
 ;;
 ;; The agent's side of `+prompt/analytics': Claude Code sessions, from
-;; agent-shell and from the terminal.  Tokens come from Claude Code's own
-;; session logs (~/.claude/projects/*/SESSION.jsonl, `message.usage' of
-;; every answer); the prompts you typed into agent-shell from its
-;; transcripts (PROJECT/.agent-shell/transcripts/*.md).
+;; agent-shell and from the terminal, on this machine and the others
+;; (`+agent-logs-roots').  Tokens come from Claude Code's own session logs
+;; (`message.usage' of every answer); the prompts you typed into agent-shell
+;; from its transcripts (PROJECT/.agent-shell/transcripts/*.md).
 ;;
-;; Reading all logs takes about 20 s (700 MB), so it runs in the background
-;; (jq) and keeps what it read in `+prompt-analytics-agents-cache-file', per
-;; file by size and date: later only the logs that grew are read again.
-;; One answer is logged once per streamed part and again in every session
-;; resumed from it, so answers count once, by message id.
+;; A batch Emacs reads the logs that changed and keeps every answer in
+;; `+prompt-analytics-agents-cache-file'.  One answer is logged once per
+;; streamed part and again in every session resumed from it, so answers count
+;; once, by message id.  There are hundreds of thousands; the page needs sums,
+;; so the batch Emacs adds them up by hour, model and session, and only that
+;; (`+prompt-analytics-agents-file') is read here.
 ;;
 ;; What it would have cost: API prices per model, cache writes at 1.25 times
 ;; the input price (5 minutes) or 2 times (1 hour), cache reads at the
@@ -24,15 +25,27 @@
 (require 'subr-x)
 (require 'svg)
 
-(defvar +prompt-analytics-agents-log-directory (expand-file-name "~/.claude/projects/")
-  "Claude Code's session logs.")
+(eval-and-compile
+  (let ((directory (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
+                                            buffer-file-name default-directory))))
+    (require '+agent-logs (expand-file-name "+agent-logs" directory))))
+
+(defconst +prompt-analytics-agents--library
+  (expand-file-name "+prompt-analytics-agents.el"
+                    (file-name-directory (or load-file-name (bound-and-true-p byte-compile-current-file)
+                                             buffer-file-name default-directory)))
+  "This file, for the batch Emacs.")
 
 (defvar +prompt-analytics-agents-transcript-roots
   (list "~" "~/dev" "~/Nextcloud/Books")
   "Directories whose children may have .agent-shell/transcripts (the home too).")
 
 (defvar +prompt-analytics-agents-cache-file (locate-user-emacs-file "agent-usage-cache.eld")
-  "What was read from the session logs: (FILE SIZE MTIME ROWS) per log.")
+  "What was read from the session logs: (FILE SIZE MTIME ROWS) per log.
+Only the batch Emacs reads it.")
+
+(defvar +prompt-analytics-agents-file (locate-user-emacs-file "agent-usage.eld")
+  "The sums the page is made from: (:files ((FILE SIZE MTIME) …) :rows ROWS).")
 
 (defvar +prompt-analytics-subscription-monthly nil
   "What the Claude subscription costs per month in USD, or nil if not set.
@@ -85,7 +98,7 @@ name a handful of models.")
                (cdr best))))))
 
 (defun +prompt-analytics-agents-cost (row)
-  "What ROW (one answer) would have cost at API prices, in USD."
+  "What ROW would have cost at API prices, in USD: one answer or a sum of them."
   (pcase-let ((`(,_id ,_time ,model ,_src ,in ,out ,w5 ,w1 ,read . ,_) row))
     (if-let* ((p (+prompt-analytics-agents-prices-for model)))
         (/ (+ (* (nth 0 p) (+ in (* 1.25 w5) (* 2 w1)))
@@ -96,12 +109,12 @@ name a handful of models.")
 
 ;;;; Reading the logs
 
-(defvar +prompt-analytics-agents--cache nil "Hash FILE → (SIZE MTIME ROWS), once read.")
-(defvar +prompt-analytics-agents--scan nil "The jq process while one runs.")
+(defvar +prompt-analytics-agents--cache nil "(MTIME . SUMS): `+prompt-analytics-agents-file' as read last.")
+(defvar +prompt-analytics-agents--scan nil "The batch Emacs that reads, while it runs.")
 
 (defconst +prompt-analytics-agents--jq
   (concat "select(.type==\"assistant\" and .message.usage and .message.model != \"<synthetic>\")"
-          " | [input_filename, .message.id, .timestamp, .message.model, (.entrypoint // \"\"),"
+          " | [.message.id, .timestamp, .message.model, (.entrypoint // \"\"),"
           " (.message.usage.input_tokens // 0), (.message.usage.output_tokens // 0),"
           " (.message.usage.cache_creation.ephemeral_5m_input_tokens"
           "  // .message.usage.cache_creation_input_tokens // 0),"
@@ -109,55 +122,97 @@ name a handful of models.")
           " (.message.usage.cache_read_input_tokens // 0)] | @tsv")
   "One tab-separated line per logged answer.")
 
-(defun +prompt-analytics-agents--load-cache ()
-  (or +prompt-analytics-agents--cache
-      (let ((table (make-hash-table :test #'equal)))
-        (when (file-readable-p +prompt-analytics-agents-cache-file)
-          (dolist (e (ignore-errors
-                       (with-temp-buffer
-                         (insert-file-contents +prompt-analytics-agents-cache-file)
-                         (read (current-buffer)))))
-            (puthash (car e) (cdr e) table)))
-        (setq +prompt-analytics-agents--cache table))))
+(defun +prompt-analytics-agents--load (file)
+  "The Lisp value kept in FILE, or nil."
+  (ignore-errors (with-temp-buffer (insert-file-contents file) (read (current-buffer)))))
 
-(defun +prompt-analytics-agents--save-cache ()
-  (let ((print-length nil) (print-level nil) out)
-    (maphash (lambda (k v) (push (cons k v) out)) (+prompt-analytics-agents--load-cache))
-    (make-directory (file-name-directory +prompt-analytics-agents-cache-file) t)
-    (with-temp-file +prompt-analytics-agents-cache-file
-      (prin1 out (current-buffer)))))
+(defun +prompt-analytics-agents--save (file value)
+  "Keep VALUE in FILE; a reader sees the old one or the new one, no half."
+  (let ((print-length nil) (print-level nil) (new (concat file ".new")))
+    (make-directory (file-name-directory file) t)
+    (with-file-modes #o600 (with-temp-file new (prin1 value (current-buffer))))
+    (rename-file new file t)))
+
+(defun +prompt-analytics-agents--sums ()
+  "What `+prompt-analytics-agents-file' says, read again when it changed."
+  (let ((mtime (file-attribute-modification-time (file-attributes +prompt-analytics-agents-file))))
+    (unless (and mtime (equal mtime (car +prompt-analytics-agents--cache)))
+      (setq +prompt-analytics-agents--cache
+            (cons mtime (+prompt-analytics-agents--load +prompt-analytics-agents-file))))
+    (cdr +prompt-analytics-agents--cache)))
 
 (defun +prompt-analytics-agents--logs ()
   "Every session log: list of (FILE SIZE MTIME)."
-  (when (file-directory-p +prompt-analytics-agents-log-directory)
-    (mapcar (lambda (f)
-              (let ((a (file-attributes f)))
-                (list f (file-attribute-size a)
-                      (float-time (file-attribute-modification-time a)))))
-            (directory-files-recursively +prompt-analytics-agents-log-directory "\\.jsonl\\'"))))
+  (mapcar (lambda (f)
+            (let ((a (file-attributes f)))
+              (list f (file-attribute-size a)
+                    (float-time (file-attribute-modification-time a)))))
+          (+agent-logs-files t)))
 
 (defun +prompt-analytics-agents-stale ()
   "Logs not read yet or changed since: list of (FILE SIZE MTIME)."
-  (let ((cache (+prompt-analytics-agents--load-cache)))
-    (seq-remove (lambda (l)
-                  (let ((c (gethash (car l) cache)))
-                    (and c (eql (nth 0 c) (nth 1 l)) (= (nth 1 c) (nth 2 l)))))
+  (let ((known (make-hash-table :test #'equal)))
+    (dolist (f (plist-get (+prompt-analytics-agents--sums) :files)) (puthash (car f) (cdr f) known))
+    (seq-remove (lambda (l) (equal (gethash (car l) known) (cdr l)))
                 (+prompt-analytics-agents--logs))))
 
 (defun +prompt-analytics-agents-parse (text)
-  "TEXT (the jq lines) as a hash FILE → ROWS.
+  "TEXT (the jq lines) as rows, each answer once, the oldest first.
 A row is (ID TIME MODEL SOURCE IN OUT WRITE-5M WRITE-1H READ)."
-  (let ((table (make-hash-table :test #'equal)))
+  (let ((seen (make-hash-table :test #'equal)) rows)
     (dolist (line (split-string text "\n" t))
       (let ((f (split-string line "\t")))
-        (when (= (length f) 10)
-          (push (append (list (nth 1 f)
-                              (float-time (date-to-time (nth 2 f)))
-                              (nth 3 f)
-                              (or (cdr (assoc (nth 4 f) +prompt-analytics-agents--sources)) (nth 4 f)))
-                        (mapcar #'string-to-number (nthcdr 5 f)))
-                (gethash (car f) table)))))
-    table))
+        (when (and (= (length f) 9) (not (gethash (car f) seen)))
+          (puthash (car f) t seen)
+          (push (append (list (nth 0 f)
+                              (float-time (date-to-time (nth 1 f)))
+                              (nth 2 f)
+                              (or (cdr (assoc (nth 3 f) +prompt-analytics-agents--sources)) (nth 3 f)))
+                        (mapcar #'string-to-number (nthcdr 4 f)))
+                rows))))
+    (nreverse rows)))
+
+(defun +prompt-analytics-agents--sum (logs)
+  "The answers of LOGS, a list of (FILE SIZE MTIME ROWS), once each, as sums.
+A row is (ANSWERS TIME MODEL SOURCE IN OUT WRITE-5M WRITE-1H READ SESSION
+PROJECT): what one session had from one model in one hour, TIME being that
+of the first answer.  An answer copied into a resumed session counts for the
+log that is older."
+  (let ((seen (make-hash-table :test #'equal)) (sums (make-hash-table :test #'equal)) out)
+    (pcase-dolist (`(,file ,_ ,_ ,rows) (sort (copy-sequence logs) (lambda (a b) (< (nth 2 a) (nth 2 b)))))
+      (let ((session (+agent-logs-session file)) (project (+agent-logs-project file)))
+        (pcase-dolist (`(,id ,time ,model ,source . ,tokens) rows)
+          (unless (gethash id seen)
+            (puthash id t seen)
+            (let* ((key (list (floor time 3600) model source session project)) (sum (gethash key sums)))
+              (if (null sum)
+                  (puthash key (append (list 1 time model source) tokens (list session project)) sums)
+                (cl-incf (car sum))
+                (setf (cadr sum) (min time (cadr sum)))
+                (cl-loop for n in tokens for cell on (nthcdr 4 sum) do (cl-incf (car cell) n))))))))
+    (maphash (lambda (_ sum) (push sum out)) sums)
+    out))
+
+(defun +prompt-analytics-agents-batch ()
+  "Read the logs that changed and add everything up; runs in a batch Emacs."
+  (let ((cache (make-hash-table :test #'equal)) (logs (+prompt-analytics-agents--logs)) all)
+    (dolist (e (+prompt-analytics-agents--load +prompt-analytics-agents-cache-file)) (puthash (car e) e cache))
+    (dolist (log logs)
+      (unless (equal (seq-take (cdr (gethash (car log) cache)) 2) (cdr log))
+        (condition-case err
+            (puthash (car log)
+                     (append log (list (with-temp-buffer
+                                         (+agent-logs-jq (car log) +prompt-analytics-agents--jq "-r")
+                                         (+prompt-analytics-agents-parse (buffer-string)))))
+                     cache)
+          (error (message "%s: %s" (car log) (error-message-string err))))))
+    ;; Claude Code deletes old logs; what they cost stays known.
+    (maphash (lambda (_ e) (push e all)) cache)
+    (+prompt-analytics-agents--save +prompt-analytics-agents-cache-file all)
+    (+prompt-analytics-agents--save
+     +prompt-analytics-agents-file
+     (list :files (mapcar (lambda (e) (seq-take e 3)) all) :rows (+prompt-analytics-agents--sum all)))
+    (+agent-logs-prune)))
 
 (defun +prompt-analytics-agents-refresh (&optional done)
   "Read the logs that changed, in the background; then call DONE.
@@ -169,43 +224,22 @@ Returns the number of logs being read (0: nothing to do, DONE called now)."
       (when done (funcall done))
       0)
      (t
-      (let ((buf (generate-new-buffer " *agent-usage-scan*")))
-        (setq +prompt-analytics-agents--scan
-              (make-process
-               :name "agent-usage-scan" :buffer buf :noquery t
-               :command (append (list "jq" "-r" +prompt-analytics-agents--jq) (mapcar #'car stale))
-               :stderr (get-buffer-create " *agent-usage-scan-errors*")
-               :sentinel
-               (lambda (proc _event)
-                 (unless (process-live-p proc)
-                   (let ((rows (with-current-buffer buf
-                                 (+prompt-analytics-agents-parse (buffer-string))))
-                         (cache (+prompt-analytics-agents--load-cache)))
-                     (kill-buffer buf)
-                     (dolist (l stale)
-                       (puthash (car l) (list (nth 1 l) (nth 2 l) (nreverse (gethash (car l) rows)))
-                                cache))
-                     (+prompt-analytics-agents--save-cache)
-                     (when done (funcall done))))))))
+      (setq +prompt-analytics-agents--scan
+            (make-process
+             :name "agent-usage-scan" :buffer (get-buffer-create " *agent-usage-scan*") :noquery t
+             :connection-type 'pipe
+             :command (+agent-logs-emacs +prompt-analytics-agents--library '+prompt-analytics-agents-batch
+                                         '+prompt-analytics-agents-cache-file '+prompt-analytics-agents-file)
+             :sentinel (lambda (proc _event)
+                         (when (and done (not (process-live-p proc))) (funcall done)))))
       (length stale)))))
 
 (defun +prompt-analytics-agents-rows (&optional since)
-  "Every answer read so far, once each, at or after SINCE (a time): list of rows.
-Each row ends with SESSION (the log's name) and PROJECT."
-  (let ((seen (make-hash-table :test #'equal)) out
-        (since (and since (float-time since))))
-    (maphash (lambda (file v)
-               ;; PROJECT/SESSION.jsonl, or PROJECT/SESSION/subagents/AGENT.jsonl:
-               ;; a subagent belongs to its session.
-               (let* ((parts (split-string (file-relative-name file +prompt-analytics-agents-log-directory) "/"))
-                      (session (file-name-sans-extension (or (cadr parts) "")))
-                      (project (replace-regexp-in-string "\\`-home-[^-]+-?" "" (car parts))))
-                 (dolist (r (nth 2 v))
-                   (unless (or (gethash (car r) seen) (and since (< (nth 1 r) since)))
-                     (puthash (car r) t seen)
-                     (push (append r (list session (if (string-empty-p project) "~" project))) out)))))
-             (+prompt-analytics-agents--load-cache))
-    out))
+  "The answers read so far, at or after SINCE (a time), added up by hour.
+See `+prompt-analytics-agents--sum' for the rows; the first element of each
+is how many answers it stands for."
+  (let ((since (and since (float-time since))) (rows (plist-get (+prompt-analytics-agents--sums) :rows)))
+    (if since (seq-remove (lambda (r) (< (nth 1 r) since)) rows) (copy-sequence rows))))
 
 ;;;; agent-shell transcripts
 
@@ -363,6 +397,12 @@ With PROJECTS (names), only what was asked and answered in those."
              (by-source (seq-group-by (lambda (r) (nth 3 r)) rows))
              (by-model (seq-group-by (lambda (r) (nth 2 r)) rows))
              (by-project (seq-group-by (lambda (r) (nth 10 r)) rows))
+             (by-machine (seq-group-by (lambda (r)
+                                         (+agent-logs-machine-name
+                                          (seq-find (lambda (m) (and m (string-prefix-p (concat m ":") (nth 10 r))))
+                                                    (mapcar #'car +agent-logs-roots))))
+                                       rows))
+             (answers (lambda (rs) (apply #'+ 0 (mapcar #'car rs))))
              (days (make-hash-table :test #'equal))
              (first (apply #'min (mapcar (lambda (r) (nth 1 r)) rows)))
              (months (max (/ 1.0 30) (/ (- (float-time) first) (* 30.44 86400)))))
@@ -370,7 +410,7 @@ With PROJECTS (names), only what was asked and answered in those."
           (cl-incf (gethash (format-time-string "%F" (nth 1 r)) days 0) (+prompt-analytics-agents-cost r)))
         (insert (format "  %s sessions  ·  %s answers  ·  %s prompts typed in agent-shell\n"
                         (propertize (number-to-string (length sessions)) 'face 'bold)
-                        (+prompt-analytics-agents--k (length rows))
+                        (+prompt-analytics-agents--k (funcall answers rows))
                         (+prompt-analytics-agents--k (length prompts))))
         (insert (format "  tokens: %s in  ·  %s out  ·  %s written to the cache  ·  %s read from it\n"
                         (+prompt-analytics-agents--k (funcall sum 4 rows))
@@ -411,9 +451,10 @@ With PROJECTS (names), only what was asked and answered in those."
                       (insert (format "  %-24s %9d %8s %8s %10.2f\n"
                                       (truncate-string-to-width (format "%s" (car g)) 24 nil nil "…")
                                       (length (delete-dups (mapcar (lambda (r) (nth 9 r)) (cdr g))))
-                                      (+prompt-analytics-agents--k (length (cdr g)))
+                                      (+prompt-analytics-agents--k (funcall answers (cdr g)))
                                       (+prompt-analytics-agents--k (funcall sum 5 (cdr g)))
                                       cost)))))
+          (when (cdr by-machine) (table "Machine" by-machine))
           (table "From" by-source)
           (table "Model" by-model)
           (table "Project" by-project))))))

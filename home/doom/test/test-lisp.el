@@ -4566,25 +4566,6 @@ layout inside the picture."
       (delete-directory dir t)
       (delete-directory shots t))))
 
-(ert-deftest org-vault/check-note-date-orders-what-waits-for-a-check ()
-  (require 'org)
-  (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
-  (load (expand-file-name "+org-vault" test-lisp-dir) nil t)
-  (with-temp-buffer
-    (org-mode)
-    (insert "* TODO a\n*Done, check pending [2026-12-05 Sat 14:20] (X):* text\n"
-            "* TODO b\n*Done, check pending [2026-12-05 Sat 13:45] (X):* text\n"
-            "* TODO c\nnothing\n")
-    (cl-flet ((at (heading) (save-excursion
-                              (goto-char (point-min))
-                              (search-forward heading)
-                              (list 'headline (list :org-marker (copy-marker (line-beginning-position)))))))
-      (should (equal (+org-vault--check-date (at "* TODO a")) "2026-12-05 Sat 14:20"))
-      ;; The note of the entry itself, not of the next one.
-      (should (equal (+org-vault--check-date (at "* TODO c")) ""))
-      (should (+org-vault--check-older-p (at "* TODO b") (at "* TODO a")))
-      (should-not (+org-vault--check-older-p (at "* TODO a") (at "* TODO b"))))))
-
 (ert-deftest org-vault/one-heading-alone-edits-and-saves-the-file ()
   (require 'org)
   (load (expand-file-name "+org-graph" test-lisp-dir) nil t)
@@ -5195,8 +5176,8 @@ lighter on a dark background, darker on a light one; readable ones stay."
 DEADLINE: <2020-01-02 Do>
 ** DONE Old thing
 *** TODO Child of a done one
-** TODO Reviewed
-- Done, check pending (Claude). All of it.
+** DONE Reviewed
+- Done (Claude). All of it.
 ** WAIT Answer about calc-forward.el
 ** Just a note
 ")
@@ -5980,42 +5961,116 @@ instead of going to the desktop, and `watching' saying whether you look."
                      37.2))
              1e-9))
   (let* ((dir (make-temp-file "proj" t))
-         (a (expand-file-name "-home-wap-dotfiles/s1.jsonl" dir))
-         (b (expand-file-name "-home-wap-dotfiles/s1/subagents/agent-x.jsonl" dir))
-         (+prompt-analytics-agents-log-directory dir)
+         (a (expand-file-name "near/-home-wap-dotfiles/s1.jsonl" dir))
+         (b (expand-file-name "near/-home-wap-dotfiles/s1/subagents/agent-x.jsonl" dir))
+         (far (expand-file-name "far/-home-other-dotfiles/s9.jsonl" dir))
+         (+agent-logs-roots `((nil . ,(expand-file-name "near" dir)) ("inari" . ,(expand-file-name "far" dir))))
+         (+agent-logs-directory (expand-file-name "slim/" dir))
          (+prompt-analytics-agents-cache-file (expand-file-name "cache.eld" dir))
-         (+prompt-analytics-agents--cache nil))
+         (+prompt-analytics-agents-file (expand-file-name "sums.eld" dir))
+         (+prompt-analytics-agents--cache nil)
+         (answer (lambda (id time entrypoint in out)
+                   (concat (json-serialize
+                            `(:type "assistant" :timestamp ,time :entrypoint ,entrypoint
+                              :message (:id ,id :model "claude-opus-5-5" :content []
+                                        :usage (:input_tokens ,in :output_tokens ,out :cache_read_input_tokens 5
+                                                :cache_creation (:ephemeral_5m_input_tokens 3 :ephemeral_1h_input_tokens 4)))))
+                           "\n"))))
+    (skip-unless (executable-find "jq"))
     (unwind-protect
         (progn
-          (make-directory (file-name-directory a) t)
-          (make-directory (file-name-directory b) t)
-          (write-region "x" nil a) (write-region "y" nil b)
-          (should (= (length (+prompt-analytics-agents-stale)) 2))
-          (let ((rows (+prompt-analytics-agents-parse
-                       (concat a "\tmsg1\t2026-12-04T08:52:36.204Z\tclaude-opus-5-5\tsdk-ts\t3\t9\t0\t11994\t10869\n"
-                               a "\tmsg2\t2026-12-04T09:00:00Z\tclaude-opus-5-5\tcli\t1\t2\t3\t4\t5\n"
-                               ;; The same answer again in a resumed session.
-                               b "\tmsg1\t2026-12-04T08:52:36.204Z\tclaude-opus-5-5\tsdk-ts\t3\t9\t0\t11994\t10869\n"
-                               "garbage\n"))))
-            (should (equal (cdr (car (gethash a rows))) ; newest pushed first
-                           (list (float-time (date-to-time "2026-12-04T09:00:00Z")) "claude-opus-5-5" "terminal" 1 2 3 4 5)))
-            (dolist (f (list a b))
-              (let ((attr (file-attributes f)))
-                (puthash f (list (file-attribute-size attr) (float-time (file-attribute-modification-time attr))
-                                 (reverse (gethash f rows)))
-                         (+prompt-analytics-agents--load-cache)))))
+          (dolist (f (list a b far)) (make-directory (file-name-directory f) t))
+          (let ((msg1 (funcall answer "msg1" "2026-12-04T08:12:36.204Z" "sdk-ts" 3 9)))
+            ;; An answer is logged once a block, and again in a resumed session.
+            (write-region (concat msg1 msg1 (funcall answer "msg2" "2026-12-04T08:50:00Z" "sdk-ts" 1 2)
+                                  (funcall answer "msg3" "2026-12-04T09:00:00Z" "cli" 1 2))
+                          nil a nil 'silent)
+            (write-region (concat msg1 (funcall answer "msg4" "2026-12-04T08:55:00Z" "sdk-ts" 10 20)) nil b nil 'silent)
+            (write-region (funcall answer "msg5" "2026-12-04T10:00:00Z" "cli" 7 7) nil far nil 'silent))
+          (set-file-times a (time-subtract nil 100))
+          (should (= (length (+prompt-analytics-agents-stale)) 3))
+          (+prompt-analytics-agents-batch)
           (should-not (+prompt-analytics-agents-stale))
-          (let ((rows (+prompt-analytics-agents-rows)))
-            (should (= (length rows) 2))
-            (should (equal (sort (mapcar #'car rows) #'string<) '("msg1" "msg2")))
-            (should (equal (nth 10 (car rows)) "dotfiles"))
-            (should (equal (nth 3 (assoc "msg1" rows)) "agent-shell"))
-            ;; A subagent's log belongs to its session and project.
-            (should (equal (delete-dups (mapcar (lambda (r) (list (nth 9 r) (nth 10 r))) rows)) (quote (("s1" "dotfiles"))))))
-          (should (= (length (+prompt-analytics-agents-rows (date-to-time "2026-12-04T08:55:00Z"))) 1))
-          ;; A log that grew is read again.
-          (write-region "more" nil a t)
-          (should (equal (mapcar #'car (+prompt-analytics-agents-stale)) (list a))))
+          (let ((rows (sort (+prompt-analytics-agents-rows) (lambda (x y) (< (nth 1 x) (nth 1 y))))))
+            ;; Summed by hour, model and way in; a subagent's log belongs to its
+            ;; session and project; another machine is named.
+            (should (equal (mapcar (lambda (r) (cons (car r) (nthcdr 2 r))) rows)
+                           '((3 "claude-opus-5-5" "agent-shell" 14 31 9 12 15 "s1" "dotfiles")
+                             (1 "claude-opus-5-5" "terminal" 1 2 3 4 5 "s1" "dotfiles")
+                             (1 "claude-opus-5-5" "terminal" 7 7 3 4 5 "s9" "inari:dotfiles"))))
+            (should (= (nth 1 (car rows)) (float-time (date-to-time "2026-12-04T08:12:36.204Z")))))
+          (should (= (length (+prompt-analytics-agents-rows (date-to-time "2026-12-04T08:55:00Z"))) 2))
+          (cl-letf (((symbol-function '+prompt-analytics-agents-transcripts) #'ignore))
+            (with-temp-buffer
+              (+prompt-analytics-agents-insert (lambda (title) (insert title "\n")))
+              (should (string-match-p "^  Machine " (buffer-string)))
+              (should (string-match-p "^  inari +1 +1 " (buffer-string)))
+              (should (string-search "2 sessions  ·  5 answers" (buffer-string)))))
+          ;; A log that grew is read again; one that is gone stays known.
+          (write-region (funcall answer "msg6" "2026-12-04T09:10:00Z" "cli" 1 1) nil a t 'silent)
+          (delete-file far)
+          (should (equal (mapcar #'car (+prompt-analytics-agents-stale)) (list a)))
+          (+prompt-analytics-agents-batch)
+          (should (= (apply #'+ (mapcar #'car (+prompt-analytics-agents-rows))) 6))
+          (should-not (file-exists-p (+agent-logs-slim-file far))))
+      (delete-directory dir t))))
+
+(ert-deftest agent-logs/the-extract-grows-with-the-transcript ()
+  "Only what was appended is read; a half line waits, a broken one is left
+out, a rewritten or stopped one is put right."
+  (skip-unless (executable-find "jq"))
+  (load (expand-file-name "+agent-logs" test-lisp-dir) nil t)
+  (let* ((dir (make-temp-file "agent-logs" t))
+         (+agent-logs-roots `((nil . ,dir) ("inari" . ,(expand-file-name "copy" dir))))
+         (+agent-logs-directory (expand-file-name "slim/" dir))
+         (log (expand-file-name "-home-me-x/s.jsonl" dir))
+         (line (lambda (text) (format "{\"type\":\"user\",\"timestamp\":\"T\",\"message\":{\"content\":\"%s\"}}\n" text)))
+         (texts (lambda ()
+                  (with-temp-buffer
+                    (+agent-logs-jq log ".message.content")
+                    (split-string (buffer-string) "[\"\n]+" t))))
+         (append-to (lambda (text) (write-region text nil log t 'silent))))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory log) t)
+          (funcall append-to (concat (funcall line "one") "{\"type\":\"api-request-blob\",\"x\":1}\n"
+                                     "{\"type\":\"progress\"}\n" "{broken\n" (funcall line "zwei ü")
+                                     (substring (funcall line "three") 0 20)))
+          (should (equal (funcall texts) '("one" "zwei ü")))
+          (should (= (file-modes (+agent-logs-slim-file log)) #o600))
+          (funcall append-to (substring (funcall line "three") 20))
+          ;; From the middle on: the start is not read again.
+          (let ((+agent-logs--jq "fromjson | {message:{content:(\"new \"+.message.content)}}"))
+            (should (equal (funcall texts) '("one" "zwei ü" "new three"))))
+          ;; Pieces smaller than a line.
+          (let ((+agent-logs-chunk 7))
+            (funcall append-to (concat (funcall line "four") (funcall line "five")))
+            (should (equal (funcall texts) '("one" "zwei ü" "new three" "four" "five"))))
+          ;; A run that was stopped had added something and not noted it.
+          (write-region "{\"message\":{\"content\":\"half" nil (+agent-logs-slim-file log) t 'silent)
+          (funcall append-to (funcall line "six"))
+          (should (equal (last (funcall texts) 2) '("five" "six")))
+          ;; Another text at the same place: from the start.
+          (write-region (mapconcat line '("a" "b" "c" "d" "e" "f" "g" "h" "i" "j")) nil log nil 'silent)
+          (should (equal (funcall texts) '("a" "b" "c" "d" "e" "f" "g" "h" "i" "j")))
+          ;; The same by a command, in an Emacs of its own.
+          (funcall append-to (funcall line "k"))
+          (with-temp-buffer
+            (let ((command (+agent-logs-jq-command log ".message.content")))
+              (should (eq 0 (apply #'call-process (car command) nil '(t nil) nil (cdr command)))))
+            (should (string-suffix-p "\"j\"\n\"k\"\n" (buffer-string))))
+          (should (equal (+agent-logs-project log) "x"))
+          (should (equal (+agent-logs-project "/elsewhere/-home-me/s.jsonl") "~"))
+          ;; Writing the file does not let the next Emacs in.
+          (let ((file (expand-file-name "locked" dir)))
+            (+agent-logs--with-lock file (lambda ()
+                                           (write-region "x" nil file nil 'silent)
+                                           (should (eq t (file-locked-p (concat file ".lock"))))))
+            (should-not (file-locked-p (concat file ".lock"))))
+          ;; The extract goes with its transcript.
+          (delete-file log)
+          (+agent-logs-prune)
+          (should-not (directory-files +agent-logs-directory nil "jsonl")))
       (delete-directory dir t))))
 
 (ert-deftest prompt-analytics-agents/calendar-and-section ()
@@ -6034,8 +6089,8 @@ instead of going to the desktop, and `watching' saying whether you look."
   (let ((now (float-time)) (+prompt-analytics-subscription-monthly 100))
     (cl-letf (((symbol-function '+prompt-analytics-agents-rows)
                (lambda (&optional _)
-                 (list (list "a" (- now 100) "claude-opus-5-5" "agent-shell" 1e6 0 0 0 0 "s1" "dotfiles")
-                       (list "b" (- now 50) "claude-fable-5-2" "terminal" 0 1e6 0 0 0 "s2" "vault"))))
+                 (list (list 1 (- now 100) "claude-opus-5-5" "agent-shell" 1e6 0 0 0 0 "s1" "dotfiles")
+                       (list 1 (- now 50) "claude-fable-5-2" "terminal" 0 1e6 0 0 0 "s2" "vault"))))
               ((symbol-function '+prompt-analytics-agents-transcripts) (lambda () nil)))
       (with-temp-buffer
         (+prompt-analytics-agents-insert (lambda (title) (insert title "\n")))
@@ -7227,7 +7282,9 @@ suggestions; drawn again, point stays on its line."
   (load (expand-file-name "+prompt-analytics-agents" test-lisp-dir) nil t)
   (load (expand-file-name "+prompt-analytics" test-lisp-dir) nil t)
   (let* ((dir (file-name-as-directory (make-temp-file "prompt-sessions" t)))
-         (+session-analytics-directory dir)
+         (+agent-logs-roots `((nil . ,dir) ("inari" . ,(expand-file-name "copy/" dir))))
+         ;; Two levels down, or the extracts count as transcripts of a project.
+         (+agent-logs-directory (expand-file-name "cache/slim/" dir))
          (+prompt-sessions-file (expand-file-name "index.eld" dir)) (+prompt-sessions--cache nil)
          (start (- (float-time) 7200))
          (stamp (lambda (s) (format-time-string "%FT%T.000Z" (+ start s) t)))
@@ -7255,6 +7312,13 @@ suggestions; drawn again, point stays on its line."
           (funcall write "-tmp-lab" "d" "sdk-ts" '("A test"))
           (should (= (length (+prompt-sessions--stale (+prompt-sessions--index))) 3))
           (+prompt-sessions-batch)
+          ;; What ran on another machine says so.
+          (let ((copy (funcall write "copy/-home-other-dotfiles" "e" "cli" '("From afar"))))
+            (+prompt-sessions-batch)
+            (should (equal (mapcar (lambda (p) (plist-get p :text)) (+prompt-sessions-prompts nil '("inari:dotfiles")))
+                           '("From afar")))
+            (remhash copy (+prompt-sessions--index))
+            (delete-file copy))
           (should-not (+prompt-sessions--stale (+prompt-sessions--index)))
           (let ((prompts (+prompt-sessions-prompts)))
             (should (= (length prompts) 4))
@@ -7307,9 +7371,9 @@ sessions and the transcripts are all filtered by the same names."
                       (+prompt-analytics--make-turn :time (time-subtract now (* 40 86400)) :project nil
                                                     :task 'ask :cost 0.4 :tokens-in 10 :tokens-out 5
                                                     :tokens-cached 0 :prompt "three" :prompt-words 1)))
-         (rows (list (list "a1" (float-time now) "m" "cli" 1 1 0 0 0 "s1" "dotfiles")
-                     (list "a2" (float-time now) "m" "cli" 1 1 0 0 0 "s2" "dotfiles")
-                     (list "a3" (float-time now) "m" "cli" 1 1 0 0 0 "s3" "-tmp-x"))))
+         (rows (list (list 1 (float-time now) "m" "cli" 1 1 0 0 0 "s1" "dotfiles")
+                     (list 1 (float-time now) "m" "cli" 1 1 0 0 0 "s2" "dotfiles")
+                     (list 1 (float-time now) "m" "cli" 1 1 0 0 0 "s3" "-tmp-x"))))
     (cl-letf (((symbol-function '+prompt-analytics--turns) (lambda (&rest _) turns))
               ((symbol-function '+prompt-analytics-agents-rows) (lambda (&rest _) rows))
               ((symbol-function '+prompt-analytics--render) #'ignore))
@@ -7339,8 +7403,8 @@ sessions and the transcripts are all filtered by the same names."
   ;; The agent section draws only the projects asked for.
   (let ((+prompt-analytics-agents--scan nil))
     (cl-letf (((symbol-function '+prompt-analytics-agents-rows)
-               (lambda (&rest _) (list (list "a1" (float-time) "claude-opus-5-5" "cli" 100 50 0 0 0 "s1" "dotfiles")
-                                       (list "a3" (float-time) "claude-opus-5-5" "cli" 100 50 0 0 0 "s3" "-tmp-x"))))
+               (lambda (&rest _) (list (list 1 (float-time) "claude-opus-5-5" "cli" 100 50 0 0 0 "s1" "dotfiles")
+                                       (list 1 (float-time) "claude-opus-5-5" "cli" 100 50 0 0 0 "s3" "-tmp-x"))))
               ((symbol-function '+prompt-analytics-agents-transcripts) #'ignore))
       (with-temp-buffer
         (+prompt-analytics-agents-insert (lambda (title) (insert title "\n")) nil '("dotfiles"))
@@ -8172,6 +8236,7 @@ buffer with half of Org mode, and it was the note's from then on."
   (load (expand-file-name "+session-analytics" test-lisp-dir) nil t)
   (let* ((file (make-temp-file "test-session" nil ".jsonl"))
          (+session-analytics-dismissed-file (concat file ".dismissed"))
+         (+agent-logs-directory (file-name-as-directory (concat file ".slim")))
          (+session-analytics--read nil))
     (unwind-protect
         (with-temp-buffer

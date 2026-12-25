@@ -5,7 +5,8 @@
 ;; The analytics page about a single Claude Code session (M-x
 ;; +session/analytics, from its agent-shell buffer SPC A P, key 8 on the
 ;; other pages).  Everything on it is counted from the session's own
-;; transcript, ~/.claude/projects/DIRECTORY/SESSION.jsonl:
+;; transcript, ~/.claude/projects/DIRECTORY/SESSION.jsonl, or the copy of
+;; another machine's (+agent-logs.el):
 ;;
 ;;   figures      prompts, work, tool calls, failures, what it was worth
 ;;   suggestions  how to phrase or cut the next prompts, the most worth it
@@ -22,8 +23,8 @@
 ;; and the paths of the transcript and may search it itself; T asks for the
 ;; one tip.
 ;;
-;; jq takes what is needed out of the transcript, in a process of its own:
-;; 120 MB in about two seconds, while Emacs goes on.
+;; jq takes what is needed out of the transcript's extract, in a process of
+;; its own, while Emacs goes on.
 ;;
 ;;; Code:
 
@@ -35,6 +36,7 @@
   (let ((directory (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
                                             buffer-file-name default-directory))))
     (require '+analytics-suggest (expand-file-name "+analytics-suggest" directory))
+    (require '+agent-logs (expand-file-name "+agent-logs" directory))
     (require '+prompt-analytics-agents (expand-file-name "+prompt-analytics-agents" directory))))
 
 (declare-function +analytics-ask "+analytics-ask" (&rest args))
@@ -42,9 +44,6 @@
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
 (declare-function map-nested-elt "map" (map keys &optional default))
 (defvar agent-shell--state)
-
-(defvar +session-analytics-directory "~/.claude/projects/"
-  "Where Claude Code keeps its transcripts, a directory a project.")
 
 (defun +session-analytics--cache (name)
   "The path of the file NAME in the cache directory."
@@ -197,13 +196,11 @@ answer, C a compaction, N the session's title.")
         (make-process
          :name "session-analytics" :buffer buffer :noquery t :connection-type 'pipe
          :stderr (get-buffer-create " *session jq errors*")
-         :command (list "jq" "-c" +session-analytics--jq (expand-file-name file))
+         :command (+agent-logs-jq-command file +session-analytics--jq)
          :sentinel
          (lambda (process _)
            (unless (process-live-p process)
              (unwind-protect
-                 ;; A line half written at the end of a live session is an
-                 ;; error for jq; all before it is there.
                  (let ((data (+session-analytics-digest-rows (+session-analytics--rows buffer))))
                    (setq data (plist-put data :file file)
                          +session-analytics--read (cons file (cons size data)))
@@ -479,7 +476,8 @@ TEXT is the start of the failure that came most often."
     (setq +session-analytics--data data)
     (erase-buffer)
     (insert (propertize "Session analytics" 'face '(:inherit bold :height 1.5)) "\n"
-            (propertize (format "%s · %s · local only\n" (or (plist-get data :title) "no title")
+            (propertize (format "%s · on %s · %s · local only\n" (or (plist-get data :title) "no title")
+                                (+agent-logs-machine-name (+agent-logs-machine (plist-get data :file)))
                                 (abbreviate-file-name (plist-get data :file)))
                         'face 'shadow))
     (if (null prompts) (insert "\n  No prompt of yours in this transcript.\n")
@@ -593,8 +591,7 @@ TEXT is the start of the failure that came most often."
 
 (defun +session-analytics--file-of (id)
   "The transcript of the session ID, or nil."
-  (and id (car (file-expand-wildcards
-                (expand-file-name (concat "*/" id ".jsonl") +session-analytics-directory)))))
+  (and id (seq-find (lambda (file) (equal (file-name-base file) id)) (+agent-logs-files))))
 
 (defun +session-analytics--shell-file (buffer)
   "The transcript of the session in the agent-shell BUFFER, or nil."
@@ -603,9 +600,11 @@ TEXT is the start of the failure that came most often."
          (+session-analytics--file-of (map-nested-elt (bound-and-true-p agent-shell--state) '(:session :id))))))
 
 (defun +session-analytics--title (file)
-  "The title of the transcript FILE, from its last 200 KB, or nil."
+  "The title of the transcript FILE, or nil.
+Looked for in the last 200 KB, of its extract when there is one."
   (with-temp-buffer
-    (let ((size (file-attribute-size (file-attributes file))))
+    (let* ((slim (+agent-logs-slim-file file)) (file (if (file-exists-p slim) slim file))
+           (size (file-attribute-size (file-attributes file))))
       (insert-file-contents file nil (max 0 (- size 200000)) size))
     (goto-char (point-max))
     (when (re-search-backward "\"aiTitle\":\\(\"\\(?:[^\"\\]\\|\\\\.\\)*\"\\)" nil t)
@@ -613,15 +612,14 @@ TEXT is the start of the failure that came most often."
 
 (defun +session-analytics--recent ()
   "The 40 transcripts changed last."
-  (seq-take (sort (file-expand-wildcards (expand-file-name "*/*.jsonl" +session-analytics-directory))
-                  #'file-newer-than-file-p)
-            40))
+  (seq-take (sort (+agent-logs-files) #'file-newer-than-file-p) 40))
 
 (defun +session-analytics-scope (file)
   "Show another session, by its transcript FILE."
   (interactive
    (list (let* ((rows (mapcar (lambda (f)
-                                (cons (format "%s  %s  %s" (format-time-string "%F %R" (file-attribute-modification-time (file-attributes f)))
+                                (cons (format "%s  %-22s %s  %s" (format-time-string "%F %R" (file-attribute-modification-time (file-attributes f)))
+                                              (truncate-string-to-width (+agent-logs-project f) 22 nil nil "…")
                                               (or (+session-analytics--title f) "(no title)")
                                               (propertize (file-name-base f) 'face 'shadow))
                                       f))
@@ -718,7 +716,7 @@ names the transcript."
                              (if (derived-mode-p '+session-analytics-mode) nil (cons (current-buffer) (buffer-list))))
                    (buffer-local-value '+session-analytics--file page)
                    (car (+session-analytics--recent))
-                   (user-error "No transcript under %s" +session-analytics-directory))))
+                   (user-error "No transcript under %s" (mapconcat #'cdr +agent-logs-roots ", ")))))
     (with-current-buffer page
       (unless (derived-mode-p '+session-analytics-mode) (+session-analytics-mode))
       (unless (equal file +session-analytics--file)

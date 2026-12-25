@@ -31,8 +31,10 @@
 
 ;;;; Options
 
-(defvar +claude-md-log-directory (expand-file-name "~/.claude/projects/")
-  "Claude Code's session logs.")
+(eval-and-compile
+  (let ((directory (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
+                                            buffer-file-name default-directory))))
+    (require '+agent-logs (expand-file-name "+agent-logs" directory))))
 
 (defvar +claude-md-cache-directory
   (expand-file-name "emacs-claude-md/" (or (getenv "XDG_CACHE_HOME") "~/.cache"))
@@ -384,7 +386,7 @@ and rules, what they import, and the index of the project's memory."
                       (directory-files (expand-file-name ".claude/rules" root) t "\\.md\\'")))
         (add "rule file" f))
       (add "memory index" (expand-file-name (concat (+claude-md--slug root) "/memory/MEMORY.md")
-                                            +claude-md-log-directory)))
+                                            (cdr (assq nil +agent-logs-roots)))))
     (mapcar (lambda (f)
               (with-temp-buffer
                 (insert-file-contents (car f))
@@ -486,16 +488,19 @@ programs write.  agent-shell is \"sdk-ts\", the terminal \"cli\".")
 
 (defun +claude-md--logs (&optional root)
   "The session logs, of the project in ROOT only when given: list of files.
-A project's logs are in the folder of its directory and of those below it."
-  (when (file-directory-p +claude-md-log-directory)
-    (let ((slug (and root (+claude-md--slug root))) out)
-      (dolist (dir (directory-files +claude-md-log-directory t "\\`[^.]"))
-        (when (and (file-directory-p dir)
-                   (or (null slug)
-                       (equal (file-name-nondirectory dir) slug)
-                       (string-prefix-p (concat slug "-") (file-name-nondirectory dir))))
-          (setq out (nconc (directory-files-recursively dir "\\.jsonl\\'") out))))
-      out)))
+A project's logs are in the folder of its directory and of those below it.
+On another machine that is the directory at the same place below the home
+there, whatever the user is called."
+  (let ((slug (and root (+claude-md--slug root))) (home (+claude-md--slug "~")) out)
+    (pcase-dolist (`(,machine . ,logs) +agent-logs-roots)
+      (when (file-directory-p logs)
+        (dolist (dir (directory-files (expand-file-name logs) t "\\`[^.]"))
+          (let ((name (file-name-nondirectory dir)))
+            (when machine (setq name (replace-regexp-in-string "\\`-home-[^-]+" home name t t)))
+            (when (and (file-directory-p dir)
+                       (or (null slug) (equal name slug) (string-prefix-p (concat slug "-") name)))
+              (setq out (nconc (directory-files-recursively dir "\\.jsonl\\'") out)))))))
+    out))
 
 (defun +claude-md--cache-file (log)
   (expand-file-name (concat (secure-hash 'sha1 log) ".jsonl") +claude-md-cache-directory))
@@ -514,7 +519,7 @@ or nil when jq failed."
       (make-directory +claude-md-cache-directory t)
       (set-file-modes +claude-md-cache-directory #o700)
       (let ((tmp (concat cache ".tmp")))
-        (if (eq 0 (call-process "jq" nil (list :file tmp) nil "-r" +claude-md--jq log))
+        (if (eq 0 (call-process "jq" nil (list :file tmp) nil "-r" +claude-md--jq (+agent-logs-slim log)))
             (progn (rename-file tmp cache t)
                    (set-file-modes cache #o600)
                    (with-temp-file stamp (insert key))

@@ -7,7 +7,8 @@
 ;; `+session-analytics.el' looks at one session; this looks at all of them,
 ;; so it can say which habits work for you and which cost you a second round.
 ;;
-;; The transcripts are hundreds of megabytes.  A batch Emacs reads those that
+;; The transcripts are gigabytes, from this machine and others (see
+;; +agent-logs.el).  A batch Emacs reads those that
 ;; changed and keeps the prompts in `+prompt-sessions-file'; nothing leaves
 ;; the machine.  Sessions no person typed in are left out: `claude -p', which
 ;; is how familiar asks, and what runs under /tmp (tests).
@@ -40,7 +41,7 @@
 (defun +prompt-sessions--files ()
   "The transcripts there are, without those of runs under /tmp."
   (seq-remove (lambda (file) (string-prefix-p "-tmp" (file-name-nondirectory (directory-file-name (file-name-directory file)))))
-              (file-expand-wildcards (expand-file-name "*/*.jsonl" +session-analytics-directory))))
+              (+agent-logs-files)))
 
 (defvar +prompt-sessions--cache nil "(MTIME . HASH): the index as read last.")
 
@@ -75,7 +76,7 @@
   (let ((size (file-attribute-size (file-attributes file))) data)
     (when (+prompt-sessions--typed-p file)
       (with-temp-buffer
-        (call-process "jq" nil '(t nil) nil "-c" +session-analytics--jq (expand-file-name file))
+        (+agent-logs-jq file +session-analytics--jq)
         (setq data (+session-analytics-digest-rows (+session-analytics--rows (current-buffer))))))
     (list :file file :size size :title (plist-get data :title) :directory (plist-get data :directory)
           :prompts
@@ -119,13 +120,8 @@
           (make-process
            :name "prompt-sessions" :noquery t :connection-type 'pipe
            :buffer (get-buffer-create " *prompt sessions*")
-           :command (append (and (executable-find "nice") '("nice" "-n" "10"))
-                            (list (expand-file-name invocation-name invocation-directory) "-Q" "--batch"
-                                  "-l" (expand-file-name "+prompt-sessions.el" +prompt-sessions--directory)
-                                  "--eval" (format "(setq +prompt-sessions-file %S +session-analytics-directory %S)"
-                                                   (expand-file-name +prompt-sessions-file)
-                                                   (expand-file-name +session-analytics-directory))
-                                  "-f" "+prompt-sessions-batch"))
+           :command (+agent-logs-emacs (expand-file-name "+prompt-sessions.el" +prompt-sessions--directory)
+                                       '+prompt-sessions-batch '+prompt-sessions-file)
            :sentinel (lambda (process _)
                        (unless (process-live-p process)
                          (when (zerop (process-exit-status process)) (funcall then))))))
@@ -133,14 +129,13 @@
 
 (defun +prompt-sessions-prompts (&optional since projects)
   "Your prompts after SINCE in PROJECTS (names; nil is all), oldest first.
-Each is as `+session-analytics-digest-rows' has it, with :file and :project,
+Each is as `+session-analytics-digest-rows' has it, with :file and :project
+(which names the machine when it is another one, \"inari:dotfiles\"),
 and :next, the prompt after it in its session."
   (let ((since (and since (float-time since))) out)
     (maphash
      (lambda (file record)
-       (let* ((directory (file-name-nondirectory (directory-file-name (file-name-directory file))))
-              (name (replace-regexp-in-string "\\`-home-[^-]+-?" "" directory))
-              (project (if (string-empty-p name) "~" name)))
+       (let ((project (+agent-logs-project file)))
          (when (or (null projects) (member project projects))
            (let ((next nil))
              (dolist (prompt (reverse (plist-get record :prompts)))
@@ -197,7 +192,19 @@ Only prompts with one after them count: nothing else tells whether it was right.
                            (+prompt-sessions--share #'+prompt-sessions--corrected-p with)
                            (+prompt-sessions--share #'+prompt-sessions--corrected-p without)))))
 
+(defvar +prompt-sessions--repeated-memo nil
+  "(KEY . GROUPS): what `+prompt-sessions--repeated' found last.
+A page is drawn several times with the same prompts; this is most of the work.")
+
 (defun +prompt-sessions--repeated (prompts)
+  "What PROMPTS say again and again, see `+prompt-sessions--find-repeated'."
+  (let ((key (list (length prompts) (sxhash-equal (mapcar (lambda (p) (plist-get p :time)) prompts))
+                   (cl-loop for p in prompts sum (sxhash-equal (plist-get p :text))))))
+    (unless (equal key (car +prompt-sessions--repeated-memo))
+      (setq +prompt-sessions--repeated-memo (cons key (+prompt-sessions--find-repeated prompts))))
+    (cdr +prompt-sessions--repeated-memo)))
+
+(defun +prompt-sessions--find-repeated (prompts)
   "What PROMPTS say again and again: (((PROMPT . SENTENCE) …) …), at most five.
 Two sentences are alike when they share half of all their telling words, and
 at least four.  Which share any is looked up by word, so that hundreds of
@@ -328,7 +335,7 @@ prompts take a moment, not half a minute."
   "Insert the line of PROMPT; RET there shows it whole."
   (let ((start (point)))
     (insert (propertize (format-time-string "  %m-%d %R  " (plist-get prompt :time)) 'face 'shadow)
-            (string-pad (truncate-string-to-width (plist-get prompt :project) 14 nil nil "…") 15)
+            (string-pad (truncate-string-to-width (plist-get prompt :project) 20 nil nil "…") 21)
             (format "%8s %5d calls %7s  " (format "$%.2f" (plist-get prompt :cost)) (plist-get prompt :ncalls)
                     (+session-analytics--duration (* 60 (+prompt-sessions--minutes prompt))))
             (truncate-string-to-width (string-clean-whitespace (plist-get prompt :text)) 80 nil nil "…") "\n")

@@ -879,7 +879,7 @@ the agent sessions, counted together under the name both give."
                         counts 0)))
     (when (fboundp '+prompt-analytics-agents-rows)
       (dolist (row (+prompt-analytics-agents-rows))
-        (cl-incf (gethash (nth 10 row) counts 0))))
+        (cl-incf (gethash (nth 10 row) counts 0) (car row))))
     (maphash (lambda (name count) (push (cons name count) out)) counts)
     (sort out (lambda (a b) (if (= (cdr a) (cdr b))
                                 (string< (car a) (car b))
