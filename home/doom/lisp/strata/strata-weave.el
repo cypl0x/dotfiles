@@ -121,11 +121,90 @@ in the text as it is once the parts before are done."
         (setq x (+ a len) y (+ b len)))
       (nreverse parts))))
 
+(defun strata-weave--around (weave offset size)
+  "The SIZE characters before OFFSET in WEAVE and those behind it, a cons.
+Fewer at the ends of the text."
+  (let* ((piece (strata-weave--seek weave offset)) (next (strata-piece-next piece))
+         (before "") (behind ""))
+    (while (and piece (< (length before) size))
+      (let ((n (min (- size (length before)) (strata-weave--alive piece))))
+        (when (> n 0)
+          (setq before (concat (strata-weave--string
+                                weave (+ (strata-piece-id piece) (strata-piece-len piece) (- n)) n)
+                               before))))
+      (setq piece (strata-piece-prev piece)))
+    (while (and next (< (length behind) size))
+      (let ((n (min (- size (length behind)) (strata-weave--alive next))))
+        (when (> n 0)
+          (setq behind (concat behind (strata-weave--string weave (strata-piece-id next) n)))))
+      (setq next (strata-piece-next next)))
+    (cons before behind)))
+
+(defun strata-weave--at-line (weave offset del ins)
+  "The change of DEL to INS at OFFSET in WEAVE, moved to whole lines.
+\"\\nnew\" put behind a line is the same as \"new\\n\" put in front of the next
+one, and \"* new\\n*\" put behind the first star of \"** old\" the same as
+\"** new\\n\" put in front of it; so with lines taken out.  Which of the
+equal characters is meant can't be seen, but as whole lines the text can be
+told apart line by line.  Return (OFFSET DEL INS)."
+  (let* ((text (cond ((equal del "") ins) ((equal ins "") del) (t "")))
+         (size (length text))
+         (first (string-search "\n" text))
+         ;; As far to the right as its first line goes, or to the left as
+         ;; what is behind its last line break.
+         (right (if first (1+ first) 0))
+         (left (if first (- size 1 (cl-position ?\n text :from-end t)) 0))
+         (by 0))
+    (when (and first (> left 0))
+      (let ((there (strata-weave--around weave offset (1+ left))))
+        (setq by (cond
+                  ((and (string-suffix-p (substring text (- left)) (car there))
+                        (or (= left (length (car there))) (eq ?\n (aref (car there) 0))))
+                   (- left))
+                  ((string-prefix-p
+                    (substring text 0 right)
+                    (cdr (strata-weave--around weave (+ offset (length del)) right)))
+                   right)
+                  (t 0)))))
+    ;; A line break alone is an empty line behind the one it ends.
+    (when (and (equal text "\n")
+               (equal "\n" (cdr (strata-weave--around weave (+ offset (length del)) 1))))
+      (setq by 1))
+    (if (= by 0) (list offset del ins)
+      (let* ((cut (mod by size))
+             (text (concat (substring text cut) (substring text 0 cut))))
+        (if (equal del "") (list (+ offset by) "" text) (list (+ offset by) text ""))))))
+
+(defun strata-weave--whole-lines (weave offset del ins)
+  "The change of DEL to INS at OFFSET in WEAVE with the rest of its lines.
+Steps are cut to what differs, also within a line; moved lines are found as
+whole ones only.  Return (OFFSET DEL INS)."
+  (if (not (and (string-search "\n" del) (string-search "\n" ins))) (list offset del ins)
+    (let ((size 200) before behind)
+      (while (let ((there (strata-weave--around weave offset size)))
+               (setq before (car there))
+               (and (= size (length before)) (not (string-search "\n" before))))
+        (setq size (* 4 size)))
+      (setq size 200)
+      (while (let ((there (strata-weave--around weave (+ offset (length del)) size)))
+               (setq behind (cdr there))
+               (and (= size (length behind)) (not (string-search "\n" behind))))
+        (setq size (* 4 size)))
+      (let* ((from (cl-position ?\n before :from-end t))
+             (before (substring before (if from (1+ from) 0)))
+             (to (string-search "\n" behind))
+             (behind (if (and (string-suffix-p "\n" del) (string-suffix-p "\n" ins)) ""
+                       (substring behind 0 (if to (1+ to) (length behind))))))
+        (list (- offset (length before)) (concat before del behind) (concat before ins behind))))))
+
 (defun strata-weave--play (weave step number)
   "Play STEP, the one with NUMBER, into WEAVE."
-  (pcase-dolist (`(,offset ,del ,ins)
-                 (strata-weave--parts (plist-get step :del) (plist-get step :ins)))
-    (strata-weave--edit weave (+ offset (plist-get step :pos) -1) del ins number)))
+  (pcase-let ((`(,from ,del ,ins)
+               (strata-weave--whole-lines weave (1- (plist-get step :pos))
+                                          (plist-get step :del) (plist-get step :ins))))
+    (pcase-dolist (`(,offset ,del ,ins) (strata-weave--parts del ins))
+      (pcase-let ((`(,offset ,del ,ins) (strata-weave--at-line weave (+ offset from) del ins)))
+        (strata-weave--edit weave offset del ins number)))))
 
 (defun strata-weave--edit (weave offset del ins number)
   "Replace DEL at OFFSET in WEAVE by INS, as a part of step NUMBER."
@@ -395,8 +474,9 @@ Return a plist:
     (setq strata-weave--texts (vconcat (reverse (strata-weave-pool weave))))
     (strata-weave--without weave gone (strata-weave--moves weave groups))))
 
-(defun strata-weave--pieces (weave same)
+(defun strata-weave--pieces (weave same gone)
   "The pieces of WEAVE in order, cut so that each has one first name.
+What the steps in the bool vector GONE wrote is cut at its line breaks too.
 SAME is what `strata-weave--moves' found.  Each is a vector: ID NAME LEN
 BY DEAD LEFT RIGHT NEAR."
   (let ((cuts (make-bool-vector (1+ (strata-weave-count weave)) nil)) pieces)
@@ -411,7 +491,14 @@ BY DEAD LEFT RIGHT NEAR."
                        (aset cuts name t)
                        (when last (aset cuts (1+ last) t)))
                      (setq last name))
-            (when last (aset cuts (1+ last) t)))))
+            (when last (aset cuts (1+ last) t))
+            (when (and (>= (strata-piece-by piece) 0) (aref gone (strata-piece-by piece)))
+              (let ((string (strata-weave--string weave id (- end id))) (from 0))
+                (while (setq from (string-search "\n" string from))
+                  (when (= (+ id from) (first-name (+ id from)))
+                    (aset cuts (+ id from) t)
+                    (aset cuts (+ id from 1) t))
+                  (cl-incf from)))))))
       (let ((piece (strata-weave-head weave)))
         (while (setq piece (strata-piece-next piece))
           (let* ((id (strata-piece-id piece)) (end (+ id (strata-piece-len piece)))
@@ -428,10 +515,52 @@ BY DEAD LEFT RIGHT NEAR."
                        (setq start i from name)))))))
     (nreverse pieces)))
 
+(defun strata-weave--stay (weave pieces from end fate clash)
+  "The lines in which others wrote, of a text that is to go as a whole.
+The text is the PIECES of WEAVE between the indices FROM and END; FATE says
+which are to go, CLASH where others wrote or deleted in them.  Return a list
+of indices, or `all' if the text is not made of whole lines."
+  (cl-flet* ((live (i) (null (aref (aref pieces i) 4)))
+             (new (i) (eq 'new (aref fate i)))
+             (ends (i) (let ((piece (aref pieces i)))
+                         (eq ?\n (aref (strata-weave--string
+                                        weave (+ (aref piece 0) (aref piece 2) -1) 1)
+                                       0))))
+             (lines-p (first last)      ; whether these are whole lines
+               (and (ends last)
+                    (let ((before (cl-loop for i from (1- first) downto 0 when (live i) return i)))
+                      (or (null before) (ends before))))))
+    (let* ((news (cl-loop for i from from below end when (and (live i) (new i)) collect i))
+           (first (car news)) (last (car (last news))) line stay whole)
+      (cond
+       ((cl-loop for i from from below end thereis (eq 'killed (aref fate i))) 'all)
+       ((null news) nil)
+       ((not (lines-p first last)) 'all)
+       (t
+        ;; Whole lines others took out or put in don't touch the ones beside.
+        (dolist (kind (list (lambda (i) (and (new i) (not (live i))))
+                            (lambda (i) (and (live i) (not (new i))))))
+          (let (run)
+            (cl-flet ((finish ()
+                        (when (and run (lines-p (car (last run)) (car run)))
+                          (setq whole (append run whole)))
+                        (setq run nil)))
+              (cl-loop for i from first to last do
+                       (cond ((funcall kind i) (push i run))
+                             ((live i) (finish))))
+              (finish))))
+        (cl-loop for i from first to last do
+                 (unless (memq i whole) (push i line))
+                 (when (or (= i last) (and (live i) (new i) (ends i)))
+                   (when (cl-some (lambda (i) (memq i clash)) line)
+                     (setq stay (append line stay)))
+                   (setq line nil)))
+        stay)))))
+
 (defun strata-weave--without (weave gone same)
   "The text of WEAVE without the steps in the bool vector GONE.
 SAME is what `strata-weave--moves' found."
-  (let* ((pieces (vconcat (strata-weave--pieces weave same)))
+  (let* ((pieces (vconcat (strata-weave--pieces weave same gone)))
          (count (length pieces))
          (places (make-hash-table))     ; name to the indices of its pieces
          (home (make-vector count nil)) ; whether this is where it belongs
@@ -479,15 +608,20 @@ SAME is what `strata-weave--moves' found."
                                    (null (cdr (gethash (aref piece 1) places))))
                               (and (>= (by end) 0) (not (gone-p (by end))) (aref alive end)
                                    (goes (aref piece 5)) (goes (aref piece 6))))
-                      (setq clash t)))
+                      (push end clash)))
                   (cl-incf end))
                 (when clash
-                  (cl-loop for j from i below end do
-                           (when (eq 'new (aref fate j))
-                             (when (and (aref home j) (null (dead j))) (aset alive j t))
-                             (aset kept j t))
-                           (when (eq 'killed (aref fate j))
-                             (aset alive j nil) (aset kept j t))))
+                  ;; New lines go one by one: only those others wrote in stay.
+                  ;; Where lines were replaced, all stay as they are now: some
+                  ;; old and some new ones would be neither text.
+                  (let ((stay (strata-weave--stay weave pieces i end fate clash)))
+                    (when (eq stay 'all) (setq stay (number-sequence i (1- end))))
+                    (dolist (j stay)
+                      (when (eq 'new (aref fate j))
+                        (when (and (aref home j) (null (dead j))) (aset alive j t))
+                        (aset kept j t))
+                      (when (eq 'killed (aref fate j))
+                        (aset alive j nil) (aset kept j t)))))
                 (setq i (max end (1+ i))))))
           ;; What others wrote in text that goes back goes along with it.
           ;; Each piece says beside what it wants to be: (SIDE NAME OWNER).
