@@ -3247,9 +3247,44 @@ findings stand, following the text; once saved it runs again."
                                      " but I'm not sure what this costs."
                                      " and I will leave the door open."))))
                    '(" but I'm not sure what this costs." " and I will leave the door open.")))
+    ;; The same said in German or as a plain sentence (inbox 2026-12-25:
+    ;; "Ich bin mir nicht sicher, was hier gemeint ist." behind a heading),
+    ;; while a doubt the writer goes on with stays.
+    (should (equal (car (+suggest-sane-a
+                         (list (list "Ich bin mir nicht sicher, was hier gemeint ist."
+                                     "I'm not sure what is meant here."
+                                     "Unklar, was das werden soll."
+                                     "Ohne mehr Kontext lässt sich das nicht sagen."
+                                     " und ich bin mir nicht sicher, was das kostet."
+                                     "I'm not sure what the roof will cost."))))
+                   '(" und ich bin mir nicht sicher, was das kostet."
+                     "I'm not sure what the roof will cost.")))
     ;; The buffer changed while point stayed (a revert, an agent's edit).
     (save-excursion (goto-char (point-min)) (insert "X") (delete-char -1))
-    (should-not (car (+suggest-sane-a (list (list " and more.")))))))
+    (should-not (car (+suggest-sane-a (list (list " and more."))))))
+  ;; Behind the words of a heading, a sentence in the first person is the
+  ;; model speaking, however it is worded; in the text below it may be the
+  ;; writer's, and so may a title that goes on.
+  (with-temp-buffer
+    (delay-mode-hooks (org-mode))
+    (insert "* TODO shed plans ")
+    (should (equal (car (+suggest-sane-a
+                         (list (list "I would rather wait for more detail before adding to this."
+                                     "Ich lasse das lieber offen."
+                                     "Der Termin steht noch nicht, ich muss den Hausmeister fragen."
+                                     "The heading is a TODO, so a short title follows. A short completion:\n\ndoor hinges"
+                                     "-- Hmm, the user's heading is short."
+                                     "for the north wall"
+                                     "I. and II. floor"
+                                     "before the trip in March."))))
+                   '("for the north wall" "I. and II. floor" "before the trip in March.")))
+    (insert "\nThe roof leaks. ")
+    (should (equal (car (+suggest-sane-a (list (list "I would rather fix it before winter."))))
+                   '("I would rather fix it before winter.")))
+    ;; A line that stands there already is not offered once more.
+    (insert "\nThe gutter is full of leaves.\n* TODO gutter ")
+    (should (equal (car (+suggest-sane-a (list (list "The gutter is full of leaves." "cleaning in spring"))))
+                   '("cleaning in spring")))))
 
 (ert-deftest analytics-ask/a-long-question-moves-to-a-buffer ()
   "From the minibuffer the question goes on in a buffer; what is sent

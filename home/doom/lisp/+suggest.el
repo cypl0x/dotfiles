@@ -74,6 +74,7 @@ asks before every request)."
 (defconst +suggest-reasoning-opening
   (concat "\\`[ \t\n]*\\(?:Looking at\\|Based on\\|Given\\|I'll\\|I will\\|I need\\|"
           "I see\\|Let me\\|Okay\\|OK,\\|Sure\\|Here's\\|Here is\\|Note that\\|The user\\|The writer\\|The cursor\\|"
+          "The heading\\|The line\\|The text\\|"
           "It looks like\\|It seems\\|This \\(?:is\\|looks\\|appears\\)\\)")
   "How a completion that talks about the task begins.")
 
@@ -171,9 +172,14 @@ First finish the sentence at the cursor.  If it is a question, finish the \
 question and stop at its question mark.  Go on to another sentence only where \
 the paragraph clearly goes on, and then with what the writer would say next, \
 in the first person where they use it: never with the answer.
+Behind the words of a heading, go on with the heading: a few words in the \
+language of those words, no sentence about it, no full stop, nothing from the \
+lines around it.
 When the text is complete as it stands or you cannot tell what comes next, \
 output only the marker <endCompletion>: never say that you are unsure, that \
-nothing fits or what you are about to add."
+nothing fits, that you do not know what is meant, or what you are about to \
+add, in no language.  A heading that is only a name or a word or two, with \
+nothing around that says what it is about, is such a place."
   "What the model is told about whose text it is.")
 
 ;; In a conversation with familiar the text around is an assistant's, and
@@ -274,8 +280,25 @@ How do I replace the filter in the <cursorPosition>")
     (:role "assistant"
      :content "eggs
 <endCompletion>
+")
+    ;; A heading of a name alone: nothing says what comes, so nothing comes.
+    ;; ("Ich bin mir nicht sicher, was hier gemeint ist." came as ghost text
+    ;; behind such a heading, 2026-12-25.)
+    (:role "user"
+     :content "# language: org
+<contextAfterCursor>
+
+[2026-11-02 Mo 08:40]
+<contextBeforeCursor>
+* TODO Call the plumber about the tap
+[2026-11-01 So 17:12]
+
+* TODO lantern relay <cursorPosition>")
+    (:role "assistant"
+     :content "<endCompletion>
 "))
-  "Examples for prose: a question is continued, not answered.")
+  "Examples for prose: a question is continued, not answered; where nothing
+tells what comes next, nothing is offered.")
 
 (defconst +suggest-answer-re
   (concat "\\`[ \t\n]*\\(?:Yes\\|No\\|Ja\\|Nein\\|Sure\\|Certainly\\|Absolutely\\|"
@@ -456,8 +479,11 @@ push it sideways, so in prose only M-n asks for one."
 ;; under an unmoved point while it was coming (a revert, an agent's edit):
 ;; minuet only checks that point is the same number.
 (defconst +suggest-meta-re
-  (concat "\\`[ \t\n]*\\(?:Wait\\b\\|Hmm\\b\\|Let me\\b\\|Okay, \\|The cursor\\b\\|The user\\b\\)"
+  (concat "\\`[ \t\n]*\\(?:[-–—]+ *\\)?\\(?:Wait\\b\\|Hmm\\b\\|Let me\\b\\|Okay, \\|The cursor\\b\\|The user\\b\\|The heading is\\b\\)"
           "\\|\\bcursor\\(?:Position\\| position\\| sits\\| is at\\)"
+          ;; Seen on bare headings, measured 2026-12-25.
+          "\\|\\b[Ll]ikely continuation\\b\\|\\b[Aa] short completion\\b\\|\\boutput only the completion\\b"
+          "\\|\\bthe user's \\(?:heading\\|text\\|note\\|line\\)\\b"
           "\\|</?\\(?:cursorPosition\\|contextAfterCursor\\|contextBeforeCursor\\|endCompletion\\)>")
   "Suggestions matching this are the model talking, not text to insert.")
 
@@ -465,6 +491,61 @@ push it sideways, so in prose only M-n asks for one."
 ;; yet, so I'll leave the rest of the heading open." came after a heading of
 ;; one word (2026-12-25).  "I'm not sure" alone is something a writer writes;
 ;; these are not.
+;; The same in the writer's other language, and as a sentence of its own:
+;; "Ich bin mir nicht sicher, was hier gemeint ist." stood behind a heading
+;; of two words (2026-12-25).  Only where the suggestion begins with it:
+;; after "but" or mid-sentence it is the writer's own doubt.
+(defconst +suggest-unsure-re
+  (concat
+   "\\`[ \t\n]*\\(?:"
+   "I\\(?:'m\\|’m\\| am\\) not \\(?:sure\\|certain\\) what[^.\n]*\\(?:\\<is meant\\|\\<was meant\\|\\<you mean\\|\\<meant \\(?:here\\|by\\)\\|\\<this \\(?:is about\\|refers to\\)\\|\\<to make of\\)"
+   "\\|I \\(?:don't\\|don’t\\|do not\\) know what \\(?:is meant\\|you mean\\|this \\(?:is about\\|refers to\\)\\|to \\(?:add\\|suggest\\)\\)"
+   "\\|\\(?:It\\(?:'s\\|’s\\| is\\) \\)?\\(?:[Uu]nclear\\|[Nn]ot clear\\) what \\(?:is meant\\|this \\(?:is about\\|refers to\\|means\\)\\)"
+   "\\|\\(?:Not enough\\|Without more\\|I\\(?: would\\|'d\\|’d\\)? need more\\|Need more\\) context\\>"
+   "\\|Ich bin \\(?:mir \\)?\\(?:nicht \\(?:ganz \\)?sicher\\|unsicher\\), \\(?:was\\|welche[rs]?\\|worum\\|wie\\|ob\\|wohin\\)\\>"
+   "\\|Ich weiß nicht\\(?: genau\\)?, \\(?:was\\|welche[rs]?\\|worum\\|wie\\) "
+   "\\|\\(?:Mir ist \\|Es ist \\)?\\(?:nicht klar\\|[Uu]nklar\\), \\(?:was\\|welche[rs]?\\|worum\\) "
+   "\\|Was \\(?:ist \\)?hier\\(?:mit\\)? gemeint\\>"
+   "\\|\\(?:Ohne \\(?:mehr \\|weiteren \\)?Kontext\\|Zu wenig Kontext\\|Mehr Kontext\\)\\>"
+   "\\)")
+  "A suggestion that begins so says that the model does not know what to add.")
+
+;; Behind the words of a heading a sentence in the first person that ends
+;; with a full stop is the model speaking: a title is written on, not
+;; commented.  Whatever the language, however it is worded.
+(declare-function org-at-heading-p "org" (&optional invisible-not-ok))
+(defun +suggest-in-heading-p ()
+  "Non-nil behind the words of a heading that does not end a sentence."
+  (and (derived-mode-p 'org-mode 'markdown-mode)
+       (save-excursion
+         (and (not (bolp))
+              (progn (skip-chars-backward " \t") (not (memq (char-before) '(?. ?! ?? ?:))))
+              (progn (beginning-of-line) (looking-at-p "\\(?:\\*+\\|#+\\) +[^ \n]"))))))
+
+(defun +suggest-speaking-in-heading-p (suggestion)
+  "Non-nil if SUGGESTION is no way a heading goes on, behind one.
+A sentence with a full stop that says I, or more than one paragraph."
+  (and (+suggest-in-heading-p)
+       (let ((case-fold-search nil) (text (string-trim suggestion)))
+         (or (string-search "\n\n" text)
+             (and (string-match-p "[.!]\\'" text)
+                  (string-match-p "\\(?:\\`\\|[ ,;(]\\)\\(?:I\\|[Ii]ch\\|[Mm]ir\\|[Mm]ich\\)\\(?:'m\\|’m\\|'ll\\|’ll\\|'d\\|’d\\|'ve\\|’ve\\)?[ ,]"
+                                  text))))))
+
+;; And a line that stands in the text already, offered once more ("Die
+;; Bremse hinten schleift." from three lines above, behind a new heading).
+(defun +suggest-repeats-p (suggestion)
+  "Non-nil if SUGGESTION, three words or more, is a whole line near point."
+  (let ((text (string-trim suggestion)))
+    (and (>= (length (split-string text)) 3)
+         (not (string-search "\n" text))
+         (save-excursion
+           (let ((from (max (point-min) (- (point) 3000)))
+                 (to (min (point-max) (+ (point) 1000)))
+                 (case-fold-search nil))
+             (goto-char from)
+             (re-search-forward (concat "^[ \t]*\\(?:[-+*] +\\)?" (regexp-quote text) "[ \t]*$") to t))))))
+
 (defconst +suggest-shrug-re
   (concat "\\<\\(?:what\\|than\\) I can \\(?:infer\\|tell from\\|guess from\\)\\>"
           "\\|\\<I\\(?:'ll\\|’ll\\| will\\) leave \\(?:the rest\\|this\\|it\\)\\>[^.\n]*\\<\\(?:open\\|blank\\|empty\\|as is\\)\\>"
@@ -535,6 +616,10 @@ One brought back (`+suggest/again') was checked when it first came."
            (items (mapcar (lambda (s) (+suggest-org-markup (+suggest-only-question s)))
                           (seq-remove (lambda (s) (or (string-match-p +suggest-meta-re s)
                                                       (string-match-p +suggest-shrug-re s)
+                                                      (let ((case-fold-search nil))
+                                                        (string-match-p +suggest-unsure-re s))
+                                                      (+suggest-speaking-in-heading-p s)
+                                                      (+suggest-repeats-p s)
                                                       (+suggest-garbled-p s)
                                                       ;; One line is read there.
                                                       (and (minibufferp) (string-search "\n" (string-trim s)))
