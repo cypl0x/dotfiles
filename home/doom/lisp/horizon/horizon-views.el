@@ -64,7 +64,9 @@
   "The states whose concepts the map leaves out, until Emacs ends.")
 
 (defvar horizon-usage-span)
+(defvar horizon-places)
 (declare-function horizon-usage "horizon-usage")
+(declare-function horizon-place-heading "horizon")
 
 (defun horizon-views--emit (name &rest arguments)
   (pcase name
@@ -88,6 +90,9 @@
     ('select-model (call-interactively #'horizon-select-model))
     ('settings (horizon-settings))
     ('progress (horizon-progress))
+    ('open-directory (let ((directory (car arguments)))
+                       (if (file-directory-p directory) (dired-other-window directory)
+                         (message "Nothing is there yet: %s" (abbreviate-file-name directory)))))
     ('usage (require 'horizon-usage) (horizon-usage))
     ('usage-span (require 'horizon-usage) (setq horizon-usage-span (car arguments)) (horizon-usage))
     ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))
@@ -123,7 +128,7 @@
   (setq horizon-views--current draw)
   (horizon--show
    `(:type stack :props (:gap 1)
-     :children ((:type heading :props (:text ,title)) ,@children))
+     :children (,(horizon-place-heading draw title) ,@children))
    (list :emit #'horizon-views--emit :bar #'horizon-views--bar
          :menu #'horizon-ask-menu)
    ;; Another overview starts at its top; the same one drawn again stays.
@@ -783,6 +788,61 @@ while it is in sight."
   (add-hook 'horizon-author-request-functions #'horizon--progress-refresh)
   (unless (or horizon--progress-timer noninteractive)
     (setq horizon--progress-timer (run-with-timer 5 5 #'horizon--progress-refresh))))
+
+;;;; Horizon itself
+
+;;;###autoload
+(defun horizon-itself ()
+  "Show what Horizon is, what there is of it here, and where it lies."
+  (interactive)
+  (let* ((courses (horizon-courses))
+         (lessons (apply #'+ (mapcar (lambda (course) (length (horizon-course-lessons course))) courses)))
+         (ready (apply #'+ (mapcar (lambda (course) (cl-count-if #'horizon-lesson-ready-p (horizon-course-lessons course)))
+                                   courses)))
+         (count (lambda (directory)
+                  (if (file-directory-p directory) (length (directory-files directory nil "\\`[^.]")) 0)))
+         (lies `(("Courses" ,horizon-directory "one Org file each; yours to read, change and give away")
+                 ("What you learned" ,horizon-state-directory "what you remember and when it is due, your settings, and the log")
+                 ("Something to read" ,(bound-and-true-p horizon-material-directory) "what was written for you")
+                 ("Tutors" ,(bound-and-true-p horizon-tutor-directory) "the tutors you made")
+                 ("Shelves" ,(bound-and-true-p horizon-shelf-directory) "courses others made")))
+         (lies (seq-filter #'cadr lies)))
+    (horizon-views--show
+     "Horizon itself" #'horizon-itself
+     `((:type icon :props (:name "horizon" :size 96 :moving always :text "The sun coming up over the horizon"))
+       (:type text
+        :props (:text "Horizon is a place to learn anything, inside Emacs. You say in your own words what you want to learn; the model asks what it must know about you, plans a course and composes every lesson for you from parts: text, figures you can touch, exercises of many kinds. What is composed is a file of yours and works without the model and without a network; the model is asked again only when you ask it something, or for a lesson that is not composed yet. What you learned comes back for review when it is about to fade."))
+       (:type row :children
+        ((:type stat :props (:label "Courses" :value ,(length courses)
+                             :note ,(format "%d of %d lessons composed" ready lessons)))
+         (:type stat :props (:label "Remembered" :value ,(hash-table-count (plist-get (horizon-state) :memories))
+                             :note ,(format "%d due now" (length (horizon-memories-due)))))
+         (:type stat :props (:label "Something to read"
+                             :value ,(funcall count (or (bound-and-true-p horizon-material-directory) ""))
+                             :note "written for you"))
+         (:type stat :props (:label "The model" :value ,(horizon-model-label)
+                             :note "asked through the agent, on the subscription"))))
+       (:type heading :props (:level 2 :text "Everything there is"))
+       ,@(mapcar (lambda (place)
+                   `(:type icon
+                     :props (:name ,(nth 1 place) :size 26 :action ,(car place)
+                             :label ,(format "%s: %s%s" (nth 2 place) (nth 3 place)
+                                             (if-let* ((key (car (where-is-internal (car place)))))
+                                                 (format "   (%s)" (key-description key))
+                                               "")))))
+                 horizon-places)
+       (:type heading :props (:level 2 :text "Where it lies"))
+       (:type table :props (:columns ("What" "Where" "What is in it")
+                            :rows ,(mapcar (lambda (entry) (list (nth 0 entry) (abbreviate-file-name (nth 1 entry)) (nth 2 entry)))
+                                           lies)))
+       (:type row :children
+        ,(mapcar (lambda (entry)
+                   (let ((directory (nth 1 entry)))
+                     `(:type button
+                       :props (:label ,(format "Open: %s" (nth 0 entry))
+                               :action (emit open-directory ,directory)
+                               :info ,(abbreviate-file-name directory)))))
+                 lies))))))
 
 ;;;; The settings
 

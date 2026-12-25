@@ -273,15 +273,35 @@ only some want: a proof, a detail, a hint, an aside."
 
 ;;;; Text
 
+(declare-function horizon-ui--cell "horizon-ui-figure")
+
 (horizon-ui-define heading
-    "A heading."
+    "A heading.  With `icon' a small picture of the library stands before the
+words and says what is headed; it moves under the mouse, and with `action'
+a click on it does something."
   :group text
   :props ((text string "The words." :required t :live t)
-          (level integer "1 for the top heading, 2 and 3 for smaller ones." :default 1))
+          (level integer "1 for the top heading, 2 and 3 for smaller ones." :default 1)
+          (icon string "An icon of the library before the words, by its name.")
+          (action any "What a click on the icon does, if anything.")
+          (does string "What the click does, in words.")
+          (info string "What the icon says when the mouse is on it.")
+          (menu any "More to do about what is headed: a list of (LABEL . ACTION), for the right click on the icon."))
+  :example (:type heading :props (:text "Tides" :icon "anchor"))
   :draw (lambda (node context)
-          (list (propertize (horizon-ui-markup (horizon-ui-value node :text context ""))
-                            'face (if (<= (horizon-ui-prop node :level 1) 1)
-                                      'horizon-ui-heading 'horizon-ui-subheading)))))
+          (let* ((top (<= (horizon-ui-prop node :level 1) 1))
+                 (words (propertize (horizon-ui-markup (horizon-ui-value node :text context ""))
+                                    'face (if top 'horizon-ui-heading 'horizon-ui-subheading)))
+                 (picture (when-let* ((name (horizon-ui-prop node :icon))
+                                      ((fboundp 'horizon-icon-picture)))
+                            (horizon-icon-picture
+                             (list :name name) node context
+                             :size (round (* (if top 1.7 1.2) (cdr (horizon-ui--cell))))
+                             :act (horizon-ui-prop node :action) :does (horizon-ui-prop node :does)
+                             :title (substring-no-properties words)
+                             :info (or (horizon-ui-prop node :info) (substring-no-properties words))
+                             :menu (horizon-ui-prop node :menu)))))
+            (list (if picture (concat picture " " words) words)))))
 
 (horizon-ui-define text
     "Running text: paragraphs, lists (lines that start with - or 1.), with

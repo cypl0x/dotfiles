@@ -401,6 +401,10 @@ For a part that has to bring the place into sight first.")
 (defun horizon-ui-previous-place () "Go to the place before, inside a part too." (interactive)
        (horizon-ui--step -1))
 
+(defun horizon-ui--act (what)
+  "Do WHAT a place does: an action, or a command of Emacs."
+  (if (or (commandp what) (functionp what)) (horizon-ui--do what) (horizon-ui-run what)))
+
 (defun horizon-ui-activate ()
   "Do what the place the keyboard is on does."
   (interactive)
@@ -408,7 +412,7 @@ For a part that has to bring the place into sight first.")
     (cond ((null place)
            (if-let* ((default (plist-get horizon-ui-host :default))) (horizon-ui--do (funcall default))
              (horizon-ui-next)))
-          ((plist-get place :act) (horizon-ui-run (plist-get place :act)))
+          ((plist-get place :act) (horizon-ui--act (plist-get place :act)))
           (t (horizon-ui--say place t)))))
 
 (defun horizon-ui--arrow (direction step move)
@@ -489,7 +493,7 @@ in every buffer."
         ;; A place only the mouse reaches leaves the keyboard on its part.
         (setq horizon-ui--focus (if (plist-get place :skip) (list (plist-get place :node))
                                   (horizon-ui--key place)))
-        (if (plist-get place :act) (horizon-ui-run (plist-get place :act))
+        (if (plist-get place :act) (horizon-ui--act (plist-get place :act))
           (horizon-ui-render)
           (horizon-ui--say place))))))
 

@@ -1368,5 +1368,39 @@ again and left out, one that is wanted now is not asked for twice."
         (should (eql 1 horizon-usage-span))
         (should-not problems)))))
 
+(ert-deftest horizon/every-view-is-headed-by-its-icon ()
+  (require 'horizon-usage)
+  (require 'horizon-shelf)
+  (horizon-views-test--with
+    ;; Horizon has an icon of its own, and every view one of the library.
+    (should (assoc "horizon" horizon-icon-library))
+    (dolist (place horizon-places)
+      (should (assoc (nth 1 place) horizon-icon-library))
+      (should (commandp (car place))))
+    ;; At home a click on it leads to what Horizon is, elsewhere home; the
+    ;; right click offers every view.
+    (let ((home (plist-get (horizon-place-heading 'horizon) :props))
+          (map (plist-get (horizon-place-heading 'horizon-map) :props)))
+      (should (equal "horizon" (plist-get home :icon)))
+      (should (eq 'horizon-itself (plist-get home :action)))
+      (should (equal "Map of concepts" (plist-get map :text)))
+      (should (eq 'horizon (plist-get map :action)))
+      (should (equal (cons "Timeline" 'horizon-timeline) (nth 2 (plist-get map :menu)))))
+    ;; A view that is no place of its own is headed by its words alone.
+    (should-not (plist-get (plist-get (horizon-place-heading 'ignore "Else") :props) :icon))
+    ;; A place does a command as well as an action.
+    (let ((done nil))
+      (cl-letf (((symbol-function 'horizon-ui--do) (lambda (what) (push what done)))
+                ((symbol-function 'horizon-ui-run) (lambda (what) (push (list 'run what) done))))
+        (horizon-ui--act 'horizon-map)
+        (horizon-ui--act '(emit map))
+        (should (equal '((run (emit map)) horizon-map) done))))
+    ;; What Horizon is: a view like the others, with every place in it.
+    (horizon-itself)
+    (should-not problems)
+    (let ((text (horizon-views-test--text)))
+      (dolist (words '("Horizon itself" "Everything there is" "What the model took" "Where it lies" "Courses"))
+        (should (string-search words text))))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

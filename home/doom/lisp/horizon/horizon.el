@@ -161,7 +161,7 @@ A plist :request :topic :questions :material.")
          (todo (plist-get (horizon-state) :todo)))
     `(:type stack :props (:gap 1)
       :children
-      ((:type heading :props (:text "Horizon"))
+      (,(horizon-place-heading 'horizon)
        ,@(when-let* ((mascot (horizon-mascot-node due))) (list mascot))
        (:type row :children
         ((:type stat :props (:label "Due for review" :value ,due
@@ -237,6 +237,40 @@ A plist :request :topic :questions :material.")
   (list (list "o" "new course" #'horizon-new-course "say what you want to learn")
         (list "r" "review" #'horizon-session-review "repeat what is due")
         (list "q" "leave" #'quit-window)))
+
+(defconst horizon-places
+  '((horizon "horizon" "Horizon" "your courses and what is due")
+    (horizon-map "map" "Map of concepts" "what you know, what is due, what can come next")
+    (horizon-timeline "hourglass" "Timeline" "what you did, day by day")
+    (horizon-analytics "chart" "Analytics" "how learning goes, and how lessons were composed")
+    (horizon-progress "gear" "What is being made" "the requests that wait, and how far every course is")
+    (horizon-usage "lightning" "What the model took" "tokens, time and worth, in depth")
+    (horizon-gallery "puzzle" "Parts" "every part lessons are composed from, to try out")
+    (horizon-shelves "book" "Shelves" "courses others made, to take in")
+    (horizon-settings "key" "Settings" "how Horizon is for you")
+    (horizon-itself "compass" "Horizon itself" "what it is, what there is of it here, where it lies"))
+  "The views of Horizon: the command that shows one, its icon, its name,
+and what it shows.")
+
+(defun horizon-places-menu ()
+  "The views of Horizon as entries of a menu."
+  (mapcar (lambda (place) (cons (nth 2 place) (car place))) horizon-places))
+
+(defun horizon-place-heading (command &optional title)
+  "The heading of the view COMMAND shows, TITLE if it is not its name.
+Its icon stands before it.  A click on it leads home, and at home to what
+Horizon is; the right click offers every view."
+  (let ((place (assq command horizon-places)) (home (eq command 'horizon)))
+    `(:type heading
+      :props (:text ,(or title (nth 2 place) "Horizon")
+              ,@(when place
+                  (list :icon (nth 1 place)
+                        :action (if home 'horizon-itself 'horizon)
+                        :does (if home "what Horizon is and where it lies" "back to your courses")
+                        :info (nth 3 place)
+                        :menu (horizon-places-menu)))))))
+
+(declare-function horizon-itself "horizon-views")
 
 (defun horizon--home-emit (name &rest arguments)
   (pcase name

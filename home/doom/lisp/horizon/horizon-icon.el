@@ -116,7 +116,10 @@
     ("hourglass" wiggle "patien wait duration histor age epoch slow process ferment bak cook"
      "<path d=\"M6.500 3.500h11 M6.500 20.500h11 M7.500 3.500c0 4 4.500 5.500 4.500 8.500s-4.500 4.500-4.500 8.500 M16.500 3.500c0 4-4.500 5.500-4.500 8.500s4.500 4.500 4.500 8.500\"/><path stroke=\"accent\" d=\"M10 18.500h4 M11 7h2\"/>")
     ("lightning" pulse "electric power energy fast speed storm circuit voltage performance quick"
-     "<path stroke=\"accent\" fill=\"soft\" d=\"M13 3L5.500 13.500H11L10 21l7.500-10.500H12z\"/>"))
+     "<path stroke=\"accent\" fill=\"soft\" d=\"M13 3L5.500 13.500H11L10 21l7.500-10.500H12z\"/>")
+    ;; Horizon's own: the sun coming up over the line one looks at.
+    ("horizon" pulse "horizon sunrise dawn daybreak morning"
+     "<path stroke=\"accent\" fill=\"soft\" d=\"M6.500 15.500a5.500 5.500 0 0 1 11 0z\"/><path stroke=\"accent\" d=\"M12 7.500V5.500 M6.700 10.200L5.300 8.800 M17.300 10.200l1.400-1.400\"/><path d=\"M2.500 15.500h19 M6 18.500h12 M9.500 21.500h5\"/>"))
   "The icons that come with Horizon: lists of NAME, MOVE, WORDS and BODY.
 MOVE is how it moves under the mouse.  WORDS are beginnings of words a
 course it suits may have in its title, topic or summary.  BODY is the
@@ -311,7 +314,7 @@ otherwise, and the only other colours are stroke or fill \"accent\" and
 \"soft\".  It moves while the mouse is on it: through its frames, or by
 `move' when it has one frame."
   :group figure
-  :props ((name string "An icon of the library: gear brain molecule lightbulb book globe binoculars glasses rocket compass microscope chess puzzle flask pencil telescope leaf mountain sun code cap clock key note tree palette shield star atom magnifier target flag map chart terminal anchor heart dice hourglass lightning.")
+  :props ((name string "An icon of the library: gear brain molecule lightbulb book globe binoculars glasses rocket compass microscope chess puzzle flask pencil telescope leaf mountain sun code cap clock key note tree palette shield star atom magnifier target flag map chart terminal anchor heart dice hourglass lightning horizon.")
           (frames (list string) "The frames of an icon drawn here, each the inside of a 24 by 24 SVG picture.")
           (move (enum none spin wiggle pulse bounce) "How an icon of one frame moves under the mouse.")
           (hue integer "Its own colour, 0 to 5 among the colours of the theme.")
@@ -341,8 +344,14 @@ otherwise, and the only other colours are stroke or fill \"accent\" and
                                   (propertize label 'face (if (horizon-ui-prop node :marked)
                                                               'horizon-ui-accent 'horizon-ui-dim)))
                         line))
-              (when-let* ((text (horizon-ui-prop node :text)))
-                (list (propertize (format "[%s]" text) 'face 'horizon-ui-dim)))))))
+              ;; Without pictures its words stand for it, and do what it does.
+              (if-let* ((label (horizon-ui-prop node :label)))
+                  (list (if-let* ((action (horizon-ui-prop node :action)))
+                            (horizon-ui-live label node :act action :title "Icon"
+                                             :info (or (horizon-ui-prop node :text) label) :does "choose it")
+                          (propertize label 'face 'horizon-ui-dim)))
+                (when-let* ((text (horizon-ui-prop node :text)))
+                  (list (propertize (format "[%s]" text) 'face 'horizon-ui-dim))))))))
 
 (provide 'horizon-icon)
 ;;; horizon-icon.el ends here
