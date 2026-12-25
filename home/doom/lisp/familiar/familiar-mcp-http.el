@@ -304,17 +304,29 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
   "S as UTF-8 bytes (`json-serialize' already gives those)."
   (if (multibyte-string-p s) (encode-coding-string s 'utf-8) s))
 
+(defun familiar-mcp-http--write (proc string &optional end)
+  "Send STRING, if any, to PROC, and with END close it.
+A client may hang up between the check that it is there and the writing
+\(an agent that was stopped, a request that ran into its timeout): that is
+its good right, not an error in Emacs.  It counts as closed then."
+  (condition-case err
+      (progn (when string (process-send-string proc string))
+             (when end (process-send-eof proc)))
+    (error
+     (when (process-live-p proc) (signal (car err) (cdr err)))
+     (familiar-mcp-http--sentinel proc nil))))
+
 (defun familiar-mcp-http--send (proc status extra body)
   "Answer on PROC with STATUS, EXTRA headers and BODY, then close it."
   (let ((bytes (familiar-mcp-http--bytes (or body ""))))
-    (process-send-string
+    (familiar-mcp-http--write
      proc
      (concat (format "HTTP/1.1 %d %s\r\n" status (familiar-mcp-http--reason status))
              (mapconcat (lambda (h) (format "%s: %s\r\n" (car h) (cdr h))) extra "")
              (unless (assoc "Content-Type" extra) "Content-Type: text/plain; charset=utf-8\r\n")
              (format "Content-Length: %d\r\nConnection: close\r\n\r\n" (length bytes))
-             bytes))
-    (process-send-eof proc)))
+             bytes)
+     t)))
 
 (defun familiar-mcp-http--sentinel (proc _event)
   "When PROC, a client's connection, has closed: run its :on-close."
@@ -341,15 +353,15 @@ METHOD, PATH, HEADERS and BODY are the request's, as parsed."
                           (when (process-live-p proc)
                             (familiar-mcp-http--send proc status extra out))))))
          (`(:sse ,fn)
-          (process-send-string proc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
+          (familiar-mcp-http--write proc "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n")
           (let ((familiar-mcp-http--on-close (lambda (f) (process-put proc :on-close f))))
            (funcall fn
                    (lambda (data &optional event)
                      (when (process-live-p proc)
-                       (process-send-string
+                       (familiar-mcp-http--write
                         proc (concat (if event (format "event: %s\n" event) "")
                                      "data: " (familiar-mcp-http--bytes data) "\n\n"))))
-                   (lambda () (when (process-live-p proc) (process-send-eof proc))))))
+                   (lambda () (when (process-live-p proc) (familiar-mcp-http--write proc nil t))))))
          (`(,status ,extra ,out) (familiar-mcp-http--send proc status extra out)))))))
 
 ;;;; Commands

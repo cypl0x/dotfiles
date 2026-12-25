@@ -536,5 +536,20 @@ stream (:sse EVENTS CLOSED), EVENTS parsed, oldest first."
         (delete-process client)
         (familiar-mcp-http-stop)))))
 
+(ert-deftest familiar-mcp-http/a-client-that-hung-up-is-no-error ()
+  "Writing to a client that is gone counts as closed; other errors stay."
+  (let* ((closed 0) (live nil)
+         (proc (make-pipe-process :name "gone" :noquery t)))
+    (process-put proc :on-close (lambda () (cl-incf closed)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'process-send-string)
+                   (lambda (&rest _) (error "Process gone no longer connected to pipe; closed it")))
+                  ((symbol-function 'process-live-p) (lambda (_) live)))
+          (familiar-mcp-http--send proc 200 nil "{}")
+          (should (= closed 1))
+          (setq live t)
+          (should-error (familiar-mcp-http--send proc 200 nil "{}")))
+      (delete-process proc))))
+
 (provide 'familiar-mcp-rpc-test)
 ;;; familiar-mcp-rpc-test.el ends here
