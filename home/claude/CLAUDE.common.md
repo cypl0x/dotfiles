@@ -27,6 +27,11 @@ repository is public: no addresses, names, mail addresses or secrets in it.
   knows.
 - Before a bug is reported anywhere: an isolated reproduction first, then a
   search of issues, pull requests and commits.
+- `~/dotfiles` has an agent of its own that works there all the time. Unless
+  you are that agent or the user started you in `~/dotfiles`, do not edit or
+  commit there: queue a message to that agent through agent-shell (what, why,
+  how to check) and let it make the change. Where it cannot be reached (from
+  inari), file a task in the inbox instead. Reading is fine.
 - Read the clock (`date`) before writing any time into a note or a message.
   Timestamps in task notes carry the time: `[2026-12-24 Do 10:09]`.
 - Report what was checked and how, and what was not. A test that was not run
