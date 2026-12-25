@@ -9,6 +9,7 @@
 ;;   SPC X V   anywhere                same, via org-capture
 ;;   SPC n V                           open the feedback file
 ;;   SPC m U   in a Vellumory buffer   is something newer out? (`+vellumory/update')
+;;   M-x +vellumory/hot-swap           after an upgrade: the new one, no restart
 ;;
 ;; The config pins a release or a commit of main (flake.nix ref + packages.el
 ;; :pin); build info and the check for newer ones read the clone Doom built from.
@@ -126,7 +127,7 @@ PINNED is the commit in use, LATEST the newest release as (TAG . COMMIT),
 MAIN the commit of the main branch.  PAST is how many commits PINNED is
 past LATEST, nil when it is not past it (older, or not to be told)."
   (let ((short (lambda (sha) (if sha (substring sha 0 (min 7 (length sha))) "?")))
-        (how "flake.nix ref and packages.el :pin → %s, then nrs and doom sync."))
+        (how "flake.nix ref and packages.el :pin → %s, then nrs, doom sync and M-x +vellumory/hot-swap."))
     (cond ((not latest) (list "Vellumory" "Could not read the releases" t))
           ((equal (cdr latest) pinned)
            (list "Vellumory"
@@ -189,6 +190,85 @@ tells you what to change, it changes nothing itself."
 ;; zm cycles the page colours (vellumory-evil); zM picks one.  Both were
 ;; reached through M-x in the usage log (zm 4 times, set-theme 4).
 (map! :after vellumory-evil :map vellumory-mode-map :n "zM" #'vellumory-set-theme)
+
+
+;;;; After an upgrade: the new Vellumory without a restart of Emacs
+
+;; `doom sync' builds the new Lisp and nrs puts the new worker on PATH, but
+;; the running Emacs keeps the old Lisp in memory and its old worker process.
+;; Tried on 2026-12-25 across 71 commits: unloading the files and loading
+;; them again by name gives the new one, with the documents opened again.
+
+(defun +vellumory--buffer-p (buffer)
+  (string-prefix-p "vellumory" (symbol-name (buffer-local-value 'major-mode buffer))))
+
+;;;###autoload
+(defun +vellumory/hot-swap ()
+  "Replace the loaded Vellumory by the installed one, without a restart.
+Its buffers are closed, the worker is stopped, the Lisp is unloaded and
+loaded again, and the documents are opened again, buried.  Nothing is
+done while a document has unsaved changes.  Returns what was done."
+  (interactive)
+  (let* ((build (file-name-directory (or (locate-library "vellumory")
+                                         (user-error "Vellumory is not installed"))))
+         (bufs (seq-filter #'+vellumory--buffer-p (buffer-list)))
+         (docs (delq nil (mapcar (lambda (b)
+                                   (and (eq (buffer-local-value 'major-mode b) 'vellumory-mode)
+                                        (buffer-local-value 'buffer-file-name b)))
+                                 bufs)))
+         (old (seq-filter (lambda (f) (and (string-prefix-p "vellumory" (symbol-name f))
+                                           (not (eq f 'vellumory-autoloads))))
+                          features))
+         notes opened)
+    (when-let* ((unsaved (seq-find (lambda (b) (and (buffer-local-value 'buffer-file-name b)
+                                                    (buffer-modified-p b)))
+                                   bufs)))
+      (user-error "%s has unsaved changes: save or revert it first" (buffer-name unsaved)))
+    ;; Out of every window, then gone.  A sidebar goes with its document.
+    (dolist (b bufs)
+      (when (buffer-live-p b)
+        (dolist (w (get-buffer-window-list b nil t))
+          (when (window-live-p w)
+            (if (window-parameter w 'window-side)
+                (ignore-errors (delete-window w))
+              (switch-to-prev-buffer w 'bury)))))
+      (when (buffer-live-p b)
+        (let ((kill-buffer-query-functions nil) (kill-buffer-hook nil))
+          (kill-buffer b))))
+    (dolist (p (process-list))
+      (when (string-match-p "\\`vellumory" (process-name p))
+        (set-process-sentinel p #'ignore)
+        (set-process-filter p #'ignore)
+        (ignore-errors (delete-process p))))
+    (dolist (f old)
+      (condition-case err (unload-feature f t)
+        (error (push (format "unload %s: %s" f (error-message-string err)) notes))))
+    (load (expand-file-name "vellumory-autoloads" build) nil t)
+    ;; What the old Evil setup left to run after each file calls this; until
+    ;; the keys are back it does nothing, and the module's setup below gives
+    ;; every loaded file its keys.
+    (unless (fboundp 'vellumory-evil--view-keys)
+      (fset 'vellumory-evil--view-keys #'ignore))
+    ;; Every file by name, in the order they first came: a function a
+    ;; natively compiled file left behind is defined anew this way, which an
+    ;; autoload or a `require' would not do.
+    (dolist (f (append (seq-filter (lambda (f) (memq f old)) '(vellumory vellumory-evil))
+                       (reverse old)))
+      (unless (featurep f)
+        (condition-case err (load (expand-file-name (symbol-name f) build) nil t)
+          (error (push (format "load %s: %s" f (error-message-string err)) notes)))))
+    (let ((config (expand-file-name "modules/tools/vellumory/config.el" doom-user-dir)))
+      (when (file-exists-p config) (load config nil t)))
+    (dolist (file '("+vellumory" "+pdf-ask"))
+      (load (expand-file-name (concat "lisp/" file) doom-user-dir) nil t))
+    (dolist (file docs)
+      (condition-case err (progn (bury-buffer (find-file-noselect file)) (push file opened))
+        (error (push (format "open %s: %s" (file-name-nondirectory file) (error-message-string err))
+                     notes))))
+    (message "Vellumory swapped: %d files loaded, %d document%s opened again%s"
+             (length old) (length opened) (if (= (length opened) 1) "" "s")
+             (if notes (concat "; " (string-join (nreverse notes) "; ")) ""))
+    (list :loaded (length old) :reopened (length opened) :notes notes)))
 
 
 ;;;; Reading: a screen at a time, or hands off
