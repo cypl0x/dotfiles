@@ -591,6 +591,9 @@ package as they are in this Emacs."
 
 ;;;; The introduction of a course
 
+(defvar horizon--introduction-writing nil
+  "Which kind of introduction is being written for which course: (ID . KIND)s.")
+
 (defun horizon--introduction-tree (course writing)
   "What COURSE is for and where it leads; WRITING: its words are on the way."
   (let* ((id (plist-get course :id))
@@ -612,13 +615,30 @@ package as they are in this Emacs."
        ,@(horizon--composing-nodes course)
        ,@(cond (written (list written))
                (writing
-                '((:type callout
-                   :props (:tone note :title "The introduction is being written"
-                           :text "Why this is worth your time, where it is used, and a picture of its central idea: it appears here in about a minute. The plan of the course is below already."))))
-               (t '((:type row :children
+                (let ((kind (horizon-introduction-kind
+                             (or (cdr (assoc id horizon--introduction-writing))
+                                 (plist-get course :introduction-kind)
+                                 (horizon-introduction-default-kind)))))
+                  `((:type callout
+                     :props (:tone note :title "The introduction is being written"
+                             :text ,(format "As \"%s\": %s It appears here in about a minute. The plan of the course is below already."
+                                            (plist-get kind :label)
+                                            (let ((what (plist-get kind :what)))
+                                              (if (eq (plist-get kind :name) 'own) "" what))))))))
+               (t `((:type row :children
                      ((:type button
                        :props (:label "Have an introduction written" :action (emit write)
-                               :info "Why it is worth it, where it is used, what it leads to; needs the model")))))))
+                               :info ,(format "As \"%s\": %s  Needs the model."
+                                              (plist-get (horizon-introduction-kind
+                                                          (horizon-introduction-default-kind))
+                                                         :label)
+                                              (plist-get (horizon-introduction-kind
+                                                          (horizon-introduction-default-kind))
+                                                         :what))))
+                      (:type button
+                       :props (:label "Choose how it begins…" :tone plain :action (emit kinds)
+                               :info "Brief, practical, full theory, an article, a story, a paper: the library of beginnings")))))))
+       ,@(horizon--introduction-switch course written)
        (:type divider :props (:label "The plan"))
        (:type heading :props (:level 2 :text "What you will be able to do"))
        ,@(cl-loop for unit in (plist-get course :units)
@@ -646,10 +666,6 @@ package as they are in this Emacs."
              `((:type button
                 :props (:label ,(format "%s: %s" (if begun "Go on" "Begin") (plist-get next :title))
                         :tone good :action (emit lesson ,id ,(plist-get next :id))))))
-         ,@(when written
-             '((:type button
-                :props (:label "Write it anew" :tone plain :action (emit anew)
-                        :info "Say what it should be like: shorter, more pictures, another example"))))
          (:type button :props (:label "All courses" :tone plain :action (emit home)))))))))
 
 (defun horizon--introduction-show (course &optional writing keep)
@@ -666,6 +682,10 @@ KEEP: it is there already and drawn again."
                      ('anew (horizon--write-introduction
                              (horizon-course id)
                              (read-string "What should the introduction be like? ") 'here))
+                     ('kinds (horizon-introduction-kinds (horizon-course id)))
+                     ('as (horizon-introduction-show-as (horizon-course id) (car arguments)))
+                     ('read (horizon--open-reading (nth (car arguments)
+                                                        (plist-get (horizon-course id) :reading))))
                      ('home (horizon))))
            :bar (lambda ()
                   (delq nil
@@ -679,12 +699,252 @@ KEEP: it is there already and drawn again."
      keep)
     (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))))
 
-(defun horizon--write-introduction (course wish how &optional then)
+(defun horizon--introduction-switch (course shown)
+  "Parts that lead to the other beginnings of COURSE.
+The kinds that were written, and what was written to read at length.
+SHOWN: an introduction is on screen, and can be written anew or otherwise."
+  (let ((written (plist-get course :introductions))
+        (now (plist-get course :introduction-kind))
+        (reading (plist-get course :reading)))
+    (append
+     (when shown
+       `((:type row :children
+          (,@(mapcar (lambda (one)
+                     (let ((kind (horizon-introduction-kind (plist-get one :kind))))
+                       `(:type button
+                         :props (:label ,(or (plist-get kind :label) (format "%s" (plist-get one :kind)))
+                                 :tone ,(if (eq (plist-get one :kind) now) 'good 'plain)
+                                 :action (emit as ,(plist-get one :kind))
+                                 :info ,(concat (or (plist-get kind :what) "A beginning of your own")
+                                                (if (eq (plist-get one :kind) now) "  Shown now."
+                                                  "  Written already: shown at once, without the model."))))))
+                     (and (cdr written) written))
+           (:type button
+            :props (:label "Write it anew" :tone plain :action (emit anew)
+                    :info "The same kind again, as you say: shorter, more pictures, another example"))
+           (:type button
+            :props (:label "Begin another way…" :tone plain :action (emit kinds)
+                    :info "Brief, practical, full theory, an article, a story, a paper: the library of beginnings"))))))
+     (when reading
+       `((:type row :children
+          ,(cl-loop for one in reading for n from 0
+                    collect `(:type button
+                              :props (:label ,(format "%s %s" (if (plist-get one :pdf) "▤" "≡")
+                                                      (plist-get one :title))
+                                      :tone plain :action (emit read ,n)
+                                      :info ,(format "To read at length (%s): opens beside"
+                                                     (if (plist-get one :pdf) "PDF" "Org")))))))))))
+
+(defun horizon-introduction-show-as (course kind)
+  "Show the introduction of COURSE that was written as KIND; no model is needed."
+  (when-let* ((one (cl-find kind (plist-get course :introductions)
+                            :key (lambda (one) (plist-get one :kind)))))
+    (setq course (plist-put course :introduction (plist-get one :tree)))
+    (setq course (plist-put course :introduction-kind kind))
+    (horizon-course-write course)
+    (horizon--introduction-show (horizon-course (plist-get course :id)))))
+
+(defun horizon--kinds-tree (course)
+  "The library of beginnings as a view, for COURSE."
+  (let* ((written (mapcar (lambda (one) (plist-get one :kind)) (plist-get course :introductions)))
+         (now (plist-get course :introduction-kind))
+         (usual (horizon-introduction-kind (horizon-introduction-default-kind))))
+    `(:type stack :id ,(concat "kinds-of-" (plist-get course :id)) :props (:gap 1)
+      :children
+      ((:type heading :props (:text ,(format "How should \"%s\" begin?" (plist-get course :title))))
+       (:type text
+        :props (:tone dim
+                :text ,(format "Each of these is a way of beginning, not a template: it is written for you and this course when you choose it, and stays in the course from then on. New courses begin with \"%s\"%s."
+                               (plist-get usual :label)
+                               (if (eq horizon-introduction-kind 'learned)
+                                   ", until you have chosen another kind more often" ""))))
+       (:type row :children
+        ((:type button
+          :props (:label "In my own words…" :action (emit own)
+                  :info "Say how it should begin; no kind from the library"))
+         (:type button
+          :props (:label "One I have not had" :tone plain :action (emit surprise)
+                  :info "A kind this course has not been begun with yet, picked for you"))
+         (:type button :props (:label "Back" :tone plain :action (emit back)))))
+       ,@(cl-loop
+          for (group . title) in horizon-introduction-groups
+          for kinds = (cl-remove-if-not (lambda (entry) (eq (nth 1 entry) group)) horizon-introduction-kinds)
+          when kinds
+          append
+          `((:type heading :props (:level 2 :text ,title))
+            ,@(mapcar
+               (lambda (entry)
+                 (let ((name (car entry)))
+                   `(:type columns :props (:weights (2 5))
+                     :children
+                     ((:type button
+                       :props (:label ,(concat (nth 2 entry) (if (memq name written) " ✓" ""))
+                               :tone ,(cond ((eq name now) 'good) (t 'plain))
+                               :action (emit kind ,name)
+                               :info ,(cond ((eq name now) "Shown now; choose it to have it written anew")
+                                            ((memq name written) "Written already: shown at once")
+                                            ((plist-get (nthcdr 4 entry) :document)
+                                             "Written by the model as something to read; opens beside")
+                                            (t "Written by the model for you and this course"))))
+                      (:type text :props (:tone dim :text ,(nth 3 entry)))))))
+               kinds)))))))
+
+(defun horizon-introduction-kinds (course)
+  "Show the library of beginnings for COURSE.
+There one chooses the way its introduction is written."
+  (interactive (list (horizon--read-course "Begin which course another way: ")))
+  (let ((id (plist-get course :id)))
+    (horizon--show
+     (horizon--kinds-tree course)
+     (list :emit (lambda (name &rest arguments)
+                   (let ((course (horizon-course id)))
+                     (pcase name
+                       ('kind (horizon-introduction-as course (car arguments)))
+                       ('own (horizon-introduction-as
+                              course 'own (read-string "How should it begin? ")))
+                       ('surprise
+                        (let ((left (cl-set-difference
+                                     (horizon-introduction-kind-names)
+                                     (mapcar (lambda (one) (plist-get one :kind))
+                                             (plist-get course :introductions)))))
+                          (if (null left) (message "Horizon: this course has been begun in every way there is")
+                            (horizon-introduction-as course (nth (random (length left)) left)))))
+                       ('back (horizon--introduction-show course)))))
+           :bar (lambda () (list (list "q" "back" (lambda () (interactive)
+                                                      (horizon--introduction-show (horizon-course id))))))
+           :menu #'horizon-ask-menu))
+    (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))))
+
+(defun horizon-introduction-as (course kind &optional wish)
+  "Begin COURSE as KIND, a name from `horizon-introduction-kinds'.
+A kind written before is shown at once, unless it is the one shown: then
+it is written anew.  WISH is what the learner wants of it in their own
+words; with the kind `own' it is all there is."
+  (interactive
+   (let* ((course (horizon--read-course "Begin which course another way: "))
+          (names (mapcar (lambda (entry) (cons (format "%s: %s" (nth 2 entry) (nth 3 entry)) (car entry)))
+                         horizon-introduction-kinds)))
+     (list course (cdr (assoc (completing-read "Begin as: " names nil t) names)))))
+  (let ((entry (horizon-introduction-kind kind))
+        (written (cl-find kind (plist-get course :introductions)
+                          :key (lambda (one) (plist-get one :kind)))))
+    (cond ((and (eq kind 'own) (or (null wish) (string-blank-p wish))) (user-error "Nothing asked for"))
+          ((and (null entry) (not (eq kind 'own))) (user-error "No such way to begin: %s" kind))
+          ((plist-get entry :document)
+           (horizon-introduction-chosen kind)
+           ;; Back at the introduction: its link appears there when it is written.
+           (horizon--introduction-show course)
+           (horizon--write-reading course kind wish))
+          ((and written (not wish) (not (eq kind (plist-get course :introduction-kind))))
+           (horizon-introduction-chosen kind)
+           (horizon-introduction-show-as course kind))
+          (t (unless (eq kind 'own) (horizon-introduction-chosen kind))
+             (horizon--write-introduction course wish 'here nil kind)))))
+
+(defun horizon--open-reading (one)
+  "Open ONE thing written to read: its PDF if there is one, else its Org file."
+  (let ((file (cl-find-if (lambda (file) (and file (file-exists-p file)))
+                          (list (plist-get one :pdf) (plist-get one :file)))))
+    (if file (display-buffer (find-file-noselect file))
+      (message "Horizon: that file is not there any more"))))
+
+;; Both are defined with the other things to read, further down.
+(defvar horizon--material-system)
+(defvar horizon-material-directory)
+
+(defvar horizon-pdf-function #'horizon--pdf
+  "What sets an Org file as a PDF: called with the file and a function.
+The function is called with the PDF's file, or nil and why.")
+
+(defun horizon--pdf (org then)
+  "Set the Org file ORG as a PDF beside it, in an Emacs of its own.
+THEN is called with the PDF's file, or with nil and why."
+  (let* ((pdf (concat (file-name-sans-extension org) ".pdf"))
+         (log (generate-new-buffer " *horizon-pdf*")))
+    (make-process
+     :name "horizon-pdf" :buffer log :noquery t
+     :command (list (expand-file-name invocation-name invocation-directory) "-Q" "--batch" org
+                    "--eval"
+                    (prin1-to-string
+                     '(progn (require 'ox-latex)
+                             (setq org-latex-compiler "lualatex"
+                                   org-export-with-toc nil
+                                   org-confirm-babel-evaluate nil
+                                   org-export-use-babel nil)
+                             (org-latex-export-to-pdf))))
+     :sentinel (lambda (process _event)
+                 (unless (process-live-p process)
+                   (let ((ok (and (file-exists-p pdf) (file-exists-p org)
+                                  (> (file-attribute-size (file-attributes pdf)) 0)
+                                  (file-newer-than-file-p pdf org))))
+                     (when (buffer-live-p log) (kill-buffer log))
+                     (funcall then (and ok pdf)
+                              (and (not ok) "LaTeX did not make a PDF of it"))))))))
+
+(defun horizon--write-reading (course kind &optional wish)
+  "Have something written to read at length for COURSE, of the KIND named.
+It becomes an Org file of the learner's, set as a PDF where the kind asks
+for one, and is listed with the course's introduction from then on."
+  (let* ((entry (horizon-introduction-kind kind))
+         (id (plist-get course :id)))
+    (funcall horizon-author-function
+             (concat (format "Write for me, as the beginning of a course: %s.\n%s\n\n"
+                             (plist-get entry :label) (plist-get entry :brief))
+                     (horizon-author--introduction-prompt course wish))
+             horizon--material-system
+             (lambda (text why)
+               (if (not (and (stringp text) (not (string-blank-p text))))
+                   (message "Horizon: nothing was written: %s" (or why "no answer"))
+                 (let* ((text (string-trim text))
+                        (text (if (string-match "\\````[a-z]*\n\\(\\(?:.\\|\n\\)*\\)\n```\\'" text)
+                                  (match-string 1 text)
+                                text))
+                        (title (if (string-match "^#\\+title:[ \t]*\\(.+\\)$" text) (match-string 1 text)
+                                 (format "%s: %s" (plist-get entry :label) (plist-get course :title))))
+                        (text (if (string-match-p "\\`#\\+title:" text) text
+                                (format "#+title: %s\n\n%s" (horizon--one-line title) text)))
+                        (file (horizon--material-file title))
+                        (coding-system-for-write 'utf-8-unix)
+                        (one (list :kind kind :title (horizon--one-line title) :file file)))
+                   (make-directory horizon-material-directory t)
+                   (with-temp-file file (insert text "\n"))
+                   (horizon-log :what 'material :title title :chars (length text) :as kind :course id)
+                   (cl-flet ((keep (one)
+                               (let* ((file (horizon-course-file course))
+                                      (now (progn (remhash file horizon--course-cache)
+                                                  (if (file-exists-p file) (horizon-course-read file) course))))
+                                 (setq now (plist-put now :reading
+                                                      (append (cl-remove (plist-get one :file)
+                                                                         (plist-get now :reading)
+                                                                         :key (lambda (other) (plist-get other :file))
+                                                                         :test #'equal)
+                                                              (list one))))
+                                 (horizon-course-write now)
+                                 (horizon--refresh-introduction (horizon-course id)))))
+                     (keep one)
+                     (if (not (eq (plist-get entry :document) 'pdf))
+                         (progn (horizon--open-reading one)
+                                (message "Horizon: written: %s" title))
+                       (message "Horizon: written: %s; it is being set as a PDF" title)
+                       (funcall horizon-pdf-function file
+                                (lambda (pdf why)
+                                  (let ((one (if pdf (append one (list :pdf pdf)) one)))
+                                    (when pdf (keep one))
+                                    (horizon--open-reading one)
+                                    (message (if pdf "Horizon: the PDF is there: %s"
+                                               "Horizon: no PDF (%s); the Org file is open instead")
+                                             (or pdf why)))))))))))
+    (message "Horizon: \"%s\" is being written; it opens beside when it is there"
+             (plist-get entry :label))))
+
+(defun horizon--write-introduction (course wish how &optional then kind)
   "Have the introduction of COURSE written, following WISH if there is one.
 HOW says where the learner is, as `horizon--arrived' does: `here' or
 `behind' shows the plan at once and the words when they are there; nil
-shows nothing.  THEN is called with the course afterwards, written or not."
+shows nothing.  THEN is called with the course afterwards, written or not.
+KIND is the way it is to begin, a name; see `horizon-author-introduction'."
   (let ((id (plist-get course :id)) token)
+    (setf (alist-get id horizon--introduction-writing nil nil #'equal) kind)
     (when how
       (let ((horizon--in-place (eq how 'behind)))
         (horizon--introduction-show (plist-put (copy-sequence course) :introduction nil) t))
@@ -693,6 +953,7 @@ shows nothing.  THEN is called with the course afterwards, written or not."
     (horizon-author-introduction
      course
      (lambda (now why)
+       (setf (alist-get id horizon--introduction-writing nil 'remove #'equal) nil)
        (let ((there (and token (horizon--arrived token))))
          (when there
            (let ((horizon--in-place (eq there 'behind)))
@@ -700,7 +961,7 @@ shows nothing.  THEN is called with the course afterwards, written or not."
          (cond ((null now) (message "Horizon: the introduction could not be written: %s" why))
                ((eq there 'here) (message "Horizon: the introduction is there")))
          (when then (funcall then (or now (horizon-course id) course)))))
-     wish)))
+     wish kind)))
 
 ;;;###autoload
 (defun horizon-introduction (course)

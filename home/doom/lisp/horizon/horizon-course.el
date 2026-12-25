@@ -35,6 +35,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'horizon-learner)
+(require 'horizon-introduction)
 (require 'horizon-ui)
 (require 'horizon-ui-draw)
 (require 'horizon-ui-parts)
@@ -105,9 +106,12 @@
       (when more
         (insert "\n#+name: about\n#+begin_src lisp-data\n" (horizon--print more) "\n#+end_src\n")))
     ;; What the learner sees first: why, where it is used, what it leads to.
-    (when-let* ((introduction (plist-get course :introduction)))
+    ;; The one shown, the others that were written (each kind once), and
+    ;; what was written to read at length.
+    (when-let* ((more (cl-loop for key in '(:introduction :introduction-kind :introductions :reading)
+                               when (plist-get course key) append (list key (plist-get course key)))))
       (insert "\n#+name: introduction\n#+begin_src lisp-data\n"
-              (horizon--print (list :introduction introduction)) "\n#+end_src\n"))
+              (horizon--print more) "\n#+end_src\n"))
     (dolist (unit (plist-get course :units))
       (insert (format "\n* %s\n" (horizon--one-line (plist-get unit :title))))
       (when-let* ((summary (plist-get unit :summary))) (insert (horizon--one-line summary) "\n"))
@@ -190,7 +194,8 @@
                      ;; Only what such a block is for: a file from
                      ;; someone else does not set where the course is kept.
                      (cl-loop for (key value) on data by #'cddr
-                              when (memq key '(:profile :concepts :asked :wishes :material :introduction))
+                              when (memq key '(:profile :concepts :asked :wishes :material :introduction
+                                               :introduction-kind :introductions :reading))
                               do (setq course (plist-put course key value)))))))
            ((and lesson (looking-at "^#\\+begin_src emacs-lisp"))
             (let* ((start (line-beginning-position 2))
@@ -354,7 +359,8 @@ their wishes, what they asked and kept.  The material the course was
 built on goes along only when MATERIAL is non-nil."
   (let* ((copy (copy-tree course))
          (coding-system-for-write 'utf-8-unix))
-    (dolist (key (append '(:profile :asked :wishes :file) (unless material '(:material))))
+    ;; What was written to read are files on this machine.
+    (dolist (key (append '(:profile :asked :wishes :file :reading) (unless material '(:material))))
       (setq copy (plist-put copy key nil)))
     (dolist (lesson (horizon-course-lessons copy))
       (dolist (key '(:kept :wishes))
@@ -405,10 +411,14 @@ inside a view whose parts get such names too."
            (plist-put node :id nil))))
       checked)))
 
-(defun horizon-introduction-problems (tree)
+(defun horizon-introduction-problems (tree &optional kind)
   "What is wrong with TREE as the introduction of a course: sentences.
-It is to be read, with a picture, and asks nothing yet."
-  (let ((horizon-ui-allow-lisp nil) (words 0) problems figure exercise)
+It is to be read and asks nothing yet.  KIND, a name from
+`horizon-introduction-kinds', says how long it may be and whether it
+needs a picture; without one it is the usual kind."
+  (let* ((horizon-ui-allow-lisp nil) (words 0) problems figure exercise
+         (kind (or (horizon-introduction-kind kind) (horizon-introduction-kind 'standard)))
+         (range (or (plist-get kind :words) '(60 . 450))))
     (pcase-let ((`(,checked . ,wrong) (horizon-ui-check (copy-tree tree))))
       (if (null checked) (list "Its root is no part there is.")
         (dolist (problem wrong)
@@ -428,14 +438,18 @@ It is to be read, with a picture, and asks nothing yet."
              (when (stringp text) (cl-incf words (length (split-string text)))))))
         (when exercise
           (push (format "It holds an exercise (%s); nothing is asked in the introduction." exercise) problems))
-        (unless figure
+        (unless (or figure (not (plist-get kind :figure)))
           (push (format "It has no picture; one of %s is to carry the central idea."
                         (mapconcat #'symbol-name horizon-introduction-figures ", "))
                 problems))
-        (when (< words 60)
-          (push (format "It is too short to say why, where and what: %d words in its texts." words) problems))
-        (when (> words 450)
-          (push (format "It is too long to be read before one begins: %d words in its texts." words) problems))
+        (when (< words (car range))
+          (push (format "It is too short for what it is to be: %d words in its texts, at least %d are wanted."
+                        words (car range))
+                problems))
+        (when (> words (cdr range))
+          (push (format "It is too long for what it is to be: %d words in its texts, at most %d are wanted."
+                        words (cdr range))
+                problems))
         (nreverse problems)))))
 
 ;;;; What is wrong with a course

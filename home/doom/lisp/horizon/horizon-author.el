@@ -356,26 +356,33 @@ on, or nil; it is kept in the course for the lessons to come."
 In a plot, a curve's y is such an expression in [\"var\", \"x\"].
 Every part also takes `when`: with an expression there, the part is shown only while it is true. That is how something appears after a prediction ({\"expr\": [\"state\", \"q1/checked\"]}), or how a text reacts to a slider.")
 
-(defun horizon-author--introduction-system ()
-  (concat
-   "You write the introduction of a course for one learner in Horizon, a learning environment inside Emacs. It is the first thing they see once the course is planned, before any lesson and before anything is asked of them. It is one screen they read from top to bottom: a tree of parts from the catalog below, with a stack as its root. It is to make them want to begin, and to let them know what they are in for. Horizon shows the title and the summary of the course above what you write: do not repeat them, and put no heading before your opening.
+(defun horizon-author--introduction-system (&optional kind)
+  "What the model is told to write an introduction of KIND, a name."
+  (let ((kind (or (horizon-introduction-kind kind) (horizon-introduction-kind 'standard))))
+   (concat
+   "You write the introduction of a course for one learner in Horizon, a learning environment inside Emacs. It is the first thing they see once the course is planned, before any lesson and before anything is asked of them. It is one screen they read from top to bottom: a tree of parts from the catalog below, with a stack as its root. Horizon shows the title and the summary of the course above what you write: do not repeat them, and put no heading before your opening. Right below what you write Horizon shows the plan of the course, its units and lessons: do not list the lessons.
 
-What it holds, in an order and a form of your choosing:
-- Why this is worth their time. Open with something concrete that shows what the subject is good for: a small story, a striking case, a before and after, a question the course will answer. Not a definition, not praise of the subject, not \"In this course you will\".
-- Where it is used: two to four use cases, each concrete (who does what with it, and what they gain), fitted to what the learner said they want it for.
-- What the course leads to: what they will be able to do at its end that they cannot do now, and the way there in a few stations. Do not list the lessons: Horizon shows the plan itself, right below what you write.
-- Where it begins for them: a sentence or two that take up what they answered. What they know already is not taught again; say where the course starts instead.
-- At least one picture that carries the central idea of the subject, or its surprising side, better than words do: a diagram (flow, graph), a plot, a chart, a timeline, a drawing, a drawing that moves. Bind it to a slider or a choice where something depends on something, so that there is a thing to try before the first lesson. It is not decoration: say in one sentence what to look at.
+There are many ways to begin a course. For this one the learner chose: "
+   (plist-get kind :label) " (" (plist-get kind :what) ")
+
+"
+   (plist-get kind :brief)
+   "
+
+Whatever the way of beginning:
+- It is written for this learner and this course: take up what they said about themselves and what they want it for. What they know already is not taught again.
 - No exercise, nothing that is checked: nothing is asked of them yet.
-- Two minutes of reading: 150 to 300 words in all texts together. One idea per text part, headings to find the way, a table for things side by side.
-- Write to the learner directly and plainly. No praise, no exclamation marks, no filler.
+- A picture is a diagram (flow, graph), a plot, a chart, a timeline, a drawing, or a drawing that moves. It is never decoration: it carries an idea better than words do, and one sentence says what to look at.
+- Keep to the length given; count the words of all texts together.
+- Write plainly. No praise of the subject or the learner, no exclamation marks, no filler.
+- Say nothing you are not sure of. What is invented for the sake of an example is recognisable as an example.
 
 "
    horizon-author--expressions
    "\n\nJSON: {\"introduction\": {\"type\": \"stack\", \"children\": [ … ]}}\nA node is {\"type\": NAME, \"id\": optional, …its properties…, \"children\": [nodes] for parts that hold children}.\n\n"
    horizon-author--json-only
    "\n\n# The catalog of parts\n\n"
-   (horizon-ui-catalog '(layout text input figure))))
+   (horizon-ui-catalog '(layout text input figure)))))
 
 (defun horizon-author--introduction-prompt (course wish)
   "What the model is told about COURSE to introduce it; WISH is the learner's."
@@ -403,11 +410,19 @@ What it holds, in an order and a form of your choosing:
    (when (and wish (not (string-blank-p wish)))
      (format "\n\nFor this introduction the learner asked: %s" wish))))
 
-(defun horizon-author-introduction (course callback &optional wish)
-  "Write the introduction of COURSE: why, where it is used, what it leads to.
+(defun horizon-author-introduction (course callback &optional wish kind)
+  "Write the introduction of COURSE, of the KIND named.
 CALLBACK gets the course as it is then, with the introduction in its file,
-or nil and why.  WISH is what the learner wants of it, or nil."
-  (let* ((system (horizon-author--introduction-system))
+or nil and why.  WISH is what the learner wants of it, or nil.  KIND is a
+name from `horizon-introduction-kinds'; without one it is the kind the
+course has, or the one new courses begin with.  Each kind is kept once:
+the one written now is shown, the others stay in the course."
+  (let* ((kind (let ((name (or kind (plist-get course :introduction-kind))))
+                 (if (and name (horizon-introduction-kind name)
+                          (not (plist-get (horizon-introduction-kind name) :document)))
+                     name
+                   (horizon-introduction-default-kind))))
+         (system (horizon-author--introduction-system kind))
          (prompt (horizon-author--introduction-prompt course wish))
          (started (float-time)))
     (cl-labels
@@ -420,9 +435,17 @@ or nil and why.  WISH is what the learner wants of it, or nil."
                   ;; The file as it is now: lessons may have been made meanwhile.
                   (now (progn (remhash file horizon--course-cache)
                               (if (file-exists-p file) (horizon-course-read file) course))))
-             (setq now (plist-put now :introduction (horizon-introduction-checked tree)))
+             (let ((checked (horizon-introduction-checked tree)))
+               (setq now (plist-put now :introduction checked))
+               (setq now (plist-put now :introduction-kind kind))
+               (setq now (plist-put now :introductions
+                                    (append (cl-remove kind (plist-get now :introductions)
+                                                       :key (lambda (one) (plist-get one :kind)))
+                                            (list (append (list :kind kind :tree checked)
+                                                          (and wish (not (string-blank-p wish))
+                                                               (list :wish wish))))))))
              (horizon-course-write now)
-             (horizon-log :what 'composed :kind 'introduction :course (plist-get course :id)
+             (horizon-log :what 'composed :kind 'introduction :as kind :course (plist-get course :id)
                           :problems-first first-problems :problems (length problems)
                           :repaired repaired :seconds (round (- (float-time) started)))
              (let ((written (horizon-course (plist-get course :id))))
@@ -431,7 +454,7 @@ or nil and why.  WISH is what the learner wants of it, or nil."
          (accept (json why)
            (let ((made (tree json)))
              (if (null made) (funcall callback nil (or why "no introduction came back"))
-               (let ((problems (horizon-introduction-problems made)))
+               (let ((problems (horizon-introduction-problems made kind)))
                  (if (null problems) (store made nil 0 nil)
                    (horizon-author-ask
                     (concat prompt "\n\nYour introduction was:\n" (json-encode json)
@@ -440,7 +463,7 @@ or nil and why.  WISH is what the learner wants of it, or nil."
                     system
                     (lambda (again _why)
                       (let* ((made-again (tree again))
-                             (problems-again (and made-again (horizon-introduction-problems made-again))))
+                             (problems-again (and made-again (horizon-introduction-problems made-again kind))))
                         ;; The repair is kept only when it has fewer problems.
                         (cond ((and made-again (< (length problems-again) (length problems)))
                                (store made-again problems-again (length problems) t))
