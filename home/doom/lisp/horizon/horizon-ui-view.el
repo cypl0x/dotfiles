@@ -32,8 +32,7 @@
 (declare-function evil-set-initial-state "ext:evil-core")
 (declare-function evil-make-overriding-map "ext:evil-core")
 (declare-function evil-normalize-keymaps "ext:evil-core")
-(declare-function transient-setup "ext:transient")
-(declare-function transient-parse-suffixes "ext:transient")
+(require 'transient)
 (defvar evil-snipe-disabled-modes)
 (defvar evil-normal-state-cursor)
 (defvar evil-emacs-state-cursor)
@@ -500,46 +499,43 @@ The part the keyboard is on comes first, then the first one in the view."
 
 ;;;; Everything as a menu
 
+(defvar horizon-ui--help-buffer nil "The view the menu of all keys is about.")
+
+(defun horizon-ui--help-now (_children)
+  "What can be done now in the view, as entries of the menu of all keys."
+  (let ((buffer (if (buffer-live-p horizon-ui--help-buffer) horizon-ui--help-buffer (current-buffer)))
+        seen)
+    (transient-parse-suffixes
+     'horizon-ui-dispatch
+     (with-current-buffer buffer
+       (cl-loop for (key label what) in (horizon-ui--bar-entries)
+                ;; Pairs of keys (j/k) are in the column beside this one.
+                unless (or (string-match-p "/" key) (equal key "?") (member key seen))
+                collect (progn
+                          (push key seen)
+                          (list key (concat (upcase (substring label 0 1)) (substring label 1))
+                                (lambda () (interactive)
+                                  (when (buffer-live-p buffer)
+                                    (with-current-buffer buffer (horizon-ui--do what)))))))))))
+
+(transient-define-prefix horizon-ui-dispatch ()
+  "Everything that can be done in this view, with its keys."
+  [["Now" :class transient-column :setup-children horizon-ui--help-now]
+   ["Move"
+    ("j" "Next place" horizon-ui-next-place :transient t)
+    ("k" "Place before" horizon-ui-previous-place :transient t)
+    ("l" "More, right" horizon-ui-right :transient t)
+    ("h" "Less, left" horizon-ui-left :transient t)
+    ("<backtab>" "Part before" horizon-ui-previous :transient t)]
+   ["View"
+    ("g" "Draw again" horizon-ui-redraw)
+    ("1…9" "Choose by number" ignore :inapt-if (lambda () t))]])
+
 (defun horizon-ui-help ()
   "Show everything that can be done in this view, with its keys."
   (interactive)
-  (let* ((buffer (current-buffer))
-         (entries (horizon-ui--bar-entries))
-         (letters '("RET" "TAB" "m" "?"))
-         (now (cl-loop for entry in entries for n from 0
-                       unless (equal (car entry) "?")
-                       collect (pcase-let ((`(,key ,label ,what) entry))
-                                 (list (if (string-match-p "/" key) (format "%d" n) key)
-                                       (capitalize label)
-                                       (lambda () (interactive)
-                                         (with-current-buffer buffer (horizon-ui--do what))))))))
-    (ignore letters)
-    (if (not (require 'transient nil t))
-        (horizon-ui--popup t "Horizon" (horizon-ui--menu-items (horizon-ui-focused)))
-      (put 'horizon-ui--transient 'transient--layout
-           (list (vector 1 'transient-columns nil
-                         (list
-                          (vector 1 'transient-column (list :description "Now")
-                                  (transient-parse-suffixes 'horizon-ui--transient now))
-                          (vector 1 'transient-column (list :description "Move")
-                                  (transient-parse-suffixes
-                                   'horizon-ui--transient
-                                   '(("n" "Next place" horizon-ui-next :transient t)
-                                     ("p" "Place before" horizon-ui-previous :transient t)
-                                     ("h" "Less, left" horizon-ui-left :transient t)
-                                     ("l" "More, right" horizon-ui-right :transient t))))
-                          (vector 1 'transient-column (list :description "View")
-                                  (transient-parse-suffixes
-                                   'horizon-ui--transient
-                                   '(("g" "Draw again" horizon-ui-redraw)
-                                     ("q" "Leave" quit-window))))))))
-      (transient-setup 'horizon-ui--transient))))
-
-(defun horizon-ui--transient ()
-  "Everything that can be done in a Horizon view."
-  (interactive)
-  (horizon-ui-help))
-(put 'horizon-ui--transient 'transient--prefix nil)
+  (setq horizon-ui--help-buffer (current-buffer))
+  (horizon-ui-dispatch))
 
 (defun horizon-ui-redraw () "Draw the view again." (interactive) (horizon-ui-render))
 
