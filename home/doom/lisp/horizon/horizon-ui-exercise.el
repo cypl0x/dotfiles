@@ -147,6 +147,13 @@ well one knew something."
     (setf (nth row value) (if now (mod (+ now by) count) (if (> by 0) 0 (1- count))))
     (horizon-ui-hold id value)))
 
+(horizon-ui-define-action put (id row choice)
+  "[\"put\", ID, ROW, CHOICE]: row ROW of ID takes the choice with the number CHOICE."
+  (let ((value (copy-sequence (horizon-ui-held id))))
+    (while (<= (length value) row) (setq value (append value (list nil))))
+    (setf (nth row value) choice)
+    (horizon-ui-hold id value)))
+
 (horizon-ui-define-action fill (id gap prompt)
   "[\"fill\", ID, GAP, PROMPT]: the learner types what goes into gap GAP of ID."
   (let ((value (copy-sequence (horizon-ui-held id))))
@@ -540,6 +547,11 @@ is how the choices are numbered for the learner."
                                                       'face 'horizon-ui-dim)))))
                              (t (horizon-ui-live shown node :sub n :keys keys
                                                  :act (list 'assign id n count 1)
+                                                 ;; The menu names every choice: no stepping through.
+                                                 :menu (cl-loop for at in order for k from 0
+                                                                collect (cons (substring-no-properties
+                                                                               (horizon-ui-markup (nth at choices)))
+                                                                              (list 'put id n k)))
                                                  :face (if choice 'horizon-ui-chosen 'horizon-ui-slot)
                                                  :title (substring-no-properties row) :info choice
                                                  :does "take the next one"))))))))

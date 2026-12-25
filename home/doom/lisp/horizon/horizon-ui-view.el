@@ -409,7 +409,8 @@ The part the keyboard is on comes first, then the first one in the view."
             (and (or own (plist-get place :act)) host (list "--"))
             host
             (and place (list "--" (cons "Copy what it says"
-                                        (let ((text (or (plist-get place :text) (plist-get place :info) "")))
+                                        (let ((text (or (plist-get place :text) (plist-get place :info)
+                                                        (plist-get place :title) "")))
                                           (lambda () (kill-new (substring-no-properties text))
                                             (message "Copied"))))))
             (and bar (list "--"))
@@ -427,7 +428,8 @@ The part the keyboard is on comes first, then the first one in the view."
         (`(,label . ,what)
          (let ((id (intern (format "horizon-ui-item-%d" (length (car table))))))
            (push (cons id what) (car table))
-           (define-key map (vector id) (list 'menu-item label #'ignore))))))))
+           ;; A command of its own: for a named one the menu shows a key.
+           (define-key map (vector id) (list 'menu-item label (lambda () (interactive))))))))))
 
 (defun horizon-ui--popup (position title items)
   "Show the menu TITLE of ITEMS at POSITION and do what is chosen."
