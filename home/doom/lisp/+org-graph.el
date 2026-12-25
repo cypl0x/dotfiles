@@ -33,22 +33,50 @@
 (defun +org-graph--root ()
   (file-name-as-directory (expand-file-name (or +org-graph-directory (bound-and-true-p org-roam-directory) "~/vault/"))))
 
-(defun +org-graph--filetag (file)
-  "FILE's first #+filetags tag, or nil."
-  (with-temp-buffer
-    (insert-file-contents file nil 0 4000)
-    (goto-char (point-min))
-    (when (re-search-forward "^#\\+filetags:[ \t]*:?\\([^: \t\n]+\\)" nil t)
-      (match-string 1))))
+(defvar +org-graph--scans (make-hash-table :test #'equal)
+  "File to (TIME SIZE . PLIST), what `+org-graph--scan' read in it.")
 
-(defun +org-graph--title (file)
-  "FILE's #+title, else its name."
-  (with-temp-buffer
-    (insert-file-contents file nil 0 4000)
-    (goto-char (point-min))
-    (if (re-search-forward "^#\\+title:[ \t]*\\(.+\\)$" nil t)
-        (string-trim (match-string 1))
-      (file-name-base file))))
+(defun +org-graph--born (file)
+  "When the note FILE, whose text is current, was begun, as far as it says.
+That is a date in its name, its #+date, or the first date in it; else when it
+was last changed."
+  (goto-char (point-min))
+  (let ((date (cond ((string-match "\\`\\([0-9]\\{4\\}\\)-?\\([01][0-9]\\)-?\\([0-3][0-9]\\)" (file-name-nondirectory file))
+                     (mapcar (lambda (n) (string-to-number (match-string n (file-name-nondirectory file)))) '(3 2 1)))
+                    ((or (re-search-forward "^#\\+date:.*?\\([0-9]\\{4\\}\\)-\\([0-9][0-9]\\)-\\([0-9][0-9]\\)" nil t)
+                         (re-search-forward "[[<]\\([0-9]\\{4\\}\\)-\\([0-9][0-9]\\)-\\([0-9][0-9]\\)" nil t))
+                     (mapcar (lambda (n) (string-to-number (match-string n))) '(3 2 1))))))
+    (or (ignore-errors (float-time (encode-time (append '(0 0 12) date '(nil -1 nil)))))
+        (float-time (file-attribute-modification-time (file-attributes file))))))
+
+(defun +org-graph--scan (file)
+  "What the note FILE says of itself, read again only when it was changed.
+A plist: :title, :tags, :words, :open and :done (tasks), :text (how it
+begins), :born and :time (when it was begun and changed), and :links, a list
+of (TYPE . TARGET)."
+  (let* ((attributes (file-attributes file)) (known (gethash file +org-graph--scans))
+         (time (file-attribute-modification-time attributes)) (size (file-attribute-size attributes)))
+    (if (and known (equal time (car known)) (eql size (cadr known))) (cddr known)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (let ((case-fold-search t) title tags links text (open 0) (done 0))
+          (cl-flet ((from (regexp &optional end) (goto-char (point-min)) (re-search-forward regexp end t)))
+            (when (from "^#\\+title:[ \t]*\\(.+\\)$" 4000) (setq title (string-trim (match-string 1))))
+            (when (from "^#\\+filetags:[ \t]*\\(.+\\)$" 4000)
+              (setq tags (split-string (match-string 1) "[: \t]+" t)))
+            (when (from "^[^#:*\n \t|].\\{3,\\}") (setq text (match-string 0)))
+            (goto-char (point-min))
+            (while (re-search-forward "\\[\\[\\(id\\|file\\):\\([^]:][^]]*?\\)\\(?:::[^]]*\\)?\\]" nil t)
+              (push (cons (match-string 1) (match-string 2)) links))
+            (setq case-fold-search nil)
+            (goto-char (point-min))
+            (while (re-search-forward "^\\*+ \\(TODO\\|STRT\\|WAIT\\|NEXT\\|\\(DONE\\)\\) " nil t)
+              (if (match-beginning 2) (cl-incf done) (cl-incf open))))
+          (let ((plist (list :title (or title (file-name-base file)) :tags tags :words (count-words (point-min) (point-max))
+                             :open open :done done :text (and text (truncate-string-to-width text 160 nil nil "…"))
+                             :born (+org-graph--born file) :time (float-time time) :links (nreverse links))))
+            (puthash file (cons time (cons size plist)) +org-graph--scans)
+            plist))))))
 
 (defun +org-graph--ids ()
   "org-roam's ID → file, when org-roam is there."
@@ -61,33 +89,30 @@
 
 (defun +org-graph-read (&optional root)
   "The vault under ROOT as (NODES . EDGES).
-NODES: hash FILE → plist (:title :group :kind); EDGES: list of (A . B)."
+NODES: hash FILE → plist (:title :group :kind, and of a note all that
+`+org-graph--scan' says); EDGES: list of (A . B)."
   (let* ((root (or root (+org-graph--root)))
          (files (directory-files-recursively root "\\.org\\'" nil
                                              (lambda (d) (not (string-match-p "/\\.git\\'" d)))))
          (ids (+org-graph--ids))
-         (nodes (make-hash-table :test #'equal))
+         (nodes (make-hash-table :test #'equal)) (seen (make-hash-table :test #'equal))
          edges)
     (dolist (f files)
-      (let ((rel (file-relative-name f root)))
-        (puthash f (list :title (+org-graph--title f)
-                         ;; Its first tag, else its folder: top-level notes had one color.
-                         :group (or (+org-graph--filetag f)
-                                    (if (string-search "/" rel) (car (split-string rel "/")) ""))
-                         :kind 'note)
+      (let* ((rel (file-relative-name f root)) (scan (+org-graph--scan f))
+             (folder (if (string-search "/" rel) (car (split-string rel "/")) "")))
+        ;; Its first tag, else its folder: top-level notes had one color.
+        (puthash f (append (list :group (or (car (plist-get scan :tags)) folder) :folder folder :kind 'note) scan)
                  nodes)))
     (dolist (f files)
-      (with-temp-buffer
-        (insert-file-contents f)
-        (goto-char (point-min))
-        (while (re-search-forward "\\[\\[\\(id\\|file\\):\\([^]:][^]]*?\\)\\(?:::[^]]*\\)?\\]" nil t)
-          (let* ((type (match-string 1)) (target (match-string 2))
-                 (dest (if (equal type "id") (gethash target ids)
-                         (expand-file-name target (file-name-directory f)))))
-            (when (and dest (not (equal dest f)))
-              (unless (gethash dest nodes)
-                (puthash dest (list :title (abbreviate-file-name dest) :group "" :kind 'file) nodes))
-              (cl-pushnew (cons f dest) edges :test #'equal))))))
+      (pcase-dolist (`(,type . ,target) (plist-get (gethash f nodes) :links))
+        (let ((dest (if (equal type "id") (gethash target ids)
+                      (expand-file-name target (file-name-directory f)))))
+          (when (and dest (not (equal dest f)))
+            (unless (gethash dest nodes)
+              (puthash dest (list :title (abbreviate-file-name dest) :group "" :kind 'file) nodes))
+            (unless (gethash (cons f dest) seen)
+              (puthash (cons f dest) t seen)
+              (push (cons f dest) edges))))))
     (cons nodes edges)))
 
 (defun +org-graph-mentions (graph)
