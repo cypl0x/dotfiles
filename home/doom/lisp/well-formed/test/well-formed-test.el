@@ -659,8 +659,10 @@ first check; a goal shows the way there."
                 ((symbol-function 'well-formed--build-paras)
                  (lambda (&rest _) (error "split in the middle of a command"))))
         (should (eq (well-formed--check-quietly) :unfinished))))
-    ;; A small one is checked where it is asked for.
-    (cl-letf (((symbol-function 'well-formed--in-a-command-p) (lambda () t)))
+    ;; A small one is checked where it is asked for (on a machine however
+    ;; busy: the slice is not what this is about).
+    (cl-letf (((symbol-function 'well-formed--in-a-command-p) (lambda () t))
+              (well-formed-check-slice 100))
       (should (consp (well-formed--check-quietly)))
       ;; And once checked, a large one answers in a command too.
       (let ((well-formed-check-at-once-size 10))
