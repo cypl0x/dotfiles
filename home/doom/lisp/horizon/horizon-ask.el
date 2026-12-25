@@ -71,6 +71,9 @@ The last is nil where the learner types the question."
   "The conversations: a key to a plist :turns :at :course :lesson :title.
 A turn is a plist :question :about :tree :text :kept :step :waiting :failed.")
 
+(defvar-local horizon-ask--shown nil "The conversation this buffer shows.")
+(defvar-local horizon-ask--turn nil "What tells the turn shown from the others.")
+
 ;;;; What is known without asking
 
 (defun horizon-ask--screen (tree)
@@ -374,8 +377,6 @@ the keyboard is on, or the whole of what is shown."
 
 ;;;; The view of a conversation
 
-(defvar-local horizon-ask--shown nil "The conversation this buffer shows.")
-(defvar-local horizon-ask--turn nil "What tells the turn shown from the others.")
 
 (defun horizon-ask--turn-tree (thread)
   "The view of the turn THREAD is at."
