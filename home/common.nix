@@ -294,7 +294,7 @@
           source ${./shell/zsh/aliases.sh}
           source ${./shell/zsh/completions.sh}
           source ${./shell/zsh/functions.sh}
-          source ${./shell/zsh/familiar-ai.zsh}       # ß / Alt+ß: Atuin AI answered by Emacs
+          source ${./shell/zsh/familiar-ai.zsh}       # ß / Alt+ß: a command in plain words, from Emacs
 
           # Shellfish integration
           if [ -f ${./shell/shellfishrc} ]; then
@@ -331,11 +331,6 @@
         style = "compact";
         inline_height = 20;
         show_preview = true;
-        # AI assistant on `?` at an empty prompt. Must be declared here: the
-        # `atuin config set ai.enabled true` the TUI suggests writes to
-        # config.toml, which HM symlinks read-only out of /nix/store.
-        # Auth token stays out of the store — export ATUIN_AI__API_TOKEN.
-        ai.enabled = true;
       };
     };
 
