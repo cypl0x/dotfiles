@@ -554,6 +554,93 @@ the home view, sorted into fields by the model, and goes with every request."
             (with-current-buffer horizon-home-buffer
               (should-not (string-search "Who are you?" (buffer-string))))))))))
 
+(ert-deftest horizon/what-is-being-made-is-shown-everywhere ()
+  ;; inbox 2026-12-25: a progress bar to hover and click, with the model's
+  ;; tokens; an indicator for all background work.
+  "Every request is kept with its time and tokens; the mode line says whether
+none, one or several wait; the view shows all of it; a progress bar is a place."
+  (defvar familiar-models)
+  (require 'horizon-indicator)
+  (horizon-views-test--with
+    (let ((horizon-author--requests nil) (horizon-model nil) (horizon-effort nil)
+          (familiar-models '((deep . large))) (horizon-indicator 'always)
+          (horizon-indicator--ended nil) (horizon-indicator--failed nil)
+          (horizon-author-request-functions (list #'horizon-indicator--note))
+          callbacks)
+      (cl-letf (((symbol-function 'familiar-agent-available-p) (lambda (&rest _) t))
+                ((symbol-function 'familiar-request)
+                 (lambda (_prompt &rest keys) (push (plist-get keys :callback) callbacks))))
+        ;; Nothing: idle, and still there to click on.
+        (should (equal '(idle . 0) (horizon-indicator-state)))
+        (should (string-search "nothing is being made" (horizon-indicator-words)))
+        (should (get-text-property 0 'local-map (horizon-indicator-string)))
+        (let ((horizon-indicator 'busy)) (should (equal "" (horizon-indicator-string))))
+        ;; One: what it is for is said.
+        (horizon-author--familiar "p" horizon-author--icon-system #'ignore)
+        (should (equal '(one . 1) (horizon-indicator-state)))
+        (should (string-search "icon" (horizon-indicator-string)))
+        (should (string-search "an icon" (horizon-indicator-words)))
+        ;; Several: their number.
+        (horizon-author--familiar "p" horizon-author--outline-system #'ignore)
+        (should (equal '(many . 2) (horizon-indicator-state)))
+        (should (string-search " 2" (horizon-indicator-string)))
+        (should (string-search "2 things at once" (horizon-indicator-words)))
+        ;; The pictures differ: none, one, several, and from frame to frame.
+        (let ((pictures (list (horizon-indicator--svg 'idle 0 0 16) (horizon-indicator--svg 'one 1 0 16)
+                              (horizon-indicator--svg 'many 3 0 16) (horizon-indicator--svg 'one 1 1 16)
+                              (horizon-indicator--svg 'done 0 0 16) (horizon-indicator--svg 'failed 0 0 16))))
+          (should (= 6 (length (delete-dups (copy-sequence pictures)))))
+          (when (libxml-available-p)
+            (dolist (picture pictures)
+              (with-temp-buffer (insert picture)
+                                (should (eq 'svg (car (libxml-parse-xml-region (point-min) (point-max)))))))))
+        ;; The view while they wait.
+        (horizon-progress)
+        (should-not problems)
+        (with-current-buffer horizon-home-buffer
+          (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+            (dolist (words '("2 things at once" "an icon" "the plan of a course" "large" "Courses that are not whole yet" "Since the beginning"))
+              (should (string-search words text)))))
+        ;; One comes back with what it took, the other fails.
+        (funcall (nth 1 callbacks) "{}" (list :tokens '(:input 12400 :output 950 :cached 8000) :seconds 41.0
+                                              :first-token 2.0 :equivalent 0.25 :model 'large))
+        (should (equal '(one . 1) (horizon-indicator-state)))
+        (funcall (nth 0 callbacks) nil (list :status "no network"))
+        (should (equal '(failed . 0) (horizon-indicator-state)))
+        (should (string-search "Failed: the plan of a course (no network)" (horizon-indicator-words)))
+        (let ((usage (horizon-author-usage)))
+          (should (equal '(2 0 1 12400 950 8000)
+                         (mapcar (lambda (key) (plist-get usage key)) '(:count :flying :failed :input :output :cached)))))
+        ;; Written down: the sum since the beginning has it too.
+        (let ((events (seq-filter (lambda (event) (eq (plist-get event :what) 'request)) (horizon-log-events))))
+          (should (= 2 (length events)))
+          (should (equal 12400 (plist-get (horizon-author-usage events) :input)))
+          (should (equal 1 (plist-get (horizon-author-usage events) :failed))))
+        (horizon-progress)
+        (should-not problems)
+        (with-current-buffer horizon-home-buffer
+          (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+            (dolist (words '("asked for nothing right now" "12.4k" "950" "8.0k" "41 s" "failed: no" "$0.25"))
+              (should (string-search words text)))))
+        ;; Looked at: the mark of the failure goes.
+        (cl-letf (((symbol-function 'horizon-progress) #'ignore)) (horizon-indicator-open))
+        (setq horizon-indicator--ended nil)
+        (should (equal '(idle . 0) (horizon-indicator-state)))
+        ;; A bar with something to say is a place to hover and click.
+        (horizon-ui-test--with-view
+            '(:type stack :children
+              ((:type progress :id "bar" :props (:label "Composed" :value 3 :max 13 :info "under way: Bed 4"
+                                                 :action (emit progress) :does "all of it"))
+               (:type progress :id "plain" :props (:label "Plain" :value 1 :max 2))))
+          (goto-char (point-min))
+          (search-forward "Composed")
+          (let ((place (get-text-property (point) 'horizon-ui-place)))
+            (should (equal '(emit progress) (plist-get place :act)))
+            (should (string-search "under way: Bed 4" (horizon-ui-describe place)))
+            (should (string-search "click: all of it" (horizon-ui-describe place))))
+          (search-forward "Plain")
+          (should-not (get-text-property (point) 'horizon-ui-place)))))))
+
 (ert-deftest horizon/a-course-has-an-icon ()
   "A course wears an icon of the library until the model has drawn one;
 what is drawn is text in the course file and is refused when it is none."

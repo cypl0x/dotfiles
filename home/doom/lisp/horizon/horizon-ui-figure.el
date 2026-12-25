@@ -752,18 +752,33 @@ together decide a third, or for a pattern over rows and columns."
   :group figure
   :props ((label string "What it measures." :live t)
           (value number "How far." :required t :live t)
-          (max number "What counts as all of it." :default 100 :live t))
+          (max number "What counts as all of it." :default 100 :live t)
+          (info string "Words for the echo area under the mouse: how far, in detail." :live t)
+          (action action "What a click on the bar does, if anything.")
+          (does string "Words for what a click does.")
+          (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
   :draw (lambda (node context)
           (let* ((most (max 1e-9 (float (let ((m (horizon-ui-value node :max context 100))) (if (numberp m) m 100)))))
                  (value (let ((v (horizon-ui-value node :value context 0))) (if (numberp v) v 0)))
                  (share (min 1.0 (max 0.0 (/ value most))))
                  (label (format "%s" (or (horizon-ui-value node :label context) "")))
                  (cells (max 8 (min 40 (- (plist-get context :width) (string-width label) 12))))
-                 (full (round (* cells share))))
-            (list (concat (if (string-empty-p label) "" (concat label "  "))
-                          (propertize (make-string full ?━) 'face 'horizon-ui-good)
-                          (propertize (make-string (- cells full) ?─) 'face 'horizon-ui-dim)
-                          (format "  %d %%" (round (* 100 share))))))))
+                 (full (round (* cells share)))
+                 (info (horizon-ui-value node :info context))
+                 (action (horizon-ui-prop node :action))
+                 (line (concat (if (string-empty-p label) "" (concat label "  "))
+                               (propertize (make-string full ?━) 'face 'horizon-ui-good)
+                               (propertize (make-string (- cells full) ?─) 'face 'horizon-ui-dim)
+                               (format "  %d %%" (round (* 100 share))))))
+            ;; With something to say or do it is a place: the mouse on it
+            ;; says how far in detail, a click goes where that is shown.
+            (list (if (or info action)
+                      (horizon-ui-live line node :act action :plain t
+                                       :title (if (string-empty-p label) "Progress" label)
+                                       :info (and info (format "%s" info))
+                                       :does (horizon-ui-prop node :does)
+                                       :menu (horizon-ui-prop node :menu))
+                    line)))))
 
 (horizon-ui-define stat
     "One number that matters, large, with what it is."

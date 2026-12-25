@@ -109,6 +109,84 @@ the answer as text, or nil and a word on why.")
 
 ;;;; Asking the model
 
+(defvar horizon-author--requests nil
+  "What the model was asked in this Emacs, newest first.
+Each a plist: :what (in words), :state (`flying', `done' or `failed'),
+:started, :model, :sent (characters); once it ended also :seconds,
+:first-token, :input, :output and :cached (tokens), :equivalent (what it
+would cost at the prices of the paid interface), :why (it failed).")
+
+(defvar horizon-author-request-functions nil
+  "Called with a request when it was sent, and again when it ended.
+The request is one of `horizon-author--requests'.")
+
+(defconst horizon-author--purposes
+  '(("You compose one lesson" . "a lesson")
+    ("You plan a course" . "the plan of a course")
+    ("You prepare a course" . "the questions before a course")
+    ("You write the introduction" . "the introduction of a course")
+    ("You draw the icon" . "an icon")
+    ("You are the tutor of one learner" . "an answer of the tutor")
+    ("You are the tutor in a lesson" . "a judgement of an answer")
+    ("You write study material" . "something to read")
+    ("A learner describes a small figure" . "a mascot")
+    ("A learner describes the tutor" . "a tutor")
+    ("A learner introduces" . "what you said about yourself"))
+  "How a request begins, and what it is called for the learner.")
+
+(defun horizon-author--purpose (system)
+  "What a request with the system prompt SYSTEM is for, in words."
+  (or (cdr (seq-find (lambda (entry) (string-prefix-p (car entry) (or system ""))) horizon-author--purposes))
+      "a request"))
+
+(defun horizon-author--began (prompt system)
+  "Note that PROMPT with SYSTEM is sent now; return the request."
+  (let ((request (list :what (horizon-author--purpose system) :state 'flying :started (float-time)
+                       :model (horizon-model-id) :sent (+ (length prompt) (length system)))))
+    (push request horizon-author--requests)
+    (when-let* ((rest (nthcdr 199 horizon-author--requests))) (setcdr rest nil))
+    (run-hook-with-args 'horizon-author-request-functions request)
+    request))
+
+(defun horizon-author--ended (request ok info)
+  "Note that REQUEST ended, OK or not, with INFO as the backend reports."
+  (let ((tokens (plist-get info :tokens)))
+    (dolist (pair (list (cons :state (if ok 'done 'failed))
+                        (cons :seconds (or (plist-get info :seconds) (- (float-time) (plist-get request :started))))
+                        (cons :first-token (plist-get info :first-token))
+                        (cons :input (plist-get tokens :input))
+                        (cons :output (plist-get tokens :output))
+                        (cons :cached (plist-get tokens :cached))
+                        (cons :equivalent (plist-get info :equivalent))
+                        (cons :why (and (not ok) (format "%s" (or (plist-get info :status) "no answer"))))))
+      ;; In place: the views hold this very list.
+      (plist-put request (car pair) (cdr pair)))
+    (when-let* ((model (plist-get info :model))) (plist-put request :model model))
+    (horizon-log :what 'request :purpose (plist-get request :what) :ok (and ok t)
+                 :model (plist-get request :model) :seconds (plist-get request :seconds)
+                 :input (plist-get request :input) :output (plist-get request :output)
+                 :cached (plist-get request :cached) :equivalent (plist-get request :equivalent))
+    (run-hook-with-args 'horizon-author-request-functions request)))
+
+(defun horizon-author-usage (&optional requests)
+  "What REQUESTS took altogether, a plist; without them, those of this Emacs.
+:count, :flying, :failed, :seconds, :input, :output, :cached, :equivalent.
+A request may also be an event of the log."
+  (let ((count 0) (flying 0) (failed 0) (seconds 0.0) (input 0) (output 0) (cached 0) (equivalent 0.0))
+    (dolist (request (or requests horizon-author--requests))
+      (cl-incf count)
+      (pcase (plist-get request :state)
+        ('flying (cl-incf flying))
+        ('failed (cl-incf failed)))
+      (when (and (plist-member request :ok) (not (plist-get request :ok))) (cl-incf failed))
+      (cl-incf seconds (or (plist-get request :seconds) 0))
+      (cl-incf input (or (plist-get request :input) 0))
+      (cl-incf output (or (plist-get request :output) 0))
+      (cl-incf cached (or (plist-get request :cached) 0))
+      (cl-incf equivalent (or (plist-get request :equivalent) 0)))
+    (list :count count :flying flying :failed failed :seconds seconds
+          :input input :output output :cached cached :equivalent equivalent)))
+
 (defun horizon-author--familiar (prompt system callback)
   "Send PROMPT with SYSTEM by familiar's agent backend; CALLBACK gets the answer."
   (unless (or (fboundp 'familiar-request) (require 'familiar nil t))
@@ -116,13 +194,21 @@ the answer as text, or nil and a word on why.")
   (unless (fboundp 'familiar-agent-available-p) (require 'familiar-agent nil t))
   (unless (and (fboundp 'familiar-agent-available-p) (familiar-agent-available-p))
     (user-error "The agent backend of familiar is not available; nothing was sent"))
-  (familiar-request prompt :task 'horizon :via 'agent :system system :silent t
-                    :model (horizon-model-id) :effort horizon-effort
-                    :callback (lambda (response info)
-                                (cond ((stringp response) (funcall callback response nil))
-                                      ((null response)
-                                       (funcall callback nil (format "%s" (or (plist-get info :status)
-                                                                              "no answer"))))))))
+  (let ((request (horizon-author--began prompt system)))
+    (condition-case err
+        (familiar-request prompt :task 'horizon :via 'agent :system system :silent t
+                          :model (horizon-model-id) :effort horizon-effort
+                          :callback (lambda (response info)
+                                      (cond ((stringp response)
+                                             (horizon-author--ended request t info)
+                                             (funcall callback response nil))
+                                            ((null response)
+                                             (horizon-author--ended request nil info)
+                                             (funcall callback nil (format "%s" (or (plist-get info :status)
+                                                                                    "no answer")))))))
+      ;; Not sent at all: it is no request that waits.
+      (error (horizon-author--ended request nil (list :status (error-message-string err)))
+             (signal (car err) (cdr err))))))
 
 (defun horizon-author--json (text)
   "The JSON object in TEXT as an alist, or nil.  Words around it are left out."
@@ -820,7 +906,8 @@ call then, and `seconds' how long the lessons made so far took.")
 
 (defun horizon-author-outlook (course)
   "How far COURSE is composed, a plist.
-:ready and :all count lessons, :flying those being made now, :whole says
+:ready and :all count lessons, :flying those being made now (:making has
+their ids, :each the seconds a lesson took on average so far), :whole says
 that every lesson is being made, :failed lists (ID . WHY), and :seconds is
 about how long the rest takes, where every lesson is being made."
   (let* ((writer (horizon-author--writer (plist-get course :id)))
@@ -830,6 +917,8 @@ about how long the rest takes, where every lesson is being made."
          (each (if took (/ (apply #'+ took) (float (length took))) 150.0)))
     (list :ready ready :all (length lessons)
           :flying (length (and writer (gethash 'flying writer)))
+          :making (and writer (gethash 'flying writer))
+          :each (and took each)
           :whole (and writer (gethash 'all writer) t)
           :failed (and writer (gethash 'failed writer))
           :seconds (and writer (gethash 'all writer)
@@ -896,6 +985,15 @@ DONE is called with the course when all are made, or with nil and why."
     (puthash 'all t writer) (puthash 'done done writer)
     (puthash 'failed nil writer) (puthash 'tried nil writer)
     (horizon-author--more (plist-get course :id))))
+
+(defun horizon-author-stop (course)
+  "Compose no further lessons of COURSE; those under way are still finished.
+What is there stays; the rest can be composed later."
+  (when-let* ((writer (horizon-author--writer (plist-get course :id))))
+    (puthash 'all nil writer) (puthash 'done nil writer)
+    (run-hook-with-args 'horizon-author-progress-functions course
+                        "Stopped; the lessons under way are still finished")
+    t))
 
 (defun horizon-author-want (course lesson callback)
   "Have LESSON of COURSE composed now, ahead of the others.

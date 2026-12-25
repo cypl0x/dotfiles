@@ -18,6 +18,8 @@
 ;;   SPC L m t s p ,   map of concepts, timeline, analytics, parts, settings
 ;;   SPC L M E   the model everything is made with, and how hard it thinks
 ;;   SPC L y   introduce yourself: who you are goes with every request
+;;   SPC L P   what is being made: every request, its time and tokens; the
+;;             same is in the mode line, small (click it)
 ;;   SPC L w   note a topic for later
 ;;   H in Embark (C-;)   ask the tutor about the target
 ;;   [[horizon:COURSE/LESSON]]   an Org link to a lesson; org-store-link in
@@ -57,6 +59,8 @@
 (autoload 'horizon-gallery "horizon-views" nil t)
 (autoload 'horizon-settings "horizon-views" nil t)
 (autoload 'horizon-select-model "horizon-views" nil t)
+(autoload 'horizon-progress "horizon-views" nil t)
+(autoload 'horizon-indicator-mode "horizon-indicator" nil t)
 (autoload 'horizon-introduce-yourself "horizon-views" nil t)
 (autoload 'horizon-select-effort "horizon-views" nil t)
 (autoload 'horizon-ask "horizon-ask" nil t)
@@ -72,6 +76,11 @@
 (declare-function horizon-course-lesson "horizon-course" (course id))
 (declare-function org-link-set-parameters "ol" (type &rest parameters))
 (declare-function org-link-store-props "ol" (&rest plist))
+
+;; What Horizon does in the background is shown in the mode line from the
+;; first time it asks the model.
+(with-eval-after-load 'horizon-author
+  (unless noninteractive (horizon-indicator-mode 1)))
 
 ;;;; A course on what is here
 
@@ -175,6 +184,7 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "Parts lessons are made of"      "p" #'horizon-gallery
        :desc "Settings"                       "," #'horizon-settings
        :desc "The model Horizon asks"         "M" #'horizon-select-model
+       :desc "What is being made, in detail"  "P" #'horizon-progress
        :desc "Introduce yourself"             "y" #'horizon-introduce-yourself
        :desc "How hard the model thinks"      "E" #'horizon-select-effort
        :desc "The questions for a new course" "q" #'horizon-resume-intake

@@ -24,6 +24,7 @@
 (require 'horizon-session)
 (require 'horizon-author)
 (require 'horizon-mascot)
+(require 'horizon-indicator)
 
 (declare-function evil-make-overriding-map "ext:evil-core")
 (declare-function evil-set-initial-state "ext:evil-core")
@@ -35,6 +36,7 @@
 (declare-function horizon-analytics "horizon-views")
 (declare-function horizon-gallery "horizon-views")
 (declare-function horizon-settings "horizon-views")
+(declare-function horizon-progress "horizon-views")
 (declare-function horizon-introduce-yourself "horizon-views" (words))
 
 (defconst horizon-home-buffer "*horizon-home*")
@@ -71,7 +73,10 @@ button that has all of them made at once, so that nothing waits later."
            `((:type progress
               :props (:label ,(format "Composed: %d of %d lessons, %s left" ready all
                                       (horizon--minutes (plist-get outlook :seconds)))
-                      :value ,ready :max ,(max 1 all)))
+                      :value ,ready :max ,(max 1 all)
+                      :info ,(horizon--composing-words course outlook)
+                      :action (emit progress) :does "every request, its time and its tokens"
+                      :menu (("Stop after the lessons under way" . (emit compose-stop ,id)))))
              (:type text
               :props (:tone dim
                       :text "The whole course is being composed; you are told when it is there. A lesson that is ready can be begun now."))))
@@ -85,6 +90,18 @@ button that has all of them made at once, so that nothing waits later."
                           :info ,(format "So that nothing has to be made while you learn, and the course works without the model; takes %s"
                                          (horizon--minutes (* 150.0 (ceiling missing (float (max 1 horizon-author-width)))))))))))))))
 
+(defun horizon--composing-words (course outlook)
+  "How far COURSE is composed, by OUTLOOK, in detail for the echo area."
+  (let* ((making (mapcar (lambda (id) (or (plist-get (horizon-course-lesson course id) :title) id))
+                         (plist-get outlook :making)))
+         (usage (horizon-author-usage)))
+    (concat (if making (format "under way: %s" (string-join making ", ")) "none under way")
+            (if-let* ((each (plist-get outlook :each))) (format "; a lesson took %d s so far" (round each)) "")
+            (if-let* ((failed (plist-get outlook :failed))) (format "; %d could not be made" (length failed)) "")
+            (format "; %s tokens in, %s out in this Emacs"
+                    (horizon-indicator-count (plist-get usage :input))
+                    (horizon-indicator-count (plist-get usage :output))))))
+
 (defun horizon--course-node (course)
   (pcase-let* ((`(,done . ,all) (horizon-course-progress course))
                (next (horizon-course-next-lesson course))
@@ -97,7 +114,15 @@ button that has all of them made at once, so that nothing waits later."
       :children
       (,@(when (plist-get course :summary)
            `((:type text :props (:tone dim :text ,(plist-get course :summary)))))
-       (:type progress :props (:label ,(format "%d of %d lessons" done all) :value ,done :max ,(max 1 all)))
+       (:type progress
+        :props (:label ,(format "%d of %d lessons" done all) :value ,done :max ,(max 1 all)
+                :info ,(format "%d done%s%s" done
+                               (if next (format ", next \"%s\"" (plist-get next :title)) ", all of them")
+                               (let ((outlook (horizon-author-outlook course)))
+                                 (if (< (plist-get outlook :ready) (plist-get outlook :all))
+                                     (format "; %d of %d composed" (plist-get outlook :ready) (plist-get outlook :all))
+                                   "; every lesson is composed, the course works without the model")))
+                :action (emit progress) :does "how far everything is, in detail"))
        ,@(or (horizon--composing-nodes course)
              (when busy `((:type text :props (:tone accent :text ,busy)))))
        (:type row :children
@@ -218,6 +243,8 @@ A plist :request :topic :questions :material.")
     ('introduction (horizon-introduction (horizon-course (car arguments))))
     ('icon (horizon-icons (horizon-course (car arguments))))
     ('compose (horizon-compose-all (horizon-course (car arguments))))
+    ('compose-stop (horizon-author-stop (horizon-course (car arguments))) (horizon))
+    ('progress (require 'horizon-views) (horizon-progress))
     ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
     ;; The mascot jumps and says its next remark; then it is as it was.

@@ -81,6 +81,10 @@
     ('pref (horizon-set-pref (nth 0 arguments) (nth 1 arguments)) (horizon-save)
            (horizon-apply-prefs) (horizon-views-refresh))
     ('select-model (call-interactively #'horizon-select-model))
+    ('settings (horizon-settings))
+    ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))
+    ('compose (horizon-compose-all (horizon-course (car arguments))) (horizon-progress))
+    ('compose-stop (horizon-author-stop (horizon-course (car arguments))) (horizon-progress))
     ('about (horizon-about-set (car arguments)))
     ('about-introduce (call-interactively #'horizon-introduce-yourself))
     ('about-forget (when (y-or-n-p "Forget what you said about yourself? ")
@@ -616,6 +620,153 @@ The examples in the descriptions are also sent to the model; these are not.")
      when parts
      append (list `(:type heading :props (:level 2 :text ,(capitalize (symbol-name group))))
                   `(:type stack :props (:gap 0) :children ,(mapcar #'horizon-views--part parts)))))))
+
+;;;; What is being made
+
+(defvar horizon--in-place)
+(defvar familiar-agent-rate-limit)
+(declare-function horizon-indicator-count "horizon-indicator" (number))
+(declare-function horizon-compose-all "horizon" (course))
+
+(defvar horizon--progress-timer nil "The timer that keeps the view of what is being made up to date.")
+
+(defun horizon--span (seconds)
+  "SECONDS as one says it: 41 s, 3 min, 2 h 10 min."
+  (cond ((null seconds) "")
+        ((< seconds 90) (format "%d s" (round seconds)))
+        ((< seconds 5400) (format "%d min" (round seconds 60)))
+        (t (format "%d h %d min" (floor seconds 3600) (round (mod seconds 3600) 60)))))
+
+(defun horizon--tokens (number) (if number (horizon-indicator-count number) ""))
+
+(defun horizon--usage-stats (usage)
+  "USAGE, a plist of `horizon-author-usage', as stats in a row."
+  `(:type row :children
+    ((:type stat :props (:label "Requests" :value ,(plist-get usage :count)
+                         :note ,(if (> (plist-get usage :failed) 0) (format "%d failed" (plist-get usage :failed)) "all came back")))
+     (:type stat :props (:label "Tokens in" :value ,(horizon--tokens (plist-get usage :input))
+                         :note ,(format "%s of them from the cache" (horizon--tokens (plist-get usage :cached)))))
+     (:type stat :props (:label "Tokens out" :value ,(horizon--tokens (plist-get usage :output))
+                         :note "what the model wrote"))
+     (:type stat :props (:label "Time of the model" :value ,(horizon--span (plist-get usage :seconds))
+                         :note "added up; several run at once"))
+     (:type stat :props (:label "Worth" :value ,(format "$%.2f" (plist-get usage :equivalent))
+                         :note "at the paid interface's prices; the subscription pays")))))
+
+(defun horizon--progress-refresh (&rest _)
+  "Draw the view of what is being made again, if it is in sight; else rest."
+  (let ((buffer (get-buffer horizon-home-buffer)))
+    (if (and buffer (eq horizon-views--current #'horizon-progress)
+             (not (buffer-local-value 'horizon--home-shown buffer))
+             (get-buffer-window buffer t))
+        (unless (minibufferp (window-buffer (selected-window)))
+          (let ((horizon--in-place t)) (with-current-buffer buffer (horizon-progress))))
+      (when horizon--progress-timer
+        (cancel-timer horizon--progress-timer)
+        (setq horizon--progress-timer nil)))))
+
+;;;###autoload
+(defun horizon-progress ()
+  "Show what Horizon is making, and what the model was asked.
+How far every course is composed; each request that waits, since when and
+of which model; those that came back in this Emacs with their time and
+their tokens; and the sum since the beginning.  It keeps itself up to date
+while it is in sight."
+  (interactive)
+  (let* ((flying (reverse (seq-filter (lambda (request) (eq (plist-get request :state) 'flying)) horizon-author--requests)))
+         (ended (seq-remove (lambda (request) (eq (plist-get request :state) 'flying)) horizon-author--requests))
+         (ever (horizon-author-usage
+                (or (seq-filter (lambda (event) (eq (plist-get event :what) 'request)) (horizon-log-events))
+                    ;; None yet: an empty sum, not that of this Emacs.
+                    (list nil))))
+         (courses (seq-filter (lambda (course)
+                                (let ((outlook (horizon-author-outlook course)))
+                                  (or (< (plist-get outlook :ready) (plist-get outlook :all)) (plist-get outlook :failed))))
+                              (horizon-courses)))
+         (limit (bound-and-true-p familiar-agent-rate-limit)))
+    (horizon-views--show
+     "What is being made" #'horizon-progress
+     `((:type text
+        :props (:tone dim
+                :text ,(format "Everything Horizon has the model do beside your work. The model is %s%s; it is asked through the agent, on the subscription."
+                               (horizon-model-label)
+                               (if horizon-effort (format ", thinking %s" horizon-effort) ""))))
+       (:type text :props (:text ,(pcase (length flying)
+                                    (0 "*The model is asked for nothing right now*")
+                                    (1 "*The model is asked for one thing right now*")
+                                    (n (format "*The model is asked for %d things at once*" n)))))
+       ,@(when flying
+           `((:type table
+              :props (:columns ("What" "Model" "Since" "Sent")
+                      :rows ,(mapcar (lambda (request)
+                                       (list (plist-get request :what) (horizon-model-label (plist-get request :model))
+                                             (horizon--span (- (float-time) (plist-get request :started)))
+                                             (format "%s characters" (horizon--tokens (plist-get request :sent)))))
+                                     flying)))))
+       (:type text :props (:text "*Courses that are not whole yet*"))
+       ,@(if (null courses)
+             '((:type text :props (:tone dim :text "Every lesson of every course is composed: all of them work without the model.")))
+           (mapcar
+            (lambda (course)
+              (let* ((outlook (horizon-author-outlook course)) (id (plist-get course :id))
+                     (title (lambda (lesson-id) (or (plist-get (horizon-course-lesson course lesson-id) :title) lesson-id))))
+                `(:type card :id ,(concat "progress-" id) :props (:title ,(plist-get course :title))
+                  :children
+                  ((:type progress :props (:label ,(format "%d of %d lessons composed" (plist-get outlook :ready) (plist-get outlook :all))
+                                           :value ,(plist-get outlook :ready) :max ,(max 1 (plist-get outlook :all))))
+                   (:type text
+                    :props (:tone dim
+                            :text ,(string-join
+                                    (delq nil
+                                          (list (cond ((plist-get outlook :making)
+                                                       (format "Under way: %s." (mapconcat title (plist-get outlook :making) ", ")))
+                                                      (t "None under way."))
+                                                (and (plist-get outlook :whole) (plist-get outlook :seconds)
+                                                     (format "The rest takes about %s." (horizon--span (plist-get outlook :seconds))))
+                                                (and (plist-get outlook :each)
+                                                     (format "A lesson took %s so far." (horizon--span (plist-get outlook :each))))
+                                                (and (not (plist-get outlook :whole)) (not (plist-get outlook :making))
+                                                     "The missing ones are composed when you get to them, or all at once.")))
+                                    " ")))
+                   ,@(mapcar (lambda (entry)
+                               `(:type text :props (:tone bad :text ,(format "Could not be made: %s (%s)" (funcall title (car entry)) (cdr entry)))))
+                             (plist-get outlook :failed))
+                   (:type row :children
+                    (,@(if (plist-get outlook :whole)
+                           `((:type button :props (:label "Stop after the lessons under way" :action (emit compose-stop ,id)
+                                                   :info "What is there stays; the rest can be composed later")))
+                         `((:type button :props (:label "Compose the rest now" :tone good :action (emit compose ,id)))))
+                     (:type button :props (:label "Open the file" :action (emit file ,id)))))))))
+            courses))
+       (:type text :props (:text "*In this Emacs*"))
+       ,(horizon--usage-stats (horizon-author-usage (or horizon-author--requests (list nil))))
+       ,@(when ended
+           `((:type table
+              :props (:columns ("What" "Model" "Took" "First word" "In" "Out" "Cached" "")
+                      :rows ,(mapcar (lambda (request)
+                                       (list (plist-get request :what) (horizon-model-label (plist-get request :model))
+                                             (horizon--span (plist-get request :seconds))
+                                             (if-let* ((first (plist-get request :first-token))) (horizon--span first) "")
+                                             (horizon--tokens (plist-get request :input))
+                                             (horizon--tokens (plist-get request :output))
+                                             (horizon--tokens (plist-get request :cached))
+                                             (if (eq (plist-get request :state) 'failed)
+                                                 (format "failed: %s" (truncate-string-to-width (or (plist-get request :why) "") 40 nil nil "…"))
+                                               "")))
+                                     (seq-take ended 25))))))
+       (:type text :props (:text "*Since the beginning*"))
+       ,(horizon--usage-stats ever)
+       ,@(when-let* ((share (plist-get limit :utilization)) ((numberp share)))
+           `((:type progress :props (:label ,(format "The subscription's limit (%s)" (or (plist-get limit :window) "now"))
+                                     :value ,(round (* 100 share)) :max 100
+                                     :info ,(format "%s" (or (plist-get limit :status) ""))))))
+       (:type row :children
+        ((:type button :props (:label ,(format "The model: %s…" (horizon-model-label)) :action (emit select-model)))
+         (:type button :props (:label "Settings" :action (emit settings))))))))
+  ;; A request that comes back is shown at once, the seconds every few.
+  (add-hook 'horizon-author-request-functions #'horizon--progress-refresh)
+  (unless (or horizon--progress-timer noninteractive)
+    (setq horizon--progress-timer (run-with-timer 5 5 #'horizon--progress-refresh))))
 
 ;;;; The settings
 
