@@ -1809,37 +1809,204 @@ not look; it deleted the window (or its frame) or left it unreachable."
   (let ((this-command 'org-store-link))
     (should (eq (+org-vault--view-link-a (lambda (&rest _) 'stored)) 'stored))))
 
-(ert-deftest org-ai-capture/vault-files-everywhere-it-is-told ()
+(defmacro test-capture-vault (files &rest body)
+  "Run BODY in a vault made of FILES, ((NAME . TEXT) …), then throw it away."
+  (declare (indent 1))
+  `(progn
+     (load (expand-file-name "+org-ai-capture" test-lisp-dir) nil t)
+     (require 'org)
+     (let* ((org-directory (file-name-as-directory (file-truename (make-temp-file "vault" t))))
+            (org-inhibit-startup t)
+            (org-todo-keywords '((sequence "TODO(t)" "IDEA(i)" "|" "DONE(d)"))))
+       (cl-flet ((text (name) (with-current-buffer (find-file-noselect (expand-file-name name org-directory))
+                                (buffer-substring-no-properties (point-min) (point-max))))
+                 (disk (name) (with-temp-buffer (insert-file-contents (expand-file-name name org-directory)) (buffer-string))))
+         (ignore #'text #'disk)
+         (unwind-protect
+             (progn
+               (pcase-dolist (`(,name . ,text) ,files)
+                 (let ((file (expand-file-name name org-directory)))
+                   (make-directory (file-name-directory file) t)
+                   (with-temp-file file (insert text))))
+               (cl-letf (((symbol-function 'display-buffer) #'ignore)
+                         ((symbol-function 'quit-window) (lambda (&rest _) (kill-buffer))))
+                 ,@body))
+           (dolist (buffer (buffer-list))
+             (when (or (and (buffer-file-name buffer) (string-prefix-p org-directory (buffer-file-name buffer)))
+                       (string-match-p "\\`\\*\\(?:capture →\\|Filed into\\)" (buffer-name buffer)))
+               (with-current-buffer buffer (set-buffer-modified-p nil))
+               (kill-buffer buffer)))
+           (delete-directory org-directory t))))))
+
+(defun test-capture-answer (&rest placements)
+  "A `familiar-request' that answers with PLACEMENTS at once.
+In them, a string for \"under\" or \"same\" is the title of a place."
+  (lambda (prompt &rest args)
+    (funcall (plist-get args :callback)
+             (json-serialize
+              (list :placements
+                    (vconcat
+                     (cl-loop for placement in placements for k from 1
+                              collect (append (list :entry k)
+                                              (cl-loop for (key value) on placement by #'cddr
+                                                       append (list key (if (and (memq key '(:under :same)) (stringp value))
+                                                                            (with-temp-buffer
+                                                                              (insert prompt) (goto-char (point-min))
+                                                                              (re-search-forward (format "\\[\\([0-9]+\\)\\] .*%s" (regexp-quote value)))
+                                                                              (string-to-number (match-string 1)))
+                                                                          value))))))))
+             nil)))
+
+(defun test-capture-write (text)
+  "Write TEXT in the capture buffer and file it."
+  (+vault/ai-capture)
+  (insert text)
+  (+org-ai-capture-finish))
+
+(ert-deftest org-ai-capture/what-the-model-is-shown ()
+  "Open headings only, of the files entries may go into; nothing is visited."
+  (test-capture-vault '(("inbox.org" . "* TODO Open :emacs:\n** step\n* DONE Closed\n** under it\n* [#A] Prio\n**** too deep\n")
+                        ("roam/movies.org" . "#+title: Movies\n#+filetags: :film:\n\n* Seen\n")
+                        ("archive/old.org" . "* Old\n") ("agent/report.org" . "* Report\n") ("roam/daily/2026-12-25.org" . "* Day\n")
+                        ("CLAUDE.md" . "# V\n\n## Tasks\n\nto the inbox\n\n## Code\n\nno\n\n## Places\n\nroam\n"))
+    (let* ((before (length (buffer-list)))
+           (+vault-capture-max-headings 3)
+           (places (+vault-capture--places 'vault))
+           (shown (+vault-capture--shown places)))
+      (should (equal (mapcar #'+vault-item-title shown) '("inbox" "Open" "step" "Prio" "Movies" "Seen")))
+      (should (equal (+vault-capture--tags shown) '(("emacs" . 1) ("film" . 1))))
+      (should (equal (+vault-capture--rules) "## Tasks\n\nto the inbox\n\n## Places\n\nroam"))
+      (let ((prompt (+vault-capture--prompt shown '("* A\nb") :tags '(("emacs" . 1)) :from "x.el" :hint "under Seen")))
+        (should (string-search "[1] inbox.org: inbox\n  [2] TODO Open :emacs:\n    [3] step\n" prompt))
+        (should (string-search "{1} * A\n    b\n" prompt))
+        (should (string-search "that decides: under Seen" prompt)))
+      ;; Looking things up.
+      (should (string-prefix-p "[2] Open" (+vault-capture--search "OPEN todo" shown)))
+      (should (equal (+vault-capture--search "nowhere" shown) "Nothing found."))
+      (should (equal (+vault-capture--subtree-text (nth 1 shown)) "* TODO Open :emacs:\n** step\n"))
+      (should (= before (length (buffer-list))))
+      ;; Many headings side by side: the file only.
+      (let ((+vault-capture-max-headings 0))
+        (should (equal (mapcar #'+vault-item-title (+vault-capture--shown places))
+                       '("inbox" "Open" "step" "Prio" "Movies")))))))
+
+(ert-deftest org-ai-capture/entries-and-their-time ()
   (load (expand-file-name "+org-ai-capture" test-lisp-dir) nil t)
-  (require 'org)
-  (let* ((org-directory (file-name-as-directory (make-temp-file "vault" t)))
-         (a (expand-file-name "a.org" org-directory))
-         (b (expand-file-name "b.org" org-directory)))
-    (with-temp-file a (insert "#+title: Alpha\n\n* Tasks\n** Emacs\n"))
-    (with-temp-file b (insert "* Ideas\n"))
-    (unwind-protect
-        (let* ((outline (+vault-capture--outline))
-               (num (lambda (title) (1+ (cl-position title outline :key (lambda (x) (nth 4 x)) :test #'equal))))
-               (entries '("* Fix the popup" "* Top of b" "* Under a new heading" "* In a new file" "* Unplaced"))
-               (answer (list :placements
-                             (vector (list :entry 1 :under (funcall num "Emacs"))
-                                     (list :entry 2 :under (funcall num "b"))
-                                     (list :entry 3 :new "Later" :new_under (funcall num "Alpha"))
-                                     (list :entry 4 :new_file "../escape/Reading List" :title "Reading")))))
-          (setq answer (plist-put answer :placements (append (plist-get answer :placements) nil)))
-          (should (equal (mapcar (lambda (x) (nth 4 x)) outline) '("Alpha" "Tasks" "Emacs" "b" "Ideas")))
-          (let ((places (mapcar (function car) (car (+vault-capture--file answer outline entries)))))
-            (should (equal places '("a.org › Emacs" "b.org" "a.org › Later" "Reading-List.org" "inbox.org"))))
-          (should (string-match-p "\\*\\* Emacs\n\\*\\*\\* Fix the popup" (with-temp-buffer (insert-file-contents a) (buffer-string))))
-          (should (string-match-p "^\\* Later\n\\*\\* Under a new heading" (with-temp-buffer (insert-file-contents a) (buffer-string))))
-          (should (string-match-p "^\\* Top of b" (with-temp-buffer (insert-file-contents b) (buffer-string))))
-          ;; A file name can't leave the vault.
-          (should (file-exists-p (expand-file-name "Reading-List.org" org-directory)))
-          (should (file-exists-p (expand-file-name "inbox.org" org-directory))))
-      (dolist (buf (buffer-list))
-        (when (and (buffer-file-name buf) (string-prefix-p org-directory (buffer-file-name buf)))
-          (with-current-buffer buf (set-buffer-modified-p nil)) (kill-buffer buf)))
-      (delete-directory org-directory t))))
+  (should (equal (+org-ai-capture--entries "** A\nbody\n*** sub\n** B") '("** A\nbody\n*** sub" "** B")))
+  (should (equal (+org-ai-capture--entries "TODO Write report\n\nBuy milk\n* C\nd") '("* TODO Write report" "* Buy milk" "* C\nd")))
+  (should-not (+org-ai-capture--entries " \n"))
+  (let ((stamp "\\[[0-9]\\{4\\}-[0-9][0-9]-[0-9][0-9] [^]]+ [0-9][0-9]:[0-9][0-9]\\]"))
+    (should (string-match-p (concat "\\`\\* A\n" stamp "\n\nbody\\'") (+org-ai-capture--stamp "* A\nbody")))
+    (should (string-match-p (concat "\\`\\* A\n:PROPERTIES:\n:X: 1\n:END:\n" stamp "\\'")
+                            (+org-ai-capture--stamp "* A\n:PROPERTIES:\n:X: 1\n:END:"))))
+  (should (equal (+org-ai-capture--stamp "* A\n[2026-12-25 Fr 05:00]") "* A\n[2026-12-25 Fr 05:00]")))
+
+(ert-deftest org-ai-capture/entries-go-where-the-answer-says ()
+  (test-capture-vault '(("inbox.org" . "* TODO Fix the popup :emacs:\n") ("roam/movies.org" . "#+title: Movies\n\n* Seen\n** Alien\n* Other\n"))
+    (cl-letf (((symbol-function 'familiar-request)
+               (test-capture-answer '(:under "Seen" :same "Alien" :why "a film")
+                                    '(:under "inbox" :state "TODO" :tags ["emacs" "invented"])
+                                    '(:under "Movies" :heading "To see")
+                                    '(:note (:name "../../Reading List" :title "Reading" :tags ["books"]))
+                                    '(:under 999))))
+      (test-capture-write "Aliens\nPopup flickers\nDune\nBooks\nUnplaced"))
+    (should (string-match-p "^\\* Seen\n\\*\\* Alien\n\\*\\* Aliens\n\\[" (disk "roam/movies.org")))
+    (should (string-match-p "^\\* To see\n\\*\\* Dune\n" (disk "roam/movies.org")))
+    ;; A state and a tag in use; one that isn't is not taken.
+    (should (string-match-p "^\\* TODO Popup flickers[ \t]+:emacs:\n\\[" (disk "inbox.org")))
+    (should (string-match-p "^\\* Unplaced\n" (disk "inbox.org")))
+    (should-not (string-match-p "Aliens\\|Dune\\|Books" (disk "inbox.org")))
+    ;; A name can't lead out of the vault; a note has an ID.
+    (should (string-match-p "\\`:PROPERTIES:\n:ID: +[^\n]+\n:END:\n#\\+title: Reading\n#\\+filetags: :books:\n\n\\* Books\n" (disk "roam/Reading-List.org")))
+    (with-current-buffer +vault-capture--report-name
+      (should (string-match-p "Aliens\n     → roam/movies.org › Seen   a film\n     ≈ there already: Alien" (buffer-string)))
+      (should (string-match-p "TODO Popup flickers\n     stays in inbox.org   \\+ TODO :emacs:" (buffer-string)))
+      ;; Changing it: out of there, into the inbox, taken out.
+      (goto-char (point-min)) (search-forward "Aliens")
+      (+vault-capture-report-inbox)
+      (should (string-match-p "^\\* Aliens" (disk "inbox.org")))
+      (should-not (string-match-p "Aliens" (disk "roam/movies.org")))
+      (search-forward "Aliens" nil t)
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "roam/movies.org › Other")))
+        (+vault-capture-report-move))
+      (should (string-match-p "^\\* Other\n\\*\\* Aliens" (disk "roam/movies.org")))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always)) (+vault-capture-report-remove))
+      (should-not (string-match-p "Aliens" (disk "roam/movies.org")))
+      (should (string-match-p "Aliens\n     taken out" (buffer-string))))))
+
+(ert-deftest org-ai-capture/nothing-is-lost ()
+  "An entry is in the inbox before anyone is asked, whatever comes back."
+  (test-capture-vault '(("inbox.org" . "* One\n") ("b.org" . "* Home\n"))
+    (dolist (answer (list nil 'abort "no JSON"))
+      (cl-letf (((symbol-function 'familiar-request)
+                 (lambda (_ &rest args)
+                   (should (string-match-p "^\\* A thought\n" (disk "inbox.org")))
+                   (funcall (plist-get args :callback) answer nil))))
+        (test-capture-write "A thought"))
+      (should (string-match-p "^\\* A thought\n" (disk "inbox.org")))
+      (with-current-buffer +vault-capture--report-name
+        (should (string-match-p " ! A thought\n     is in inbox.org" (buffer-string)))))
+    ;; Being written on when the answer comes: it stays.
+    (cl-letf (((symbol-function 'familiar-request)
+               (lambda (prompt &rest args)
+                 (with-current-buffer (find-file-noselect (expand-file-name "inbox.org" org-directory))
+                   (goto-char (point-max)) (insert "more\n"))
+                 (apply (test-capture-answer '(:under "Home")) prompt args))))
+      (test-capture-write "Another"))
+    (should (string-match-p "^\\* Another\n" (text "inbox.org")))
+    (should (equal (text "b.org") "* Home\n"))))
+
+(ert-deftest org-ai-capture/refile-moves-the-item-and-nothing-else ()
+  (test-capture-vault '(("inbox.org" . "* First\n* Buy light bulbs\n** a child\n* Last\n") ("home.org" . "* Shopping\n"))
+    (let ((inbox (find-file-noselect (expand-file-name "inbox.org" org-directory))) prompt kill-ring)
+      (cl-letf (((symbol-function 'familiar-request)
+                 (lambda (asked &rest args) (setq prompt asked) (apply (test-capture-answer '(:under "First")) asked args))))
+        (with-current-buffer inbox
+          (goto-char (point-min)) (search-forward "Buy light")
+          (+vault/ai-refile))
+        ;; It and its child are no places for itself.
+        (should-not (string-match-p "\\[[0-9]+\\] \\(?:Buy light bulbs\\|a child\\)" prompt))
+        ;; Put in right where it starts, it is not what is taken out.
+        (should (equal (disk "inbox.org") "* First\n** Buy light bulbs\n*** a child\n* Last\n"))
+        (should-not kill-ring))
+      ;; A buffer with unsaved edits gets its entry and stays unsaved.
+      (with-current-buffer (find-file-noselect (expand-file-name "home.org" org-directory))
+        (goto-char (point-max)) (insert "mine\n"))
+      (cl-letf (((symbol-function 'familiar-request) (test-capture-answer '(:under "Shopping"))))
+        (with-current-buffer inbox
+          (goto-char (point-min)) (search-forward "Buy light")
+          (+vault/ai-refile)))
+      (should (equal (disk "home.org") "* Shopping\n"))
+      (should (string-match-p "mine\n\\*\\* Buy light bulbs\n\\*\\*\\* a child" (text "home.org"))))))
+
+(ert-deftest org-ai-capture/taking-out-leaves-the-rest-as-it-was ()
+  (test-capture-vault nil
+    (dolist (text '("* A\n\n* B\n" "* A\n** b\n\n* C\n" "* A\n" "* A\n\n\n* B\n** c\n"))
+      (dolist (where '(end "* A" "* B"))
+        (with-temp-buffer
+          (org-mode)
+          (insert text)
+          (goto-char (point-min))
+          (when (or (eq where 'end) (search-forward where nil t))
+            (let ((marker (+vault-capture--insert "* New\nbody" (if (eq where 'end) (current-buffer)
+                                                                    (copy-marker (line-beginning-position))))))
+              (should (string-search "* New\nbody\n" (buffer-string)))
+              (should (string-suffix-p "* New\nbody" (+vault-capture--cut marker)))
+              (should (equal (buffer-substring-no-properties (point-min) (point-max)) text)))))))))
+
+(ert-deftest org-ai-capture/for-one-buffer ()
+  (test-capture-vault nil
+    (with-temp-buffer
+      (rename-buffer "one-buffer" t)
+      (org-mode)
+      (insert "* Work\n** Reports\n* Home\n")
+      (let ((buffer (current-buffer)))
+        (cl-letf (((symbol-function 'familiar-request) (test-capture-answer '(:under "Reports") '(:under "one-buffer"))))
+          (+org/ai-capture)
+          (insert "* TODO Q4\n* Stray\n")
+          (+org-ai-capture-finish))
+        (should (equal (with-current-buffer buffer (buffer-substring-no-properties (point-min) (point-max)))
+                       "* Work\n** Reports\n*** TODO Q4\n* Home\n\n* Stray\n"))))))
 
 (ert-deftest attention/lag-finds-the-slow-hook-and-cleans-up ()
   (load (expand-file-name "+attention" test-lisp-dir) nil t)
@@ -2503,38 +2670,6 @@ findings stand, following the text; once saved it runs again."
     (kill-buffer "*Org by example*")))
 
 
-(load (expand-file-name "+org-ai-capture" test-lisp-dir) nil t)
-
-(ert-deftest org-ai-capture/files-entries-where-the-model-says-checked ()
-  (with-temp-buffer
-    (org-mode)
-    (buffer-enable-undo)
-    (insert "* Work\n** Reports\n* Home\n")
-    (undo-boundary)
-    (let* ((before (buffer-string))
-           (outline (+org-ai-capture--outline))
-           (entries (+org-ai-capture--entries "TODO Write Q4 report\nBuy milk\nLearn Zig\nStray")))
-      (should (equal entries '("* TODO Write Q4 report" "* Buy milk" "* Learn Zig" "* Stray")))
-      ;; The request numbers headings and entries.
-      (should (string-match-p "\\[2\\] Reports\n" (+org-ai-capture--request outline entries)))
-      (should (string-match-p "{3} \\* Learn Zig" (+org-ai-capture--request outline entries)))
-      (let ((plan (+org-ai-capture--plan
-                   '(:placements ((:entry 1 :under 2)
-                                  (:entry 2 :under 3)
-                                  (:entry 3 :new "Learning" :new_under 0)
-                                  (:entry 4 :under 99)))
-                   outline entries)))
-        (should (equal (+org-ai-capture--apply plan)
-                       '("Reports" "Home" "Learning" "top level"))))
-      (should (equal (buffer-string)
-                     "* Work\n** Reports\n*** TODO Write Q4 report\n* Home\n** Buy milk\n* Learning\n** Learn Zig\n* Stray\n"))
-      ;; One undo takes the capture back.
-      (undo-boundary)
-      (primitive-undo 1 (cdr buffer-undo-list))
-      (should (equal (buffer-string) before))))
-  ;; Starred text keeps its subtrees together.
-  (should (equal (+org-ai-capture--entries "** A\nbody\n*** sub\n** B")
-                 '("** A\nbody\n*** sub" "** B"))))
 
 (require 'transient)
 (load (expand-file-name "+nix" test-lisp-dir) nil t)
@@ -3828,109 +3963,6 @@ in the background; nothing synchronous."
     (should (equal (mapcar (lambda (p) (plist-get p :name)) (familiar-peers-list)) '("dotfiles-ae")))
     (should (equal (familiar-peers--token (emacs-pid)) "T0K"))
     (delete-directory dir t)))
-
-(ert-deftest org-ai-capture/refile-moves-the-item-and-reports-it ()
-  "AI refile: in at the new place first, then out of the old one; reported."
-  (load (expand-file-name "+org-ai-capture" test-lisp-dir) nil t)
-  (require 'org)
-  (let* ((org-directory (file-name-as-directory (make-temp-file "vault" t)))
-         (a (expand-file-name "a.org" org-directory))
-         (b (expand-file-name "b.org" org-directory)))
-    (with-temp-file a (insert "* Inbox\n** Buy light bulbs\nfor the hall\n** Other\n"))
-    (with-temp-file b (insert "* Home\n** Shopping\n"))
-    (unwind-protect
-        (cl-letf (((symbol-function 'familiar-request)
-                   (lambda (prompt &rest args)
-                     (let ((n (with-temp-buffer (insert prompt) (goto-char (point-min))
-                                                (re-search-forward "\\[\\([0-9]+\\)\\] Shopping")
-                                                (string-to-number (match-string 1)))))
-                       (funcall (plist-get args :callback)
-                                (format "{\"placements\": [{\"entry\": 1, \"under\": %d}]}" n) nil))))
-                  ((symbol-function 'display-buffer) #'ignore))
-          (with-current-buffer (find-file-noselect a)
-            (goto-char (point-min)) (search-forward "Buy light")
-            (+vault/ai-refile)
-            (save-buffer))
-          (let ((a-text (with-temp-buffer (insert-file-contents a) (buffer-string)))
-                (b-text (with-current-buffer (find-file-noselect b) (buffer-string))))
-            (should-not (string-match-p "light bulbs" a-text))
-            (should (string-match-p "\\*\\* Other" a-text))
-            (should (string-match-p "\\*\\* Shopping\n\\*\\*\\* Buy light bulbs\nfor the hall" b-text)))
-          (with-current-buffer "*Filed into the vault*"
-            (should (string-match-p "Buy light bulbs  →  b.org › Shopping" (buffer-string)))))
-      (dolist (buf (buffer-list))
-        (when (and (buffer-file-name buf) (string-prefix-p org-directory (buffer-file-name buf)))
-          (with-current-buffer buf (set-buffer-modified-p nil)) (kill-buffer buf)))
-      (when (get-buffer "*Filed into the vault*") (kill-buffer "*Filed into the vault*"))
-      (delete-directory org-directory t))))
-
-(ert-deftest org-ai-capture/refile-keeps-the-buffer-the-item-and-the-text ()
-  "Refile: the file's buffer stays, the item is not its own target, a copy
-filed right before it is not what gets cut, a failed request moves nothing;
-a capture whose request fails comes back with its text."
-  (load (expand-file-name "+org-ai-capture" test-lisp-dir) nil t)
-  (require 'org)
-  (let* ((org-directory (file-name-as-directory (make-temp-file "vault" t)))
-         (a (expand-file-name "a.org" org-directory))
-         (b (expand-file-name "b.org" org-directory))
-         (under "First") prompt-seen fail)
-    (with-temp-file a (insert "* Inbox\n** First\n** Buy light bulbs\n*** a child\n** Other\n"))
-    (with-temp-file b (insert "* Home\n"))
-    (unwind-protect
-        (cl-letf (((symbol-function 'familiar-request)
-                   (lambda (prompt &rest args)
-                     (setq prompt-seen prompt)
-                     (funcall (plist-get args :callback)
-                              (and (not fail)
-                                   (with-temp-buffer
-                                     (insert prompt) (goto-char (point-min))
-                                     (re-search-forward (format "\\[\\([0-9]+\\)\\] %s" under))
-                                     (format "{\"placements\": [{\"entry\": 1, \"under\": %s}]}"
-                                             (match-string 1))))
-                              nil)))
-                  ((symbol-function 'display-buffer) #'ignore))
-          (let ((buf (find-file-noselect a)))
-            ;; a failed request: nothing moves, the buffer is still there
-            (setq fail t)
-            (with-current-buffer buf
-              (goto-char (point-min)) (search-forward "Buy light")
-              (+vault/ai-refile))
-            (should (buffer-live-p buf))
-            (should (string-match-p "\\*\\* Buy light bulbs" (with-current-buffer buf (buffer-string))))
-            ;; the item and its child are not among the places offered
-            (should (string-match-p "\\[[0-9]+\\] First" prompt-seen))
-            (should-not (string-match-p "\\[[0-9]+\\] \\(Buy light bulbs\\|a child\\)" prompt-seen))
-            ;; b.org was opened only to read its outline: closed again
-            (should-not (get-file-buffer b))
-            ;; under the heading just above: the copy lands where the item starts
-            (setq fail nil)
-            (with-current-buffer buf
-              (goto-char (point-min)) (search-forward "Buy light")
-              (+vault/ai-refile)
-              (should (buffer-live-p buf))
-              (should (equal (buffer-string)
-                             "* Inbox\n** First\n*** Buy light bulbs\n**** a child\n** Other\n")))
-            ;; a capture whose request fails is shown again, text and all
-            (setq fail t)
-            (cl-letf (((symbol-function 'pop-to-buffer)
-                       (lambda (buffer &rest _) (set-buffer buffer))))
-              (with-current-buffer (get-buffer-create "*capture → vault*")
-                (org-mode)
-                (insert "* a thought\n")
-                (let ((capture (current-buffer)))
-                  (cl-letf (((symbol-function 'quit-window) #'ignore))
-                    (+vault-capture--finish (list "* a thought\n") nil capture))
-                  (should (buffer-live-p capture))
-                  (should (equal (with-current-buffer capture (buffer-string)) "* a thought\n"))
-                  (setq fail nil under "Home")
-                  (+vault-capture--finish (list "* a thought\n") nil capture)
-                  (should-not (buffer-live-p capture)))))))
-      (dolist (buf (buffer-list))
-        (when (and (buffer-file-name buf) (string-prefix-p org-directory (buffer-file-name buf)))
-          (with-current-buffer buf (set-buffer-modified-p nil)) (kill-buffer buf)))
-      (dolist (name '("*Filed into the vault*" "*capture → vault*"))
-        (when (get-buffer name) (kill-buffer name)))
-      (delete-directory org-directory t))))
 
 (ert-deftest usage-flows/record-split-chains-detours-retries-walks ()
   "Events fold runs and note edits; flows split at pauses; chains, detours,
