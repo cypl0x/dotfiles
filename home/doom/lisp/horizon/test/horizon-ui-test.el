@@ -12,6 +12,7 @@
 (require 'horizon-ui-view)
 (require 'horizon-ui-parts)
 (require 'horizon-ui-figure)
+(require 'horizon-ui-exercise)
 
 (defconst horizon-ui-test--json
   "Sure, here it is:
@@ -174,6 +175,123 @@
       (should (assoc "Copy what it says" items)))
     (horizon-ui-activate)
     (should (string-match-p "Deep" (horizon-ui-test--text)))))
+
+;;;; Exercises
+
+(defconst horizon-ui-test--pick
+  '(:type pick :id "q"
+    :props (:prompt "Which bed gets the most sun?" :concept "sun"
+            :hints ("Think of noon." "It faces south.")
+            :explain "South-facing beds get sun all day."
+            :options ((:text "The north bed" :why "It lies in the shade of the house.")
+                      (:text "The south bed" :right t :why "Yes.")
+                      (:text "The cellar" :why "No sun there at all.")))))
+
+(ert-deftest horizon/exercise-pick-by-keys ()
+  (let (graded)
+    (horizon-ui-test--with-view (copy-tree horizon-ui-test--pick)
+      (setq horizon-ui-host (list :graded (lambda (node credit) (push (cons (horizon-ui-id node) credit) graded))))
+      (should-not (string-match-p "Hint 1" (horizon-ui-test--text)))
+      (horizon-ui-run '(hint "q"))
+      (should (string-match-p "Hint 1 of 2" (horizon-ui-test--text)))
+      ;; The digit chooses and puts the keyboard on the check; RET checks.
+      (let ((last-command-event ?1)) (horizon-ui-digit))
+      (should (equal 0 (horizon-ui-held "q")))
+      (should (equal '("q" . "check") horizon-ui--focus))
+      (horizon-ui-activate)
+      (should (horizon-ui-exercise-checked-p "q"))
+      (should (= 0 (horizon-ui-exercise-credit "q")))
+      (should (string-match-p "shade of the house" (horizon-ui-test--text)))
+      (should (string-match-p "Answer: The south bed" (horizon-ui-test--text)))
+      (should (string-match-p "sun all day" (horizon-ui-test--text)))
+      ;; Locked: a second answer changes nothing.
+      (should-not (cl-find '("q" . 1) (horizon-ui--places)
+                           :key (lambda (e) (horizon-ui--key (cddr e))) :test #'equal))
+      (horizon-ui-exercise-reset "q")
+      (horizon-ui-run '(answer "q" 1))
+      (horizon-ui-run '(check "q"))
+      (should (= 1 (horizon-ui-exercise-credit "q"))))
+    (should (equal '(("q" . 1.0) ("q" . 0.0)) graded))))
+
+(defun horizon-ui-test--credit (node value)
+  "The credit NODE gives for VALUE."
+  (horizon-ui-test--with-view node
+    (let ((id (horizon-ui-id horizon-ui--tree)))
+      (when value (horizon-ui-hold id value))
+      (horizon-ui-run (list 'check id))
+      (horizon-ui-exercise-credit id))))
+
+(ert-deftest horizon/exercise-grades ()
+  (let ((many '(:type pick :props (:prompt "Which grow underground?" :many t
+                                   :options ((:text "Carrot" :right t) (:text "Bean")
+                                             (:text "Potato" :right t)))))
+        (gaps '(:type gaps :props (:prompt "Fill in." :text "Water {{early|in the morning}}, not at {{noon}}.")))
+        (type '(:type type :props (:prompt "Name it." :accept ("Compost")
+                                   :near ((:text "mulch" :why "Mulch covers; compost feeds.")))))
+        (number '(:type number :props (:prompt "How many?" :answer 12 :within 1)))
+        (order '(:type order :props (:prompt "Order." :items ("sow" "water" "harvest"))))
+        (match '(:type match :id "m" :props (:prompt "Match." :pairs ((:left "root" :right "carrot")
+                                                                   (:left "leaf" :right "lettuce")
+                                                                   (:left "fruit" :right "tomato")))))
+        (sort '(:type sort :props (:prompt "Sort." :groups ("sun" "shade")
+                                   :items ((:text "tomato" :group 0) (:text "fern" :group 1)))))
+        (recall '(:type recall :props (:prompt "When to sow beans?" :answer "After the last frost.")))
+        (goal '(:type goal :props (:prompt "Half full." :done (:expr (between (state "w") 4 6)))
+                :children ((:type slider :id "w" :props (:label "Water" :value 0))))))
+    (should (= 1 (horizon-ui-test--credit many '(0 2))))
+    (should (= 0.5 (horizon-ui-test--credit many '(0))))
+    (should (= 0 (horizon-ui-test--credit many '(0 1))))
+    (should (= 1 (horizon-ui-test--credit gaps '("In the Morning" "noon"))))
+    (should (= 0.5 (horizon-ui-test--credit gaps '("late" "noon"))))
+    (should (= 1 (horizon-ui-test--credit type " compost ")))
+    (should (= 0 (horizon-ui-test--credit type "mulch")))
+    (should (= 1 (horizon-ui-test--credit number 13)))
+    (should (= 0 (horizon-ui-test--credit number 14)))
+    (should (= 1 (horizon-ui-test--credit order '(0 1 2))))
+    (should (< (horizon-ui-test--credit order '(1 0 2)) 1))
+    (should (< (horizon-ui-test--credit order nil) 1))
+    (let ((shuffled (horizon-ui-shuffled 3 "m")))
+      ;; The learner's choice n means the n-th shown, which is pair shuffled[n].
+      (should (= 1 (horizon-ui-test--credit
+                    match (mapcar (lambda (pair) (cl-position pair shuffled)) '(0 1 2))))))
+    (should (= 0.5 (horizon-ui-test--credit sort '(0 0))))
+    (should (= 1 (horizon-ui-test--credit recall 3)))
+    (should (= 0 (horizon-ui-test--credit recall 1)))
+    (should (= 0 (horizon-ui-test--credit goal nil)))
+    (horizon-ui-test--with-view goal
+      (horizon-ui-run '(set "w" 5))
+      (horizon-ui-run (list 'check (horizon-ui-id horizon-ui--tree)))
+      (should (= 1 (horizon-ui-exercise-credit (horizon-ui-id horizon-ui--tree)))))))
+
+(ert-deftest horizon/exercise-a-near-miss-gets-its-own-word ()
+  (horizon-ui-test--with-view '(:type type :id "t" :props (:prompt "Name it." :accept ("compost")
+                                                           :near ((:text "mulch" :why "Mulch covers."))))
+    (horizon-ui-hold "t" "Mulch")
+    (horizon-ui-run '(check "t"))
+    (should (string-match-p "Mulch covers" (horizon-ui-test--text)))))
+
+(ert-deftest horizon/exercise-order-moves-and-match-cycles ()
+  (horizon-ui-test--with-view '(:type order :id "o" :props (:prompt "Order." :items ("a" "b" "c")))
+    (let ((start (horizon-ui-shuffled 3 "o")))
+      (horizon-ui-hold "o" start)
+      (horizon-ui-run (list 'move "o" (car start) 1))
+      (should (equal (cadr (horizon-ui-held "o")) (car start)))))
+  (horizon-ui-test--with-view '(:type sort :id "s" :props (:prompt "Sort." :groups ("x" "y")
+                                                           :items ((:text "one" :group 1))))
+    (horizon-ui-run '(assign "s" 0 2 1))
+    (should (equal '(0) (horizon-ui-held "s")))
+    (horizon-ui-run '(assign "s" 0 2 1))
+    (should (equal '(1) (horizon-ui-held "s")))))
+
+(ert-deftest horizon/exercise-what-follows-waits-for-the-check ()
+  (horizon-ui-test--with-view
+      `(:type stack :children
+        (,(copy-tree horizon-ui-test--pick)
+         (:type text :props (:when (:expr (state "q/checked")) :text "Now watch what happens."))))
+    (should-not (string-match-p "Now watch" (horizon-ui-test--text)))
+    (horizon-ui-run '(answer "q" 1))
+    (horizon-ui-run '(check "q"))
+    (should (string-match-p "Now watch" (horizon-ui-test--text)))))
 
 (defconst horizon-ui-test--banned
   '("player" "gamer" "student" "pupil" "lecture" "quest\\b" "\\bcard-review" "\\bplay\\b")

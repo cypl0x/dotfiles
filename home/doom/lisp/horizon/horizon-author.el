@@ -1,0 +1,509 @@
+;;; horizon-author.el --- Courses composed by a model -*- lexical-binding: t; -*-
+
+;; Author: Wolfhard Prell
+;; Keywords: education, tools
+;; Package-Requires: ((emacs "29.1"))
+
+;;; Commentary:
+
+;; A course is made in three kinds of requests to a model:
+;;
+;; 1. *Intake*: from what the learner asked for, a few questions whose
+;;    answers would change the course, and a few *probes*: real questions
+;;    on the topic at rising levels, because what someone can answer says
+;;    more than what they say they know.
+;; 2. *Outline*: units and lessons, each lesson with an objective, the
+;;    concepts it teaches, and an idea of how it could go.  It starts where
+;;    the probes showed the learner stands.
+;; 3. *Lessons*, one request each: the model composes the steps freely
+;;    from the catalog of parts (`horizon-ui-catalog').  There is no
+;;    template a lesson is poured into; the model is told what makes a
+;;    lesson teach and which shapes the last lessons had, so that this one
+;;    is shaped differently.  What comes back is checked against the parts
+;;    and against those rules, drawn once, and sent back once with what
+;;    was wrong.
+;;
+;; Requests go through `familiar', by its agent backend, so they run on the
+;; subscription of the agent and never fall back to a paid interface
+;; unnoticed.  Every lesson made is written into the course's file at once:
+;; after that the course needs no connection.
+;;
+;; Every request is noted in the learner's log with how many problems the
+;; answer had, whether the repair helped and how its shape differs from the
+;; lessons before: whether composing freely works is measured, not assumed.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'json)
+(require 'horizon-course)
+
+(declare-function familiar-request "ext:familiar")
+(declare-function familiar-agent-available-p "ext:familiar-agent")
+(defvar familiar-models)
+
+(defcustom horizon-author-model nil
+  "The model that composes; nil: the strongest tier `familiar' knows."
+  :type '(choice (const nil) symbol) :group 'horizon)
+
+(defcustom horizon-author-lisp t
+  "Non-nil: the model may put Emacs Lisp into lessons and define parts.
+With nil it composes from the parts there are and the expression language
+only."
+  :type 'boolean :group 'horizon)
+
+(defcustom horizon-scopes
+  '((quick 2 5 "a first grip on the topic")
+    (standard 4 12 "a working knowledge")
+    (deep 6 24 "a thorough command"))
+  "How large a course is: a name, how many units, how many lessons, and what for."
+  :type '(repeat (list symbol integer integer string)) :group 'horizon)
+
+(defvar horizon-author-function #'horizon-author--familiar
+  "Called with a prompt, a system prompt and a callback; the callback gets
+the answer as text, or nil and a word on why.")
+
+(defvar horizon-author-progress-functions nil
+  "Called with a course and a sentence whenever something of it was made.")
+
+;;;; Asking the model
+
+(defun horizon-author--familiar (prompt system callback)
+  "Send PROMPT with SYSTEM by familiar's agent backend; CALLBACK gets the answer."
+  (unless (require 'familiar nil t) (user-error "Horizon composes with familiar, which is not there"))
+  (require 'familiar-agent nil t)
+  (unless (and (fboundp 'familiar-agent-available-p) (familiar-agent-available-p))
+    (user-error "The agent backend of familiar is not available; nothing was sent"))
+  (familiar-request prompt :task 'horizon :via 'agent :system system :silent t
+                    :model (or horizon-author-model (cdr (car (last familiar-models))))
+                    :callback (lambda (response info)
+                                (cond ((stringp response) (funcall callback response nil))
+                                      ((null response)
+                                       (funcall callback nil (format "%s" (or (plist-get info :status)
+                                                                              "no answer"))))))))
+
+(defun horizon-author--json (text)
+  "The JSON object in TEXT as an alist, or nil.  Words around it are left out."
+  (when (stringp text)
+    (let* ((start (string-search "{" text))
+           (end (and start (cl-position ?} text :from-end t))))
+      (and start end (< start end)
+           (ignore-errors
+             (json-parse-string (substring text start (1+ end))
+                                :object-type 'alist :array-type 'list
+                                :null-object nil :false-object :false))))))
+
+(defun horizon-author-ask (prompt system callback)
+  "Send PROMPT with SYSTEM; CALLBACK gets the answer's JSON as an alist, or
+nil and a word on why."
+  (funcall horizon-author-function prompt system
+           (lambda (text why)
+             (let ((json (horizon-author--json text)))
+               (funcall callback json (cond (json nil) (why) (t "the answer was no JSON")))))))
+
+(defun horizon-author--get (json key) (let ((value (cdr (assq key json)))) (if (eq value :false) nil value)))
+
+(defconst horizon-author--json-only
+  "Return ONLY one JSON object as described. No prose before or after it, no markdown fences, no commentary.")
+
+;;;; Intake
+
+(defconst horizon-author--intake-system
+  (concat
+   "You prepare a course for one learner in Horizon, a learning environment. Someone told you what they want to learn. Decide what you must find out before a course can fit them exactly: not too easy, not too hard, about what they are after.
+
+Two kinds of questions:
+- \"ask\": what only the learner can tell and what would change the course: what they want to be able to do with it, which part of a wide topic, from which field they come. At most three. Before you write one, name to yourself the two different courses you would make from two different answers; if they are the same course, drop the question. Never ask about learning style, pace, time available, motivation or anything personal. Do not ask what the request already says.
+- \"probe\": real questions on the topic that test what the learner knows, from easy to hard, three to five of them, each with one right option and two or three wrong ones that someone with a typical gap would choose. They place the learner; a self-rating would not. Each probe names the `level` it stands for (1 the basics, 5 advanced) and the `concept` it tests. An \"I don't know\" option is added for you, do not write one.
+
+If the request is narrow and clear, ask less. If it is one word, ask more.
+
+JSON: {\"topic\": \"the topic in a few words\", \"questions\": [{\"id\": \"short-name\", \"kind\": \"ask\", \"question\": \"…\", \"why\": \"what the answer changes, said to the learner\", \"options\": [\"…\", \"…\"], \"many\": false}, {\"id\": \"…\", \"kind\": \"probe\", \"level\": 2, \"concept\": \"kebab-name\", \"question\": \"…\", \"options\": [{\"text\": \"…\", \"right\": true}, {\"text\": \"…\"}]}]}
+An ask has two to five options; the learner can also write an answer of their own.
+
+"
+   horizon-author--json-only))
+
+(defun horizon-author-intake (request known callback)
+  "Ask what must be known before a course on REQUEST can be made.
+KNOWN is what the learner said about themselves before, as text.  CALLBACK
+gets a plist :topic :questions, each question a plist, or nil and why."
+  (horizon-author-ask
+   (concat "The learner wants to learn: " request
+           (when (and known (not (string-blank-p known)))
+             (concat "\n\nWhat they told you before, do not ask it again:\n" known)))
+   horizon-author--intake-system
+   (lambda (json why)
+     (if (null json) (funcall callback nil why)
+       (funcall
+        callback
+        (list :topic (or (horizon-author--get json 'topic) request)
+              :questions
+              (delq nil
+                    (mapcar
+                     (lambda (question)
+                       (let ((kind (horizon-author--get question 'kind))
+                             (options (horizon-author--get question 'options)))
+                         (when (and (horizon-author--get question 'question) (consp options))
+                           (list :id (format "%s" (or (horizon-author--get question 'id) (gensym "q")))
+                                 :kind (if (equal kind "probe") 'probe 'ask)
+                                 :question (horizon-author--get question 'question)
+                                 :why (horizon-author--get question 'why)
+                                 :level (horizon-author--get question 'level)
+                                 :concept (horizon-author--get question 'concept)
+                                 :many (horizon-author--get question 'many)
+                                 :options (mapcar (lambda (option)
+                                                    (if (stringp option) (list :text option)
+                                                      (list :text (format "%s" (horizon-author--get option 'text))
+                                                            :right (and (horizon-author--get option 'right) t))))
+                                                  options)))))
+                     (horizon-author--get json 'questions))))
+        nil)))))
+
+(defun horizon-author-answers-text (questions answers)
+  "What the learner answered, as text for the model.
+QUESTIONS are those of the intake; ANSWERS is an alist of a question's id
+to what was answered: for an ask the words, for a probe the number of the
+option chosen, or nil for \"I don't know\"."
+  (mapconcat
+   (lambda (question)
+     (let ((answer (cdr (assoc (plist-get question :id) answers))))
+       (if (eq (plist-get question :kind) 'probe)
+           (let ((option (and (integerp answer) (nth answer (plist-get question :options)))))
+             (format "- Probe (level %s, %s): %s → %s"
+                     (or (plist-get question :level) "?") (or (plist-get question :concept) "?")
+                     (plist-get question :question)
+                     (cond ((null option) "did not know")
+                           ((plist-get option :right) "answered right")
+                           (t (format "answered wrong (chose: %s)" (plist-get option :text))))))
+         (format "- %s → %s" (plist-get question :question)
+                 (cond ((null answer) "no answer")
+                       ((listp answer) (string-join answer "; "))
+                       (t answer))))))
+   questions "\n"))
+
+;;;; Outline
+
+(defconst horizon-author--outline-system
+  (concat
+   "You plan a course for one learner in Horizon, a learning environment. You get what they want to learn, what they answered about themselves, and how they did on probes that tested what they know.
+
+Plan units and lessons:
+- Start where the probes show the learner stands. Do not teach what they answered right, at most recall it in passing. What they answered wrong or did not know is where the course begins. With no probes, start from the basics the request implies.
+- A lesson takes about five minutes and has one objective: something the learner can do afterwards, starting with a verb such as Derive, Distinguish, Predict, Convert, Debug, Choose, Trace, Build, Explain why. Never \"understand\", \"learn about\", \"explore\", \"know\".
+- Each lesson names one to three concepts it teaches or practises, as ids in small letters with dashes. Use the same id whenever the same concept returns; from the second unit on, every unit takes up at least one concept of an earlier unit. There are fewer concepts than lessons times two.
+- Each lesson has an `idea`: one sentence on how it could go, as a teacher who knows the subject would plan it for this very content: what the learner does, not what they read. Make the ideas differ from each other in kind, as the content differs: a prediction that is then tested, a fault to find, a slider that shows a law, a worked example that fades, a case to judge, a comparison, a thing to build up step by step.
+- Order by what depends on what.
+
+JSON: {\"title\": \"…\", \"summary\": \"one or two sentences, said to the learner\", \"concepts\": [{\"id\": \"kebab-name\", \"name\": \"…\", \"summary\": \"one sentence\", \"needs\": [\"ids of concepts it builds on\"]}], \"units\": [{\"title\": \"…\", \"summary\": \"one sentence\", \"lessons\": [{\"title\": \"…\", \"objective\": \"…\", \"concepts\": [\"kebab-name\"], \"idea\": \"…\"}]}]}
+
+"
+   horizon-author--json-only))
+
+(defun horizon-author--outline-problems (course units lessons)
+  "What is wrong with the outline COURSE, which should have UNITS and LESSONS."
+  (let ((all (horizon-course-lessons course)) problems)
+    (when (null all) (push "There are no lessons." problems))
+    (when (> (length all) (* 2 lessons))
+      (push (format "There are %d lessons; about %d were asked for." (length all) lessons) problems))
+    (when (> (length (plist-get course :units)) (* 2 units))
+      (push (format "There are %d units; about %d were asked for." (length (plist-get course :units)) units)
+            problems))
+    (dolist (lesson all)
+      (let ((objective (or (plist-get lesson :objective) "")))
+        (when (string-blank-p objective)
+          (push (format "Lesson \"%s\" has no objective." (plist-get lesson :title)) problems))
+        (when (string-match-p "\\`\\(understand\\|learn\\|explore\\|know\\|get to know\\|be familiar\\)\\b"
+                              (downcase objective))
+          (push (format "The objective of \"%s\" does not say what the learner can do: %s"
+                        (plist-get lesson :title) objective)
+                problems))
+        (unless (plist-get lesson :concepts)
+          (push (format "Lesson \"%s\" names no concept." (plist-get lesson :title)) problems))))
+    (nreverse problems)))
+
+(defun horizon-author--outline-course (json request)
+  "The course JSON describes, its lessons without steps yet."
+  (let ((n 0))
+    (list :title (or (horizon-author--get json 'title) request)
+          :topic request
+          :summary (horizon-author--get json 'summary)
+          :created (format-time-string "%F")
+          :concepts (mapcar (lambda (concept)
+                              (list :id (horizon-slug (horizon-author--get concept 'id))
+                                    :name (or (horizon-author--get concept 'name)
+                                              (horizon-author--get concept 'id))
+                                    :summary (horizon-author--get concept 'summary)
+                                    :needs (mapcar #'horizon-slug (horizon-author--get concept 'needs))))
+                            (horizon-author--get json 'concepts))
+          :units (mapcar
+                  (lambda (unit)
+                    (list :title (or (horizon-author--get unit 'title) "Unit")
+                          :summary (horizon-author--get unit 'summary)
+                          :lessons (mapcar
+                                    (lambda (lesson)
+                                      (list :id (format "l%d-%s" (cl-incf n)
+                                                        (truncate-string-to-width
+                                                         (horizon-slug (horizon-author--get lesson 'title)) 30))
+                                            :title (or (horizon-author--get lesson 'title) (format "Lesson %d" n))
+                                            :objective (horizon-author--get lesson 'objective)
+                                            :concepts (mapcar #'horizon-slug (horizon-author--get lesson 'concepts))
+                                            :idea (horizon-author--get lesson 'idea)))
+                                    (horizon-author--get unit 'lessons))))
+                  (horizon-author--get json 'units)))))
+
+(defun horizon-author-outline (request answers scope wishes callback)
+  "Plan a course on REQUEST for a learner who gave ANSWERS (text).
+SCOPE is a name in `horizon-scopes'; WISHES is what the learner wants of
+the lessons, in their words, or nil.  CALLBACK gets the course, written to
+its file, or nil and why."
+  (pcase-let* ((`(,_ ,units ,lessons ,aim) (or (assq scope horizon-scopes) (car horizon-scopes)))
+               (prompt (format "The learner wants to learn: %s\n\nSize: about %d units and %d lessons in all, for %s.\n\n%s%s"
+                               request units lessons aim
+                               (if (and answers (not (string-blank-p answers)))
+                                   (concat "What they answered:\n" answers "\n")
+                                 "They were asked nothing.\n")
+                               (if (and wishes (not (string-blank-p wishes)))
+                                   (concat "\nHow they want the lessons to be, in their words: " wishes "\n")
+                                 "")))
+               (started (float-time)))
+    (cl-labels
+        ((accept (json why repaired)
+           (if (null json) (funcall callback nil why)
+             (let* ((course (horizon-author--outline-course json request))
+                    (problems (horizon-author--outline-problems course units lessons)))
+               (if (and problems (not repaired))
+                   (horizon-author-ask
+                    (concat prompt "\n\nYour plan was:\n" (json-encode json)
+                            "\n\nIt has these problems; send the whole plan again without them:\n- "
+                            (string-join problems "\n- "))
+                    horizon-author--outline-system
+                    (lambda (again why-again)
+                      (if again (accept again why-again t) (finish course problems t))))
+                 (finish course problems repaired)))))
+         (finish (course problems repaired)
+           (setq course (plist-put course :id (horizon-course-fresh-id (plist-get course :title))))
+           (when (and wishes (not (string-blank-p wishes))) (setq course (plist-put course :wishes wishes)))
+           (when (and answers (not (string-blank-p answers))) (setq course (plist-put course :profile answers)))
+           (horizon-course-write course)
+           (horizon-log :what 'composed :kind 'outline :course (plist-get course :id)
+                        :lessons (length (horizon-course-lessons course))
+                        :problems (length problems) :repaired repaired
+                        :seconds (round (- (float-time) started)))
+           (funcall callback (horizon-course (plist-get course :id)) nil)))
+      (horizon-author-ask prompt horizon-author--outline-system
+                          (lambda (json why) (accept json why nil))))))
+
+;;;; Lessons
+
+(defconst horizon-author--expressions
+  "A property marked \"may be an expression\" can follow what other parts hold: write {\"expr\": [WORD, ARGUMENT, …]} in its place. Arguments are numbers, strings or expressions again.
+- [\"state\", \"ID\"]: what the part with that id holds now (a slider its number, a choice the number of its option from 0, a graph the id of its chosen node; an exercise \"ID/checked\" is true once it was checked, \"ID/credit\" its credit from 0 to 1).
+- Numbers: + - * / mod pow min max abs sqrt exp ln log10 sin cos tan floor ceil round clamp between pi e.
+- Comparing and deciding: = != < <= > >= and or not if (as [\"if\", TEST, THEN, ELSE]).
+- Text: concat, fixed (as [\"fixed\", NUMBER, DIGITS]), str, lower, upper, join.
+- Lists: list, range (as [\"range\", FROM, TO, STEP]), map and filter (as [\"map\", \"x\", LIST, EXPRESSION] with [\"var\", \"x\"] inside), sum, mean, count, nth, first, last, length, sort, reverse, contains.
+In a plot, a curve's y is such an expression in [\"var\", \"x\"].
+Every part also takes `when`: with an expression there, the part is shown only while it is true. That is how something appears after a prediction ({\"expr\": [\"state\", \"q1/checked\"]}), or how a text reacts to a slider.")
+
+(defconst horizon-author--lisp
+  "You may also use Emacs Lisp where it lets you make something the parts cannot: write {\"lisp\": \"FORM\"} in place of any value that may be an expression (FORM sees `state`, a function of an id that returns what that part holds), [\"lisp\", \"FORM\"] as an action, and a custom grader as the `done` of a goal. If the lesson needs a part that does not exist (a special board, a simulation, a small game of the subject), define it: put Emacs Lisp source into \"lisp\" at the top level of your answer, using (horizon-ui-define NAME \"DOC\" :group figure :props ((NAME TYPE \"DOC\") …) :draw (lambda (node context) …)) where the draw function returns a list of strings, one per line, (plist-get context :width) columns wide at most, reads properties with (horizon-ui-value node :NAME context), what parts hold with (horizon-ui-state context \"ID\"), and makes a piece clickable with (horizon-ui-live STRING node :sub \"NAME\" :act '(set \"ID\" VALUE) :title \"…\" :info \"…\" :does \"…\"). Name such parts with a prefix of the lesson. Use Lisp only where it earns its place; plain parts are checked more thoroughly.")
+
+(defun horizon-author--lesson-system (lisp)
+  (concat
+   "You compose one lesson of a course for one learner in Horizon, a learning environment inside Emacs. A lesson is a list of steps. A step is one screen, a tree of parts from the catalog below, which the learner reads, works and answers; then they go on to the next step.
+
+There is no template. Decide what shape teaches THIS objective best, as a teacher who knows the subject deeply would, and compose it from the parts. Two lessons should feel as different as their contents are. Some shapes, as a start for your own:
+a prediction the learner commits to before they see what really happens; a worked example whose steps fade until the learner does them alone; something faulty to find and repair; a slider and a plot bound to it, and a goal to reach by moving it; a case to judge; two things to tell apart; a thing built up piece by piece; a puzzle first and its explanation after; a graph to explore before questions about it.
+
+What makes a lesson teach, whatever its shape:
+- The learner does more than they read: more than half of the steps hold an exercise, the first exercise comes in step 1, 2 or 3, and there are never two steps in a row with nothing to do.
+- Per idea: name it, give one concrete instance of it, say what it is NOT or what it is confused with, then test it.
+- Never test what was not taught, except as an open prediction at the start, which is there to make the learner curious; say so in its feedback.
+- The answer to an exercise is not readable on the same screen above it.
+- Every wrong option of a pick has a `why` that names the mistake behind choosing it, said to the learner. Options are alike in length and form. No \"all of the above\", no \"none of the above\", no joke options.
+- Every exercise names its `concept` (one of the lesson's), has one or two `hints` in stages (the first only nudges) and an `explain` that says why the right answer is right.
+- Texts are short: one idea per text part, at most about sixty words. Use a figure where a picture carries the idea better than words, a table for things side by side, code parts for code.
+- Bind figures to inputs with expressions wherever something depends on something: that is what a screen can do and a page cannot.
+- Use the `goal` exercise to make exercises of your own from any parts.
+- Five to nine steps. The last step looks back: the learner recalls or applies the whole of it once more.
+- Give ids to parts other parts refer to, short and unique within the step.
+- Write to the learner directly and plainly. No praise, no exclamation marks, no filler.
+
+"
+   horizon-author--expressions
+   (if lisp (concat "\n\n" horizon-author--lisp) "")
+   "\n\nJSON: {\"scheme\": \"the shape you chose, in one sentence\", \"steps\": [{\"type\": \"stack\", \"children\": [ … ]}, … ]"
+   (if lisp ", \"lisp\": \"optional Emacs Lisp source that defines parts\"" "")
+   "}\nA node is {\"type\": NAME, \"id\": optional, …its properties…, \"children\": [nodes] for parts that hold children}.\n\n"
+   horizon-author--json-only
+   "\n\n# The catalog of parts\n\n"
+   (horizon-ui-catalog)))
+
+(defun horizon-author--liked ()
+  "What the learner said about the shapes of lessons.
+\(LIKED . DISLIKED), each a list of sentences."
+  (let (liked disliked)
+    (maphash (lambda (_key entry)
+               (when-let* ((scheme (plist-get entry :scheme)))
+                 (pcase (plist-get entry :liked)
+                   (0 (push scheme liked))
+                   (2 (push scheme disliked)))))
+             (plist-get (horizon-state) :schemes))
+    (cons (seq-take liked 6) (seq-take disliked 6))))
+
+(defun horizon-author--lesson-prompt (course lesson)
+  "What the model is told about LESSON of COURSE."
+  (let* ((lessons (horizon-course-lessons course))
+         (at (cl-position lesson lessons))
+         (before (seq-take lessons at))
+         (after (nthcdr (1+ at) lessons))
+         (taught (delete-dups (cl-loop for l in before append (copy-sequence (plist-get l :concepts)))))
+         (later (cl-set-difference
+                 (delete-dups (cl-loop for l in after append (copy-sequence (plist-get l :concepts))))
+                 (append taught (plist-get lesson :concepts)) :test #'equal))
+         (schemes (delq nil (mapcar (lambda (l) (plist-get l :scheme)) (last before 4))))
+         (taste (horizon-author--liked))
+         (concept (lambda (id)
+                    (let ((entry (cl-find id (plist-get course :concepts)
+                                          :key (lambda (c) (plist-get c :id)) :test #'equal)))
+                      (if entry (format "%s (%s): %s" id (plist-get entry :name) (or (plist-get entry :summary) ""))
+                        id)))))
+    (concat
+     (format "Course: %s\n%s\nWhat the learner asked for: %s\n" (plist-get course :title)
+             (or (plist-get course :summary) "") (or (plist-get course :topic) ""))
+     (when-let* ((profile (plist-get course :profile))) (format "\nAbout the learner:\n%s\n" profile))
+     (when-let* ((wishes (plist-get course :wishes)))
+       (format "\nHow the learner wants lessons to be, in their words (follow it): %s\n" wishes))
+     (when-let* ((wishes (plist-get lesson :wishes)))
+       (format "\nFor this lesson the learner asked: %s\n" wishes))
+     (format "\nThe lesson to compose: %s\nObjective: %s\nIts concepts:\n%s\n"
+             (plist-get lesson :title) (or (plist-get lesson :objective) "")
+             (mapconcat (lambda (id) (concat "- " (funcall concept id))) (plist-get lesson :concepts) "\n"))
+     (when-let* ((idea (plist-get lesson :idea)))
+       (format "An idea of how it could go, from the plan (yours to better): %s\n" idea))
+     (when before
+       (format "\nLessons before it: %s\nConcepts already taught (use them, test them in passing, do not teach them again): %s\n"
+               (mapconcat (lambda (l) (plist-get l :title)) (last before 6) "; ")
+               (if taught (string-join taught ", ") "none")))
+     (when after
+       (format "Lessons after it: %s\nConcepts kept for later (do not teach them here): %s\n"
+               (mapconcat (lambda (l) (plist-get l :title)) (seq-take after 3) "; ")
+               (if later (string-join later ", ") "none")))
+     (when schemes
+       (format "\nThe lessons before had these shapes; shape this one differently from all of them:\n- %s\n"
+               (string-join schemes "\n- ")))
+     (when (car taste)
+       (format "\nShapes this learner said suit them (more in this spirit, not copies):\n- %s\n"
+               (string-join (car taste) "\n- ")))
+     (when (cdr taste)
+       (format "\nShapes this learner said do not suit them (avoid):\n- %s\n"
+               (string-join (cdr taste) "\n- "))))))
+
+(defun horizon-author--lesson-from (json lesson)
+  "LESSON with the steps, scheme and Lisp that JSON brings."
+  (let ((lesson (copy-sequence lesson))
+        (horizon-ui-allow-lisp horizon-author-lisp))
+    (setq lesson (plist-put lesson :scheme (horizon-author--get json 'scheme)))
+    (setq lesson (plist-put lesson :lisp (let ((lisp (horizon-author--get json 'lisp)))
+                                           (and (stringp lisp) (not (string-blank-p lisp)) lisp))))
+    (horizon-lesson-prepare lesson)
+    (plist-put lesson :steps
+               (delq nil (mapcar (lambda (step)
+                                   (when (assq 'type step)
+                                     (car (horizon-ui-check (horizon-ui-from-json step)))))
+                                 (horizon-author--get json 'steps))))))
+
+(defun horizon-author--raw-problems (json lesson)
+  "What is wrong with the lesson in JSON, before anything is left out."
+  (let* ((horizon-ui-allow-lisp horizon-author-lisp)
+         (raw (copy-sequence lesson)))
+    (setq raw (plist-put raw :lisp (horizon-author--get json 'lisp)))
+    (setq raw (plist-put raw :steps (mapcar #'horizon-ui-from-json
+                                            (cl-remove-if-not (lambda (step) (assq 'type step))
+                                                              (horizon-author--get json 'steps)))))
+    (append (unless (horizon-author--get json 'scheme) (list "There is no `scheme`."))
+            (horizon-lesson-problems raw))))
+
+(defun horizon-author-variety (course lesson)
+  "How much the shape of LESSON differs from the lessons of COURSE before it.
+The least distance to any of them, from 0 (a copy) to 1; nil for the first."
+  (let* ((lessons (horizon-course-lessons course))
+         (before (cl-remove-if-not #'horizon-lesson-ready-p
+                                   (seq-take lessons (or (cl-position (plist-get lesson :id) lessons
+                                                                      :key (lambda (l) (plist-get l :id))
+                                                                      :test #'equal)
+                                                         0))))
+         (shape (horizon-lesson-shape lesson)))
+    (and before
+         (apply #'min (mapcar (lambda (other) (horizon-shape-distance shape (horizon-lesson-shape other)))
+                              before)))))
+
+(defun horizon-author-lesson (course lesson callback)
+  "Compose the steps of LESSON of COURSE.
+CALLBACK gets the course as it is then, with the lesson written into its
+file, or nil and why."
+  (let* ((system (horizon-author--lesson-system horizon-author-lisp))
+         (prompt (horizon-author--lesson-prompt course lesson))
+         (id (plist-get lesson :id))
+         (started (float-time)))
+    (cl-labels
+        ((store (made problems first-problems repaired)
+           (let* ((file (horizon-course-file course))
+                  ;; The file as it is now: other lessons may have been made meanwhile.
+                  (now (progn (remhash file horizon--course-cache)
+                              (if (file-exists-p file) (horizon-course-read file) course)))
+                  (target (horizon-course-lesson now id)))
+             (cl-loop for (key value) on made by #'cddr
+                      do (when (memq key '(:steps :scheme :lisp)) (plist-put target key value)))
+             (unless (plist-member target :steps) (nconc target (list :steps (plist-get made :steps))))
+             (horizon-course-write now)
+             (let ((written (horizon-course (plist-get course :id))))
+               (horizon-log :what 'composed :kind 'lesson :course (plist-get course :id) :lesson id
+                            :lisp (and horizon-author-lisp t) :used-lisp (and (plist-get made :lisp) t)
+                            :steps (length (plist-get made :steps))
+                            :problems-first first-problems :problems (length problems)
+                            :repaired repaired
+                            :variety (horizon-author-variety written (horizon-course-lesson written id))
+                            :shape (horizon-lesson-shape made)
+                            :seconds (round (- (float-time) started)))
+               (run-hook-with-args 'horizon-author-progress-functions written
+                                   (format "Lesson \"%s\" is ready" (plist-get lesson :title)))
+               (funcall callback written nil))))
+         (accept (json why)
+           (if (null json) (funcall callback nil why)
+             (let ((problems (horizon-author--raw-problems json lesson)))
+               (if (null problems)
+                   (store (horizon-author--lesson-from json lesson) nil 0 nil)
+                 (horizon-author-ask
+                  (concat prompt "\n\nYour lesson was:\n" (json-encode json)
+                          "\n\nIt has these problems. Send the whole lesson again without them; keep what was good exactly as it was:\n- "
+                          (string-join problems "\n- "))
+                  system
+                  (lambda (again _why)
+                    (let ((problems-again (and again (horizon-author--raw-problems again lesson))))
+                      ;; The repair is kept only when it has fewer problems.
+                      (if (and again (< (length problems-again) (length problems)))
+                          (store (horizon-author--lesson-from again lesson) problems-again (length problems) t)
+                        (let ((made (horizon-author--lesson-from json lesson)))
+                          (if (plist-get made :steps)
+                              (store made problems (length problems) nil)
+                            (funcall callback nil "the lesson could not be drawn"))))))))))))
+      (horizon-author-ask prompt system #'accept))))
+
+(defun horizon-author-rest (course &optional done)
+  "Compose every lesson of COURSE that has no steps yet, one after the other.
+DONE is called with the course when all are made, or with nil and why."
+  (if-let* ((lesson (cl-find-if-not #'horizon-lesson-ready-p (horizon-course-lessons course))))
+      (horizon-author-lesson course lesson
+                             (lambda (now why)
+                               (if now (horizon-author-rest now done)
+                                 (run-hook-with-args 'horizon-author-progress-functions course
+                                                     (format "Stopped: %s" why))
+                                 (when done (funcall done nil why)))))
+    (run-hook-with-args 'horizon-author-progress-functions course "Every lesson is ready")
+    (when done (funcall done course nil))))
+
+(provide 'horizon-author)
+;;; horizon-author.el ends here

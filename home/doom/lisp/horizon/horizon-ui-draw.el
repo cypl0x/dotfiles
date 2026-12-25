@@ -250,6 +250,9 @@ areas; nil when the view has no room for more."
 
 ;;;; Drawing a node
 
+(defvar horizon-ui-draw-errors 'off
+  "When a list: what went wrong while parts were drawn, newest first.")
+
 (defun horizon-ui-draw (node context)
   "NODE as a block, by its part.  A part that fails draws its failure."
   (let* ((part (horizon-ui-part (horizon-ui-type node)))
@@ -260,9 +263,13 @@ areas; nil when the view has no room for more."
           ((null draw) nil)
           (t (condition-case err
                  (funcall draw node context)
-               (error (list (propertize (format "[%s: %s]" (horizon-ui-type node)
-                                                (error-message-string err))
-                                        'face 'horizon-ui-bad))))))))
+               (error
+                (when (listp horizon-ui-draw-errors)
+                  (push (format "%s: %s" (horizon-ui-type node) (error-message-string err))
+                        horizon-ui-draw-errors))
+                (list (propertize (format "[%s: %s]" (horizon-ui-type node)
+                                          (error-message-string err))
+                                  'face 'horizon-ui-bad))))))))
 
 (defun horizon-ui-draw-children (node context &optional gap)
   "The children of NODE on top of each other, GAP empty lines between."

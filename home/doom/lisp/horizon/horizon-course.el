@@ -1,0 +1,344 @@
+;;; horizon-course.el --- Courses as Org files -*- lexical-binding: t; -*-
+
+;; Author: Wolfhard Prell
+;; Keywords: education, tools
+;; Package-Requires: ((emacs "29.1"))
+
+;;; Commentary:
+
+;; A course is about a *topic* and has *units*; a unit has *lessons*; a
+;; lesson has *steps*, each one screen: a tree of parts (`horizon-ui').
+;;
+;; On disk a course is one Org file that reads as what it is and can be
+;; changed by hand:
+;;
+;;   #+title: Sourdough from scratch
+;;   #+topic: baking sourdough bread
+;;   * Unit: The starter
+;;   ** Lesson: What lives in the jar
+;;   :PROPERTIES:
+;;   :ID: starter-1
+;;   :OBJECTIVE: Explain why a starter rises and falls.
+;;   :CONCEPTS: wild-yeast feeding-cycle
+;;   :END:
+;;   *** Step 1
+;;   #+begin_src lisp-data
+;;   (:type stack :children (...))
+;;   #+end_src
+;;
+;; A step's tree is Lisp data: read, checked against the parts, and drawn.
+;; Since it is a file, a course is put under version control, sent to
+;; someone, or published like any other file.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'horizon-learner)
+(require 'horizon-ui)
+(require 'horizon-ui-draw)
+(require 'horizon-ui-parts)
+(require 'horizon-ui-figure)
+(require 'horizon-ui-exercise)
+
+(defvar horizon--course-cache (make-hash-table :test #'equal)
+  "Courses read: a file to (MODIFIED . COURSE).")
+
+(defun horizon-slug (text)
+  "TEXT as a name for files and ids: small letters, digits and dashes."
+  (let ((slug (string-trim (replace-regexp-in-string "[^a-z0-9]+" "-" (downcase (or text ""))) "-" "-")))
+    (if (string-empty-p slug) "course" (truncate-string-to-width slug 60))))
+
+;;;; Walking a course
+
+(defun horizon-course-lessons (course)
+  "Every lesson of COURSE in order."
+  (cl-loop for unit in (plist-get course :units) append (plist-get unit :lessons)))
+
+(defun horizon-course-lesson (course id)
+  "The lesson ID of COURSE, or nil."
+  (cl-find id (horizon-course-lessons course) :key (lambda (lesson) (plist-get lesson :id)) :test #'equal))
+
+(defun horizon-lesson-key (course lesson)
+  "The name of LESSON of COURSE in the learner's state."
+  (format "%s/%s" (plist-get course :id) (plist-get lesson :id)))
+
+(defun horizon-lesson-done-p (course lesson)
+  "Non-nil when the learner finished LESSON of COURSE."
+  (gethash (horizon-lesson-key course lesson) (plist-get (horizon-state) :lessons)))
+
+(defun horizon-course-progress (course)
+  "How far the learner is in COURSE: (DONE . ALL), counted in lessons."
+  (let ((lessons (horizon-course-lessons course)))
+    (cons (cl-count-if (lambda (lesson) (horizon-lesson-done-p course lesson)) lessons)
+          (length lessons))))
+
+(defun horizon-course-next-lesson (course)
+  "The first lesson of COURSE the learner has not finished, or nil."
+  (cl-find-if-not (lambda (lesson) (horizon-lesson-done-p course lesson))
+                  (horizon-course-lessons course)))
+
+(defun horizon-lesson-ready-p (lesson)
+  "Non-nil when LESSON has its steps, so it can be worked through."
+  (and (plist-get lesson :steps) t))
+
+;;;; Writing
+
+(defun horizon--print (data)
+  "DATA as Lisp text over several lines, readable back."
+  (let ((print-length nil) (print-level nil) (print-escape-newlines t))
+    (string-trim-right (pp-to-string data))))
+
+(defun horizon--one-line (text)
+  (string-trim (replace-regexp-in-string "[ \t\n]+" " " (format "%s" (or text "")))))
+
+(defun horizon-course-text (course)
+  "COURSE as the text of its Org file."
+  (with-temp-buffer
+    (insert (format "#+title: %s\n#+horizon: 1\n#+id: %s\n"
+                    (horizon--one-line (plist-get course :title)) (plist-get course :id)))
+    (dolist (key '(:topic :summary :created :origin :tutor))
+      (when-let* ((value (plist-get course key)))
+        (insert (format "#+%s: %s\n" (substring (symbol-name key) 1) (horizon--one-line value)))))
+    (let ((more (cl-loop for key in '(:profile :concepts :asked :wishes)
+                         when (plist-get course key) append (list key (plist-get course key)))))
+      (when more
+        (insert "\n#+name: about\n#+begin_src lisp-data\n" (horizon--print more) "\n#+end_src\n")))
+    (dolist (unit (plist-get course :units))
+      (insert (format "\n* %s\n" (horizon--one-line (plist-get unit :title))))
+      (when-let* ((summary (plist-get unit :summary))) (insert (horizon--one-line summary) "\n"))
+      (dolist (lesson (plist-get unit :lessons))
+        (insert (format "\n** %s\n:PROPERTIES:\n:ID: %s\n" (horizon--one-line (plist-get lesson :title))
+                        (plist-get lesson :id)))
+        (dolist (key '(:objective :idea :scheme))
+          (when-let* ((value (plist-get lesson key)))
+            (insert (format ":%s: %s\n" (upcase (substring (symbol-name key) 1)) (horizon--one-line value)))))
+        (when-let* ((concepts (plist-get lesson :concepts)))
+          (insert (format ":CONCEPTS: %s\n" (string-join concepts " "))))
+        (insert ":END:\n")
+        (when-let* ((lisp (plist-get lesson :lisp)))
+          (insert "\n#+begin_src emacs-lisp\n" (string-trim lisp) "\n#+end_src\n"))
+        (cl-loop for step in (plist-get lesson :steps) for n from 1
+                 do (insert (format "\n*** Step %d\n#+begin_src lisp-data\n%s\n#+end_src\n"
+                                    n (horizon--print step))))))
+    (buffer-string)))
+
+(defun horizon-course-file (course)
+  "The file COURSE is kept in."
+  (or (plist-get course :file)
+      (expand-file-name (concat (plist-get course :id) ".org") horizon-directory)))
+
+(defun horizon-course-write (course)
+  "Write COURSE to its file, whole or not at all; the file."
+  (let* ((file (horizon-course-file course))
+         (directory (file-name-directory file))
+         (coding-system-for-write 'utf-8-unix))
+    (make-directory directory t)
+    (let ((temp (make-temp-file (expand-file-name ".course" directory))))
+      (with-temp-file temp (insert (horizon-course-text course)))
+      (rename-file temp file t))
+    (remhash file horizon--course-cache)
+    file))
+
+;;;; Reading
+
+(defun horizon--read-data (text)
+  "The Lisp data written in TEXT, or nil.  Nothing in it is run."
+  (ignore-errors (car (read-from-string text))))
+
+(defun horizon-course-parse (text &optional file)
+  "The course written as Org in TEXT; FILE is where it came from."
+  (let (course units unit lesson steps (case-fold-search t))
+    (cl-flet ((close-lesson ()
+                (when lesson
+                  (setq lesson (plist-put lesson :steps (nreverse steps)) steps nil)
+                  (setq unit (plist-put unit :lessons (append (plist-get unit :lessons) (list lesson)))
+                        lesson nil)))
+              (close-unit ()
+                (when unit (push unit units) (setq unit nil))))
+      (with-temp-buffer
+        (insert text)
+        (goto-char (point-min))
+        (while (not (eobp))
+          (cond
+           ((looking-at "^#\\+\\([a-z]+\\):[ \t]*\\(.*\\)$")
+            (let ((key (intern (concat ":" (downcase (match-string 1))))) (value (match-string 2)))
+              (when (and (memq key '(:title :id :topic :summary :created :origin :tutor)) (null unit))
+                (setq course (plist-put course key value)))))
+           ((looking-at "^#\\+begin_src lisp-data")
+            (let* ((start (line-beginning-position 2))
+                   (end (and (re-search-forward "^#\\+end_src" nil t) (line-beginning-position)))
+                   (data (and end (horizon--read-data (buffer-substring start end)))))
+              (cond ((null data))
+                    (lesson (push data steps))
+                    ((null unit)
+                     (cl-loop for (key value) on data by #'cddr
+                              do (setq course (plist-put course key value)))))))
+           ((and lesson (looking-at "^#\\+begin_src emacs-lisp"))
+            (let* ((start (line-beginning-position 2))
+                   (end (and (re-search-forward "^#\\+end_src" nil t) (line-beginning-position))))
+              (when end
+                (setq lesson (plist-put lesson :lisp (string-trim (buffer-substring start end)))))))
+           ((looking-at "^\\* +\\(.*\\)$")
+            (close-lesson) (close-unit)
+            (setq unit (list :title (match-string 1))))
+           ((looking-at "^\\*\\* +\\(.*\\)$")
+            (close-lesson)
+            (unless unit (setq unit (list :title "Unit")))
+            (setq lesson (list :title (match-string 1))))
+           ((and lesson (null steps) (looking-at "^:\\([A-Z]+\\):[ \t]*\\(.*\\)$"))
+            (pcase (match-string 1)
+              ("ID" (setq lesson (plist-put lesson :id (match-string 2))))
+              ("OBJECTIVE" (setq lesson (plist-put lesson :objective (match-string 2))))
+              ("IDEA" (setq lesson (plist-put lesson :idea (match-string 2))))
+              ("SCHEME" (setq lesson (plist-put lesson :scheme (match-string 2))))
+              ("CONCEPTS" (setq lesson (plist-put lesson :concepts (split-string (match-string 2) " " t))))))
+           ((and unit (null lesson) (not (plist-get unit :lessons))
+                 (looking-at "^[^*#:\n].*$"))
+            (setq unit (plist-put unit :summary
+                                  (string-trim (concat (plist-get unit :summary) " " (match-string 0)))))))
+          (forward-line 1)))
+      (close-lesson) (close-unit))
+    (setq units (nreverse units))
+    ;; Every lesson has a name of its own.
+    (let ((n 0) seen)
+      (dolist (unit units)
+        (dolist (lesson (plist-get unit :lessons))
+          (cl-incf n)
+          (when (or (null (plist-get lesson :id)) (member (plist-get lesson :id) seen))
+            (plist-put lesson :id (format "lesson-%d" n)))
+          (push (plist-get lesson :id) seen))))
+    (setq course (plist-put course :units units))
+    (unless (plist-get course :id)
+      (setq course (plist-put course :id (horizon-slug (or (and file (file-name-base file))
+                                                           (plist-get course :title))))))
+    (unless (plist-get course :title) (setq course (plist-put course :title (plist-get course :id))))
+    (if file (plist-put course :file file) course)))
+
+(defun horizon-course-read (file)
+  "The course in FILE, read again only when the file changed."
+  (let* ((file (expand-file-name file))
+         (modified (file-attribute-modification-time (file-attributes file)))
+         (cached (gethash file horizon--course-cache)))
+    (if (and cached (equal (car cached) modified)) (cdr cached)
+      (let ((course (with-temp-buffer
+                      (insert-file-contents file)
+                      (horizon-course-parse (buffer-string) file))))
+        (puthash file (cons modified course) horizon--course-cache)
+        course))))
+
+(defun horizon-course-files ()
+  "The files of the learner's courses, newest first."
+  (when (file-directory-p horizon-directory)
+    (sort (directory-files horizon-directory t "\\`[^.].*\\.org\\'")
+          (lambda (a b) (time-less-p (file-attribute-modification-time (file-attributes b))
+                                     (file-attribute-modification-time (file-attributes a)))))))
+
+(defun horizon-courses ()
+  "The learner's courses, newest first."
+  (delq nil (mapcar (lambda (file) (ignore-errors (horizon-course-read file))) (horizon-course-files))))
+
+(defun horizon-course (id)
+  "The course with ID, or nil."
+  (cl-find id (horizon-courses) :key (lambda (course) (plist-get course :id)) :test #'equal))
+
+(defun horizon-course-fresh-id (title)
+  "A name for a new course titled TITLE that no course has yet."
+  (let* ((base (horizon-slug title)) (id base) (n 1))
+    (while (file-exists-p (expand-file-name (concat id ".org") horizon-directory))
+      (setq id (format "%s-%d" base (cl-incf n))))
+    id))
+
+;;;; What is wrong with a course
+
+(defun horizon-lesson-prepare (lesson)
+  "Run the Emacs Lisp LESSON brings along, which may define parts of its own.
+What went wrong, as a sentence, or nil."
+  (when-let* ((lisp (plist-get lesson :lisp))
+              ((not (string-blank-p lisp))))
+    (if (not horizon-ui-allow-lisp) "The lesson brings Emacs Lisp, which is switched off."
+      (condition-case err
+          (with-temp-buffer
+            (insert lisp)
+            (goto-char (point-min))
+            (let (form)
+              (while (setq form (ignore-error end-of-file (read (current-buffer))))
+                (eval form t)))
+            nil)
+        (error (format "The lesson's Emacs Lisp fails: %s" (error-message-string err)))))))
+
+(defun horizon-lesson-problems (lesson)
+  "What is wrong with the steps of LESSON: a list of sentences.
+The parts are checked, and what makes a lesson teach: exercises, early,
+with feedback for every wrong option."
+  (let* ((steps (plist-get lesson :steps)) (n 0)
+         (problems (delq nil (list (horizon-lesson-prepare lesson))))
+         (exercise-steps 0) first-exercise)
+    (dolist (step steps)
+      (cl-incf n)
+      (pcase-let ((`(,tree . ,wrong) (horizon-ui-check (copy-tree step))))
+        (if (null tree) (push (format "Step %d: its root is no part there is." n) problems)
+          (dolist (problem wrong)
+            (push (format "Step %d, %s: %s." n (car problem) (cdr problem)) problems))
+          ;; Drawn once, so what fails only when drawn is found now.
+          (let ((horizon-ui-draw-errors nil))
+            (ignore-errors
+              (horizon-ui-draw tree (list :width 80 :frontend 'terminal :state #'ignore
+                                          :spots (list nil))))
+            (dolist (failure horizon-ui-draw-errors)
+              (push (format "Step %d, drawing %s." n failure) problems)))
+          (let (has)
+            (horizon-ui-walk
+             tree
+             (lambda (node)
+               (when (eq 'exercise (plist-get (horizon-ui-part (horizon-ui-type node)) :group))
+                 (setq has t)
+                 (when (eq (horizon-ui-type node) 'pick)
+                   (let ((options (horizon-ui-prop node :options)))
+                     (unless (cl-some (lambda (o) (plist-get o :right)) options)
+                       (push (format "Step %d: a pick has no right option." n) problems))
+                     (when (cl-some (lambda (o) (and (not (plist-get o :right)) (not (plist-get o :why))))
+                                    options)
+                       (push (format "Step %d: a wrong option of a pick has no `why'." n) problems)))))))
+            (when has
+              (cl-incf exercise-steps)
+              (unless first-exercise (setq first-exercise n)))))))
+    (cond ((null steps) (push "The lesson has no steps." problems))
+          ((= exercise-steps 0) (push "No step has an exercise: the learner only reads." problems))
+          (t (when (> first-exercise 3)
+               (push (format "The first exercise comes only in step %d; it belongs in step 2 or 3."
+                             first-exercise)
+                     problems))
+             (when (< (* 2 exercise-steps) (length steps))
+               (push (format "Only %d of %d steps have an exercise; more than half should."
+                             exercise-steps (length steps))
+                     problems))))
+    (nreverse problems)))
+
+(defun horizon-lesson-shape (lesson)
+  "The shape of LESSON: per step, the kinds of parts in it that matter.
+Two lessons of the same shape feel the same whatever they are about."
+  (mapcar (lambda (step)
+            (let (types)
+              (horizon-ui-walk step (lambda (node)
+                                      (unless (memq (horizon-ui-type node) '(stack row columns text heading))
+                                        (push (horizon-ui-type node) types))))
+              (or (nreverse types) '(text))))
+          (plist-get lesson :steps)))
+
+(defun horizon-shape-distance (a b)
+  "How different the shapes A and B are, from 0 (the same) to 1.
+Counted in steps that must change to get from one to the other."
+  (let* ((la (length a)) (lb (length b))
+         (row (number-sequence 0 lb)))
+    (cl-loop for x in a for i from 1
+             do (let ((previous row) (current (list i)))
+                  (cl-loop for y in b for j from 1
+                           do (push (min (1+ (car current)) (1+ (nth j previous))
+                                         (+ (nth (1- j) previous) (if (equal x y) 0 1)))
+                                    current))
+                  (setq row (nreverse current))))
+    (if (= 0 (max la lb)) 0.0 (/ (float (car (last row))) (max la lb)))))
+
+(provide 'horizon-course)
+;;; horizon-course.el ends here

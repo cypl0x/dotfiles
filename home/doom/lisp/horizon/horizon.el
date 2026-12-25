@@ -1,0 +1,361 @@
+;;; horizon.el --- Learn anything, in lessons composed for you -*- lexical-binding: t; -*-
+
+;; Author: Wolfhard Prell
+;; Keywords: education, tools
+;; Package-Requires: ((emacs "29.1"))
+
+;;; Commentary:
+
+;; Horizon makes courses for one learner.  You say what you want to learn;
+;; it asks what it must know and tests where you stand; a model plans the
+;; course and composes every lesson as interactive screens from a library
+;; of parts (`horizon-ui'), each lesson in the shape its content calls for.
+;; Once made, a course is a file and needs no connection.  What you
+;; answered comes back for review when you are about to forget it.
+;;
+;; M-x horizon is the way in.  Everything shown is made of the same parts,
+;; so everything is reached the same way: mouse, TAB and RET, the line at
+;; the top, `m' and `?' for menus.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'horizon-session)
+(require 'horizon-author)
+
+(declare-function evil-make-overriding-map "ext:evil-core")
+(declare-function evil-set-initial-state "ext:evil-core")
+(declare-function horizon-map "horizon-views")
+(declare-function horizon-timeline "horizon-views")
+(declare-function horizon-analytics "horizon-views")
+(declare-function horizon-gallery "horizon-views")
+(declare-function horizon-settings "horizon-views")
+
+(defconst horizon-home-buffer "*horizon-home*")
+
+(defvar horizon--busy nil
+  "What is being made right now: an alist of a course's id to a sentence.")
+
+;;;; The home view
+
+(defun horizon--lesson-node (course lesson)
+  (let* ((done (horizon-lesson-done-p course lesson))
+         (ready (horizon-lesson-ready-p lesson)))
+    `(:type button
+      :props (:label ,(concat (cond (done "✓ ") (ready "▸ ") (t "… ")) (plist-get lesson :title))
+              :tone ,(cond (done 'good) (ready 'plain) (t 'question))
+              :action (emit lesson ,(plist-get course :id) ,(plist-get lesson :id))
+              :info ,(concat (or (plist-get lesson :objective) "")
+                             (cond (done "  (done; once more)") (ready "")
+                                   (t "  (not composed yet: it is made when you open it)")))))))
+
+(defun horizon--course-node (course)
+  (pcase-let* ((`(,done . ,all) (horizon-course-progress course))
+               (next (horizon-course-next-lesson course))
+               (id (plist-get course :id))
+               (busy (cdr (assoc id horizon--busy))))
+    `(:type card :id ,(concat "course-" id)
+      :props (:title ,(plist-get course :title))
+      :children
+      (,@(when (plist-get course :summary)
+           `((:type text :props (:tone dim :text ,(plist-get course :summary)))))
+       (:type progress :props (:label ,(format "%d of %d lessons" done all) :value ,done :max ,(max 1 all)))
+       ,@(when busy `((:type text :props (:tone accent :text ,busy))))
+       (:type row :children
+        (,@(when next
+             `((:type button :props (:label ,(format "%s: %s" (if (> done 0) "Go on" "Start") (plist-get next :title))
+                                     :tone good :action (emit lesson ,id ,(plist-get next :id))))))
+         (:type button :props (:label "Open the file" :action (emit file ,id)
+                               :info "The course is an Org file you can read and change"))))
+       (:type fold :id ,(concat "lessons-" id) :props (:label "All lessons")
+        :children
+        ,(cl-loop for unit in (plist-get course :units)
+                  append (cons `(:type heading :props (:level 2 :text ,(plist-get unit :title)))
+                               (mapcar (lambda (lesson) (horizon--lesson-node course lesson))
+                                       (plist-get unit :lessons)))))))))
+
+(defun horizon--home-tree ()
+  (let* ((courses (horizon-courses))
+         (due (length (horizon-memories-due)))
+         (xp (or (plist-get (horizon-state) :xp) 0))
+         (level (horizon-level xp))
+         (todo (plist-get (horizon-state) :todo)))
+    `(:type stack :props (:gap 1)
+      :children
+      ((:type heading :props (:text "Horizon"))
+       (:type row :children
+        ((:type stat :props (:label "Due for review" :value ,due
+                             :note ,(if (> due 0) "r starts the review" "nothing to repeat now")))
+         ,@(unless (eq horizon-gamification 'off)
+             `((:type stat :props (:label "Level" :value ,(car level)
+                                   :note ,(format "%d of %d points to the next" (nth 1 level) (nth 2 level))))))
+         ,@(when (eq horizon-gamification 'full)
+             `((:type stat :props (:label "Days in a row" :value ,(horizon-streak (horizon-active-days))))))))
+       (:type row :children
+        ((:type button :props (:label "New course" :tone good :action (emit new)
+                               :info "Say what you want to learn; a course is made for you"))
+         ,@(when (> due 0)
+             `((:type button :props (:label ,(format "Review (%d)" due) :action (emit review)))))
+         (:type button :props (:label "Map of concepts" :action (emit map)
+                               :info "What you know, what is due, what could come next"))
+         (:type button :props (:label "Timeline" :action (emit timeline)))
+         (:type button :props (:label "Analytics" :action (emit analytics)))
+         (:type button :props (:label "Parts" :action (emit gallery)
+                               :info "Every part lessons are composed from, to try out"))
+         (:type button :props (:label "Settings" :action (emit settings)))))
+       ,@(if courses (mapcar #'horizon--course-node courses)
+           `((:type callout
+              :props (:tone tip :title "No course yet"
+                      :text "Press *n* and say what you want to learn: a topic, a skill, a question. Horizon asks what it needs to know, finds out where you stand, and composes a course for you."))))
+       ,@(when todo
+           `((:type heading :props (:level 2 :text "Wanted to learn"))
+             ,@(mapcar (lambda (topic)
+                         `(:type button :props (:label ,(concat "＋ " topic) :action (emit new ,topic))))
+                       todo)))))))
+
+(defun horizon--home-bar ()
+  (list (list "n" "new course" #'horizon-new-course "say what you want to learn")
+        (list "r" "review" #'horizon-session-review "repeat what is due")
+        (list "q" "leave" #'quit-window)))
+
+(defun horizon--home-emit (name &rest arguments)
+  (pcase name
+    ('new (horizon-new-course (car arguments)))
+    ('review (horizon-session-review))
+    ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
+    ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))
+    ('map (require 'horizon-views) (horizon-map))
+    ('timeline (require 'horizon-views) (horizon-timeline))
+    ('analytics (require 'horizon-views) (horizon-analytics))
+    ('gallery (require 'horizon-views) (horizon-gallery))
+    ('settings (require 'horizon-views) (horizon-settings))))
+
+(defvar horizon-home-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map horizon-ui-view-mode-map)
+    (define-key map (kbd "n") #'horizon-new-course)
+    (define-key map (kbd "r") #'horizon-session-review)
+    map)
+  "Keys of Horizon's home view.")
+
+(define-derived-mode horizon-home-mode horizon-ui-view-mode "Horizon"
+  "Horizon's home view.
+\\{horizon-home-mode-map}")
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'horizon-home-mode 'normal)
+  (evil-make-overriding-map horizon-home-mode-map 'normal))
+
+(defun horizon--show (tree &optional host)
+  "Show TREE in the home buffer with HOST."
+  (let ((buffer (get-buffer-create horizon-home-buffer)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'horizon-home-mode) (horizon-home-mode))
+      (setq horizon-ui-host (or host (list :emit #'horizon--home-emit :bar #'horizon--home-bar)))
+      (pop-to-buffer-same-window buffer)
+      (horizon-ui-set-tree tree))
+    buffer))
+
+(defvar horizon--home-shown nil "Non-nil while the home buffer shows the home view itself.")
+
+;;;###autoload
+(defun horizon ()
+  "Show Horizon: your courses, what is due, and the way to a new course."
+  (interactive)
+  (let ((buffer (get-buffer horizon-home-buffer)) focus)
+    (when buffer (with-current-buffer buffer (setq focus (and horizon--home-shown horizon-ui--focus))))
+    (horizon--show (horizon--home-tree))
+    (with-current-buffer horizon-home-buffer
+      (setq-local horizon--home-shown t)
+      (when focus (setq horizon-ui--focus focus) (horizon-ui-render)))))
+
+(defun horizon--refresh-home (&rest _)
+  "Draw the home view again if it is on screen."
+  (when-let* ((buffer (get-buffer horizon-home-buffer))
+              ((get-buffer-window buffer))
+              ((buffer-local-value 'horizon--home-shown buffer)))
+    (with-current-buffer buffer
+      (let ((focus horizon-ui--focus) (values horizon-ui--values))
+        (horizon-ui-set-tree (horizon--home-tree))
+        (setq horizon-ui--values values horizon-ui--focus focus)
+        (horizon-ui-render)))))
+
+(setq horizon-home-function #'horizon)
+
+;;;; Opening a lesson
+
+(defun horizon--busy (course words)
+  "Note that WORDS is what happens to COURSE now; nil: nothing any more."
+  (setf (alist-get (plist-get course :id) horizon--busy nil 'remove #'equal) words)
+  (horizon--refresh-home))
+
+(add-hook 'horizon-author-progress-functions
+          (lambda (course words)
+            (horizon--busy course (unless (string-match-p "\\`\\(Every\\|Stopped\\)" words) words))
+            (let ((message-log-max nil)) (message "Horizon: %s" words))))
+
+(defun horizon--waiting-tree (title words)
+  `(:type stack :children
+    ((:type heading :props (:text ,title))
+     (:type callout :props (:tone note :title "One moment" :text ,words)))))
+
+(defun horizon-open-lesson (course id)
+  "Work through the lesson ID of COURSE; it is composed first if it has to be."
+  (let ((lesson (horizon-course-lesson course id)))
+    (cond ((null lesson) (user-error "No such lesson"))
+          ((horizon-lesson-ready-p lesson)
+           (horizon-lesson-prepare lesson)
+           (horizon-session-start course lesson))
+          (t (horizon--show (horizon--waiting-tree
+                             (plist-get lesson :title)
+                             "This lesson is being composed for you. That takes a minute or two; it opens by itself."))
+             (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
+             (horizon-author-lesson
+              course lesson
+              (lambda (now why)
+                (cond ((null now) (horizon) (message "Horizon: the lesson could not be composed: %s" why))
+                      ((eq (window-buffer) (get-buffer horizon-home-buffer))
+                       (horizon-open-lesson now id))
+                      (t (message "Horizon: \"%s\" is ready" (plist-get lesson :title))))))))))
+
+(setq horizon-next-lesson-function
+      (lambda (course)
+        (let* ((course (horizon-course (plist-get course :id)))
+               (next (horizon-course-next-lesson course)))
+          (if next (horizon-open-lesson course (plist-get next :id)) (horizon)))))
+
+;;;; A new course
+
+(defvar-local horizon--intake nil "The intake shown in this buffer: a plist :request :topic :questions.")
+
+(defun horizon--intake-tree (intake)
+  (let ((questions (plist-get intake :questions)))
+    `(:type stack :props (:gap 1)
+      :children
+      ((:type heading :props (:text ,(format "A course on: %s" (plist-get intake :topic))))
+       (:type text :props (:tone dim :text "A few questions first, so that the course fits you. The ones on the subject itself are there to find out where to begin: \"I don't know\" is a good answer."))
+       ,@(cl-loop
+          for question in questions
+          collect
+          (let ((id (plist-get question :id))
+                (options (mapcar (lambda (option) (plist-get option :text)) (plist-get question :options))))
+            (if (eq (plist-get question :kind) 'probe)
+                `(:type choice :id ,id
+                  :props (:label ,(plist-get question :question)
+                          :options ,(append options '("I don't know")) :value ,(length options)))
+              `(:type stack :props (:gap 0)
+                :children
+                ((:type ,(if (plist-get question :many) 'checks 'choice) :id ,id
+                  :props (:label ,(plist-get question :question) :options ,options
+                          ,@(unless (plist-get question :many) '(:value 0))))
+                 ,@(when (plist-get question :why)
+                     `((:type text :props (:tone dim :text ,(plist-get question :why)))))
+                 (:type field :id ,(concat id "/own")
+                  :props (:label "Or in your own words" :placeholder "optional")))))))
+       (:type choice :id "horizon-scope"
+        :props (:label "How far should it go?"
+                :options ,(mapcar (lambda (scope) (format "%s: about %d lessons, %s"
+                                                          (capitalize (symbol-name (car scope)))
+                                                          (nth 2 scope) (nth 3 scope)))
+                                  horizon-scopes)
+                :value 1))
+       (:type field :id "horizon-wishes"
+        :props (:label "Anything about how the lessons should be?"
+                :placeholder "optional: more code, no multiple choice, lots of pictures, …"))
+       (:type button :props (:label "Make my course" :tone good :action (emit make)))))))
+
+(defun horizon--intake-answers ()
+  "What the learner answered in the intake shown: an alist for the author."
+  (cl-loop for question in (plist-get horizon--intake :questions)
+           collect
+           (let* ((id (plist-get question :id)) (held (horizon-ui-held id))
+                  (options (plist-get question :options))
+                  (own (horizon-ui-held (concat id "/own"))))
+             (cons id
+                   (cond ((eq (plist-get question :kind) 'probe)
+                          (and (integerp held) (< held (length options)) held))
+                         ((and (stringp own) (not (string-blank-p own))) own)
+                         ((listp held) (mapcar (lambda (n) (plist-get (nth n options) :text)) held))
+                         ((integerp held) (plist-get (nth held options) :text)))))))
+
+(defun horizon--make-course ()
+  "Plan the course from the intake shown, then compose its lessons."
+  (let* ((intake horizon--intake)
+         (request (plist-get intake :request))
+         (answers (horizon-author-answers-text (plist-get intake :questions) (horizon--intake-answers)))
+         (scope (car (nth (or (horizon-ui-held "horizon-scope") 1) horizon-scopes)))
+         (wishes (horizon-ui-held "horizon-wishes")))
+    (puthash (plist-get intake :topic) answers (plist-get (horizon-state) :profile))
+    (horizon-save)
+    (horizon--show (horizon--waiting-tree (plist-get intake :topic)
+                                          "Your course is being planned. The first lesson follows right after; the rest are composed while you learn."))
+    (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
+    (horizon-author-outline
+     request answers scope wishes
+     (lambda (course why)
+       (if (null course)
+           (progn (horizon) (message "Horizon: the course could not be planned: %s" why))
+         (setq horizon--busy (cons (cons (plist-get course :id) "Composing the lessons…") horizon--busy))
+         (when (eq (window-buffer) (get-buffer horizon-home-buffer)) (horizon))
+         (horizon-author-rest course))))))
+
+;;;###autoload
+(defun horizon-new-course (&optional request)
+  "Have a course made on REQUEST: what you want to learn, in your words."
+  (interactive)
+  (let* ((request (or request (read-string "What do you want to learn? ")))
+         (known (let (lines)
+                  (maphash (lambda (topic answers) (push (format "On \"%s\":\n%s" topic answers) lines))
+                           (plist-get (horizon-state) :profile))
+                  (string-join (seq-take lines 3) "\n\n"))))
+    (when (string-blank-p request) (user-error "Nothing to learn"))
+    (horizon--show (horizon--waiting-tree request "Thinking about what to ask you…"))
+    (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
+    (horizon-author-intake
+     request known
+     (lambda (intake why)
+       (if (null intake)
+           (progn (horizon) (message "Horizon: no questions came back: %s" why))
+         (let ((intake (plist-put intake :request request)))
+           (with-current-buffer (get-buffer-create horizon-home-buffer)
+             (let ((shown (eq (window-buffer) (current-buffer))))
+               (save-selected-window
+                 (unless shown (message "Horizon: the questions for \"%s\" are ready (M-x horizon-resume-intake)" request))
+                 (when shown
+                   (horizon--show (horizon--intake-tree intake)
+                                  (list :emit (lambda (name &rest _)
+                                                (when (eq name 'make) (horizon--make-course)))
+                                        :bar (lambda () (list (list "q" "leave" #'horizon)))))
+                   (setq-local horizon--home-shown nil)))
+               (setq-local horizon--intake intake)))))))))
+
+(defun horizon-resume-intake ()
+  "Show the questions of the course that was last asked for."
+  (interactive)
+  (let ((intake (and (get-buffer horizon-home-buffer)
+                     (buffer-local-value 'horizon--intake (get-buffer horizon-home-buffer)))))
+    (unless intake (user-error "No questions are waiting"))
+    (horizon--show (horizon--intake-tree intake)
+                   (list :emit (lambda (name &rest _) (when (eq name 'make) (horizon--make-course)))
+                         :bar (lambda () (list (list "q" "leave" #'horizon)))))
+    (with-current-buffer horizon-home-buffer
+      (setq-local horizon--home-shown nil horizon--intake intake))))
+
+;;;###autoload
+(defun horizon-review ()
+  "Repeat what is due."
+  (interactive)
+  (horizon-session-review))
+
+;;;###autoload
+(defun horizon-want (topic)
+  "Note TOPIC as something to learn later; it waits on the home view."
+  (interactive "sLearn later: ")
+  (let ((state (horizon-state)))
+    (setq horizon--state (plist-put state :todo (cl-adjoin topic (plist-get state :todo) :test #'equal)))
+    (horizon-save)
+    (message "Noted: %s" topic)))
+
+(provide 'horizon)
+;;; horizon.el ends here

@@ -1,0 +1,166 @@
+;;; horizon-session-test.el --- Tests for courses and sessions -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Run: emacs -Q --batch -l horizon-session-test.el -f ert-run-tests-batch-and-exit
+;; Everything in here is invented.
+
+;;; Code:
+
+(require 'ert)
+(add-to-list 'load-path (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))
+(require 'horizon-session)
+
+(defun horizon-test--course ()
+  "A small course about a garden."
+  (list :id "garden" :title "A garden" :topic "growing vegetables"
+        :summary "From seed to plate."
+        :concepts '((:id "sun" :name "Sun" :summary "Plants need light."))
+        :units
+        (list
+         (list :title "Light and water" :summary "What a plant needs."
+               :lessons
+               (list
+                (list :id "light" :title "Light" :objective "Choose the bed for a plant."
+                      :concepts '("sun") :scheme "Predict, then see."
+                      :steps
+                      (list
+                       '(:type stack :children
+                         ((:type text :props (:text "Plants turn light into sugar."))))
+                       '(:type stack :children
+                         ((:type pick :id "q1"
+                           :props (:prompt "Which bed for tomatoes?" :concept "sun"
+                                   :hints ("Think of noon.")
+                                   :options ((:text "South" :right t :why "Yes.")
+                                             (:text "North" :why "Too dark."))))))
+                       '(:type stack :children
+                         ((:type number :id "q2"
+                           :props (:prompt "Hours of sun a tomato wants?" :concept "sun"
+                                   :answer 8 :within 2))))))
+                (list :id "water" :title "Water" :objective "Decide when to water."
+                      :concepts '("water") :steps nil))))))
+
+(defmacro horizon-test--with-state (&rest body)
+  "Run BODY with the learner's state and courses in a fresh directory."
+  (declare (indent 0))
+  `(let* ((root (make-temp-file "horizon-test" t))
+          (horizon-state-directory (expand-file-name "state/" root))
+          (horizon-directory (expand-file-name "courses/" root))
+          (horizon--state nil)
+          (horizon--course-cache (make-hash-table :test #'equal))
+          (horizon-home-function #'ignore))
+     (unwind-protect (progn ,@body)
+       (when (get-buffer "*horizon*")
+         (with-current-buffer "*horizon*" (horizon-session--cancel-timer))
+         (kill-buffer "*horizon*"))
+       (delete-directory root t))))
+
+(ert-deftest horizon/course-file-there-and-back ()
+  (horizon-test--with-state
+    (let* ((course (horizon-test--course))
+           (file (horizon-course-write course))
+           (read (horizon-course-read file)))
+      (should (equal "A garden" (plist-get read :title)))
+      (should (equal "growing vegetables" (plist-get read :topic)))
+      (should (equal (plist-get course :concepts) (plist-get read :concepts)))
+      (should (equal (mapcar (lambda (l) (plist-get l :id)) (horizon-course-lessons read)) '("light" "water")))
+      (let ((lesson (horizon-course-lesson read "light")))
+        (should (equal "Choose the bed for a plant." (plist-get lesson :objective)))
+        (should (equal '("sun") (plist-get lesson :concepts)))
+        (should (equal (plist-get (horizon-course-lesson course "light") :steps) (plist-get lesson :steps))))
+      (should (equal "Light and water" (plist-get (car (plist-get read :units)) :title)))
+      (should (equal "What a plant needs." (plist-get (car (plist-get read :units)) :summary)))
+      ;; It reads as Org: headings for units, lessons and steps.
+      (with-temp-buffer
+        (insert-file-contents file)
+        (should (re-search-forward "^\\* Light and water$" nil t))
+        (should (re-search-forward "^\\*\\* Light$" nil t))
+        (should (re-search-forward "^\\*\\*\\* Step 1$" nil t)))
+      (should (equal (list read) (horizon-courses))))))
+
+(ert-deftest horizon/lesson-problems-and-shape ()
+  (let* ((course (horizon-test--course))
+         (good (horizon-course-lesson course "light"))
+         (reading (list :steps '((:type text :props (:text "a")) (:type text :props (:text "b")))))
+         (broken (list :steps '((:type pick :props (:prompt "?" :options ((:text "a") (:text "b"))))
+                                (:type hologram)))))
+    (should-not (horizon-lesson-problems good))
+    (should (cl-some (lambda (p) (string-match-p "only reads" p)) (horizon-lesson-problems reading)))
+    (should (cl-some (lambda (p) (string-match-p "no right option" p)) (horizon-lesson-problems broken)))
+    (should (cl-some (lambda (p) (string-match-p "no part" p)) (horizon-lesson-problems broken)))
+    (should (equal '((text) (pick) (number)) (horizon-lesson-shape good)))
+    (should (= 0 (horizon-shape-distance '((pick) (plot slider)) '((pick) (plot slider)))))
+    (should (= 1 (horizon-shape-distance '((pick) (pick)) '((gaps) (order)))))
+    (should (= 0.5 (horizon-shape-distance '((pick) (pick)) '((pick) (order)))))))
+
+(ert-deftest horizon/session-through-a-lesson ()
+  (horizon-test--with-state
+    (let* ((course (horizon-test--course)) (lesson (horizon-course-lesson course "light")))
+      (horizon-course-write course)
+      (horizon-session-start course lesson)
+      (with-current-buffer "*horizon*"
+        (should (string-match-p "1 of 3" (buffer-string)))
+        (should (string-match-p "light into sugar" (buffer-string)))
+        (horizon-session-continue)
+        ;; A wrong answer: the step comes back later.
+        (should (string-match-p "Which bed" (buffer-string)))
+        (should-not (string-match-p "Continue" (buffer-string)))
+        (horizon-ui-run '(answer "q1" 1))
+        (horizon-session-continue)
+        (should (string-match-p "Too dark" (buffer-string)))
+        (should (string-match-p "Continue" (buffer-string)))
+        (should (equal '("horizon-continue") horizon-ui--focus))
+        (horizon-session-continue)
+        (should (string-match-p "Hours of sun" (buffer-string)))
+        (should (string-match-p "3 of 4" (buffer-string)))
+        (horizon-ui-hold "q2" 7)
+        (horizon-session-continue)
+        (horizon-session-continue)
+        (should (string-match-p "once more" (buffer-string)))
+        (horizon-ui-run '(answer "q1" 0))
+        (horizon-session-continue)
+        (horizon-session-continue)
+        (should (string-match-p "Done: Light" (buffer-string)))
+        (should (string-match-p "1 of 2" (buffer-string))))
+      ;; Only the first try counts: q1 was missed, q2 was right.
+      (should (horizon-lesson-done-p course lesson))
+      (let ((missed (horizon-memory "garden/light/2/q1")) (known (horizon-memory "garden/light/3/q2")))
+        (should (equal "sun" (plist-get missed :concept)))
+        (should (< (plist-get missed :due) (plist-get known :due))))
+      (should (equal '(1 . 2) (horizon-course-progress course)))
+      (should (= 3 (cl-count 'answer (horizon-log-events) :key (lambda (e) (plist-get e :what)))))
+      ;; What was missed is due again soon, and the review brings it.
+      (let* ((later (+ (float-time) 900))
+             (entries (cl-letf (((symbol-function 'float-time) (lambda (&rest _) later)))
+                        (horizon-session-review-entries))))
+        (should (= 1 (length entries)))
+        (should (eq 'pick (horizon-ui-type (plist-get (car entries) :tree))))))))
+
+(ert-deftest horizon/session-hint-comes-by-itself ()
+  (horizon-test--with-state
+    (let* ((course (horizon-test--course)) (lesson (horizon-course-lesson course "light"))
+           (horizon-hint-delays '(0.05)))
+      (horizon-session-start course lesson)
+      (with-current-buffer "*horizon*"
+        (horizon-session-continue)
+        (should-not (string-match-p "Think of noon" (buffer-string)))
+        (should (timerp (horizon-session--get :timer)))
+        ;; The timer shows the hint when the view is on screen.
+        (cl-letf (((symbol-function 'get-buffer-window) (lambda (&rest _) (selected-window))))
+          (sleep-for 0.15))
+        (should (string-match-p "Think of noon" (buffer-string)))))))
+
+(ert-deftest horizon/session-leave-and-come-back ()
+  (horizon-test--with-state
+    (let* ((course (horizon-test--course)) (lesson (horizon-course-lesson course "light")))
+      (horizon-session-start course lesson)
+      (with-current-buffer "*horizon*"
+        (horizon-session-continue)
+        (horizon-session-leave))
+      (horizon-session-start course lesson)
+      (with-current-buffer "*horizon*"
+        (should (string-match-p "2 of 3" (buffer-string)))
+        (should (string-match-p "Which bed" (buffer-string)))))))
+
+(provide 'horizon-session-test)
+;;; horizon-session-test.el ends here

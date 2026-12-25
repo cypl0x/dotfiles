@@ -342,6 +342,10 @@ Words around the JSON, and a fence of backquotes, are left out.  Signals
                          :object-type 'alist :array-type 'list
                          :null-object :null :false-object :false)))))
 
+(defun horizon-ui-from-json (json)
+  "The tree for JSON, an alist as `json-parse-string' gives it, not yet checked."
+  (horizon-ui--from-json (horizon-ui--unflatten json)))
+
 (defun horizon-ui--unflatten (json)
   "JSON as a nested tree when it is the flat form, else JSON itself.
 The flat form names every node and lets children be names:
