@@ -48,7 +48,7 @@
 - Where it is used: two to four use cases, each concrete (who does what with it, and what they gain), fitted to what the learner said they want it for.
 - What the course leads to: what they will be able to do at its end that they cannot do now, and the way there in a few stations.
 - Where it begins for them: a sentence or two that take up what they answered. What they know already is not taught again; say where the course starts instead.
-- At least one picture that carries the central idea of the subject, or its surprising side, better than words do. Bind it to a slider or a choice where something depends on something, so that there is a thing to try before the first lesson. Say in one sentence what to look at.
+- At least one picture that carries the central idea of the subject, or its surprising side, better than words do. Prefer an illustration to a dry diagram: a `scene` that shows the subject as a thing made of parts, each of which says under the mouse what it stands for, opens a course better than boxes and arrows. Bind it to a slider or a choice where something depends on something, so that there is a thing to try before the first lesson. Say in one sentence what to look at.
 - Two minutes of reading: 150 to 300 words in all texts together. One idea per text part, headings to find the way, a table for things side by side.")
     (brief short "Brief"
      "Half a minute: three sentences and nothing else."
@@ -93,11 +93,11 @@
     (handson visual "Something to play with"
      "One thing to try, bound to sliders; few words."
      :words (40 . 250) :figure t
-     :brief "Few words, one thing to try. Build one model of the central idea of the subject from a picture (plot, chart, drawing or graph) bound to two or three sliders or choices, with a text beside it that reacts to what is set (expressions, `when`). Say in one sentence what to try and in one what to watch for; put a question under it that they can answer by playing, without checking it. 60 to 150 words.")
+     :brief "Few words, one thing to try. Build one model of the central idea of the subject from a picture (plot, chart, drawing, scene or graph) bound to two or three sliders or choices, with a text beside it that reacts to what is set (expressions, `when`). Say in one sentence what to try and in one what to watch for; put a question under it that they can answer by playing, without checking it. 60 to 150 words.")
     (pictures visual "Mostly pictures"
      "Three or four pictures with a caption each."
      :words (40 . 260) :figure t
-     :brief "Three or four pictures of different kinds (of flow, graph, plot, chart, timeline, drawing), each with a caption of one or two sentences that says what to look at: what the subject is, how its central idea works, where it is used, where the course leads. No other running text.")
+     :brief "Three or four pictures of different kinds (of scene, flow, graph, plot, chart, timeline, drawing), each with a caption of one or two sentences that says what to look at: what the subject is, how its central idea works, where it is used, where the course leads. No other running text.")
     (numbers visual "In numbers"
      "The subject in six numbers and two charts."
      :words (60 . 300) :figure t

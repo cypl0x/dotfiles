@@ -903,7 +903,7 @@ What makes a lesson teach, whatever its shape:
 - The answer to an exercise is not readable on the same screen above it.
 - Every wrong option of a pick has a `why` that names the mistake behind choosing it, said to the learner. Options are alike in length and form. No \"all of the above\", no \"none of the above\", no joke options.
 - Every exercise names its `concept` (one of the lesson's), has one or two `hints` in stages (the first only nudges) and an `explain` that says why the right answer is right.
-- Texts are short: one idea per text part, at most about sixty words. Use a figure where a picture carries the idea better than words, a table for things side by side, code parts for code.
+- Texts are short: one idea per text part, at most about sixty words. Use a figure where a picture carries the idea better than words, a table for things side by side, code parts for code. Where the subject can be shown as a thing made of parts (a machine, a stack of layers, a path, a small landscape), show it as a `scene` whose parts the learner can touch, each with what it stands for, rather than as a plain diagram: an illustration makes curious, a diagram only sorts. The opening is the best place for one.
 - Bind figures to inputs with expressions wherever something depends on something: that is what a screen can do and a page cannot.
 - Use the `goal` exercise to make exercises of your own from any parts.
 - Five to nine steps. The last step looks back: the learner recalls or applies the whole of it once more.
