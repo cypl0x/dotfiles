@@ -1372,6 +1372,7 @@ again and left out, one that is wanted now is not asked for twice."
 
 (ert-deftest horizon/every-view-is-headed-by-its-icon ()
   (require 'horizon-usage)
+  (require 'horizon-points)
   (require 'horizon-shelf)
   (horizon-views-test--with
     ;; Horizon has an icon of its own, and every view one of the library.
@@ -1662,6 +1663,61 @@ again and left out, one that is wanted now is not asked for twice."
       (horizon-ui-run '(set "practice" "2026-03-10"))
       (should (string-search "Tue 10 Mar 2026 40 minutes · a long session"
                              (buffer-substring-no-properties (point-min) (point-max)))))))
+
+(ert-deftest horizon/points-are-told-day-by-day ()
+  "The points of each day, the rows of days and what follows come from the
+awards and the log alone."
+  (require 'horizon-points)
+  (horizon-views-test--with
+    (let ((horizon-day-starts 0)
+          (at (lambda (day hour)
+                (pcase-let ((`(,y ,m ,d) (mapcar #'string-to-number (split-string day "-"))))
+                  (float-time (encode-time 0 0 hour d m y))))))
+      ;; Three days in a row, a gap, then two up to yesterday (a Tuesday).
+      (dolist (day '("2026-03-02" "2026-03-03" "2026-03-04" "2026-03-09" "2026-03-10"))
+        (horizon-award (format "one@%s" day) 10)
+        (horizon-log :time (funcall at day 19) :what 'answer :credit 1)
+        (horizon-log :time (funcall at day 19) :what 'answer :credit 0))
+      (horizon-award "two@2026-03-10" 4)
+      (puthash "garden/first" (funcall at "2026-03-10" 20) (plist-get (horizon-state) :lessons))
+      (horizon-award "lesson:garden/first" 20)
+      (let ((report (horizon-points-report "2026-03-11")))
+        (should (= 74 (plist-get report :xp)))
+        (should (equal '("2026-03-10" 34 2 1) (car (last (plist-get report :days)))))
+        (should (= 2 (plist-get report :streak)))
+        (should (= 3 (plist-get report :longest)))
+        (should (equal '("2026-03-10" . 34) (plist-get report :best)))
+        ;; Mondays 20, Tuesdays 44, Wednesdays 10.
+        (should (equal '(20 44 10 0 0 0 0) (plist-get report :weekdays)))
+        (should (= 10 (nth 19 (plist-get report :hours))))
+        (should (= 12 (length (plist-get report :weeks))))
+        (should (= 44 (cdr (car (last (plist-get report :weeks))))))
+        ;; 26 points are missing; 74 in fourteen days are a little over 5 a day.
+        (should (= 5 (plist-get report :to-next)))
+        (should (seq-some (lambda (s) (string-search "2 days in a row" s)) (plist-get report :suggestions)))
+        (should (seq-some (lambda (s) (string-search "Tuesdays" s)) (plist-get report :suggestions)))
+        (should (seq-some (lambda (s) (string-search "19 o'clock" s)) (plist-get report :suggestions))))
+      ;; The view draws all of it without a problem.
+      (horizon-points)
+      (should-not problems)
+      (dolist (words '("Points and level" "To level 2" "Points, day by day" "Points by weekday"
+                       "The last days" "2026-03-10" "50 %"))
+        (should (string-search words (horizon-views-test--text))))
+      ;; At home the level is a place: a click leads here.
+      (let ((horizon-gamification 'minimal))
+        (should (equal '(emit points)
+                       (plist-get (plist-get (seq-find (lambda (node) (equal "Level" (plist-get (plist-get node :props) :label)))
+                                                       (plist-get (seq-find (lambda (node) (eq 'row (plist-get node :type)))
+                                                                            (plist-get (horizon--home-tree) :children))
+                                                                  :children))
+                                             :props)
+                                  :action))))
+      ;; Nothing done at all: a report all the same, with nothing to say.
+      (let ((horizon--state nil) (horizon-state-directory (expand-file-name "none/" root)))
+        (let ((report (horizon-points-report "2026-03-11")))
+          (should (= 0 (plist-get report :xp)))
+          (should-not (plist-get report :days))
+          (should-not (plist-get report :suggestions)))))))
 
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

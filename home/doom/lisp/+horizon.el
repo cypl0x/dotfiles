@@ -70,6 +70,7 @@
 (autoload 'horizon-itself "horizon-views" nil t)
 (autoload 'horizon-removed "horizon-views" nil t)
 (autoload 'horizon-notebook "horizon-views" nil t)
+(autoload 'horizon-points "horizon-points" nil t)
 (autoload 'horizon-remember "horizon-views" nil t)
 (autoload 'horizon-remove-course "horizon" nil t)
 (autoload 'horizon-restore-course "horizon" nil t)
@@ -208,6 +209,7 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "What is being made, in detail"  "P" #'horizon-progress
        :desc "What the model took, in depth"  "U" #'horizon-usage
        :desc "Horizon itself: what, where"    "?" #'horizon-itself
+       :desc "Points and level, closely"      "l" #'horizon-points
        :desc "What Horizon remembers of you"  "R" #'horizon-notebook
        :desc "Note something about you"       "N" #'horizon-remember
        :desc "Remove a course (it is kept)"   "x" #'horizon-remove-course
