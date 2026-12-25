@@ -8013,6 +8013,24 @@ neither is one that is too large."
       (let ((agent-shell-session-restore-verbosity 'last))
         (should (equal (+agent-replay--trim-a (list old new)) (list old new)))))))
 
+(ert-deftest test-agent/a-working-agent-is-not-killed-unasked ()
+  (test-agent--load)
+  (with-temp-buffer
+    (let ((busy t) (answer nil) (asked 0))
+      (cl-letf (((symbol-function 'shell-maker-busy) (lambda () busy))
+                ((symbol-function 'yes-or-no-p) (lambda (_) (setq asked (1+ asked)) answer)))
+        (should (+agent-confirm-kill-p)) ; another mode: not our business
+        (setq major-mode 'agent-shell-mode)
+        (should-not (+agent-confirm-kill-p))
+        (setq answer t)
+        (should (+agent-confirm-kill-p))
+        (setq busy nil answer nil)
+        (should (+agent-confirm-kill-p))
+        (should (= asked 2))
+        (should (+agent-not-in-layout-p (current-buffer)))
+        (setq major-mode 'fundamental-mode)
+        (should-not (+agent-not-in-layout-p (current-buffer)))))))
+
 ;; Special here too where agent-shell is not installed (CI).
 (defvar agent-shell--state)
 (ert-deftest test-agent-replay/an-older-part-goes-above ()

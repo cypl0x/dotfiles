@@ -647,6 +647,39 @@ A started shell lives until you kill its buffer."
       ("X" "Reindex transcripts" agent-recall-reindex)]])
 (define-obsolete-function-alias '+agent/transient #'+agent/menu "2026-12-24")
 
+;;;; A working agent isn't ended by accident ────────────────────────────────
+
+;; z x (kill this buffer), meant to stop one command, ended a session in the
+;; middle of its work (2026-12-25).  agent-shell asks only when prompts wait.
+
+(declare-function shell-maker-busy "ext:shell-maker" ())
+(defvar persp-filter-save-buffers-functions)
+
+(defun +agent-confirm-kill-p ()
+  "Whether this agent-shell buffer may go: asked while its agent works."
+  (or (not (derived-mode-p 'agent-shell-mode))
+      (not (ignore-errors (shell-maker-busy)))
+      (yes-or-no-p
+       (substitute-command-keys
+        "The agent is working; end its session?  (\\<agent-shell-mode-map>\\[agent-shell-interrupt] only interrupts) "))))
+
+(defun +agent-guard-buffer-h ()
+  "Ask before this buffer is killed while its agent works."
+  (add-hook 'kill-buffer-query-functions #'+agent-confirm-kill-p nil t))
+(add-hook 'agent-shell-mode-hook #'+agent-guard-buffer-h)
+
+;; Buffers open already.
+(dolist (buffer (buffer-list))
+  (with-current-buffer buffer
+    (when (derived-mode-p 'agent-shell-mode) (+agent-guard-buffer-h))))
+
+(defun +agent-not-in-layout-p (buffer)
+  "Whether BUFFER is an agent shell: a saved workspace leaves it out.
+Restored, it would be dead text without an agent; sessions are resumed."
+  (eq (buffer-local-value 'major-mode buffer) 'agent-shell-mode))
+(with-eval-after-load 'persp-mode
+  (add-hook 'persp-filter-save-buffers-functions #'+agent-not-in-layout-p))
+
 ;; familiar's lists have keys of their own (RET, t, g, …) that evil's normal
 ;; state hid: t was "find a character" in the list of MCP tools.
 (pcase-dolist (`(,file . ,map)
