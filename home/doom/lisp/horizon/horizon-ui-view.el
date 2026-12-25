@@ -359,7 +359,9 @@ For a part that has to bring the place into sight first.")
 (defun horizon-ui--focus-on (key)
   "Put the keyboard on the place KEY and say what it is."
   (let ((picture (or (plist-get (horizon-ui-focused) :spot)
-                     (plist-get (cddr (horizon-ui--place key)) :spot))))
+                     (plist-get (horizon-ui-focused) :lights)
+                     (plist-get (cddr (horizon-ui--place key)) :spot)
+                     (plist-get (cddr (horizon-ui--place key)) :lights))))
     (setq horizon-ui--focus key)
     (run-hook-with-args 'horizon-ui-focus-functions key)
     ;; A picture draws the mark itself.
@@ -494,7 +496,10 @@ in every buffer."
   (horizon-ui--in-window event
     (let* ((place (horizon-ui--place-at event))
            (spot (and (plist-get place :spot) place))
-           (key (and spot (horizon-ui--key spot))))
+           ;; Words other parts follow the mouse on are lit like a place in
+           ;; a picture: the view is drawn again when the mouse comes and goes.
+           (key (cond (spot (horizon-ui--key spot))
+                      ((plist-get place :lights) (horizon-ui--key place)))))
       (unless (equal key horizon-ui--hover)
         (setq horizon-ui--hover key)
         (horizon-ui-render))

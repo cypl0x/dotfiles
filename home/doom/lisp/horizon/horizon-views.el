@@ -54,6 +54,13 @@
   (interactive)
   (when horizon-views--current (funcall horizon-views--current)))
 
+(defconst horizon-views--states
+  '((learned good "learned") (due warning "due for review") (next note "can come next") (later plain "later"))
+  "A concept's state, its tone and its words.")
+
+(defvar horizon-views--map-hidden nil
+  "The states whose concepts the map leaves out, until Emacs ends.")
+
 (defun horizon-views--emit (name &rest arguments)
   (pcase name
     ('home (horizon))
@@ -61,6 +68,16 @@
     ('new (horizon-new-course (car arguments)))
     ('want (horizon-want (car arguments)) (message "Noted for later: %s" (car arguments)))
     ('suggest (horizon-views-suggest))
+    ('map-state (let ((state (car arguments)))
+                  (setq horizon-views--map-hidden
+                        (if (memq state horizon-views--map-hidden)
+                            (delq state horizon-views--map-hidden)
+                          (cons state horizon-views--map-hidden)))
+                  (horizon-map)))
+    ('map-only (setq horizon-views--map-hidden
+                     (remq (car arguments) (mapcar #'car horizon-views--states)))
+               (horizon-map))
+    ('map-all (setq horizon-views--map-hidden nil) (horizon-map))
     ('pref (horizon-set-pref (nth 0 arguments) (nth 1 arguments)) (horizon-save)
            (horizon-apply-prefs) (horizon-views-refresh))
     ('tutor (let ((words (read-string "How should the tutor be? (empty: as it is) "
@@ -130,9 +147,23 @@ is `learned', `due', `next' (what it builds on is there) or `later'."
                        'next 'later))))
     all))
 
-(defconst horizon-views--states
-  '((learned good "learned") (due warning "due for review") (next note "can come next") (later plain "later"))
-  "A concept's state, its tone and its words.")
+(defun horizon-views--state-badge (state concepts)
+  "The key to the map for STATE, an entry of `horizon-views--states'.
+It says how many of CONCEPTS are so; a click takes them off the map and
+puts them back, and the map follows the mouse on it."
+  (let* ((name (car state))
+         (mine (cl-remove-if-not (lambda (c) (eq (plist-get c :state) name)) concepts))
+         (off (and (memq name horizon-views--map-hidden) t))
+         (names (mapconcat (lambda (c) (plist-get c :name)) (cl-subseq mine 0 (min 6 (length mine))) ", ")))
+    `(:type badge :id ,(format "state-%s" name)
+      :props (:tone ,(nth 1 state) :off ,off
+              :text ,(format "%s: %d" (nth 2 state) (length mine))
+              :action (emit map-state ,name)
+              :info ,(cond ((null mine) "no concept is so")
+                           (off (format "not on the map now: %s%s" names (if (> (length mine) 6) ", …" "")))
+                           (t (format "%s%s" names (if (> (length mine) 6) ", …" ""))))
+              :menu (("Show only these" . (emit map-only ,name))
+                     ("Show all" . (emit map-all)))))))
 
 (defun horizon-views--concept-card (concept all)
   "The details of CONCEPT, shown while it is the one chosen on the map of ALL."
@@ -215,7 +246,9 @@ is `learned', `due', `next' (what it builds on is there) or `later'."
 (defun horizon-map ()
   "Show the concepts of all courses: learned, due, next, and what lies beyond."
   (interactive)
-  (let* ((concepts (horizon-views-concepts))
+  (let* ((every (horizon-views-concepts))
+         ;; What the key to the map has switched off is left out.
+         (concepts (cl-remove-if (lambda (c) (memq (plist-get c :state) horizon-views--map-hidden)) every))
          (first (or (cl-find 'due concepts :key (lambda (c) (plist-get c :state)))
                     (cl-find 'next concepts :key (lambda (c) (plist-get c :state)))
                     (car concepts)))
@@ -223,19 +256,36 @@ is `learned', `due', `next' (what it builds on is there) or `later'."
     (horizon-views--show
      "Map of concepts" #'horizon-map
      (append
-      (if (null concepts)
-          '((:type callout :props (:tone tip :title "No concepts yet"
-                                   :text "A course brings its concepts along. Make one from the home view.")))
+      (cond
+       ((null every)
+        '((:type callout :props (:tone tip :title "No concepts yet"
+                                 :text "A course brings its concepts along. Make one from the home view."))))
+       ((null concepts)
         `((:type row
-           :children ,(mapcar (lambda (state)
-                                `(:type badge
-                                  :props (:tone ,(nth 1 state)
-                                          :text ,(format "%s: %d" (nth 2 state)
-                                                         (cl-count (car state) concepts
-                                                                   :key (lambda (c) (plist-get c :state)))))))
+           :children ,(mapcar (lambda (state) (horizon-views--state-badge state every))
                               horizon-views--states))
-          (:type graph :id "map"
+          (:type callout :props (:tone note :title "Nothing on the map"
+                                 :text "Every kind of concept is switched off. A click on one of them above brings its concepts back."))
+          (:type button :props (:label "Show all" :tone good :action (emit map-all)))))
+       (t
+        `((:type row
+           :children ,(mapcar (lambda (state) (horizon-views--state-badge state every))
+                              horizon-views--states))
+          ;; Each choice of what is on it is a map of its own: it is laid
+          ;; out for what it shows and seen whole, not where the other was.
+          (:type graph
+           :id ,(concat "map" (mapconcat (lambda (state)
+                                           (if (memq (car state) horizon-views--map-hidden)
+                                               (format "-%s" (car state))
+                                             ""))
+                                         horizon-views--states ""))
            :props (:layout web :value ,(plist-get first :id)
+                   :spotlight ,(mapcar (lambda (state)
+                                         (list :part (format "state-%s" (car state))
+                                               :nodes (cl-loop for c in concepts
+                                                               when (eq (plist-get c :state) (car state))
+                                                               collect (plist-get c :id))))
+                                       horizon-views--states)
                    :nodes ,(mapcar (lambda (concept)
                                      (list :id (plist-get concept :id) :label (plist-get concept :name)
                                            :group (plist-get (plist-get concept :course) :title)
@@ -249,7 +299,7 @@ is `learned', `due', `next' (what it builds on is there) or `later'."
                                                     when (cl-find need concepts :key (lambda (c) (plist-get c :id))
                                                                   :test #'equal)
                                                     collect (list :from need :to (plist-get concept :id))))))
-          ,@(mapcar (lambda (concept) (horizon-views--concept-card concept concepts)) concepts)))
+          ,@(mapcar (lambda (concept) (horizon-views--concept-card concept every)) concepts))))
       `((:type heading :props (:level 2 :text "Beyond what you learn now"))
         ,@(if suggested
               (mapcar (lambda (entry)

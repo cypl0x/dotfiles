@@ -370,15 +370,28 @@ example, an insight.  One per screen at most, or none stands out."
                           (concat "  " (horizon-ui-markup does)))))))
 
 (horizon-ui-define badge
-    "A word or a number in a small coloured box: a state, a count."
+    "A word or a number in a small coloured box: a state, a count.  With an
+action it can be clicked: a key to a picture, say, that shows and hides
+what it names; a graph follows the mouse on it by its `spotlight'."
   :group text
   :props ((text string "The word." :required t :live t)
-          (tone (enum plain note tip warning good bad example insight question) "Its colour." :default note))
+          (tone (enum plain note tip warning good bad example insight question) "Its colour." :default note)
+          (action action "What a click does, if anything.")
+          (off boolean "Whether what it names is switched off: then it is hollow.")
+          (info string "Words for the echo area: what it names and what a click does.")
+          (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
   :draw (lambda (node context)
-          (list (propertize (format " %s " (horizon-ui-value node :text context ""))
-                            'face (list :inherit (or (horizon-ui-tone-face (horizon-ui-prop node :tone 'note))
-                                                     'default)
-                                        :inverse-video t)))))
+          (let* ((text (format " %s " (horizon-ui-value node :text context "")))
+                 (tone (or (horizon-ui-tone-face (horizon-ui-prop node :tone 'note)) 'default))
+                 (face (if (horizon-ui-prop node :off)
+                           (list :inherit tone :box '(:line-width (-1 . -1)))
+                         (list :inherit tone :inverse-video t))))
+            (list (if-let* ((action (horizon-ui-prop node :action)))
+                      (horizon-ui-live text node :act action :face face :lights t
+                                       :title (string-trim text) :info (horizon-ui-prop node :info)
+                                       :does (if (horizon-ui-prop node :off) "switch it on" "switch it off")
+                                       :menu (horizon-ui-prop node :menu))
+                    (propertize text 'face face))))))
 
 (defun horizon-ui--shares (wanted room)
   "Widths for columns that want WANTED columns each, in ROOM altogether.

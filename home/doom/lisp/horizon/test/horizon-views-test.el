@@ -64,6 +64,58 @@
       (should (string-match-p "builds on sun" text))
       (should (string-match-p "Suggest what to learn next" text)))))
 
+(ert-deftest horizon/map-key-shows-and-hides-what-it-names ()
+  "The counts over the map are its key: a click on one takes its concepts
+off the map and puts them back, and the map follows the mouse on it."
+  (horizon-views-test--with
+    (let ((horizon-views--map-hidden nil))
+      (cl-flet ((map () (let (found)
+                          (horizon-ui-walk (buffer-local-value 'horizon-ui--tree (get-buffer horizon-home-buffer))
+                                           (lambda (node) (when (eq (horizon-ui-type node) 'graph) (setq found node))))
+                          found))
+                (badge (id) (let (found)
+                              (horizon-ui-walk (buffer-local-value 'horizon-ui--tree (get-buffer horizon-home-buffer))
+                                               (lambda (node) (when (equal (horizon-ui-id node) id) (setq found node))))
+                              found))
+                (ids (graph) (mapcar (lambda (n) (plist-get n :id)) (horizon-ui-prop graph :nodes))))
+        (horizon-map)
+        (should-not problems)
+        (should (equal '("sun" "water") (sort (ids (map)) #'string<)))
+        ;; Each count can be clicked and says which concepts it means.
+        (let ((next (badge "state-next")))
+          (should (equal '(emit map-state next) (horizon-ui-prop next :action)))
+          (should (string-match-p "Sun" (horizon-ui-prop next :info)))
+          (should-not (horizon-ui-prop next :off)))
+        ;; The map knows which of its nodes each count means.
+        (should (equal '("sun") (plist-get (cl-find "state-next" (horizon-ui-prop (map) :spotlight)
+                                                    :key (lambda (e) (plist-get e :part)) :test #'equal)
+                                           :nodes)))
+        ;; The count is a place that lights others: the view is drawn again
+        ;; when the mouse comes to it, and the map lets the others fade.
+        (with-current-buffer horizon-home-buffer
+          (goto-char (point-min))
+          (search-forward "can come next")
+          (let ((place (get-text-property (point) 'horizon-ui-place)))
+            (should (equal "state-next" (plist-get place :node)))
+            (should (plist-get place :lights))
+            (should (equal "Show only these" (car (car (plist-get place :menu)))))))
+        ;; A click takes them off the map, the count stays and is hollow.
+        (with-current-buffer horizon-home-buffer (horizon-ui-run '(emit map-state later)))
+        (should (equal '(later) horizon-views--map-hidden))
+        (should (equal '("sun") (ids (map))))
+        (should (horizon-ui-prop (badge "state-later") :off))
+        (should (string-match-p "later: 1" (horizon-views-test--text)))
+        (should-not (equal (horizon-ui-id (map)) "map"))
+        ;; Only these, from its menu; then nothing is left when that goes too.
+        (with-current-buffer horizon-home-buffer (horizon-ui-run '(emit map-only later)))
+        (should (equal '("water") (ids (map))))
+        (with-current-buffer horizon-home-buffer (horizon-ui-run '(emit map-state later)))
+        (should-not (map))
+        (should (string-match-p "Nothing on the map" (horizon-views-test--text)))
+        (with-current-buffer horizon-home-buffer (horizon-ui-run '(emit map-all)))
+        (should (equal '("sun" "water") (sort (ids (map)) #'string<)))
+        (should-not problems)))))
+
 (ert-deftest horizon/mascot-only-when-wanted-and-of-ones-own ()
   (horizon-views-test--with
     ;; None unless wanted.

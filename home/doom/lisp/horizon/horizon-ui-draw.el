@@ -230,7 +230,9 @@ action name and its arguments), :sub (which sub-part of the node this is),
 (words for what a click does), :menu (more items for the right-click menu:
 a list of (LABEL . ACTION)), :keys (an alist of `left', `right', `up',
 `down' to actions), :digit (the digit key that acts on it), :text (what it
-says, for a question about it), :face, :plain (non-nil: no face of its own)."
+says, for a question about it), :face, :plain (non-nil: no face of its own),
+:lights (non-nil: other parts follow the mouse and the keyboard on it, so
+the view is drawn again when they come and go)."
   (let ((face (or (plist-get plist :face)
                   (and (not (plist-get plist :plain)) 'horizon-ui-live))))
     (apply #'propertize string

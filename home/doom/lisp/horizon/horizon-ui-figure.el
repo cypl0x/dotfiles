@@ -619,6 +619,9 @@ a text beside it can follow with [\"=\", [\"state\", ID], \"that-node\"]."
                   "layers: boxes left to right in order, for up to a dozen nodes; circle: around a ring, good for cycles; web: discs held together by their connections, for many nodes: one comes nearer with the wheel, moves it and pulls at nodes."
                   :default layers)
           (directed boolean "Whether the connections have arrows." :default t)
+          (spotlight (list (object (part string "The id of another part, a badge with an action say." :required t)
+                                   (nodes (list string) "The ids of the nodes that stand out." :required t)))
+                     "In the layout web: while the mouse or the keyboard is on that part, those nodes stand out and the others fade.")
           (value string "The id of the node chosen from the start."))
   :menu (lambda (node) (and (fboundp 'horizon-ui-web-menu) (horizon-ui-web-menu node)))
   :example (:type graph :props (:nodes ((:id "a" :label "source" :info "What you write.")
