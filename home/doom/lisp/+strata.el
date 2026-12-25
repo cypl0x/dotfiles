@@ -216,6 +216,7 @@ three times within a minute the rest stays out, and you are told."
        :desc "Versions of the project"        "p" #'strata-versions
        :desc "Sort all changes into commits"  "c" #'strata-commit
        :desc "Is the record right?"           "C" #'+strata/check
+       :desc "Figures: who wrote what"        "s" #'+strata/analytics
        :desc "Recording on/off"               "R" #'strata-record-mode
        :desc "Manual"                         "?" #'strata-info))
 

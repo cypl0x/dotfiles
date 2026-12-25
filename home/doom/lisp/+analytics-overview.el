@@ -61,7 +61,7 @@
 (defvar +overview-suggestions-shown 12 "How many suggestions the page lists.")
 (defvar +overview-suggestions-per-page 3 "How many of them may be of one page.")
 
-(defvar +overview-work '((usage datapass vault prose familiar) (prompts session claude-md))
+(defvar +overview-work '((usage datapass vault prose familiar strata) (prompts session claude-md))
   "The pages each background Emacs works out, one Emacs a list.")
 
 ;;;; What is known
@@ -153,7 +153,7 @@ When a page could not be worked out, its last figures stay, with the error."
 
 (defconst +overview--settings
   '(user-emacs-directory doom-cache-dir doom-data-dir doom-user-dir org-directory org-roam-directory +org-graph-directory
-    +prose-analytics-vault +usage-idle-gap familiar-ledger-file familiar-agent-limits-file familiar-budget
+    +prose-analytics-vault +usage-idle-gap strata-directory strata-turn-pauses familiar-ledger-file familiar-agent-limits-file familiar-budget
     familiar-request-via familiar-task-via familiar-task-tiers familiar-models)
   "The variables whose values the background Emacsen are given.")
 

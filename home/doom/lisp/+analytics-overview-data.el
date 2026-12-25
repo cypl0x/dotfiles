@@ -365,6 +365,44 @@ size: a pass for a night comes between two readings of the large one."
           :suggestions (+vault-contained-suggestions data)
           :dismissed +vault-contained-dismissed-file)))
 
+(defvar strata-directory)
+(defvar strata-turn-pauses)
+(defvar +strata-analytics-pauses)
+(defvar +strata-analytics-dismissed-file)
+(declare-function +strata-analytics-read "+strata-analytics-data" (file days &optional under))
+(declare-function +strata-analytics-suggestions "+strata-analytics-data" (data))
+
+(defun +overview-data-strata ()
+  "Who wrote what, from strata's record of every edit."
+  (+overview-data--load "+strata-analytics-data")
+  (let ((file (expand-file-name "strata.sqlite" (if (boundp 'strata-directory) strata-directory "~/.local/state/strata/"))))
+    (if (not (file-readable-p file)) (list :note "no record yet")
+      (when (boundp 'strata-turn-pauses) (setq +strata-analytics-pauses strata-turn-pauses))
+      (let* ((now (+strata-analytics-read file +overview-data-days))
+             ;; Twice the days, for what was before.
+             (both (+strata-analytics-read file (* 2 +overview-data-days)))
+             (share (lambda (data kind field)
+                      (and (> (plist-get data field) 0)
+                           (/ (* 100.0 (cl-loop for (key . plist) in (plist-get data :authors)
+                                                when (eq (car key) kind) sum (plist-get plist field)))
+                              (plist-get data field)))))
+             ;; Nothing before the record began is no figure to compare with.
+             (older (and (plist-get both :since)
+                         (< (plist-get both :since) (* 1000 (+overview-data--ago +overview-data-days))))))
+        (list :figures
+              (delq nil
+                    (list (+overview-data-figure 'edits (plist-get now :edits) (+overview-data--number (plist-get now :edits))
+                                                 (format "edits in %d documents" (plist-get now :count))
+                                                 :before (and older (- (plist-get both :edits) (plist-get now :edits))) :floor 50)
+                          (when-let* ((agents (funcall share now 'agent :written)))
+                            (+overview-data-figure 'agents agents (format "%.0f %%" agents) "of the text is by agents" :points t))
+                          (when-let* ((unknown (funcall share now 'unknown :edits)))
+                            (+overview-data-figure 'unknown unknown (format "%.1f %%" unknown) "of the edits have no author"
+                                                   :points t :good 'down))))
+              :keep (list (list 'size "strata: record" "MB" (/ (round (/ (plist-get now :bytes) 1e5)) 10.0)))
+              :suggestions (+strata-analytics-suggestions now)
+              :dismissed (expand-file-name "strata-suggestions.eld" (or (bound-and-true-p doom-cache-dir) user-emacs-directory)))))))
+
 ;;;; The batch entry
 
 (defun +overview-data-record (id)

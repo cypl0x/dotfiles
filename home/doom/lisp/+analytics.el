@@ -4,8 +4,8 @@
 ;;
 ;; The analytics pages (how Emacs is used, mobile data, prompts, familiar's
 ;; requests, a CLAUDE.md) grew one by one, each with keys of its own.  Here
-;; they become one thing with ten pages, the first (0) being the overview of
-;; the others:
+;; they become one thing with eleven pages, the first (0) being the overview
+;; of the others:
 ;;
 ;;   - The same key means the same on every page:
 ;;
@@ -13,7 +13,7 @@
 ;;       s    scope (which data)          f    another file
 ;;       e    export                      a    ask an agent about the figures
 ;;       g r  refresh (g without evil)    q    close
-;;       0-9  the other pages             ?    every key of this page
+;;       0-9 -  the other pages           ?    every key of this page
 ;;
 ;;     A page that has no range says so; it does not do something else.
 ;;     What only one page can do has a capital or a key of its own there
@@ -29,8 +29,8 @@
 ;;   - A page has one name, +THING/analytics, as a menu is +THING/menu:
 ;;     +usage/analytics, +datapass/analytics, +prompt/analytics,
 ;;     +familiar/analytics, +claude-md/analytics, +perf/analytics,
-;;     +prose/analytics, +session/analytics, +vault/analytics and
-;;     +overview/analytics for all of them.  M-x analytics lists them
+;;     +prose/analytics, +session/analytics, +vault/analytics,
+;;     +strata/analytics and +overview/analytics for all of them.  M-x analytics lists them
 ;;     all, M-x usage analytics finds one.  By whichever way a page is
 ;;     opened (its name, a key 0-9, the menu, M-x +analytics/go), it
 ;;     behaves the same: in this window when you are on a page, and
@@ -170,6 +170,15 @@
      :more (("x" "Dismiss the suggestion" +analytics-suggest/dismiss "dismiss")
             ("U" "Bring back the dismissed" +analytics-suggest/undismiss)
             ("n" "Next suggestion" +analytics-suggest/next)
+            ("p" "Previous suggestion" +analytics-suggest/previous)))
+    (strata
+     :key "-" :name "Strata" :what "who wrote what, you or an agent, and what is left of it"
+     :command +strata/analytics :mode +strata-analytics-mode
+     :act +strata-analytics-open :range +strata-analytics-range :scope +strata-analytics-scope
+     :refresh +strata-analytics-refresh :tables +strata-analytics-tables
+     :more (("x" "Dismiss the suggestion" +analytics-suggest/dismiss "dismiss")
+            ("U" "Bring back the dismissed" +analytics-suggest/undismiss)
+            ("n" "Next suggestion" +analytics-suggest/next)
             ("p" "Previous suggestion" +analytics-suggest/previous))))
   "The analytics pages: (ID . PLIST).
 :key, :name, :what, :command (opens the page), :mode (its major mode), a
@@ -185,6 +194,7 @@ the line at the top, the others only in the menu."))
 Worked out while the file loads; later nothing says where it came from.")
 
 (autoload '+overview/analytics (expand-file-name "+analytics-overview" +analytics--directory) nil t)
+(autoload '+strata/analytics (expand-file-name "+strata-analytics" +analytics--directory) nil t)
 
 (defvar +analytics-last 'overview "The page looked at last (an id of `+analytics-pages').")
 

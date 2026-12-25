@@ -3337,7 +3337,7 @@ names the pages and the keys that work here."
       (should (string-match-p "Test has no scope"
                               (cadr (should-error (+analytics/scope) :type 'user-error))))
       (let ((line (substring-no-properties (+analytics--header))))
-        (should (string-match-p "0 Overview  1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  8 Session  9 Vault  T Test" line))
+        (should (string-match-p "0 Overview  1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  8 Session  9 Vault  - Strata  T Test" line))
         (should (string-match-p "│  \\? all keys · r range · e export · a ask · Z zap · q close" line))
         (should-not (string-match-p "scope" line)))
       ;; The page's own key is in its own map.
@@ -9210,3 +9210,231 @@ neither is one that is too large."
                (should (keymapp (+modeline--keymap "x" (funcall (plist-get plist :menu)) (lambda (_) (gensym)))))))
            +modeline--elements)
   (should (equal '(keymap "x") (+modeline--keymap "x" '(("Gone" no-such-command-here)) #'identity))))
+
+;;;; strata's analytics: who wrote what, from lengths and places alone
+
+(load (expand-file-name "+analytics" test-lisp-dir) nil t)
+(load (expand-file-name "+strata-analytics" test-lisp-dir) nil t)
+
+(defun test-strata-analytics--who ()
+  "Invented authors: a table of number and plist."
+  (let ((who (make-hash-table)))
+    (puthash 1 '(:author user) who)
+    (puthash 2 '(:author agent :model "model-a" :from "edit_file") who)
+    (puthash 3 '(:author unknown) who)
+    (puthash 4 '(:author agent :model "model-b") who)
+    who))
+
+(defun test-strata-analytics--names ()
+  "Invented documents: a table of number and (NAME . FILE)."
+  (let ((names (make-hash-table)))
+    (puthash 1 '("one.org" . "/tmp/invented/one.org") names)
+    (puthash 2 '("two.org" . "/tmp/invented/two.org") names)
+    names))
+
+(defmacro test-strata-analytics--with-record (&rest body)
+  "Run BODY with `file', an invented record of two documents."
+  (declare (indent 0))
+  `(let* ((dir (make-temp-file "test-strata-analytics" t)) (file (expand-file-name "strata.sqlite" dir))
+          (now (truncate (* 1000 (float-time)))) (db (sqlite-open file)))
+     (unwind-protect
+         (progn
+           (sqlite-execute db "CREATE TABLE step (doc, seq, time, kind, pos, del, ins, who, hash, ref)")
+           (sqlite-execute db "CREATE TABLE who (id, data)")
+           (sqlite-execute db "CREATE TABLE doc (id, name, file, mode, time)")
+           (sqlite-execute db "CREATE TABLE stat (time, data)")
+           (maphash (lambda (id plist) (sqlite-execute db "INSERT INTO who VALUES (?, ?)" (list id (prin1-to-string plist))))
+                    (test-strata-analytics--who))
+           (sqlite-execute db "INSERT INTO doc VALUES (1, 'one.org', '/tmp/invented/a/one.org', 'org-mode', 0)")
+           (sqlite-execute db "INSERT INTO doc VALUES (2, 'two.org', '/tmp/invented/b/two.org', 'org-mode', 0)")
+           (pcase-dolist (`(,doc ,seq ,ago ,kind ,pos ,del ,ins ,who)
+                          '((1 1 200000 "base" nil nil nil nil)
+                            (1 2 190000 "edit" 1 "" "0123456789" 1) ; ten of yours, two days ago
+                            (1 3 50 "edit" 1 "012" "abcdef" 2)      ; the agent writes over three of them
+                            (1 4 40 "edit" 1 "ab" "" 1)             ; and you over two of its
+                            (2 1 30 "edit" 1 "" "xyz" 3)))
+             (sqlite-execute db "INSERT INTO step VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)"
+                             (list doc seq (- now (* 1000 ago)) kind pos del ins who)))
+           (sqlite-execute db "INSERT INTO stat VALUES (?, ?)"
+                           (list (- now 1000) "(:worst 0.2 :stores ((sqlite 10 0.5) (files 10 0.1)) edit 4)"))
+           (sqlite-close db) (setq db nil)
+           ,@body)
+       (when db (sqlite-close db))
+       (delete-directory dir t))))
+
+(ert-deftest test-strata-analytics/an-edit-says-whose-text-went ()
+  "Pieces are cut where an edit falls, and what went is told by owner."
+  (let ((pieces (list 'head)))
+    (should-not (+strata-analytics-edit pieces 1 0 10 'a))
+    (should (equal '((a . 3)) (+strata-analytics-edit pieces 4 3 2 'b)))
+    (should (equal '(head (a . 3) (b . 2) (a . 4)) pieces))
+    ;; Across pieces, and into what was there before the record.
+    (should (equal '((before . 5) (a . 4) (b . 1)) (+strata-analytics-edit pieces 5 10 0 'c)))
+    (should (equal '(head (a . 3) (b . 1)) pieces))
+    ;; Beyond the end: what lies between was there before.
+    (should-not (+strata-analytics-edit pieces 8 0 1 'a))
+    (should (equal '(head (a . 3) (b . 1) (before . 3) (a . 1)) pieces))
+    ;; An author who writes on at the end of a piece makes it longer.
+    (should-not (+strata-analytics-edit pieces 9 0 2 'a))
+    (should (equal '(a . 3) (car (last pieces))))))
+
+(ert-deftest test-strata-analytics/what-was-written-is-followed ()
+  "Still there, removed by the author, written over by another: counted."
+  (let* ((rows '((1 1 1000 "edit" 1 0 10 1)      ; you: ten
+                 (1 2 2000 "edit" 1 3 6 2)       ; model-a: over three of yours, six of its own
+                 (1 3 3000 "edit" 1 2 0 1)       ; you: two of the agent's away
+                 (1 4 4000 "edit" 4 1 0 2)       ; the agent: one of its own away
+                 (2 1 5000 "edit" 1 0 4 3)))     ; nobody known, elsewhere
+         (data (+strata-analytics-count rows (test-strata-analytics--who) (test-strata-analytics--names) 0))
+         (of (lambda (key) (cdr (assoc key (plist-get data :authors))))))
+    (should (= 5 (plist-get data :edits)))
+    (should (= 20 (plist-get data :written)))
+    (should (= 6 (plist-get data :removed)))
+    (should (= 2 (plist-get data :count)))
+    (should (= 7 (plist-get (funcall of '(user . "you")) :kept)))
+    (should (= 3 (plist-get (funcall of '(user . "you")) :reworked)))
+    (should (= 3 (plist-get (funcall of '(agent . "model-a")) :kept)))
+    (should (= 2 (plist-get (funcall of '(agent . "model-a")) :reworked)))
+    (should (= 1 (plist-get (funcall of '(agent . "model-a")) :own)))
+    (should (= 4 (plist-get (funcall of '(unknown . "unknown")) :kept)))
+    (should (member '((agent . "model-a") (user . "you") 3) (plist-get data :matrix)))
+    (should (member '((user . "you") (agent . "model-a") 2) (plist-get data :matrix)))
+    (should (equal '("one.org" . "/tmp/invented/one.org") (car (car (plist-get data :documents)))))
+    (should (equal '("edit_file" agent 2) (car (plist-get data :commands))))
+    ;; Each author's text adds up.
+    (pcase-dolist (`(,_ . ,plist) (plist-get data :authors))
+      (should (= (plist-get plist :written)
+                 (+ (plist-get plist :kept) (plist-get plist :own) (plist-get plist :reworked)))))))
+
+(ert-deftest test-strata-analytics/before-the-range-is-played-not-counted ()
+  "An edit before the range puts text there that is nobody's of the range."
+  (let* ((rows '((1 1 1000 "edit" 1 0 10 1) (1 2 9000 "edit" 1 4 2 2)))
+         (data (+strata-analytics-count rows (test-strata-analytics--who) (test-strata-analytics--names) 5000)))
+    (should (= 1 (plist-get data :edits)))
+    (should (equal '((agent . "model-a")) (mapcar #'car (plist-get data :authors))))
+    (should-not (plist-get data :matrix))
+    (should (= 2 (plist-get (cdar (plist-get data :authors)) :kept)))))
+
+(ert-deftest test-strata-analytics/the-record-is-read-without-its-text ()
+  "From a database: the range, the scope, and what the recorder noted."
+  (skip-unless (fboundp 'sqlite-open))
+  (test-strata-analytics--with-record
+    (let ((data (+strata-analytics-read file 1)))
+      (should (= 3 (plist-get data :edits)))
+      (should (= 9 (plist-get data :written)))
+      ;; The ten characters of long ago are there to be written over, and nobody's.
+      (should-not (assoc '(user . "you") (seq-filter (lambda (a) (> (plist-get (cdr a) :written) 0)) (plist-get data :authors))))
+      (should (member '((user . "you") (agent . "model-a") 2) (plist-get data :matrix)))
+      (should (= 0.2 (plist-get data :worst)))
+      (should (equal '((sqlite 10 0.5) (files 10 0.1)) (plist-get data :stores)))
+      (should (> (plist-get data :bytes) 0)))
+    (should (= 4 (plist-get (+strata-analytics-read file nil) :edits)))
+    (should (= 1 (plist-get (+strata-analytics-read file 1 "/tmp/invented/b/") :edits)))
+    (should (= 2 (plist-get (+strata-analytics-read file 1 "/tmp/invented/a/one.org") :edits)))
+    ;; As the page asks for it: one plist on a line.
+    (let ((+strata-analytics-request (list file 1 nil)))
+      (should (string-match-p "\\`(:from [0-9]+ .*:edits 3 "
+                              (with-output-to-string (+strata-analytics-batch)))))
+    (let ((+strata-analytics-request (list (expand-file-name "none.sqlite" dir) 1 nil)))
+      (should (string-match-p "\\`(:error " (with-output-to-string (+strata-analytics-batch)))))))
+
+(defun test-strata-analytics--data ()
+  "Invented figures with something to say."
+  (list :from 1000 :to 9000 :hourly t :edits 200 :written 9000 :removed 2600 :taken 1 :turns 7 :count 2
+        :authors '(((user . "you") :edits 150 :written 3000 :removed 400 :kept 2200 :reworked 500 :own 300 :turns 4 :taken 0)
+                   ((agent . "model-a") :edits 30 :written 5000 :removed 2000 :kept 2900 :reworked 2000 :own 100 :turns 2 :taken 1)
+                   ((unknown . "unknown") :edits 20 :written 1000 :removed 200 :kept 1000 :reworked 0 :own 0 :turns 1 :taken 0))
+        :matrix '(((user . "you") (agent . "model-a") 2000) ((agent . "model-a") (user . "you") 500)
+                  ((user . "you") (user . "you") 300))
+        :stream '((3600.0 ((user . "you") . 900)) (10800.0 ((agent . "model-a") . 5000) ((user . "you") . 60)))
+        :rhythm (list (let ((grid (make-vector 168 0))) (aset grid 10 150) grid) (let ((grid (make-vector 168 0))) (aset grid 11 30) grid))
+        :sizes (list [0 1 1 2 0 0 0 0 0] [0 0 0 0 0 1 1 0 0])
+        :commands '(("self-insert-command" user 120) ("edit_file" agent 30))
+        :largest '((5000 (agent . "model-a") 9000 ("one.org" . "/tmp/invented/one.org")))
+        :documents '((("one.org" . "/tmp/invented/one.org") :user 3000 :agent 2500 :other 1000 :removed 2600 :edits 190 :last 9000)
+                     (("two.org" . "/tmp/invented/two.org") :user 0 :agent 2500 :other 0 :removed 0 :edits 10 :last 8000))
+        :bytes 4000000 :since 1000 :worst 0.4 :stores '((sqlite 100 0.5))))
+
+(ert-deftest test-strata-analytics/suggestions-are-the-most-worth-first ()
+  "What stands out in the figures is said, each with its numbers."
+  (let* ((suggestions (+analytics-suggest-sort (+strata-analytics-suggestions (test-strata-analytics--data))))
+         (ids (mapcar (lambda (s) (plist-get s :id)) suggestions)))
+    (should (equal "unknown" (car ids)))
+    (dolist (id '("reworked:model-a" "yours-removed" "largest:model-a:9000" "agents-only:/tmp/invented/two.org" "slow-write"))
+      (should (member id ids)))
+    (should (string-match-p "10 % of the edits" (plist-get (car suggestions) :title)))
+    (should (string-match-p "40 % of what it wrote"
+                            (plist-get (seq-find (lambda (s) (equal "reworked:model-a" (plist-get s :id))) suggestions) :title)))
+    (dolist (s suggestions)
+      (should (<= 1 (plist-get s :impact) 100))
+      (should (plist-get s :why))))
+  ;; A record within its limits asks for nothing.
+  (should-not (+strata-analytics-suggestions
+               (list :edits 100 :authors '(((user . "you") :edits 100 :written 500 :removed 0 :kept 500 :reworked 0 :own 0 :turns 1 :taken 0))
+                     :bytes 1000 :since 1000 :worst 0.01))))
+
+(ert-deftest test-strata-analytics/the-page-shows-it-as-text-too ()
+  "Without pictures every section is there in words and blocks."
+  (let ((+strata-analytics-dismissed-file (make-temp-file "test-strata-dismissed")))
+    (unwind-protect
+        (with-temp-buffer
+          (+strata-analytics-mode)
+          (setq +strata-analytics--data (test-strata-analytics--data))
+          (+strata-analytics-redraw)
+          (dolist (heading '("Suggestions" "Who wrote when" "When" "Authors, and what became of their text" "Who removed whose"
+                             "Documents" "Turns" "By what" "The record"))
+            (goto-char (point-min))
+            (should (re-search-forward (format "^%s$" (regexp-quote heading)) nil t)))
+          (goto-char (point-min))
+          (should (search-forward "200  edits in 7 turns, in 2 documents" nil t))
+          (should (search-forward "68 %  of what was written is still there" nil t))
+          ;; A document can be gone to, a suggestion dismissed.
+          (goto-char (point-min))
+          (re-search-forward "^  one\\.org")
+          (should (button-at (- (point) 3)))
+          (should (equal '("one.org" . "/tmp/invented/one.org")
+                         (get-text-property (line-beginning-position) '+strata-analytics-place)))
+          (should (eq '+strata-analytics-open (plist-get (alist-get 'strata +analytics-pages) :act)))
+          (goto-char (point-min))
+          (search-forward "no author is known")
+          (should (equal "unknown" (plist-get (+analytics-suggest-at-point) :id)))
+          (+analytics-suggest/dismiss)
+          (goto-char (point-min))
+          (should-not (search-forward "no author is known" nil t))
+          (should (equal '("authors" "removed" "course" "documents" "commands" "suggestions")
+                         (mapcar #'car (+strata-analytics-tables))))
+          (should (= 3 (length (nth 2 (assoc "course" (+strata-analytics-tables)))))))
+      (delete-file +strata-analytics-dismissed-file)))
+  ;; Before the figures came, and when there are none.
+  (with-temp-buffer
+    (+strata-analytics-mode)
+    (setq +strata-analytics--state "Reading the record…")
+    (+strata-analytics-redraw)
+    (should (string-match-p "Reading the record" (buffer-string)))
+    (setq +strata-analytics--data '(:edits 0 :authors nil))
+    (+strata-analytics-redraw)
+    (should (string-match-p "No edit is recorded" (buffer-string)))))
+
+(ert-deftest test-strata-analytics/it-is-a-page-like-the-others ()
+  "The page has a key, the shared verbs, and a place on the overview."
+  (let ((page (alist-get 'strata +analytics-pages)))
+    (should (eq '+strata/analytics (lookup-key +analytics-keys-mode-map (plist-get page :key))))
+    (dolist (verb '(:act :range :scope :refresh :tables))
+      (should (fboundp (plist-get page verb))))
+    (with-temp-buffer
+      (+strata-analytics-mode)
+      (should (eq 'strata (car (+analytics--page))))
+      (should +analytics-keys-mode)
+      (should (string-match-p "- Strata" (substring-no-properties (+analytics--header))))))
+  ;; Every key of the pages is one of its own.
+  (let ((keys (mapcar (lambda (page) (plist-get (cdr page) :key)) +analytics-pages)))
+    (should (equal keys (delete-dups (copy-sequence keys))))))
+
+(ert-deftest test-strata-analytics/the-days-have-no-gap ()
+  "An hour or a day without an edit still has its place in the course."
+  (let* ((day (+strata-analytics--bucket (float-time) nil))
+         (third (+strata-analytics--bucket (+ day (* 2.5 86400)) nil))
+         (slots (+strata-analytics--slots (list :hourly nil :stream (list (list day '((user . "you") . 1)) (list third '((user . "you") . 2)))))))
+    (should (= 3 (length slots)))
+    (should-not (cdr (nth 1 slots)))
+    (should (equal third (car (nth 2 slots))))))
