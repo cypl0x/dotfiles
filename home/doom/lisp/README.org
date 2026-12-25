@@ -367,9 +367,38 @@ Four templates are configured:
 1. =SPC n r f= → find existing node or create new
 2. =SPC n r i= → insert link to node at point
 3. =SPC n r b= → toggle backlinks buffer (see what links here)
-4. =SPC n r g= → visualize knowledge graph (needs =graphviz=)
+4. =SPC n r g= → the graph around this note (=C-u=: the whole vault), see below
 5. =SPC n r t= → jump to today's daily note
 6. =SPC n r s= → full-text search across all notes (via consult)
+
+**** The Graph (=SPC n r g=)
+
+Notes are dots, links are lines, names without a link are dashed lines.  It
+moves: drag a note and its neighbours follow, drag the ground to go
+elsewhere, turn the wheel to zoom (two fingers on a touchpad move, a pinch
+zooms).  A click opens a note, a right click offers what can be done with it.
+
+| Key                 | What it does                                               |
+|---------------------+------------------------------------------------------------|
+| =h j k l=, arrows   | to the next note in that direction                         |
+| =TAB=               | round the notes linked to this one                         |
+| =RET=, =o=          | open the note; show it and stay                            |
+| =c=, =+=, =-=, =a=  | the graph around it, further, less far; the whole vault    |
+| =/=, =s=            | find a note by title; notes with these words stand out     |
+| =P=, =i=            | the way to another note; hubs, bridges, lonely notes       |
+| =m=, =p=, =x=, =H=  | mark, pin, hide, show the hidden again                     |
+| =L=, =U=, =t=, =n=  | link to another, make a mention a link, tag, new note      |
+| =e=                 | ask the assistant, which can read and point in the graph   |
+| =T=, =.=            | how the vault grew; hold still                             |
+| =,=, =?=            | settings (layout, colours, forces, names …); all commands  |
+
+Settings are kept.  =@graph= in a question to familiar gives it the graph's
+tools anywhere; before it writes a link or a tag it asks.  In a terminal the
+graph is a list of the notes, the most linked first.
+
+Files: =+org-graph.el= reads the vault, =+org-graph-view.el= lays out and
+draws, =+org-graph-menu.el= has the commands, =easel/= paints (a small module
+in C with cairo; without it SVG, slower).
 
 *** org-super-agenda: Grouped Views
 

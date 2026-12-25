@@ -4571,7 +4571,9 @@ notes settle apart; each is painted, found under the mouse and changed."
                 (let* ((+org-graph-options nil) (+org-graph--places (make-hash-table :test #'equal)) (easel-ways '(svg))
                        (v (+org-graph--make-view :all g :whole t :center home :mentions-known (+org-graph-mentions g)
                                                  :picture (easel-insert 400 300)))
-                       (number (lambda (name) (gethash (expand-file-name name dir) (+gv-index v)))))
+                       (number (lambda (name) (gethash (expand-file-name name dir) (+gv-index v))))
+                       ;; `setf' would need the structure when this file is read.
+                       (put (lambda (slot value) (aset v (cl-struct-slot-offset '+org-graph-view slot) value))))
                   (setq +org-graph--view v)
                   (+org-graph--build v)
                   (should (= (+gv-n v) 4))                          ; files only when asked for
@@ -4590,6 +4592,18 @@ notes settle apart; each is painted, found under the mouse and changed."
                   (should (= 2 (length (+org-graph--way v (expand-file-name "a.org" dir) home))))
                   (should-not (+org-graph--way v (expand-file-name "alone.org" dir) home))
                   (should (funcall number "alone.org"))
+                  ;; Two frames are never the same image to Emacs' cache.
+                  (let ((before (easel-picture-image (+gv-picture v)))) (+org-graph--draw v) (should-not (eq before (easel-picture-image (+gv-picture v)))))
+                  ;; As it was on a day before all notes: nothing yet.
+                  (funcall put 'until 1) (+org-graph--build v) (should (= 0 (+gv-n v)))
+                  (funcall put 'until nil) (+org-graph--build v) (should (= 4 (+gv-n v)))
+                  ;; Without a picture it is a list, and choosing goes to the line.
+                  (let ((picture (+gv-picture v)))
+                    (funcall put 'picture nil)
+                    (+org-graph--list v)
+                    (+org-graph--choose v (funcall number "alone.org"))
+                    (should (equal (+org-graph--listed) (expand-file-name "alone.org" dir)))
+                    (funcall put 'picture picture))
                   ;; A tag, a second one, the same again; a link at the end, twice.
                   (let ((a (expand-file-name "a.org" dir)) (make-backup-files nil))
                     (+org-graph-tag a "x") (+org-graph-tag a "y") (+org-graph-tag a "y")
@@ -4598,6 +4612,32 @@ notes settle apart; each is painted, found under the mouse and changed."
                                    "#+title: A\n#+filetags: :x:y:\n[[file:roam/b.org][B]]\n\nRelated: [[file:home.org][Home]], [[file:roam/b.org][B]]\n"))
                     (kill-buffer (find-buffer-visiting a))))))))
       (delete-directory dir t))))
+
+(ert-deftest easel/paints-each-shape-and-refuses-nonsense ()
+  "Every shape is there in the SVG, well formed; the module, where it is built,
+paints a file of the right size and signals an error on a bad list."
+  (load (expand-file-name "easel/easel" test-lisp-dir) nil t)
+  (let ((s (easel-shapes)) (red #xffff0000))
+    (easel-rect s 0 0 400 400 0 #xff000000)
+    (easel-line s 0 0 40 40 4 red) (easel-dash s 0 40 40 0 4 red)
+    (easel-circle s 200 200 20 #x80ff0000) (easel-ring s 200 200 40 4 red)
+    (easel-text s 200 300 48 red 5 #xff000000 "<A & ü>") (easel-triangle s 0 0 40 0 40 40 red)
+    (let ((svg (easel-svg s 100 100)))
+      (dolist (part '("<rect" "<line" "stroke-dasharray" "<circle" "fill-opacity=\"0.50\"" "<text" "<path" "&lt;A &amp; "))
+        (should (string-search part svg)))
+      (when (libxml-available-p)
+        (with-temp-buffer (insert svg) (should (eq 'svg (car (libxml-parse-xml-region (point-min) (point-max))))))))
+    (when (memq 'ppm (list (easel--way)))
+      (let ((file (make-temp-file "easel" nil ".ppm")))
+        (unwind-protect
+            (progn
+              (easel--ppm file 100 100 (substring (easel-shapes-items s) 0 (easel-shapes-end s)))
+              (should (< 30000 (file-attribute-size (file-attributes file)) 30100))
+              (dolist (bad '([4 1] [99 1 2 3] [4 a b c d] [6 1 2 3 4 5 6 7]))
+                (should-error (easel--ppm file 100 100 bad))))
+          (delete-file file))))
+    (easel-clear s)
+    (should (= 0 (easel-shapes-end s)))))
 
 (ert-deftest org-vault/collect-copies-linked-files-and-fixes-the-links ()
   ;; inbox 2026-12-24: the vault should be self-contained, screenshots first.

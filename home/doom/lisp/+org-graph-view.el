@@ -386,7 +386,8 @@ The same notes always begin at the same places."
                  (setf (+gv-dates v)
                        (cl-loop for k to 4 for share = (/ k 4.0)
                                 collect (cons (round (* width (- share 0.5)))
-                                              (format-time-string (if (< span (* 86400 90)) "%e %b" "%b %Y") (+ first (* share span))))))))
+                                              (let ((system-time-locale "C"))
+                                                (format-time-string (if (< span (* 86400 90)) "%e %b" "%b %Y") (+ first (* share span)))))))))
         ('groups (let* ((keys (delete-dups (mapcar (lambda (i) (+org-graph--key v i nil)) (number-sequence 0 (1- n)))))
                         (keys (sort (delq nil keys) #'string<)) (count (max 1 (length keys)))
                         (far (* 256 (if (= count 1) 0 (+ 90 (* 32 count))))))
@@ -702,7 +703,7 @@ FG, BG, ACCENT and WARN are colours."
     (+org-graph--draw-notes v w h fg bg accent warn)
     (+org-graph--draw-names v fg bg)
     (when (+gv-until v)
-      (easel-text s (/ w 2) 90 88 (+org-graph--with fg 255) 3 0 (format-time-string "%e %B %Y" (+gv-until v))))
+      (easel-text s (/ w 2) 90 88 (+org-graph--with fg 255) 3 0 (let ((system-time-locale "C")) (string-trim (format-time-string "%e %B %Y" (+gv-until v))))))
     (when (= 0 (+gv-n v))
       (easel-text s (/ w 2) (/ h 2) 60 (+org-graph--with dim 255) 1 0 "No notes here (a: the whole vault, H: show the hidden again)"))
     (easel-show (+gv-picture v) s)))
@@ -823,7 +824,7 @@ FG, BG, ACCENT and WARN are colours."
                 (pcase-let ((`(,key ,name ,color ,count) entry))
                   (let ((off (and key (member key (+gv-off v)))))
                     (propertize (concat (propertize "●" 'face `(:foreground ,(format "#%06x" color))) " "
-                                        (propertize (replace-regexp-in-string "%" "%%" name) 'face (if off '(:strike-through t :inherit shadow) 'default))
+                                        (propertize (replace-regexp-in-string "%" "%%" name) 'face (and off '(:strike-through t :inherit shadow)))
                                         (propertize (format " %d" count) 'face 'shadow))
                                 '+org-graph-group key
                                 'keymap (and key +org-graph-legend-map) 'mouse-face (and key 'highlight)
@@ -934,6 +935,9 @@ The first time that takes a tenth of a second for all, too long at once."
                             '+org-graph-file file 'help-echo (abbreviate-file-name file))
         (insert (propertize (concat "   " (+org-graph--facts v i) "\n") 'face 'shadow))))
     (goto-char (point-min))
+    ;; Here a cursor says where one is.
+    (kill-local-variable 'cursor-type)
+    (kill-local-variable 'evil-normal-state-cursor)
     (setq header-line-format (+org-graph--header v))))
 
 (defun +org-graph--hot-functions ()
@@ -999,9 +1003,15 @@ Doom loads these files as source, which is twenty times as slow here."
 (defun +org-graph--choose (v i)
   "Make note I (or nothing) the chosen one of V and bring it into view."
   (setf (+gv-selected v) i (+gv-hover v) nil)
-  (when i (+org-graph--bring v i))
-  (+org-graph--card v)
-  (+org-graph--wake v))
+  (if (not (+gv-picture v)) (when i (+org-graph--to-line (+org-graph--file v i)))
+    (when i (+org-graph--bring v i))
+    (+org-graph--card v)
+    (+org-graph--wake v)))
+
+(defun +org-graph--to-line (file)
+  "Go to the note FILE where the graph is a list."
+  (goto-char (point-min))
+  (while (and (forward-button 1 nil nil t) (not (equal file (+org-graph--listed))))))
 
 (defun +org-graph--bring (v i)
   "Move V's camera so that note I isn't at the edge or beyond it."
@@ -1103,6 +1113,7 @@ Near and straight ahead is best; what lies aside counts as further."
 (defun +org-graph--zoom-keys (factor)
   "Zoom by FACTOR around the chosen note, or the middle."
   (let* ((v (+org-graph--current)) (i (+gv-selected v)))
+    (unless (+gv-picture v) (user-error "There is no picture here, only the list"))
     (+org-graph--zoom-at v factor (if i (aref (+gv-sx v) i) (/ (+org-graph--width v) 2)) (if i (aref (+gv-sy v) i) (/ (+org-graph--height v) 2)))))
 (defun +org-graph/zoom-in () "Nearer to the picture." (interactive) (+org-graph--zoom-keys 1.35))
 (defun +org-graph/zoom-out () "Further from the picture." (interactive) (+org-graph--zoom-keys 0.74))
@@ -1244,7 +1255,10 @@ EVENT is the turn of the wheel; with Ctrl both zoom."
              (dy (or (cdr-safe pixels) (pcase kind ('wheel-up 40) ('wheel-down -40) (_ 0)))))
         (if (and (+org-graph--touchpad-p) (not control))
             (progn (setf (+gv-px v) 0 (+gv-py v) 0) (+org-graph--pan v (* 4 dx) (* 4 dy)) (+org-graph--wake v))
-          (+org-graph--zoom-at v (pcase kind ('wheel-up 1.18) ('wheel-down 0.85) (_ 1.0)) (car spot) (cdr spot)))))))
+          ;; By how far the wheel turned: some send many small events to a notch.
+          (when (memq kind '(wheel-up wheel-down))
+            (+org-graph--zoom-at v (if pixels (exp (* 0.0018 (max -100 (min 100 dy)))) (if (eq kind 'wheel-up) 1.2 0.83))
+                                 (car spot) (cdr spot))))))))
 
 (defvar-local +org-graph--pinched 1.0
   "How far the fingers were apart at the last event of this pinch.")
@@ -1279,7 +1293,9 @@ EVENT is the turn of the wheel; with Ctrl both zoom."
   "<double-mouse-1>" #'ignore "<double-down-mouse-1>" #'+org-graph/press "<triple-down-mouse-1>" #'+org-graph/press
   "<wheel-up>" #'+org-graph/wheel "<wheel-down>" #'+org-graph/wheel "<wheel-left>" #'+org-graph/wheel "<wheel-right>" #'+org-graph/wheel
   "C-<wheel-up>" #'+org-graph/wheel "C-<wheel-down>" #'+org-graph/wheel
-  "<pinch>" #'+org-graph/pinch)
+  "<pinch>" #'+org-graph/pinch
+  ;; There is nothing to select in a picture.
+  "<remap> <evil-visual-char>" #'ignore "<remap> <evil-visual-line>" #'ignore "<remap> <evil-visual-block>" #'ignore)
 
 (define-derived-mode +org-graph-mode nil "Graph"
   "The vault as a graph (see `+org/graph').

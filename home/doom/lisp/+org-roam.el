@@ -173,7 +173,7 @@ has none.  TARGET: a file or directory."
     ("D" "a date…" org-roam-dailies-goto-date)
     ("j" "jot into today" org-roam-dailies-capture-today)]
    ["The vault (like Obsidian)"
-    ("g" "graph, in Emacs" +org/graph)
+    ("g" "graph: move about, link, ask" +org/graph)
     ("l" "this note's links, all of them" +org-vault/links)
     ("p" "peek the linked note" +org-vault/peek)
     ("#" "tags of the vault" +org-vault/tags)
@@ -231,7 +231,7 @@ what to try next.  Your vault isn't touched."
                 "4. SPC n r m   the menu: this note's backlinks and tags, and what to do.\n"
                 "5. In the menu, t adds a tag, a an alias (another name to find it by).\n"
                 "6. SPC n r f   find by title (or a new title: that makes a note).\n"
-                "7. SPC n r g   the graph of these three; SPC n r l all links of this one.\n\n"
+                "7. SPC n r g   the graph of these three (? there: its keys); SPC n r l all links.\n\n"
                 "In your vault: SPC n r I makes notes of your Org files (an :ID: each), and\n"
                 "then the same works there.  Links grow the graph; folders don't matter.\n")
         (special-mode))
@@ -261,7 +261,7 @@ what to try next.  Your vault isn't touched."
     ("See how it connects"
      "Backlinks, the graph, and the links you haven't made yet (dashed)."
      ("SPC n r l" "this note's links: back, out, unlinked mentions" +org-vault/links)
-     ("SPC n r g" "the graph around this note" +org/graph)
+     ("SPC n r g" "the graph around this note; ? there lists what it can" +org/graph)
      ("on a link" "its note's opening in the echo area; SPC n r p shows it" +org-vault/peek))
     ("Every day"
      "A note per day for what doesn't belong anywhere yet."

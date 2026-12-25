@@ -182,6 +182,7 @@ styles still match the word itself."
     ("former version of a file, get back a deleted file, whole project as it was, time machine" (strata-versions) "SPC U, then v")
     ("timeline of edits, graph of who changed what, undo tree, replay how a text came to be" (strata-timeline) "SPC U, then T")
     ("remove a password from the history, forget a text everywhere, secret typed by mistake" (strata-forget) "mark it, then M-x strata-forget")
+    ("graph of my notes, how notes are linked, mind map, Obsidian graph view, notes nobody links to, how the vault grew" (+org/graph) "SPC n r g, then ?")
     ("split changes into commits, write commit messages with AI, commit everything sensibly" (strata-commit) "SPC g c s")
     ("command palette" (execute-extended-command) "M-x")
     ("quick open, go to a file in the project" (projectile-find-file project-find-file))

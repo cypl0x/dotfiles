@@ -334,10 +334,10 @@ V and TIMES (when the notes still to come were begun) are for the steps."
     (when (and (+org-graph--live-p v) (+org-graph--window v))
       (with-current-buffer (easel-picture-buffer (+gv-picture v))
         ;; Stopped by hand in between?
-        (cond ((and times (or (+gv-until v) (eq this-command '+org-graph/grow)))
+        (cond ((and (consp times) (or (+gv-until v) (eq this-command '+org-graph/grow)))
                (setf (+gv-until v) (car times))
                (+org-graph--again 0.6 t)
-               (run-at-time (max 0.15 (min 1.2 (/ 14.0 (+ 1 (length (car (+gv-all v))))))) nil
+               (run-at-time (max 0.15 (min 1.2 (/ 14.0 (1+ (hash-table-count (car (+gv-all v))))))) nil
                             #'+org-graph/grow v (or (cl-member (car times) (cdr times) :test #'<) 'end)))
               ((and (eq times 'end) (+gv-until v)) (setf (+gv-until v) nil) (+org-graph--again 0.4 t)))))))
 
