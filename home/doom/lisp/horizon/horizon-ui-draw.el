@@ -1,0 +1,281 @@
+;;; horizon-ui-draw.el --- Drawing parts: blocks of lines, put together -*- lexical-binding: t; -*-
+
+;; Author: Wolfhard Prell
+;; Keywords: education, tools
+;; Package-Requires: ((emacs "29.1"))
+
+;;; Commentary:
+
+;; A part draws itself as a *block*: a list of lines, each a string with its
+;; faces and with what makes it alive (see `horizon-ui-live').  Blocks are
+;; put side by side and on top of each other here, framed, indented and
+;; wrapped, so a part never needs to know where it ends up.
+;;
+;; `horizon-ui-draw' draws a node by asking its part: the function under
+;; :draw gets the node and the context and returns a block.  The context is
+;; a plist: :width (columns there are), :frontend (`graphical', `terminal'
+;; or `org'), :state (a function of a name: what the part of that name
+;; holds), :focus (the id of the node the keyboard is on), :hover (the id
+;; and sub-part the mouse is over).
+;;
+;; Text may carry light markup, Org's or Markdown's, since models write
+;; both: *bold* **bold**, /italic/, =code= ~code~ `code`, [[target][words]].
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'subr-x)
+(require 'horizon-ui)
+
+(defgroup horizon-ui nil "Horizon's views." :group 'horizon :prefix "horizon-ui-")
+
+(defface horizon-ui-heading '((t :inherit bold :height 1.25)) "A heading.")
+(defface horizon-ui-subheading '((t :inherit bold)) "A smaller heading.")
+(defface horizon-ui-dim '((t :inherit shadow)) "What is beside the point.")
+(defface horizon-ui-code '((t :inherit font-lock-constant-face)) "Code inside text.")
+(defface horizon-ui-key '((t :inherit help-key-binding)) "A key to press.")
+(defface horizon-ui-live '((t :inherit link :underline nil)) "What can be clicked.")
+(defface horizon-ui-hover '((t :inherit highlight)) "What the mouse is over.")
+(defface horizon-ui-focus '((t :inherit region :extend nil)) "What the keyboard is on.")
+(defface horizon-ui-chosen '((t :inherit (bold highlight))) "What is chosen.")
+(defface horizon-ui-good '((t :inherit success :weight bold)) "Right, done, good.")
+(defface horizon-ui-bad '((t :inherit error :weight bold)) "Wrong, missing.")
+(defface horizon-ui-accent '((t :inherit font-lock-keyword-face)) "What stands out.")
+(defface horizon-ui-border '((t :inherit shadow)) "The line of a frame.")
+
+;;;; Values
+
+(defun horizon-ui-value (node name context &optional default)
+  "The property NAME of NODE now: an expression is worked out with the
+state of CONTEXT.  DEFAULT when there is none or it goes wrong."
+  (horizon-ui-compute (horizon-ui-prop node name default) context default))
+
+(defun horizon-ui-compute (value context &optional default)
+  "VALUE now: an expression or Emacs Lisp is worked out with CONTEXT."
+  (cond ((horizon-ui-expr-p value)
+         (horizon-expr-value (cadr value) (plist-get context :state) nil default))
+        ((horizon-ui-lisp-p value)
+         (condition-case nil
+             (funcall (eval `(lambda (state context) (ignore state context) ,(cadr value)) t)
+                      (or (plist-get context :state) #'ignore) context)
+           (error default)))
+        (t value)))
+
+(defun horizon-ui-state (context name)
+  "What the part named NAME holds, by CONTEXT."
+  (funcall (or (plist-get context :state) #'ignore) name))
+
+;;;; Lines and blocks
+
+(defun horizon-ui-width (string)
+  "How many columns STRING takes.  A picture says so itself."
+  (or (get-text-property 0 'horizon-ui-columns string) (string-width string)))
+
+(defun horizon-ui-block-width (block)
+  (if block (apply #'max (mapcar #'horizon-ui-width block)) 0))
+
+(defun horizon-ui-pad (string width &optional align)
+  "STRING made WIDTH columns wide; ALIGN is `left', `center' or `right'."
+  (let ((space (max 0 (- width (horizon-ui-width string)))))
+    (pcase align
+      ('right (concat (make-string space ?\s) string))
+      ('center (concat (make-string (/ space 2) ?\s) string
+                       (make-string (- space (/ space 2)) ?\s)))
+      (_ (concat string (make-string space ?\s))))))
+
+(defun horizon-ui-stack (&rest blocks)
+  "BLOCKS on top of each other."
+  (apply #'append blocks))
+
+(defun horizon-ui-beside (blocks &optional gap)
+  "BLOCKS side by side, GAP columns between them, tops aligned."
+  (let* ((blocks (delq nil blocks))
+         (gap (make-string (or gap 2) ?\s))
+         (height (if blocks (apply #'max (mapcar #'length blocks)) 0))
+         (widths (mapcar #'horizon-ui-block-width blocks)))
+    (cl-loop for row from 0 below height
+             collect (string-trim-right
+                      (mapconcat #'identity
+                                 (cl-loop for block in blocks for width in widths
+                                          collect (horizon-ui-pad (or (nth row block) "") width))
+                                 gap)))))
+
+(defun horizon-ui-indent (block columns)
+  (let ((space (make-string columns ?\s)))
+    (mapcar (lambda (line) (if (string-empty-p line) line (concat space line))) block)))
+
+(defun horizon-ui-frame (block width &optional title face)
+  "BLOCK in a frame WIDTH columns wide, with TITLE in its top line."
+  (let* ((face (or face 'horizon-ui-border))
+         (inner (max 4 (- width 4)))
+         (title (if (and title (not (string-empty-p title)))
+                    (concat " " (truncate-string-to-width title (- inner 2) nil nil "…") " ")
+                  ""))
+         (line (lambda (s) (propertize s 'face face))))
+    (append
+     (list (concat (funcall line "╭─") title
+                   (funcall line (concat (make-string (max 0 (- inner (string-width title))) ?─) "─╮"))))
+     (mapcar (lambda (row)
+               (concat (funcall line "│ ") (horizon-ui-pad row inner) (funcall line " │")))
+             block)
+     (list (funcall line (concat "╰" (make-string (+ inner 2) ?─) "╯"))))))
+
+;;;; Text with light markup
+
+(defconst horizon-ui--markup
+  '(("\\[\\[\\([^]]+\\)\\]\\[\\([^]]+\\)\\]\\]" 2 link 1)
+    ("\\*\\*\\([^*\n]+?\\)\\*\\*" 1 bold)
+    ("\\(?:^\\|[^[:alnum:]*]\\)\\(\\*\\([^* \n][^*\n]*?\\)\\*\\)\\(?:$\\|[^[:alnum:]*]\\)" 2 bold 1)
+    ("`\\([^`\n]+?\\)`" 1 horizon-ui-code)
+    ("\\(?:^\\|[^[:alnum:]=]\\)\\(=\\([^= \n][^=\n]*?\\)=\\)\\(?:$\\|[^[:alnum:]=]\\)" 2 horizon-ui-code 1)
+    ("\\(?:^\\|[^[:alnum:]~]\\)\\(~\\([^~ \n][^~\n]*?\\)~\\)\\(?:$\\|[^[:alnum:]~]\\)" 2 horizon-ui-code 1)
+    ("\\(?:^\\|[^[:alnum:]/:<]\\)\\(/\\([^/ \n][^/\n]*?\\)/\\)\\(?:$\\|[^[:alnum:]/>]\\)" 2 italic 1))
+  "Markup: a regexp, the group that stays, its face, and the group that is
+replaced (the whole match when none is given).")
+
+(defun horizon-ui-markup (text)
+  "TEXT with its markup turned into faces and the marks gone."
+  (if (or (null text) (not (stringp text))) ""
+    (with-temp-buffer
+      (insert text)
+      (pcase-dolist (`(,regexp ,keep ,face ,whole) horizon-ui--markup)
+        (goto-char (point-min))
+        (while (re-search-forward regexp nil t)
+          (let* ((whole (or whole 0))
+                 (words (match-string keep))
+                 (target (and (eq face 'link) (match-string 1)))
+                 (start (match-beginning whole)))
+            (replace-match (if (eq face 'link)
+                               (propertize words 'face 'horizon-ui-live 'horizon-ui-link target)
+                             (propertize words 'face face))
+                           t t nil whole)
+            (goto-char (+ start (length words))))))
+      (buffer-string))))
+
+(defun horizon-ui-wrap (string width)
+  "STRING, one paragraph, as lines of at most WIDTH columns, faces kept."
+  (let ((width (max 8 width)) lines (line "") (words (split-string string "[ \t\n]+" t)))
+    (dolist (word words)
+      (cond ((string-empty-p line) (setq line word))
+            ((<= (+ (string-width line) 1 (string-width word)) width)
+             (setq line (concat line " " word)))
+            (t (push line lines) (setq line word)))
+      ;; A word longer than the line is cut rather than left to stick out.
+      (while (> (string-width line) width)
+        (push (truncate-string-to-width line width) lines)
+        (setq line (substring line (length (truncate-string-to-width line width))))))
+    (unless (string-empty-p line) (push line lines))
+    (nreverse lines)))
+
+(defun horizon-ui-prose (text width)
+  "TEXT as a block WIDTH columns wide: paragraphs, lists, markup."
+  (let (block)
+    (dolist (paragraph (split-string (or text "") "\n[ \t]*\n" t))
+      (when block (push "" block))
+      (let ((lines (split-string (string-trim paragraph) "\n")) plain)
+        (cl-flet ((flush ()
+                    (when plain
+                      (dolist (line (horizon-ui-wrap (horizon-ui-markup (string-join (nreverse plain) " "))
+                                                     width))
+                        (push line block))
+                      (setq plain nil))))
+          (dolist (line lines)
+            (cond ((string-match "\\`[ \t]*\\([-+•]\\|[0-9]+[.)]\\)[ \t]+\\(.*\\)\\'" line)
+                   (flush)
+                   (let* ((mark (if (string-match-p "[0-9]" (match-string 1 line))
+                                    (match-string 1 line) "•"))
+                          (wrapped (horizon-ui-wrap (horizon-ui-markup (match-string 2 line))
+                                                    (- width (string-width mark) 3))))
+                     (push (concat " " (propertize mark 'face 'horizon-ui-dim) " " (car wrapped)) block)
+                     (dolist (more (cdr wrapped))
+                       (push (concat (make-string (+ 2 (string-width mark)) ?\s) more) block))))
+                  ((string-match "\\`#\\{1,6\\}[ \t]+\\(.*\\)\\'" line)
+                   (flush)
+                   (push (propertize (horizon-ui-markup (match-string 1 line))
+                                     'face 'horizon-ui-subheading)
+                         block))
+                  (t (push line plain))))
+          (flush))))
+    (nreverse block)))
+
+;;;; What is alive
+
+(defun horizon-ui-live (string node &rest plist)
+  "STRING as a place one can act on, belonging to NODE.
+PLIST describes the place: :act (what a click or RET does: a list of an
+action name and its arguments), :sub (which sub-part of the node this is),
+:title and :info (for the echo area: what it is and what it holds), :does
+(words for what a click does), :menu (more items for the right-click menu:
+a list of (LABEL . ACTION)), :keys (an alist of `left', `right', `up',
+`down' to actions), :digit (the digit key that acts on it), :text (what it
+says, for a question about it), :face, :plain (non-nil: no face of its own)."
+  (let ((face (or (plist-get plist :face)
+                  (and (not (plist-get plist :plain)) 'horizon-ui-live))))
+    (apply #'propertize string
+           'mouse-face 'horizon-ui-hover
+           'pointer 'hand
+           'horizon-ui-place (append (list :node (horizon-ui-id node)) plist)
+           'help-echo 'horizon-ui--help-echo
+           (and face (list 'face face)))))
+
+(defconst horizon-ui-spot-count 300
+  "How many places inside pictures one view can have.")
+
+(defun horizon-ui-spot (context node &rest plist)
+  "A name for a place inside a picture of NODE, described by PLIST.
+PLIST is as for `horizon-ui-live'.  The name goes into the picture's map of
+areas; nil when the view has no room for more."
+  (when-let* ((cell (plist-get context :spots))
+              (n (length (car cell)))
+              ((< n horizon-ui-spot-count)))
+    (let ((area (intern (format "horizon-ui-spot-%d" n))))
+      (push (cons area (append (list :node (horizon-ui-id node) :spot t) plist)) (car cell))
+      area)))
+
+(defun horizon-ui-lit-p (node context sub)
+  "Non-nil when the mouse or the keyboard is on the sub-part SUB of NODE."
+  (let ((id (horizon-ui-id node)))
+    (or (equal (plist-get context :hover) (cons id sub))
+        (equal (plist-get context :focus) (cons id sub)))))
+
+(defun horizon-ui-key (key)
+  "KEY as the picture of a key."
+  (propertize key 'face 'horizon-ui-key))
+
+(defun horizon-ui-focused-p (node context &optional sub)
+  "Non-nil when the keyboard is on NODE (and on its sub-part SUB)."
+  (let ((focus (plist-get context :focus)))
+    (and focus (equal (car focus) (horizon-ui-id node))
+         (or (null sub) (equal (cdr focus) sub)))))
+
+;;;; Drawing a node
+
+(defun horizon-ui-draw (node context)
+  "NODE as a block, by its part.  A part that fails draws its failure."
+  (let* ((part (horizon-ui-part (horizon-ui-type node)))
+         (draw (plist-get part :draw)))
+    (cond ((null part)
+           (list (propertize (format "[no part: %s]" (horizon-ui-type node)) 'face 'horizon-ui-bad)))
+          ((not (horizon-expr--truth (horizon-ui-value node :when context t))) nil)
+          ((null draw) nil)
+          (t (condition-case err
+                 (funcall draw node context)
+               (error (list (propertize (format "[%s: %s]" (horizon-ui-type node)
+                                                (error-message-string err))
+                                        'face 'horizon-ui-bad))))))))
+
+(defun horizon-ui-draw-children (node context &optional gap)
+  "The children of NODE on top of each other, GAP empty lines between."
+  (let (block)
+    (dolist (child (horizon-ui-children node))
+      (when-let* ((drawn (horizon-ui-draw child context)))
+        (when (and block gap) (dotimes (_ gap) (push "" block)))
+        (dolist (line drawn) (push line block))))
+    (nreverse block)))
+
+(defun horizon-ui-narrower (context columns)
+  "CONTEXT with COLUMNS fewer to draw in."
+  (plist-put (copy-sequence context) :width (max 12 (- (plist-get context :width) columns))))
+
+(provide 'horizon-ui-draw)
+;;; horizon-ui-draw.el ends here
