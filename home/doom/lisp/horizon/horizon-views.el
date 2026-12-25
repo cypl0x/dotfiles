@@ -276,7 +276,7 @@ puts them back, and the map follows the mouse on it."
              (mapconcat (lambda (concept)
                           (format "- %s: %s" (plist-get concept :name) (plist-get concept :state)))
                         concepts "\n"))
-     (concat "You advise one learner in Horizon, a learning environment, on what to learn next. From what they learn already, suggest six topics for new courses: two broader (the field around it), two narrower (one thing in depth), two related (a neighbouring field that uses the same ideas). Each is a topic one could ask a course for, in a few words, with one sentence on why it fits this learner now.\n\nJSON: {\"suggestions\": [{\"topic\": \"…\", \"kind\": \"broader\", \"why\": \"…\"}]}\n\n"
+     (concat "You advise one learner in Horizon, a learning environment, on what to learn next. From what they learn already, suggest six topics for new courses: two broader (the field around it), two narrower (one thing in depth), two related (a neighbouring field that uses the same ideas). Each is a topic one could ask a course for, in a few words, with one sentence on why it fits this learner now.\n\nJSON: {\"suggestions\": [{\"topic\": \"…\", \"kind\": \"broader, narrower or related\", \"why\": \"…\"}]}\n\n"
              horizon-author--json-only)
      (lambda (json why)
        (if (null json) (message "Horizon: no suggestions came (%s)" why)
@@ -966,7 +966,7 @@ while it is in sight."
 ;;;; The settings
 
 (defconst horizon--about-system
-  (concat "A learner introduces themselves to a learning environment. Sort what they say into these fields, in their own words, shortened to a phrase each: name; languages (which they speak, and in which they want lessons, if said); profession (what they do); interests; knows (schooling, fields they are at home in); age; location; more (anything else a teacher should take into account). Only what they said: leave a field out when they said nothing on it, guess nothing, add nothing.
+  (concat "A learner introduces themselves to a learning environment. Sort what they say into these fields, in their own words, shortened to a phrase each: name; languages (which they speak, and in which they want lessons, if said); profession (what they do); interests; knows (schooling, fields they are at home in); age; location; more (anything else a teacher should take into account). Only what they say in this message: leave a field out when it says nothing on it, guess nothing, add nothing. What is known about them from before may stand below; it is kept already, so do not repeat it in a field, and note nothing of this message a second time.
 
 JSON: {\"name\": \"…\", \"languages\": \"…\", \"profession\": \"…\", \"interests\": \"…\", \"knows\": \"…\", \"age\": \"…\", \"location\": \"…\", \"more\": \"…\"}
 

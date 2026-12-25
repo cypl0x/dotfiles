@@ -822,13 +822,16 @@ counts in it, and says which of it their own answer has."
       (horizon-ui-hold (funcall key "waiting") t)
       (condition-case err
           (funcall judge node (horizon-ui-held id)
-                   (lambda (credit words)
+                   (lambda (credit words &optional met)
                      (when (buffer-live-p view)
                        (with-current-buffer view
                          ;; Unless it was begun anew in the meantime.
                          (when (horizon-ui-held (funcall key "waiting"))
                            (if (numberp credit)
                                (progn (horizon-ui-hold (funcall key "waiting") nil)
+                                      ;; Which points the tutor found, where it says.
+                                      (when (and met (cl-every #'integerp met))
+                                        (horizon-ui-hold (funcall key "met") met))
                                       (horizon-ui-hold (funcall key "judged") (cons credit words))
                                       (horizon-ui-run (list 'check id)))
                              (funcall self words)

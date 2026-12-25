@@ -1355,8 +1355,9 @@ words; with the kind `own' it is all there is."
     (if file (display-buffer (find-file-noselect file))
       (message "Horizon: that file is not there any more"))))
 
-;; Both are defined with the other things to read, further down.
+;; These are defined with the other things to read, further down.
 (defvar horizon--material-system)
+(defvar horizon--material-pdf)
 (defvar horizon-material-directory)
 
 (defvar horizon-pdf-function #'horizon--pdf
@@ -1408,7 +1409,10 @@ for one, and is listed with the course's introduction from then on."
              (concat (format "Write for me, as the beginning of a course: %s.\n%s\n\n"
                              (plist-get entry :label) (plist-get entry :brief))
                      (horizon-author--introduction-prompt course wish))
-             horizon--material-system
+             ;; What is set as a PDF is written for one.
+             (if (eq (plist-get entry :document) 'pdf)
+                 (concat horizon--material-system horizon--material-pdf)
+               horizon--material-system)
              (lambda (text why)
                (if (not (and (stringp text) (not (string-blank-p text))))
                    (message "Horizon: nothing was written: %s" (or why "no answer"))

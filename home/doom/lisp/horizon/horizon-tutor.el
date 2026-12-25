@@ -176,7 +176,8 @@ on its manner."
             (when-let* ((knowledge (and tutor (plist-get tutor :knowledge))))
               (format "What you know and draw on first; where it says nothing, say so and answer from what you know otherwise:\n<knowledge>\n%s\n</knowledge>"
                       (if (> (length knowledge) horizon-tutor-knowledge-limit)
-                          (concat (substring knowledge 0 horizon-tutor-knowledge-limit) "\n[…]")
+                          (concat (substring knowledge 0 horizon-tutor-knowledge-limit)
+                                  "\n[cut off here; the rest was not given to you]")
                         knowledge)))))
      "\n")))
 

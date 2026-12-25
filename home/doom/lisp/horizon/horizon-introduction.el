@@ -77,7 +77,7 @@
     (example applied "One worked example"
      "One case from beginning to end, with every step shown."
      :words (150 . 550) :figure t
-     :brief "One example, small and real, carried from beginning to end: the situation, then each step with what is done and why, then the result. Use the steps or flow part for the sequence and show the intermediate results (a table, code, numbers). The learner is not to understand every step yet: say at the end which lesson makes which step their own. No general statements before the example.")
+     :brief "One example, small and real, carried from beginning to end: the situation, then each step with what is done and why, then the result. Show the sequence as a flow, which is the picture here, or as a steps part with a flow, chart or plot beside it, and show the intermediate results (a table, code, numbers). The learner is not to understand every step yet: say at the end which lesson makes which step their own. No general statements before the example.")
     (project applied "A project"
      "What we build together, and how each lesson adds a piece."
      :words (120 . 450) :figure t

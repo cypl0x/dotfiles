@@ -2258,5 +2258,46 @@ and without its last step.")
       (should (string-search "Only what there is now" (horizon-views-test--text)))
       (should-not (string-search "Bring this one back" (horizon-views-test--text))))))
 
+(ert-deftest horizon/what-the-model-is-told-fits-what-is-checked ()
+  "What a prompt promises is what the code does: found by reading both."
+  (horizon-views-test--with
+    ;; The catalog tells of the actions a button can be given.
+    (let ((catalog (horizon-ui-catalog)))
+      (should (string-search "## Actions" catalog))
+      (should (string-search "[\"toggle\", NAME]" catalog))
+      (should (string-search "[\"reset\", NAME, ...]" catalog))
+      (should-not (string-search "[\"emit\"" catalog)))
+    (should-not (string-search "## Actions" (horizon-ui-catalog '(figure))))
+    ;; The words of an introduction are those the learner reads: terms and
+    ;; tables too, not what a picture says it shows.
+    (should (= 7 (horizon-introduction--words
+                  '(:type terms :props (:items ((:term "Bed" :meaning "Where plants stand.")
+                                                (:term "Row" :meaning "A line")))))))
+    (should (= 4 (horizon-introduction--words
+                  '(:type table :props (:columns ("Plant" "Sun") :rows (("Tomato" "Much")))))))
+    (should (= 0 (horizon-introduction--words
+                  '(:type drawing :props (:text "A bed seen from above" :frames ("<circle r=\"3\"/>"))))))
+    (should (= 2 (horizon-introduction--words
+                  '(:type text :props (:text "Two words" :when (:expr (state "a")))))))
+    ;; And the model is told the range that is checked for the kind.
+    (let ((range (or (plist-get (horizon-introduction-kind 'glossary) :words) '(60 . 450))))
+      (should (string-search (format "are at least %d and at most %d." (car range) (cdr range))
+                             (horizon-author--introduction-system 'glossary))))
+    ;; The words an expression may use are all named to the model.
+    (dolist (word horizon-expr-words)
+      (should (string-search (symbol-name word) horizon-author--expressions)))
+    (should (equal 2 (horizon-expr-eval (horizon-expr-from-json '("nth" 1 ("list" 1 2 3))) #'ignore)))
+    ;; A request to change a plan is called what it is.
+    (should (equal "a change to the plan of a course" (horizon-author--purpose horizon-author--change-system)))
+    ;; The points the tutor found are handed on to the exercise.
+    (let* ((horizon-author-function
+            (lambda (_prompt _system callback)
+              (funcall callback "{\"met\": [0, 2], \"credit\": 0.6, \"words\": \"Two of three.\"}" nil)))
+           got)
+      (horizon-author-judge '(:type write :id "w" :props (:prompt "Why?" :answer "Because." :points ("a" "b" "c")))
+                            "An answer."
+                            (lambda (&rest all) (setq got all)))
+      (should (equal '(0.6 "Two of three." (0 2)) got)))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

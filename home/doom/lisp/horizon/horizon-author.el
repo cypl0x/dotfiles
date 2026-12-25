@@ -192,7 +192,9 @@ The request is one of `horizon-author--requests'.")
     ("You write study material" . "something to read")
     ("A learner describes a small figure" . "a mascot")
     ("A learner describes the tutor" . "a tutor")
-    ("A learner introduces" . "what you said about yourself"))
+    ("A learner introduces" . "what you said about yourself")
+    ("You change the plan" . "a change to the plan of a course")
+    ("You advise one learner" . "what could be learned next"))
   "How a request begins, and what it is called for the learner.")
 
 (defun horizon-author--purpose (system)
@@ -409,8 +411,9 @@ nil and a word on why."
 
 (defun horizon-author-judge (node given callback)
   "Let the model judge GIVEN, the learner's answer to the exercise NODE.
-CALLBACK gets the credit from 0 to 1 and words for the learner, or nil
-and a word on why nothing came."
+CALLBACK gets the credit from 0 to 1, words for the learner and the
+numbers of the points the answer says, or nil and a word on why nothing
+came."
   (horizon-author-ask
    (format "Question:\n%s\n\nA model answer:\n%s\n\nWhat counts:\n%s\n\nThe learner's answer:\n%s"
            (horizon-ui-prop node :prompt "")
@@ -423,8 +426,12 @@ and a word on why nothing came."
    (lambda (json why)
      (let ((credit (and json (horizon-author--get json 'credit))))
        (if (numberp credit)
-           (funcall callback credit (let ((words (horizon-author--get json 'words)))
-                                      (and (stringp words) words)))
+           (funcall callback credit
+                    (let ((words (horizon-author--get json 'words)))
+                      (and (stringp words) words))
+                    ;; Which points it found: the exercise ticks them.
+                    (let ((met (horizon-author--get json 'met)))
+                      (and (listp met) (cl-remove-if-not #'integerp met))))
          (funcall callback nil (or why "the answer could not be read")))))))
 
 (setq horizon-ui-judge-function #'horizon-author-judge)
@@ -439,10 +446,10 @@ Two kinds of questions:
 - \"ask\": what only the learner can tell and what would change the course: what they want to be able to do with it, which part of a wide topic, from which field they come. At most three. Before you write one, name to yourself the two different courses you would make from two different answers; if they are the same course, drop the question. Never ask about learning style, pace, time available, motivation or anything personal. Do not ask what the request already says.
 - \"probe\": real questions on the topic that test what the learner knows, from easy to hard, three to five of them, each with one right option and two or three wrong ones that someone with a typical gap would choose. They place the learner; a self-rating would not. Each probe names the `level` it stands for (1 the basics, 5 advanced) and the `concept` it tests. An \"I don't know\" option is added for you, do not write one.
 
-If the request is narrow and clear, ask less. If it is one word, ask more.
+If the request is narrow and clear, ask less. If it is one word, ask more. If material comes with the request, ask which part of it they need, and probe what of it they know already.
 
 JSON: {\"topic\": \"the topic in a few words\", \"questions\": [{\"id\": \"short-name\", \"kind\": \"ask\", \"question\": \"…\", \"why\": \"what the answer changes, said to the learner\", \"options\": [\"…\", \"…\"], \"many\": false}, {\"id\": \"…\", \"kind\": \"probe\", \"level\": 2, \"concept\": \"kebab-name\", \"question\": \"…\", \"options\": [{\"text\": \"…\", \"right\": true}, {\"text\": \"…\"}]}]}
-An ask has two to five options; the learner can also write an answer of their own.
+An ask has two to five options; the learner can also write an answer of their own. Set `many` to true where several options can hold together.
 
 "
    horizon-author--json-only))
@@ -523,7 +530,7 @@ material only the passages that speak of it."
             (if (> (length material) horizon-author-material-limit)
                 (concat (substring material 0 horizon-author-material-limit) "\n[cut off here]")
               material)))
-    (concat "\n\n# Material the course is built on\nThe learner handed this over with the request; it matters more than anything you know about the topic yourself. Read all of it, from its beginning to its end, before you write anything. Teach what is in it, with its own names, keys and numbers, and do not put other facts in their place. Whatever you ask the learner, ask it about what is in here: which part of it they need, what of it they know already. Where it says \"left out here\" or \"cut off here\", a passage is missing that you were not given.\n\n"
+    (concat "\n\n# Material the course is built on\nThe learner handed this over with the request; it matters more than anything you know about the topic yourself. Read all of it, from its beginning to its end, before you write anything. Teach what is in it, with its own names, keys and numbers, and do not put other facts in their place. Whatever you ask the learner, questions and exercises alike, ask it about what is in here. Where it says \"left out here\" or \"cut off here\", a passage is missing that you were not given.\n\n"
             ;; Marked, so that what a request is made of can be told.
             (propertize material 'horizon-part 'material)
             "\n")))
@@ -716,7 +723,7 @@ Send the whole plan again: changed as they ask, and otherwise as it was.
 - Leave a lesson out only where the wish asks for less, or where the lesson no longer belongs to what is asked.
 - A concept that stays keeps its id. Add the concepts new lessons bring, with what they need.
 - Order by what depends on what; units may be added, merged, renamed or reordered where the wish asks for it.
-- `changed` says to the learner in one or two sentences what you changed. If the wish cannot be met by changing the plan (it is about how lessons look or are written, say), change nothing and say that there.
+- `changed` says to the learner in one or two sentences what you changed. If the wish cannot be met by changing the plan (it is about how lessons look or are written, say), send the plan exactly as it was, every lesson with its `id`, and say that there.
 
 JSON: {\"changed\": \"…\", \"title\": \"…\", \"summary\": \"one or two sentences, said to the learner\", \"concepts\": [{\"id\": \"kebab-name\", \"name\": \"…\", \"summary\": \"one sentence\", \"needs\": [\"ids of concepts it builds on\"]}], \"units\": [{\"title\": \"…\", \"summary\": \"one sentence\", \"lessons\": [{\"id\": \"the id of a lesson that is kept\", \"title\": \"…\", \"objective\": \"…\", \"concepts\": [\"kebab-name\"], \"idea\": \"…\"}]}]}
 
@@ -869,10 +876,10 @@ is written here: who asked decides what is done with it."
 (defconst horizon-author--expressions
   "A property marked \"may be an expression\" can follow what other parts hold: write {\"expr\": [WORD, ARGUMENT, …]} in its place. Arguments are numbers, strings or expressions again.
 - [\"state\", \"ID\"]: what the part with that id holds now (a slider its number, a choice the number of its option from 0, a graph the id of its chosen node; an exercise \"ID/checked\" is true once it was checked, \"ID/credit\" its credit from 0 to 1).
-- Numbers: + - * / mod pow min max abs sqrt exp ln log10 sin cos tan floor ceil round clamp between pi e.
-- Comparing and deciding: = != < <= > >= and or not if (as [\"if\", TEST, THEN, ELSE]).
-- Text: concat, fixed (as [\"fixed\", NUMBER, DIGITS]), str, lower, upper, join.
-- Lists: list, range (as [\"range\", FROM, TO, STEP]), map and filter (as [\"map\", \"x\", LIST, EXPRESSION] with [\"var\", \"x\"] inside), sum, mean, count, nth, first, last, length, sort, reverse, contains.
+- Numbers: + - * / mod pow min max abs sqrt exp ln log10 sin cos tan floor ceil round, clamp (as [\"clamp\", NUMBER, LOW, HIGH]), pi and e (as [\"pi\"] and [\"e\"]; a bare \"pi\" is a text).
+- Comparing and deciding: = != < <= > >= between (as [\"between\", NUMBER, LOW, HIGH]) and or not if (as [\"if\", TEST, THEN, ELSE]), pick (as [\"pick\", KEY, K1, V1, K2, V2, …, ELSE]: the V whose K equals KEY, else ELSE).
+- Text: concat, fixed (as [\"fixed\", NUMBER, DIGITS]), str, lower, upper, trim, join (as [\"join\", LIST, SEPARATOR]), number (a text read as a number).
+- Lists: list, range (as [\"range\", FROM, TO, STEP]), map and filter (as [\"map\", \"x\", LIST, EXPRESSION] with [\"var\", \"x\"] inside; filter keeps the items for which EXPRESSION is true), sum, mean, count (how many items of a list are true), nth (as [\"nth\", INDEX, LIST], counted from 0), first, last, length, sort, reverse, contains (as [\"contains\", LIST-OR-TEXT, ITEM]). An array that starts with a string is always read as a word with its arguments: write a list of numbers plainly, [1, 2, 3], but a list of strings as [\"list\", \"a\", \"b\"].
 In a plot, a curve's y is such an expression in [\"var\", \"x\"].
 Every part also takes `when`: with an expression there, the part is shown only while it is true. That is how something appears after a prediction ({\"expr\": [\"state\", \"q1/checked\"]}), or how a text reacts to a slider.")
 
@@ -892,9 +899,12 @@ There are many ways to begin a course. For this one the learner chose: "
 Whatever the way of beginning:
 - It is written for this learner and this course: take up what they said about themselves and what they want it for. What they know already is not taught again.
 - No exercise, nothing that is checked: nothing is asked of them yet.
-- A picture is a diagram (flow, graph), a plot, a chart, a timeline, a drawing, or a drawing that moves. It is never decoration: it carries an idea better than words do, and one sentence says what to look at.
-- Keep to the length given; count the words of all texts together.
-- Write plainly. No praise of the subject or the learner, no exclamation marks, no filler.
+- A picture is one of the parts chart, drawing, flow, graph, heat, plot, scene and timeline; a table, a stat or steps are none. It is never decoration: it carries an idea better than words do, and one sentence says what to look at.
+"
+   (let ((range (or (plist-get kind :words) '(60 . 450))))
+     (format "- Its length is checked: the words the learner reads in it, those of tables, terms and steps included, are at least %d and at most %d.\n"
+             (car range) (cdr range)))
+   "- Write plainly. No praise of the subject or the learner, no exclamation marks, no filler.
 - Say nothing you are not sure of. What is invented for the sake of an example is recognisable as an example.
 
 "
@@ -1000,7 +1010,7 @@ the one written now is shown, the others stay in the course."
    "You draw the icon of a course in Horizon, a learning environment inside Emacs. The learner knows the course again by it among their others: on its card, over its introduction. So it shows ONE thing that belongs to this topic and to no other (for sourdough a round loaf with its scored crust, not a book; for binary search a row of cells with the middle one marked, not a magnifier), reduced to what is still recognised when it is as small as a letter.
 
 How it is drawn:
-- A frame is the inside of an SVG picture 24 by 24 units large, made of path, circle, ellipse, rect, line, polyline, polygon and g elements. No <svg> around it, no text, no image, no style attribute, nothing from outside.
+- A frame is the inside of an SVG picture 24 by 24 units large, made of path, circle, ellipse, rect, line, polyline, polygon and g elements. No <svg> around it, no text, no image, no style attribute, nothing from outside, at most 2400 characters.
 - It is made of lines. Every element is already drawn with stroke-width 1.7, round ends and joins, no fill, in the colour of the text: write none of that. Give an element stroke=\"accent\" to draw it in the icon's own colour, fill=\"soft\" to fill it lightly with that colour, fill=\"accent\" for a small solid dot. That is all most icons need, and it fits a light and a dark theme.
 - Only where the thing is known by its colours (a flag, a traffic light, a ripe tomato), name them as stroke or fill: red, orange, yellow, green, cyan, blue, violet, white, black, grey. They are taken from the learner's theme. An icon you call red in `text` is drawn with red, not with accent: accent may be any colour. No other colour names, no # values.
 - Keep 2 units free at every edge. Use 3 to 7 elements; one to three of them carry the accent. Few bold shapes are known again more easily than many fine ones; what is smaller than 2 units is lost.
@@ -1008,7 +1018,7 @@ How it is drawn:
 - `hue` is its own colour: a number from 0 to 5, one of the six colours of the learner's theme. Take one the learner's other courses do not have, if there are others.
 - `text` says in a few words what it shows.
 
-JSON: {\"icon\": {\"frames\": [\"…\"], \"move\": \"wiggle\", \"hue\": 2, \"text\": \"…\"}}
+JSON: {\"icon\": {\"frames\": [\"one frame, or 2 to 4\"], \"move\": \"spin, wiggle, pulse, bounce or none; none with several frames\", \"hue\": a number from 0 to 5, \"text\": \"…\"}}
 
 "
    horizon-author--json-only)
@@ -1091,8 +1101,8 @@ a prediction the learner commits to before they see what really happens; a worke
 What makes a lesson teach, whatever its shape:
 - Step 1 is the opening and holds no exercise. It says what this lesson is about and why it is worth having: where one meets it, what goes wrong without it, or what the learner can do at its end that they cannot do now. It shows that where it can be shown: a figure, a small real example, something that moves or reacts to a slider. Open in another way each time, as the content asks: a case, a picture, a question left open, a thing to try out. No list of contents, no \"In this lesson you will learn\". Sixty to a hundred words.
 - From then on the learner does more than they read: more than half of the steps hold an exercise, the first exercise comes in step 2 or 3, and there are never two steps in a row with nothing to do.
-- Per idea: name it, give one concrete instance of it, say what it is NOT or what it is confused with, then test it.
-- Never test what was not taught, except as an open prediction right after the opening, which is there to make the learner curious; say so in its feedback.
+- Every idea gets four things, in the order the shape you chose asks for: its name, one concrete instance, what it is NOT or what it is confused with, and a test.
+- Never test what was not taught, except as an open prediction or a puzzle before its explanation, which is there to make the learner curious and which they need not get right; say so in its feedback.
 - The answer to an exercise is not readable on the same screen above it.
 - Every wrong option of a pick has a `why` that names the mistake behind choosing it, said to the learner. Options are alike in length and form. No \"all of the above\", no \"none of the above\", no joke options.
 - Every exercise names its `concept` (one of the lesson's), has one or two `hints` in stages (the first only nudges) and an `explain` that says why the right answer is right.
@@ -1160,7 +1170,7 @@ What makes a lesson teach, whatever its shape:
              (plist-get lesson :title) (or (plist-get lesson :objective) "")
              (mapconcat (lambda (id) (concat "- " (funcall concept id))) (plist-get lesson :concepts) "\n"))
      (when-let* ((idea (plist-get lesson :idea)))
-       (format "An idea of how it could go, from the plan (yours to better): %s\n" idea))
+       (format "An idea of how it could go, from the plan (improve on it where you can): %s\n" idea))
      (when before
        (format "\nLessons before it: %s\nConcepts already taught (use them, test them in passing, do not teach them again): %s\n"
                (mapconcat (lambda (l) (plist-get l :title)) (last before 6) "; ")

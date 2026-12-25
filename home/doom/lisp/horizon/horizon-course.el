@@ -566,6 +566,26 @@ inside a view whose parts get such names too."
            (plist-put node :id nil))))
       checked)))
 
+(defun horizon-introduction--words (node)
+  "How many words the learner reads in NODE itself, not in its children.
+The words of a text, a heading or a callout, and those in the rows of a
+table, the items of terms and of steps, the label and note of a number.
+What a picture says it shows is for who has no pictures and is not read."
+  (if (memq (horizon-ui-type node) horizon-introduction-figures) 0
+    (let ((count 0))
+      (cl-labels ((read (value)
+                    (cond ((stringp value) (cl-incf count (length (split-string value))))
+                          ;; A value that follows others, and a part in a
+                          ;; property (it is walked by itself), are no words.
+                          ((and (consp value) (memq (car value) '(:expr :lisp))))
+                          ((and (consp value) (keywordp (car value)) (plist-get value :type)))
+                          ((and (consp value) (keywordp (car value)))
+                           (cl-loop for (_key item) on value by #'cddr do (read item)))
+                          ((consp value) (mapc #'read value)))))
+        (dolist (key '(:text :title :label :note :items :rows :columns))
+          (read (horizon-ui-prop node key))))
+      count)))
+
 (defun horizon-introduction-problems (tree &optional kind)
   "What is wrong with TREE as the introduction of a course: sentences.
 It is to be read and asks nothing yet.  KIND, a name from
@@ -587,10 +607,10 @@ needs a picture; without one it is the usual kind."
         (horizon-ui-walk
          checked
          (lambda (node)
-           (let ((type (horizon-ui-type node)) (text (horizon-ui-prop node :text)))
+           (let ((type (horizon-ui-type node)))
              (when (eq 'exercise (plist-get (horizon-ui-part type) :group)) (setq exercise type))
              (when (memq type horizon-introduction-figures) (setq figure t))
-             (when (stringp text) (cl-incf words (length (split-string text)))))))
+             (cl-incf words (horizon-introduction--words node)))))
         (when exercise
           (push (format "It holds an exercise (%s); nothing is asked in the introduction." exercise) problems))
         (unless (or figure (not (plist-get kind :figure)))

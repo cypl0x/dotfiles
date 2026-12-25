@@ -437,6 +437,10 @@ The flat form names every node and lets children be names:
     ((or `(list (object . ,inner)) `(object . ,inner))
      (mapcar (lambda (s) (concat indent (string-trim-left (horizon-ui--prop-line s)))) inner))))
 
+(defconst horizon-ui-catalog-actions '(set toggle add reset flip say open)
+  "The actions the catalog tells of: those a button or a picture is given.
+The others belong to the parts that use them.")
+
 (defun horizon-ui-catalog (&optional groups)
   "Every part as text a model can compose views from.
 Only the parts of GROUPS, a list of group names, when given."
@@ -463,6 +467,13 @@ Only the parts of GROUPS, a list of group names, when given."
                               (horizon-ui-write-json (plist-get plist :example)))
                       lines))
               (push "" lines))))))
+    ;; What a click can do, where parts that take an action are shown.
+    (when (or (null groups) (memq 'input groups))
+      (push "## Actions\n\nWhere a property is an action, write an array of a name and its arguments:" lines)
+      (dolist (name horizon-ui-catalog-actions)
+        (when-let* ((entry (alist-get name horizon-ui-actions)))
+          (push (concat "- " (replace-regexp-in-string "[ \t]*\n[ \t]*" " " (plist-get entry :doc))) lines)))
+      (push "" lines))
     (string-join (nreverse lines) "\n")))
 
 (provide 'horizon-ui)

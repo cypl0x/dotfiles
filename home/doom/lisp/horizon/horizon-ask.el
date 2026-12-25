@@ -354,8 +354,8 @@ not what still waits, and nothing that belongs to this Emacs only."
    (if-let* ((persona (horizon-tutor-persona (plist-get context :tutor)))
              ((not (string-blank-p persona))))
        (concat "\n" persona "\n")
-     "")
-   " The learner stopped at something on their screen and asks about it. You are given the screen, what they did on it, the thing they point at, and what the two of you said before.
+     " ")
+   "The learner stopped at something on their screen and asks about it. You are given the screen, what they did on it, the thing they point at, and what the two of you said before.
 
 Answer what is asked, about THAT thing, for THIS learner:
 - Stay with what they point at. Do not retell the lesson.

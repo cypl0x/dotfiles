@@ -1015,8 +1015,8 @@ asked five times a second."
 thing, a scene, a small character.  Each frame is the inside of an SVG
 picture `width' by `height' units large (shapes, paths, text; no <svg>
 around it, nothing from outside, no script).  With several frames it
-moves, one after the other.  Use the colours given in the context of the
-request if any; say in `text' what it shows, for who has no pictures.
+moves, one after the other.  Use flat colours that read on a dark and on a
+light background, and no background rectangle; say in `text' what it shows, for who has no pictures.
 It can answer the mouse: other frames while the mouse is on it (`hover'),
 something a click does (`action')."
   :group figure
