@@ -22,7 +22,8 @@
   n file
   whole                                 ; the file as one: (OLD-MODE NEW-MODE OLD-BLOB NEW-BLOB)
   old old-count                         ; else the lines of the old file it replaces
-  new                                   ; and what stands there now, a list of lines
+  new                                   ; and what stands there now, a list of
+                                        ; lines; of a new file its text
   gone                                  ; what stood there, a list of lines
   section)                              ; the heading or function it is in
 
@@ -95,12 +96,30 @@ ORG non-nil: it is Org text."
       (push line piece))
     (nreverse (cons (nreverse piece) pieces))))
 
+(defun strata-commit--blobs (root names)
+  "The texts, as bytes, that NAMES stand for in ROOT: a table."
+  (let ((table (make-hash-table :test 'equal)) (at 0)
+        (text (if (null names) ""
+                (strata-commit--git root nil (concat (string-join names "\n") "\n") "cat-file" "--batch"))))
+    (dolist (name names table)
+      (let* ((end (string-search "\n" text at))
+             (size (string-to-number (nth 2 (split-string (substring text at end) " ")))))
+        (puthash name (substring text (1+ end) (+ 1 end size)) table)
+        (setq at (+ end size 2))))))
+
 (defun strata-commit-parts (root from to)
   "What changed in ROOT between the trees FROM and TO, as a list of pieces."
   (let* ((raw (split-string (strata-commit--git root nil nil "diff-tree" "-r" "-z" "--no-renames" from to) "\0" t))
          (patch (strata-commit--git root nil nil "diff-tree" "-r" "-p" "-U0" "--no-renames" "--no-ext-diff"
                                     "--no-textconv" "--no-color" "--full-index" from to))
-         (diffs (cdr (split-string (concat "\n" patch) "\ndiff --git "))) (n 0) parts)
+         (diffs (cdr (split-string (concat "\n" patch) "\ndiff --git "))) (n 0) parts
+         (blobs (strata-commit--blobs
+                 root (delete-dups
+                       (cl-loop for (entry _) on raw by #'cddr
+                                for (old-mode new-mode old new) = (split-string (substring entry 1) " ")
+                                ;; Links and other repositories have no lines.
+                                when (string-prefix-p "100" old-mode) collect old
+                                when (string-prefix-p "100" new-mode) collect new)))))
     (while raw
       (pcase-let* ((`(,old-mode ,new-mode ,old-blob ,new-blob ,_) (split-string (substring (pop raw) 1) " "))
                    (file (decode-coding-string (pop raw) 'utf-8-emacs-unix)) (diff (pop diffs)) (at 0) (hunks nil))
@@ -109,12 +128,15 @@ ORG non-nil: it is Org text."
                         '(1 2 3 4))
                 hunks)
           (setq at (match-end 0)))
-        (if (or (null hunks) (not (equal old-mode new-mode)) (equal new-mode "160000"))
+        (if (or (null hunks) (not (equal old-mode new-mode)) (not (string-prefix-p "100" new-mode)))
             (push (strata-part--make :n (cl-incf n) :file file
-                                     :whole (list old-mode new-mode old-blob new-blob))
+                                     :whole (list old-mode new-mode old-blob new-blob)
+                                     :new (and (equal old-mode "000000") (string-prefix-p "100" new-mode)
+                                               (not (string-search "\nBinary files " diff))
+                                               (strata-commit--lines (gethash new-blob blobs))))
                   parts)
-          (let ((before (vconcat (strata-commit--lines (strata-commit--git root nil nil "cat-file" "blob" old-blob))))
-                (after (vconcat (strata-commit--lines (strata-commit--git root nil nil "cat-file" "blob" new-blob))))
+          (let ((before (vconcat (strata-commit--lines (gethash old-blob blobs))))
+                (after (vconcat (strata-commit--lines (gethash new-blob blobs))))
                 (org (string-suffix-p ".org" file)))
             (pcase-dolist (`(,old ,old-count ,new ,new-count) (nreverse hunks))
               ;; Without lines git names the line before.
@@ -125,7 +147,11 @@ ORG non-nil: it is Org text."
                          :n (cl-incf n) :file file :old from :old-count old-count :new piece
                          :gone (append (cl-subseq before from (+ from old-count)) nil)
                          :section (if (zerop new-count) (strata-commit--section before from org)
-                                    (strata-commit--section after (+ start offset) org)))
+                                    ;; Blank lines before a function are of the one above.
+                                    (strata-commit--section
+                                     after (+ start offset
+                                              (or (cl-position-if (lambda (line) (string-match-p "[^ \t\n]" line)) piece) 0))
+                                     org)))
                         parts)
                   (cl-incf offset (length piece)))))))))
     (nreverse parts)))
@@ -188,12 +214,14 @@ GROUPS is a list of lists of `strata-part'."
 (defun strata-commit--describe (part most)
   "PART as text of about MOST characters, for the one who sorts."
   (let* ((whole (strata-part-whole part))
-         (text (if whole (if (equal (nth 0 whole) "000000") "(new file)"
-                           (if (equal (nth 1 whole) "000000") "(file deleted)" "(changed as a whole)"))
-                 (decode-coding-string
-                  (concat (mapconcat (lambda (line) (concat "-" line)) (strata-part-gone part) "")
-                          (mapconcat (lambda (line) (concat "+" line)) (strata-part-new part) ""))
-                  'utf-8))))
+         (text (concat
+                (and whole (cond ((equal (nth 0 whole) "000000") "(new file)\n")
+                                 ((equal (nth 1 whole) "000000") "(file deleted)")
+                                 (t "(changed as a whole)")))
+                (decode-coding-string
+                 (concat (mapconcat (lambda (line) (concat "-" line)) (strata-part-gone part) "")
+                         (mapconcat (lambda (line) (concat "+" line)) (strata-part-new part) ""))
+                 'utf-8))))
     (format "#%d %s%s\n%s\n" (strata-part-n part) (strata-part-file part)
             (if (strata-part-section part) (format " @ %s" (strata-part-section part)) "")
             (string-trim-right (if (> (length text) most) (concat (substring text 0 most) "…") text)))))
@@ -402,7 +430,7 @@ What gitleaks marks is not sent, and nothing is if gitleaks can't be asked."
   (setq truncate-lines t
         header-line-format
         (substitute-command-keys
-         " \\<strata-commit-mode-map>\\[strata-commit-do] commit all  \\[strata-commit-show] show  \\[strata-commit-edit-message] message  \\[strata-commit-move] move piece  \\[strata-commit-split] own commit  \\[strata-commit-join] join with next  \\[strata-commit-leave-out] not now  \\[strata-commit-by-rule] by file  \\[quit-window] close")))
+         " \\<strata-commit-mode-map>\\[strata-commit-do] commit  \\[strata-commit-show] show  \\[strata-commit-edit-message] message  \\[strata-commit-move] move piece  \\[strata-commit-split] own commit  \\[strata-commit-join] join with next  \\[strata-commit-leave-out] not now  \\[strata-commit-by-rule] by file  \\[quit-window] close")))
 
 (defun strata-commit--draw ()
   "Show the groups."
@@ -443,7 +471,7 @@ What gitleaks marks is not sent, and nothing is if gitleaks can't be asked."
                   (insert "      " (propertize (concat (nth 1 side) (string-trim-right (decode-coding-string line 'utf-8) "\n"))
                                                'face (nth 2 side))
                           "\n")))
-              (when (strata-part-whole part)
+              (when (and (strata-part-whole part) (null (strata-part-new part)))
                 (insert "      " (propertize "RET opens the file" 'face 'shadow) "\n")))
             (put-text-property from (point) 'strata-part part)))
         (put-text-property (1+ start) (point) 'strata-group each)))
@@ -452,7 +480,8 @@ What gitleaks marks is not sent, and nothing is if gitleaks can't be asked."
                     (goto-char (prop-match-beginning match))))
         (and group (when-let* ((match (text-property-search-forward 'strata-group group #'eq)))
                      (goto-char (prop-match-beginning match))))
-        (when-let* ((match (text-property-search-forward 'strata-group nil #'ignore)))
+        (when-let* ((first (car strata-commit--groups))
+                    (match (text-property-search-forward 'strata-group first #'eq)))
           (goto-char (prop-match-beginning match))))))
 
 (defun strata-commit--notes ()
@@ -478,16 +507,17 @@ What gitleaks marks is not sent, and nothing is if gitleaks can't be asked."
            for path = (strata-commit--line root "rev-parse" "--git-path" file)
            when (and path (file-exists-p (expand-file-name path root))) return what))
 
-(defun strata-commit--gather (root)
-  "What changed in ROOT: (HEAD FROM TO PARTS)."
+(defun strata-commit--gather (root &optional to)
+  "What changed in ROOT, up to the tree TO if given: (HEAD FROM TO PARTS)."
   (let* ((head (strata-commit--line root "rev-parse" "-q" "--verify" "HEAD"))
          (from (if head (strata-commit--line root "rev-parse" "HEAD^{tree}") strata-commit--nothing))
-         (to (strata-commit-tree root)))
+         (to (or to (strata-commit-tree root))))
     (list head from to (and (not (equal from to)) (strata-commit-parts root from to)))))
 
-(defun strata-commit--propose (root then)
-  "Make a proposal for ROOT and call THEN with its buffer."
-  (pcase-let ((`(,head ,from ,to ,parts) (strata-commit--gather root)))
+(defun strata-commit--propose (root then &optional tree)
+  "Make a proposal for ROOT and call THEN with its buffer.
+TREE is the project as it is now, if that is known."
+  (pcase-let ((`(,head ,from ,to ,parts) (strata-commit--gather root tree)))
     (unless parts (user-error "Nothing changed in %s since the last commit" (abbreviate-file-name root)))
     (strata-commit-sort
      root parts
@@ -749,18 +779,24 @@ That is looked at once for each state of the project, beside Emacs."
                 ((> (- (float-time) (or (strata-job-made job) 0)) strata-commit-quiet)))
       (puthash root version strata-commit--looked)
       (strata-commit--run
-       (list "sh" "-c" "cd \"$1\" && export GIT_OPTIONAL_LOCKS=0 && git diff HEAD --numstat && git ls-files -o --exclude-standard" "sh" root)
+       ;; The tree too: with large files that is most of the work.
+       (list "sh" "-c" "cd \"$1\" && export GIT_OPTIONAL_LOCKS=0 && index=$(mktemp) &&
+trap 'rm -f \"$index\"' EXIT && cp \"$(git rev-parse --git-path index)\" \"$index\" &&
+export GIT_INDEX_FILE=$index && git add -A . 2>/dev/null && git write-tree && git diff --cached HEAD --numstat" "sh" root)
        ""
        (lambda (status text)
-         (when (and (eq status 0) (>= (strata-commit-score text) 1) (not (strata-commit--busy-p root)))
-           (strata-commit--when-idle root)))))))
+         (pcase-let ((`(,tree . ,lines) (split-string text "\n")))
+           (when (and (eq status 0) (>= (strata-commit-score (string-join lines "\n")) 1)
+                      (not (strata-commit--busy-p root)))
+             (strata-commit--when-idle root tree))))))))
 
-(defun strata-commit--when-idle (root)
-  "Propose commits for ROOT once nobody types."
+(defun strata-commit--when-idle (root tree)
+  "Propose commits for ROOT, which is TREE, once nobody types."
   (run-with-idle-timer
    5 nil (lambda ()
            (condition-case err
-               (strata-commit--propose root (lambda (buffer) (funcall strata-commit-announce-function root buffer)))
+               (strata-commit--propose root (lambda (buffer) (funcall strata-commit-announce-function root buffer))
+                                      tree)
              (error (message "No commits proposed for %s: %s" root (error-message-string err)))))))
 
 (add-hook 'strata-backend-look-hook #'strata-commit-look)
