@@ -31,6 +31,7 @@
 (declare-function easel--paint "ext:easel-module" (canvas width height shapes))
 (declare-function easel--ppm "ext:easel-module" (file width height shapes))
 (declare-function canvas-refresh "image.c" (image &optional reload-data))
+(declare-function image-flush "image.c" (spec &optional frame))
 
 (defvar easel-module-file
   (expand-file-name "easel/easel-module.so" (or (getenv "XDG_DATA_HOME") "~/.local/share"))
@@ -158,7 +159,7 @@ a halo in the color HALO).")
 ;;;; Showing it
 
 (cl-defstruct (easel-picture (:constructor easel--make-picture) (:copier nil))
-  buffer from to image width height way files (pointer 'arrow))
+  buffer from to image width height way files (pointer 'arrow) (count 0))
 
 (defun easel-insert (width height)
   "Insert a picture of WIDTH x HEIGHT pixels at point and return it.
@@ -172,9 +173,21 @@ a halo in the color HALO).")
 
 (defun easel-resize (picture width height)
   "Give PICTURE the size WIDTH x HEIGHT; it needs an `easel-show' then."
+  (when-let* ((image (easel-picture-image picture))) (easel--drop picture image))
   (setf (easel-picture-width picture) width (easel-picture-height picture) height
         ;; Another canvas: the pixels of one must not change their number.
         (easel-picture-image picture) nil))
+
+(defun easel--drop (picture image)
+  "Let Emacs forget IMAGE, which PICTURE shows or showed.
+Frames share one image cache.  `image-flush' on all of them frees it on
+the first, perhaps a popup nobody sees, and only that one is drawn anew.
+The one that shows PICTURE would keep the old pixels, because the next image
+gets the number that became free."
+  (let ((frames (delete-dups (mapcar #'window-frame (get-buffer-window-list (easel-picture-buffer picture) nil t)))))
+    (if (not frames) (image-flush image t)
+      (image-flush image (car frames))
+      (mapc #'redraw-frame (cdr frames)))))
 
 (defun easel--put (picture image)
   "Display IMAGE as PICTURE, and drop what was there."
@@ -184,7 +197,7 @@ a halo in the color HALO).")
         (put-text-property (easel-picture-from picture) (easel-picture-to picture) 'display image)))
     (setf (easel-picture-image picture) image)
     ;; Each frame would stay in the image cache for minutes.
-    (when old (image-flush old t))))
+    (when old (easel--drop picture old))))
 
 (defun easel--file (picture)
   "The file for PICTURE's next frame: two take turns."
@@ -216,7 +229,10 @@ a halo in the color HALO).")
            (canvas-refresh (easel-picture-image picture)))
           ('ppm (let ((file (easel--file picture)))
                   (easel--ppm file w h items)
-                  (easel--put picture (list 'image :type 'pbm :file file :scale 1 :ascent 'center :pointer pointer))))
+                  (easel--put picture (list 'image :type 'pbm :file file :scale 1 :ascent 'center :pointer pointer
+                                            ;; The two files take turns: without a number Emacs could find
+                                            ;; an old frame in its cache under the same description.
+                                            :frame (cl-incf (easel-picture-count picture))))))
           (_ (easel--put picture (list 'image :type 'svg :data (easel-svg shapes w h) :scale 1 :ascent 'center :pointer pointer))))
       ;; Rather the slow picture than none.
       (error (if (eq way 'svg) (signal (car err) (cdr err))
@@ -225,10 +241,12 @@ a halo in the color HALO).")
                (easel-show picture shapes))))))
 
 (defun easel-pointer (picture shape)
-  "Let the mouse look like SHAPE (`hand', `arrow' …) over PICTURE."
+  "Let the mouse look like SHAPE (`hand', `arrow' …) over PICTURE.
+It does from the next `easel-show' on."
   (setf (easel-picture-pointer picture) shape)
-  (when-let* ((image (easel-picture-image picture)))
-    ;; In place: another specification would be another canvas.
+  (when-let* (((eq (easel-picture-way picture) 'canvas)) (image (easel-picture-image picture)))
+    ;; In place: another description would be another canvas.  Elsewhere that
+    ;; would keep Emacs from finding the picture in its cache to drop it.
     (unless (eq shape (image-property image :pointer)) (setf (image-property image :pointer) shape))))
 
 (provide 'easel)
