@@ -101,8 +101,8 @@
 POINTS is a list of (X Y LABEL) in pixels, SIZE the height of the letters,
 WIDTH and HEIGHT those of the picture.  One (X Y ANCHOR) for each point, in
 their order; nil for a point without a label.  A label is tried to the
-right above its point first, then on the other sides; one that finds no
-free place stays right above."
+right above its point first, then higher and on the other sides, below
+last; one that finds no free place stays right above."
   (let* ((char (* 0.6 size))
          (dots (mapcar (lambda (point) (list (- (car point) 7) (- (cadr point) 7)
                                              (+ (car point) 7) (+ (cadr point) 7)))
@@ -127,12 +127,12 @@ free place stays right above."
                                                (append boxes dots)))))))
                   (places (list (list (+ cx 10) (- cy 8) "start")
                                 (list (- cx 10) (- cy 8) "end")
+                                (list (+ cx 10) (- cy 12 size) "start")
+                                (list (- cx 10) (- cy 12 size) "end")
+                                (list cx (- cy 12) "middle")
                                 (list (+ cx 10) (+ cy 8 size) "start")
                                 (list (- cx 10) (+ cy 8 size) "end")
-                                (list cx (- cy 12) "middle")
-                                (list cx (+ cy 12 size) "middle")
-                                (list (+ cx 10) (- cy 12 size) "start")
-                                (list (- cx 10) (- cy 12 size) "end")))
+                                (list cx (+ cy 12 size) "middle")))
                   (place (or (cl-find-if free places) (car places))))
              (push (funcall box place) boxes)
              place))))
@@ -452,7 +452,8 @@ mouse is over it.  One axis only; at most six series."
       (let* ((dots (cl-loop for (x y label) in marks
                             collect (list (funcall px x) (funcall py y) label)))
              (size (* 0.72 (cdr (horizon-ui--cell))))
-             (places (horizon-ui--label-places dots size width height)))
+             ;; Not down among the numbers of the axis while there is room above.
+             (places (horizon-ui--label-places dots size width (+ top inner-h 4))))
         (cl-loop for (cx cy label) in dots for place in places
                  do (add (format "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"6\" fill=\"%s\" stroke=\"%s\" stroke-width=\"2\"/>"
                                  cx cy (horizon-ui-colour 'warning) (horizon-ui--back)))
