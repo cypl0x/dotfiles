@@ -71,6 +71,16 @@ Written at its very end it might belong to what follows: that is told."
          (result (strata-weave text steps '(0) :groups '((0) (1 2)))))
     (should (equal text (plist-get result :text)))))
 
+(ert-deftest strata/weave-alike ()
+  "A word like one deleted elsewhere is no moved one."
+  (let* ((text "(one here)\n(two there)\n")
+         (steps '((:pos 12 :del "" :ins "agent\n")
+                  (:pos 2 :del "one" :ins "") (:pos 2 :del "" :ins "MyWord5")
+                  (:pos 23 :del "two" :ins "") (:pos 23 :del "" :ins "MyWord11")
+                  (:pos 2 :del "MyWord5" :ins "") (:pos 2 :del "" :ins "MyWord6")))
+         (result (strata-weave text steps '(0) :groups '((0) (1 2 3 4 5 6)))))
+    (should (equal "(MyWord6 here)\n(MyWord11 there)\n" (plist-get result :text)))))
+
 (ert-deftest strata/weave-deleted ()
   "What one deleted oneself stays away, wherever the agent had put it."
   (strata-weave-test--is

@@ -101,7 +101,7 @@ What is the same in both, in the same order, is no change.  Offsets count
 in the text as it is once the parts before are done."
   (if (or (equal del "") (equal ins "")) (list (list 0 del ins))
     (let* ((runs (let ((strata-weave-least 1)) ; in place, any line counts
-                   (vconcat (sort (strata-weave--match del ins)
+                   (vconcat (sort (strata-weave--match del ins t)
                                   (lambda (a b) (< (cadr a) (cadr b)))))))
            (n (length runs)) (best (make-vector n 0)) (from (make-vector n nil))
            (last nil) keep parts (x 0) (y 0))
@@ -193,10 +193,12 @@ in the text as it is once the parts before are done."
   "How many characters of TEXT are not blank."
   (cl-count-if-not (lambda (char) (memq char '(?\s ?\t ?\n))) text))
 
-(defun strata-weave--match (old new)
+(defun strata-weave--match (old new &optional in-place)
   "What of NEW was in OLD: a list of (OLD-START NEW-START LENGTH).
 Runs of whole lines first, the longest there is for each line; then the
-equal ends of lines rewritten between or beside such runs."
+equal ends of lines rewritten between or beside such runs.  IN-PLACE
+non-nil means NEW was put where OLD was; else pieces of words both have
+in common are chance."
   (let* ((a (strata-weave--lines old)) (b (strata-weave--lines new))
          (n (length a)) (m (length b))
          (where (make-hash-table :test 'equal)) (often (make-hash-table :test 'equal))
@@ -236,6 +238,7 @@ equal ends of lines rewritten between or beside such runs."
                           (cl-loop for y from start below x
                                    for line = (cdr (aref a (+ i y)))
                                    thereis (and (> (strata-weave--weight line) 3)
+                                                (string-suffix-p "\n" line)
                                                 (null (cdr (gethash line where)))
                                                 (eql 1 (gethash line often)))))
                   (cl-loop for y from start below x
@@ -266,7 +269,7 @@ equal ends of lines rewritten between or beside such runs."
                (let ((after (and (< (1+ j) m) (aref mate (1+ j)))))
                  (when (consp after) (setq after (car after)))
                  (when after (pair (1- after) j))))
-      (pair 0 0) (pair (1- n) (1- m)))
+      (when in-place (pair 0 0) (pair (1- n) (1- m))))
     (dotimes (j m)
       (let ((i (aref mate j)) (start (car (aref b j))) (size (length (cdr (aref b j)))))
         (pcase i
