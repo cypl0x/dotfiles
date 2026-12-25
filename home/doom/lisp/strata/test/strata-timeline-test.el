@@ -138,6 +138,7 @@ Its buffer is bound to `document'."
 (ert-deftest strata/manual ()
   "The manual names every command, key and option there is, and no other."
   (require 'strata-forget)
+  (require 'strata-blame)
   (let ((text (with-temp-buffer
                 (insert-file-contents (expand-file-name "doc/strata.org" (file-name-directory (locate-library "strata"))))
                 (buffer-string)))
@@ -150,8 +151,8 @@ Its buffer is bound to `document'."
       (ert-info ((format "%s on %s" command key))
         (should (cl-some (lambda (map) (eq command (lookup-key map (kbd key))))
                          (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map
-                               strata-view-mode-map)))))
-    (dolist (map (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map strata-view-mode-map))
+                               strata-view-mode-map strata-blame-card-map)))))
+    (dolist (map (list strata-list-mode-map strata-timeline-mode-map strata-commit-mode-map strata-view-mode-map strata-blame-card-map))
       (map-keymap (lambda (_ command)
                     (when (and (symbolp command) (string-prefix-p "strata-" (symbol-name command))
                                (not (string-prefix-p "strata-mouse-" (symbol-name command)))

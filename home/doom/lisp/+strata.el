@@ -11,6 +11,9 @@
 ;;                              (C-u: in all documents)
 ;;                              T there: the same as a timeline, drawn
 ;;   M-x strata-timeline        you and the agents side by side along the time
+;;   the end of a line          who wrote it, when and why, where the cursor
+;;                              rests; a click or SPC g A: its whole story
+;;   SPC g a                    that off and on; SPC u SPC g a: beside every line
 ;;   M-x strata-record-mode     off and on again
 ;;   M-x strata-record-status   what is recorded, and what it costs
 ;;   M-x +strata/check          is the record right?  plays all of it back
@@ -42,6 +45,7 @@
 (defvar strata-record-mode)
 (defvar strata-forget-announce-function)
 (declare-function strata-watch-mode "strata-forget")
+(declare-function nerd-icons-mdicon "ext:nerd-icons")
 (defvar familiar-footprint--actor)
 (defvar familiar-mcp-rpc--call)
 (declare-function strata-record-mode "strata-record")
@@ -161,6 +165,7 @@ three times within a minute the rest stays out, and you are told."
   (require 'strata-backend)
   (add-hook 'strata-backend-roots-functions #'+strata-agent-directories)
   (strata-backend-mode 1)
+  (strata-blame-mode 1)
   (setq strata-forget-announce-function #'+strata-secret-found)
   (strata-watch-mode 1))
 
@@ -271,6 +276,90 @@ three times within a minute the rest stays out, and you are told."
               (lambda () (setq-local evil-normal-state-cursor (list nil))))
     (with-eval-after-load 'evil-snipe
       (add-to-list 'evil-snipe-disabled-modes 'strata-timeline-mode))))
+
+;;;; Who wrote this line (strata-blame.el)
+
+(autoload 'strata-blame "strata-blame" nil t)
+(autoload 'strata-blame-mode "strata-blame" nil t)
+(autoload 'strata-blame-all-mode "strata-blame" nil t)
+(defvar strata-blame-mode)
+(defvar strata-blame-all-mode)
+(defvar strata-blame-icons)
+(defvar strata-blame-colour-function)
+(defvar strata-blame-reason-function)
+(defvar strata-blame-other-function)
+(defvar strata-blame-aside-properties)
+(defvar familiar-trace-blame)
+(declare-function familiar-trace--face "familiar-trace" (id))
+(declare-function familiar-trace--stamp-here "familiar-trace" ())
+(declare-function strata-blame-mode "strata-blame")
+(declare-function strata-blame-all-mode "strata-blame")
+
+(defun +strata-blame-colour (who)
+  "The colour of the agent WHO: the one of its bar in the fringe and its cursor."
+  (when (and (eq 'agent (plist-get who :author)) (fboundp 'familiar-trace--face))
+    (face-foreground (familiar-trace--face (or (plist-get who :id) "familiar")) nil t)))
+
+(defun +strata-blame-other ()
+  "Who wrote the line at point by familiar's marks, older than strata's record."
+  (when-let* ((stamp (and (fboundp 'familiar-trace--stamp-here) (familiar-trace--stamp-here))))
+    (cons (list :author 'agent :name (plist-get stamp :name) :id (plist-get stamp :id))
+          (truncate (* 1000 (plist-get stamp :time))))))
+
+(defconst +strata--reason-script
+  "tac \"$1\" | rg --line-buffered '\"type\":\"user\"' | jq -rn --arg t \"$2\" 'first(inputs
+     | select(.type == \"user\" and .timestamp <= $t and (.isMeta or .isSidechain or .isCompactSummary | not))
+     | .message.content | if type == \"string\" then . else ([.[] | select(.type == \"text\") | .text] | join(\"\\n\")) end
+     | gsub(\"(?s)<system-reminder>.*?</system-reminder>\"; \"\") | sub(\"^\\\\s+\"; \"\")
+     | select(length > 0 and (startswith(\"<\") | not)) | .[0:600])'"
+  "Print what the user wrote last before time $2 in the transcript $1.
+It reads from the end, and no further than it has to.")
+
+(defun +strata-blame-reason (who time callback)
+  "Find what the agent WHO had been asked at TIME; give it to CALLBACK, or nil.
+Another process looks: a transcript may have hundreds of megabytes."
+  (let* ((session (plist-get who :session))
+         (file (or (gethash session +strata--transcripts)
+                   (car (file-expand-wildcards (expand-file-name (format "~/.claude/projects/*/%s.jsonl" session)))))))
+    (if (not file) (funcall callback nil)
+      (let ((output (generate-new-buffer " *strata reason*" t)))
+        (make-process
+         :name "strata-reason" :buffer output :noquery t :connection-type 'pipe :coding 'utf-8-unix
+         :command (list "sh" "-c" +strata--reason-script "sh" file
+                        (format-time-string "%FT%T.%3NZ" (/ time 1000.0) t))
+         :sentinel (lambda (process _event)
+                     (unless (process-live-p process)
+                       (let ((text (with-current-buffer output (string-trim (buffer-string)))))
+                         (kill-buffer output)
+                         (funcall callback (and (not (string-empty-p text)) text))))))))))
+
+(defun +strata/toggle-blame (everywhere)
+  "Say who wrote the cursor's line, or no more.
+With a prefix, EVERYWHERE: beside all lines of this buffer."
+  (interactive "P")
+  (if everywhere (strata-blame-all-mode 'toggle)
+    (strata-blame-mode 'toggle)
+    (message "Who wrote this line: %s" (if strata-blame-mode "shown where the cursor rests" "off"))))
+
+(with-eval-after-load 'strata-blame
+  (setq strata-blame-colour-function #'+strata-blame-colour
+        strata-blame-reason-function #'+strata-blame-reason
+        strata-blame-other-function #'+strata-blame-other
+        ;; The name beside an agent's cursor: these words name it as well.
+        strata-blame-aside-properties '(familiar-trace-until)
+        ;; They say what familiar's own words say, and more.
+        familiar-trace-blame nil)
+  (when (require 'nerd-icons nil t)
+    (setq strata-blame-icons
+          (cl-loop for (kind . name) in '((agent . "nf-md-robot_outline") (user . "nf-md-account") (program . "nf-md-cog_outline")
+                                          (disk . "nf-md-file_outline") (commit . "nf-md-source_commit")
+                                          (unknown . "nf-md-help_circle_outline"))
+                   collect (cons kind (substring-no-properties (nerd-icons-mdicon name))))))
+  (+strata-compile))
+
+(map! :leader
+      :desc "Who wrote this line, on/off" "g a" #'+strata/toggle-blame
+      :desc "The story of this line" "g A" #'strata-blame)
 
 (defun +strata/check ()
   "Play the whole record back in another Emacs and show whether it is right.

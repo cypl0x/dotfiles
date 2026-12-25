@@ -263,7 +263,7 @@
 
 ;; ── blamer.el — GitLens-style inline blame annotation ─────────────────────
 (use-package! blamer
-  :defer t                              ; 0.8 s at startup; SPC g a loads it
+  :defer t                              ; 0.8 s at startup; M-x blamer-mode loads it
   :custom
   ;; Wait 0.5 s of idle time before rendering the annotation.
   (blamer-idle-time 0.5)
@@ -345,11 +345,11 @@
 ;; Below we fill in the remaining slots with our extra tools.
 (map! :leader
       (:prefix-map ("g" . "git")
-       ;; ── Inline annotations (blamer) ──────────────────────────────────
+       ;; ── Who wrote this line ─────────────────────────────────────────
        ;; SPC g B  = magit-blame-addition  (line-by-line, enter Magit blame)
-       ;; SPC g a  = blamer overlay        (idle, non-intrusive, current line)
-       :desc "Toggle inline blame"          "a"  #'blamer-mode
-       :desc "Show blame popup"             "A"  #'blamer-show-commit-info
+       ;; SPC g a  = beside the cursor's line; SPC g A = the line's story:
+       ;;            you, agents and commits (lisp/+strata.el).  M-x blamer-mode
+       ;;            knows only commits.
 
        ;; ── Merge-conflict resolution (smerge) ──────────────────────────
        ;; Capital M to avoid collision with magit's lowercase 'm' merge prefix.

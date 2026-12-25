@@ -93,6 +93,48 @@ would do.  Nothing has changed yet.
 - yellow :: stays, although it is a part of the turn, because somebody else
   wrote in the same words; or its place was a choice.
 
+* Who wrote this line
+
+Where the cursor rests, the end of its line says who wrote it, how long ago
+and why:
+
+#+begin_example
+◆ Some agent · 12 min ago · “make the list shorter”   ‹ ● you 3 h ago
+#+end_example
+
+"Why" is what the agent was asked, a commit's summary, or else what became
+of the words.  Behind the arrow stands who had written in the line before.
+It works for text that was never saved and in buffers without a file.  A line
+older than the record has its commit from git, and who wrote it with the
+author.  A line that was moved, also from another document, keeps its writer;
+an edit that was undone doesn't count.
+
+Nothing is shown while you type.  For a folded heading the words are in the
+echo area.
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-blame-mode :: Turn this on or off, everywhere.
+- strata-blame-all-mode :: Say it beside every line of this buffer.  Lines
+  that belong together share one text and a bar.
+- strata-blame :: Open the card: the whole story of the line.  A click on the
+  words does the same, the right button opens a menu.
+
+The card shows who, when, with which model, what was asked, and the line
+before and after.  Below are all steps of the line.  Any key but these closes
+it:
+
+#+attr_texinfo: :table-type ftable :indic command
+- strata-blame-older (j), strata-blame-newer (k) :: Choose the step before or
+  after; the arrow keys do so too.
+- strata-blame-turn (RET) :: Show the whole turn in the list of turns, where it
+  can be taken back.
+- strata-blame-restore (r) :: Make the line what it was before this step.
+- strata-blame-conversation (c) :: Go to the conversation with the agent.
+- strata-blame-show-commit (g) :: Show the commit.
+- strata-blame-copy (y) :: Copy who, when and why.
+- strata-blame-every-line (a) :: Say it beside every line, or no more.
+- strata-blame-close (q) :: Close the card.
+
 * Taking back
 
 #+attr_texinfo: :table-type ftable :indic command
@@ -358,6 +400,18 @@ by itself, from a timer or a process, is told by the name of its functions:
 - strata-commit-quiet :: Seconds without a change before that.
 - strata-commit-announce-function :: Tells you about such a proposal.
 - strata-forget-shortest :: Texts shorter than this are not removed.
+
+Who wrote a line:
+
+#+attr_texinfo: :table-type vtable :indic code
+- strata-blame-delay :: Seconds the cursor rests before the words come.
+- strata-blame-column :: The column they begin in, if the line is shorter.
+- strata-blame-name-width :: Columns a name may take.
+- strata-blame-icons :: The sign for each kind of author.
+- strata-blame-git :: Whether older lines have their commit.
+- strata-line-most :: How many steps are looked through at most.
+- strata-line-move-seconds :: How soon text that was taken out has to be put in
+  again to count as moved.
 
 * What it can't do
 
