@@ -58,6 +58,7 @@
   (retry 0.0)                           ; not before this time
   error                                 ; the last failure
   said                                  ; non-nil once that was told
+  since                                 ; when writing began to fail
   tidying                               ; the process that tidies
   (spent 0.0) (writes 0))               ; seconds and number of writes
 
@@ -250,8 +251,12 @@ With NOW non-nil try in any case.  Non-nil when nothing is left."
 
 (defun strata-store--fail (store err)
   "Note that writing to STORE failed with ERR; tell when it goes on failing.
-Once is nothing: the database is locked for a moment while it is tidied."
-  (when (and (strata-store-error store) (not (strata-store-said store)))
+Once is nothing: the database is locked for a moment while it is tidied,
+on a busy computer for some seconds."
+  (unless (strata-store-error store) (setf (strata-store-since store) (float-time)))
+  (when (and (strata-store-error store) (not (strata-store-said store))
+             (not (and (process-live-p (strata-store-tidying store))
+                       (< (- (float-time) (strata-store-since store)) 60))))
     (setf (strata-store-said store) t)
     (funcall strata-store-error-function store err))
   (setf (strata-store-error store) err

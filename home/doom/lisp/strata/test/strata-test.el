@@ -174,9 +174,9 @@
 (ert-deftest strata/record-tidied ()
   "The database's log is moved by another process while steps are written."
   (strata-test--recording
-    (let ((strata-store-log-size 0) (store (car strata--open)) (said 0)
-          (strata-store-error-function (lambda (&rest _) (cl-incf said)))
-          (began (float-time)))
+    (let* ((strata-store-log-size 0) (store (car strata--open)) (said 0)
+           (strata-store-error-function (lambda (&rest _) (cl-incf said)))
+           (began (float-time)))
       (with-current-buffer (find-file-noselect (expand-file-name "a.txt" work))
         (insert "x")
         (let ((before (float-time)))
@@ -187,7 +187,12 @@
           (insert "line\n") (accept-process-output nil 0.001))
         (insert "end\n") (save-buffer))
       (should (= 0 (process-exit-status (strata-store-tidying store))))
+      ;; Locked for longer than usual, that is not told either.
+      (cl-letf (((symbol-function 'process-live-p) #'always)
+                ((symbol-function 'strata-store--write) (lambda (&rest _) (error "Locked"))))
+        (strata-store-put store '(stat 1 nil)) (strata-store-flush store t))
       (should (= 0 said))
+      (should (strata-store-flush store t))
       (strata-test--right))))
 
 (ert-deftest strata/record-error-harmless ()
