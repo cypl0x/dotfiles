@@ -8013,6 +8013,8 @@ neither is one that is too large."
       (let ((agent-shell-session-restore-verbosity 'last))
         (should (equal (+agent-replay--trim-a (list old new)) (list old new)))))))
 
+;; Special here too where agent-shell is not installed (CI).
+(defvar agent-shell--state)
 (ert-deftest test-agent-replay/an-older-part-goes-above ()
   (load (expand-file-name "+agent-replay" test-lisp-dir) nil t)
   (with-temp-buffer
