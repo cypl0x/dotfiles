@@ -147,7 +147,8 @@ The first is what it says by itself; a click goes on to the next."
                   ;; Short, so that it stands beside the picture in one line.
                   (format "Next would be \"%s\"."
                           (truncate-string-to-width (plist-get (cdr next) :title) 44 nil nil "…")))
-                (cond ((>= row 2) (format "%d days in a row now. One lesson today keeps it going." row))
+                (cond ((and (>= row 2) (horizon-streaks-p))
+                       (format "%d days in a row now. One lesson today keeps it going." row))
                       (days (format "You have been here on %d day%s. Any day is a good one to go on."
                                     (length days) (if (= 1 (length days)) "" "s")))
                       (t "Nothing learned here yet. A course in your own words is one key away: o."))

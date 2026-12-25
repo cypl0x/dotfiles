@@ -467,13 +467,16 @@ What strata recorded of it stays in its record."
           :asked (cl-count-if (lambda (e) (eq (plist-get e :what) 'asked)) events))))
 
 (defun horizon-badges ()
-  "The badges, each a plist :id :name :words :have :need :earned."
+  "The badges, each a plist :id :name :words :have :need :earned.
+Those for days in a row are left out where the learner wants none shown."
   (let ((counts (horizon-badge-counts)))
     (mapcar (pcase-lambda (`(,id ,name ,words ,what ,need))
               (let ((have (or (plist-get counts what) 0)))
                 (list :id id :name name :words words :have (min have need) :need need
                       :earned (>= have need))))
-            horizon-badge-list)))
+            (if (eq (horizon-pref :streaks) 'off)
+                (seq-remove (lambda (badge) (eq (nth 3 badge) :streak)) horizon-badge-list)
+              horizon-badge-list))))
 
 ;;;; Giving a course away, taking one in
 

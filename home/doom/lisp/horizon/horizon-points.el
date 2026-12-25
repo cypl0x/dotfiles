@@ -162,8 +162,9 @@ nil) and :suggestions, sentences."
                              :note ,(format "%d of %d points to the next" (nth 1 level) (nth 2 level))))
          (:type stat :props (:label "Points" :value ,(plist-get report :xp)
                              :note ,(format "%.0f a day lately" (plist-get report :pace))))
-         (:type stat :props (:label "Days in a row" :value ,(plist-get report :streak)
-                             :note ,(format "%d at most" (plist-get report :longest))))
+         ,@(unless (eq (horizon-pref :streaks) 'off)
+             `((:type stat :props (:label "Days in a row" :value ,(plist-get report :streak)
+                                   :note ,(format "%d at most" (plist-get report :longest))))))
          (:type stat :props (:label "Days with something done" :value ,(plist-get report :active)
                              :note ,(if best (format "best: %s, %d points" (car best) (cdr best)) "none yet")))))
        (:type progress

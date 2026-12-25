@@ -359,6 +359,13 @@ settings:
 - =minimal= :: points and a level.
 - =full= :: also the days in a row and what was reached.
 
+The days in a row have a say of their own, "Days in a row" in the
+settings: "With the game" (only with all of it, as above), "Shown"
+(also beside points alone, or beside nothing), or "Not shown".  Not
+shown means nowhere: not on the home view, not among the points, not in
+what the mascot says, and no badge is given for them.  A missed day then
+costs nothing one could see.
+
 The level on the home view can be pointed at and clicked: "Points and
 level" (=SPC L l=) shows how the points came about day by day, the weeks
 side by side, on which weekdays and at which hours most is done, and what

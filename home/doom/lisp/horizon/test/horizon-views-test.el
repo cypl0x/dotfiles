@@ -1752,6 +1752,41 @@ again and left out, one that is wanted now is not asked for twice."
         (cl-letf (((symbol-function 'horizon-prompt-read) (lambda (&rest _) "")))
           (should-error (horizon-views--emit 'mascot-change-one 0) :type 'user-error))))))
 
+(ert-deftest horizon/days-in-a-row-are-shown-only-where-wanted ()
+  "The days in a row go with the full game, unless the learner says otherwise."
+  (horizon-views-test--with
+    (let ((shown (lambda () (and (string-search "Days in a row"
+                                                (format "%S" (let ((horizon-home-function #'ignore))
+                                                               (horizon--home-tree))))
+                                 t))))
+      ;; Nothing said: with all of the game, not otherwise.
+      (let ((horizon-gamification 'minimal))
+        (should-not (horizon-streaks-p))
+        (should-not (funcall shown)))
+      (let ((horizon-gamification 'full))
+        (should (horizon-streaks-p))
+        (should (funcall shown))
+        (should (cl-find 'week (horizon-badges) :key (lambda (badge) (plist-get badge :id))))
+        ;; Not wanted: nowhere, and no badge for them.
+        (horizon-set-pref :streaks 'off)
+        (should-not (horizon-streaks-p))
+        (should-not (funcall shown))
+        (should-not (cl-find 'week (horizon-badges) :key (lambda (badge) (plist-get badge :id))))
+        (should (cl-find 'curious (horizon-badges) :key (lambda (badge) (plist-get badge :id)))))
+      ;; Wanted: also beside a small game, and with none.
+      (horizon-set-pref :streaks 'on)
+      (let ((horizon-gamification 'minimal))
+        (should (horizon-streaks-p))
+        (should (funcall shown)))
+      (let ((horizon-gamification 'off))
+        (should (funcall shown)))
+      ;; The settings ask.
+      (horizon-settings)
+      (should-not problems)
+      (should (string-search "Days in a row" (horizon-views-test--text)))
+      (horizon-views--emit 'pref :streaks nil)
+      (should-not (horizon-pref :streaks)))))
+
 (ert-deftest horizon/what-is-noted-about-the-learner-lasts ()
   "Notes are written by the learner and by the model, go along, and are forgotten."
   (horizon-views-test--with

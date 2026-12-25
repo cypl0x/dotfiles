@@ -220,8 +220,12 @@ A plist :request :topic :questions :material.")
                                           ("Timeline: what you did" . (emit timeline))
                                           ("Analytics" . (emit analytics))
                                           ("Settings: how much of this is shown" . (emit settings)))))))
-         ,@(when (eq horizon-gamification 'full)
-             `((:type stat :props (:label "Days in a row" :value ,(horizon-streak (horizon-active-days))))))
+         ,@(when (horizon-streaks-p)
+             `((:type stat :props (:label "Days in a row" :value ,(horizon-streak (horizon-active-days))
+                                   :info "The days up to today on which you did something here, without a gap"
+                                   :action (emit points) :does "shows the days, one by one"
+                                   :menu (("Points and level, closely" . (emit points))
+                                          ("Settings: whether this is shown" . (emit settings)))))))
          ,@(when (horizon-energy-on-p)
              `((:type stat :props (:label "Energy"
                                    :value ,(format "%d of %d" (horizon-energy) (car horizon-energy-size))

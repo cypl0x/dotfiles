@@ -163,6 +163,17 @@ All of it is optional; nothing is asked twice.")
   (pcase-let ((`(,y ,m ,d) (mapcar #'string-to-number (split-string day "-"))))
     (format-time-string "%F" (encode-time 0 0 12 (1- d) m y))))
 
+(defvar horizon-gamification)
+
+(defun horizon-streaks-p ()
+  "Non-nil when the days in a row are shown and spoken of.
+The learner says so in the settings (the preference :streaks, `on' or
+`off'); where they said nothing, the days in a row belong to the full game."
+  (pcase (horizon-pref :streaks)
+    ('on t)
+    ('off nil)
+    (_ (eq (bound-and-true-p horizon-gamification) 'full))))
+
 (defun horizon-streak (days &optional today)
   "The days in a row up to TODAY among DAYS, a list of day strings.
 A streak holds while today is still open: yesterday counts as its end."
