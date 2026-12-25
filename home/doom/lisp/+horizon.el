@@ -157,6 +157,8 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "Settings"                       "," #'horizon-settings
        :desc "The questions for a new course" "q" #'horizon-resume-intake
        :desc "Learn later"                    "w" #'horizon-want
+       :desc "Something to read, written"     "d" #'horizon-write-material
+       :desc "Open what was written"          "D" #'horizon-open-material
        :desc "Make a tutor, in your words"    "T" #'horizon-new-tutor
        :desc "Choose the tutor that answers"  "u" #'horizon-choose-tutor
        :desc "Give a course away (file)"      "e" #'horizon-export-course

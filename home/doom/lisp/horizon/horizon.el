@@ -113,8 +113,11 @@
            `((:type callout
               :props (:tone tip :title "No course yet"
                       :text "Press *n* and say what you want to learn: a topic, a skill, a question. Horizon asks what it needs to know, finds out where you stand, and composes a course for you."))))
-       (:type button :props (:label "Take in a course from a file" :tone plain :action (emit import)
-                             :info "A course someone gave you; it begins without progress"))
+       (:type row :children
+        ((:type button :props (:label "Something to read" :tone plain :action (emit material)
+                               :info "An article, a cheat sheet, snippets, a worked example: say what, and it is written for you as an Org file"))
+         (:type button :props (:label "Take in a course from a file" :tone plain :action (emit import)
+                               :info "A course someone gave you; it begins without progress"))))
        ,@(when todo
            `((:type heading :props (:level 2 :text "Wanted to learn"))
              ,@(mapcar (lambda (topic)
@@ -135,6 +138,7 @@
     ('export (let ((course (horizon-course (car arguments))))
                (horizon-export-course course (horizon--read-export-file course))))
     ('import (call-interactively #'horizon-import-course))
+    ('material (call-interactively #'horizon-write-material))
     ('map (require 'horizon-views) (horizon-map))
     ('timeline (require 'horizon-views) (horizon-timeline))
     ('analytics (require 'horizon-views) (horizon-analytics))
@@ -418,7 +422,6 @@ package as they are in this Emacs."
     (with-current-buffer horizon-home-buffer
       (setq-local horizon--home-shown nil horizon--intake intake))))
 
-;;;###autoload
 (defun horizon--read-course (prompt)
   "Ask with PROMPT for one of the learner's courses."
   (let ((titles (mapcar (lambda (course) (cons (plist-get course :title) course)) (horizon-courses))))
@@ -495,6 +498,88 @@ answers that beforehand: `with' or `without'."
                  ""))
       course)))
 
+;;;; Something to read
+
+(defcustom horizon-material-directory
+  (expand-file-name "horizon/material/" (or (getenv "XDG_DATA_HOME") "~/.local/share"))
+  "Where what was written to read is kept: one Org file each."
+  :type 'directory :group 'horizon)
+
+(defconst horizon--material-system
+  "You write study material for one learner, as an Org document they keep and read in Emacs without you: what they ask for, be it an article, a cheat sheet, a worked example, a set of code snippets, a glossary, a reading list, a plan. Write it for this learner: at their level, with what they said about themselves in mind, in the language they asked in. As long as the thing needs and no longer; a cheat sheet fits a screen or two.
+
+Org, not Markdown: the first line is `#+title: …`; headings with stars; tables with bars; code in `#+begin_src LANGUAGE` blocks; lists with dashes; =verbatim= and ~code~ for keys and names; no bold for emphasis in running text. Say nothing you are not sure of; where the learner should check something on their own machine, say how. Return ONLY the document: no words before or after it, no fences around it."
+  "What the model is told when it writes something to read.")
+
+(defvar horizon-session)
+
+(defun horizon--material-about ()
+  "What is known about where the learner is, for something to read: words or nil."
+  (when-let* ((session (and (boundp 'horizon-session) horizon-session))
+              (course (plist-get session :course)))
+    (string-join
+     (delq nil
+           (list (format "They are in the course \"%s\"%s." (plist-get course :title)
+                         (if-let* ((topic (plist-get course :topic))) (format " (topic: %s)" topic) ""))
+                 (when-let* ((lesson (plist-get session :lesson)))
+                   (format "The lesson: %s. %s" (plist-get lesson :title) (or (plist-get lesson :objective) "")))
+                 (when-let* ((profile (plist-get course :profile)))
+                   (format "About the learner: %s" profile))))
+     "\n")))
+
+(defun horizon--material-file (title)
+  (let* ((base (horizon-slug title)) (name base) (n 1))
+    (while (file-exists-p (expand-file-name (concat name ".org") horizon-material-directory))
+      (setq name (format "%s-%d" base (cl-incf n))))
+    (expand-file-name (concat name ".org") horizon-material-directory)))
+
+;;;###autoload
+(defun horizon-write-material (wish &optional about)
+  "Have something to read written, as you ask for it in WISH.
+An article, a cheat sheet, snippets, a worked example, a glossary: say
+what, and on what.  It is an Org file of yours from then on, there
+without a model.  In a lesson it is written for that lesson unless you
+say otherwise; ABOUT is what is told about where you are."
+  (interactive (list (read-string "Something to read (what, on what): ")))
+  (when (string-blank-p wish) (user-error "Nothing asked for"))
+  (let ((about (or about (horizon--material-about)))
+        (wishes (horizon-pref :wishes)))
+    (funcall horizon-author-function
+             (string-join (delq nil (list (concat "Write for me: " wish)
+                                          about
+                                          (and wishes (format "How I learn best: %s" wishes))))
+                          "\n\n")
+             horizon--material-system
+             (lambda (text why)
+               (if (not (and (stringp text) (not (string-blank-p text))))
+                   (message "Horizon: nothing was written: %s" (or why "no answer"))
+                 (let* ((text (string-trim text))
+                        ;; A fence around the whole of it is not part of it.
+                        (text (if (string-match "\\````[a-z]*\n\\(\\(?:.\\|\n\\)*\\)\n```\\'" text)
+                                  (match-string 1 text)
+                                text))
+                        (title (if (string-match "^#\\+title:[ \t]*\\(.+\\)$" text) (match-string 1 text) wish))
+                        (text (if (string-match-p "\\`#\\+title:" text) text
+                                (format "#+title: %s\n\n%s" (horizon--one-line wish) text)))
+                        (file (horizon--material-file title))
+                        (coding-system-for-write 'utf-8-unix))
+                   (make-directory horizon-material-directory t)
+                   (with-temp-file file (insert text "\n"))
+                   (horizon-log :what 'material :title title :chars (length text))
+                   (display-buffer (find-file-noselect file))
+                   (message "Horizon: written: %s (%s)" title (abbreviate-file-name file))))))
+    (message "Horizon: it is being written; it opens beside when it is there")))
+
+;;;###autoload
+(defun horizon-open-material ()
+  "Open one of the things written for you to read."
+  (interactive)
+  (let ((files (and (file-directory-p horizon-material-directory)
+                    (directory-files horizon-material-directory nil "\\.org\\'"))))
+    (unless files (user-error "Nothing was written yet; ask with `horizon-write-material'"))
+    (find-file (expand-file-name (completing-read "Read: " files nil t) horizon-material-directory))))
+
+;;;###autoload
 (defun horizon-review ()
   "Repeat what is due."
   (interactive)

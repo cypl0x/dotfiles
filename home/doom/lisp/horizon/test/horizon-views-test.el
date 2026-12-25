@@ -64,6 +64,33 @@
       (should (string-match-p "builds on sun" text))
       (should (string-match-p "Suggest what to learn next" text)))))
 
+(ert-deftest horizon/something-to-read-is-written-as-a-file ()
+  (horizon-views-test--with
+    (let* ((sent nil)
+           (horizon-material-directory (expand-file-name "material/" root))
+           (horizon-author-function
+            (lambda (prompt system callback)
+              (setq sent (cons prompt system))
+              (funcall callback "```org\n#+title: Watering at a glance\n\n* When\n| Bed | How often |\n| sun | daily |\n```" nil))))
+      (horizon-set-pref :wishes "tables before prose")
+      (unwind-protect
+          (progn
+            (horizon-write-material "a cheat sheet on watering" "They are in the course \"A garden\".")
+            (should (string-match-p "cheat sheet on watering" (car sent)))
+            (should (string-match-p "A garden" (car sent)))
+            (should (string-match-p "tables before prose" (car sent)))
+            (let ((file (expand-file-name "watering-at-a-glance.org" horizon-material-directory)))
+              (should (file-exists-p file))
+              (with-temp-buffer
+                (insert-file-contents file)
+                ;; The document itself, without the fence it came in.
+                (should (string-prefix-p "#+title: Watering at a glance" (buffer-string)))
+                (should-not (string-match-p "```" (buffer-string))))))
+        (dolist (buffer (buffer-list))
+          (when (and (buffer-file-name buffer)
+                     (string-prefix-p root (buffer-file-name buffer)))
+            (kill-buffer buffer)))))))
+
 (ert-deftest horizon/map-shows-what-the-model-suggests ()
   (horizon-views-test--with
     (let* ((sent nil)
