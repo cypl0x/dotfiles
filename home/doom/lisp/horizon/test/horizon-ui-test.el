@@ -426,6 +426,33 @@ has units, a unit has lessons, a lesson has steps.")
     (dolist (word (split-string long))
       (should (string-match-p (regexp-quote word) (string-join narrow "\n"))))))
 
+(ert-deftest horizon/menu-by-key-and-words-under-the-mouse-hold ()
+  "The menu by key opens where the cursor is, and the words for the echo
+area do not fail when the view has become shorter."
+  (with-temp-buffer
+    (horizon-ui-view-mode)
+    (horizon-ui-set-tree '(:type stack :children ((:type button :props (:label "Go" :action (emit go))))))
+    (horizon-ui-render)
+    ;; Beyond the end, where the mouse was seen before the view was drawn again.
+    (should-not (horizon-ui--help-echo nil (current-buffer) (+ (point-max) 40)))
+    (goto-char (point-min))
+    (search-forward "Go")
+    (should (stringp (horizon-ui--help-echo nil (current-buffer) (1- (point)))))
+    ;; The menu is asked for with a click at the cursor or at the mouse,
+    ;; never with the bare place: Emacs takes that for something else.
+    (let (asked)
+      (cl-letf (((symbol-function 'x-popup-menu) (lambda (position _menu) (setq asked position) nil))
+                ((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                ((symbol-function 'posn-at-point) (lambda (&rest _) (list (selected-window) 5 '(18 . 10) 0))))
+        (horizon-ui-menu-here)
+        (should (eq (car asked) 'mouse-3))
+        (should (windowp (car (cadr asked)))))
+      (cl-letf (((symbol-function 'x-popup-menu) (lambda (position _menu) (setq asked position) nil))
+                ((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+                ((symbol-function 'posn-at-point) (lambda (&rest _) nil)))
+        (horizon-ui-menu-here)
+        (should (eq asked t))))))
+
 (ert-deftest horizon/graph-as-a-web-is-zoomed-moved-and-pulled-at ()
   "A web lays its nodes out the same way every time, apart from each other,
 and the view holds how near one is and where nodes were pulled to."

@@ -348,7 +348,10 @@ asked about and copied all the same."
   "What the echo area says about the place at POSITION of OBJECT in WINDOW."
   (when (bufferp object)
     (with-current-buffer object
-      (when-let* ((place (get-text-property position 'horizon-ui-place)))
+      ;; The view may have been drawn again, and shorter, since the mouse
+      ;; was seen there.
+      (when-let* (((<= (point-min) position (point-max)))
+                  (place (get-text-property position 'horizon-ui-place)))
         (ignore window)
         (horizon-ui-describe place)))))
 
@@ -596,7 +599,12 @@ in every buffer."
   "Show what can be done with what the cursor is on, or with the selection."
   (interactive)
   (let ((place (or (horizon-ui-focused) (horizon-ui-part-at (point)))))
-    (horizon-ui--popup (if (display-graphic-p) (posn-at-point) t)
+    ;; Where the cursor is, said as a click there: a menu takes a click or
+    ;; offsets in a window, not the place alone.  Without a place in sight,
+    ;; where the mouse is.
+    (horizon-ui--popup (if-let* ((posn (and (display-graphic-p) (posn-at-point))))
+                           (list 'mouse-3 posn)
+                         t)
                        (cond ((horizon-ui-selection) "Selection")
                              (place (plist-get place :title))
                              (t "Horizon"))
