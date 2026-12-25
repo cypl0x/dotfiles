@@ -1140,5 +1140,61 @@ again and left out, one that is wanted now is not asked for twice."
               (let ((horizon-ui--tick 1)) (horizon-ui--animate))
               (should (stringp (get-text-property at 'display))))))))))
 
+(ert-deftest horizon/a-prompt-says-how-it-is-answered ()
+  (require 'horizon-prompt)
+  (let ((horizon-models '((big-one "Big" "") (small-one "Small" "")))
+        (file (make-temp-file "horizon-prompt" nil ".org" "Spring tides follow the new moon.")))
+    (unwind-protect
+        (progn
+          ;; Keywords are taken out; what they said is kept.  A part of a name is enough.
+          (pcase-let ((`(,words . ,said)
+                       (horizon-prompt-parse (format "@model:small Tides for sailors @effort:low @file:%s @scope:deep @lang:Dutch" file))))
+            (should (equal "Tides for sailors" words))
+            (should (eq 'small-one (plist-get said :model)))
+            (should (eq 'low (plist-get said :effort)))
+            (should (eq 'deep (plist-get said :scope)))
+            (should (equal "Dutch" (plist-get said :lang)))
+            (should (equal (list file) (plist-get said :files)))
+            ;; The file goes along with its words.
+            (should (string-search "Spring tides follow the new moon." (horizon-prompt-material said))))
+          ;; What is no keyword stays: an address, a decorator.
+          (should (equal "write to robin@example.org about @property"
+                         (car (horizon-prompt-parse "write to robin@example.org about @property"))))
+          (should-not (cdr (horizon-prompt-parse "nothing special")))
+          ;; A name nobody has is said, with those there are.
+          (should (string-search "big-one, small-one"
+                                 (cadr (should-error (horizon-prompt-parse "@model:huge x") :type 'user-error))))
+          (should-error (horizon-prompt-material '(:region t) nil) :type 'user-error)
+          (should (string-search "low tide" (horizon-prompt-material '(:region t) "low tide")))
+          ;; Completion: the keywords after @, their values after the colon.
+          (with-temp-buffer
+            (insert "Tides @mo")
+            (should (member "model" (nth 2 (horizon-prompt-capf))))
+            (insert "del:sm")
+            (should (equal '("big-one" "small-one") (nth 2 (horizon-prompt-capf)))))
+          ;; Read: the words without keywords; the language is asked for in them.
+          (horizon-test--with-state
+            (let (sent horizon-author-directives)
+              (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Tides @model:small @lang:Dutch")))
+                (should (equal "Tides\n\nWrite everything in Dutch." (horizon-prompt-read "What? "))))
+              (should (equal '(:model small-one) horizon-author-directives))
+              ;; What is sent now obeys, and so does what its answer sets off, later.
+              (let* ((horizon-model 'big-one)
+                     (horizon-author-function
+                      (lambda (_prompt _system callback) (push (cons horizon-model callback) sent))))
+                (horizon-author-send "p" "s" (lambda (&rest _) (horizon-author-send "q" "s" #'ignore)))
+                (should (eq 'small-one (car (car sent))))
+                ;; The command is over; the answer comes afterwards.
+                (horizon-prompt--over)
+                (should-not horizon-author-directives)
+                (funcall (cdr (car sent)) "answer" nil)
+                (should (= 2 (length sent)))
+                (should (eq 'small-one (car (car sent))))
+                (should-not horizon-author-directives)
+                ;; A request of its own, later, is as ever.
+                (horizon-author-send "r" "s" #'ignore)
+                (should (eq 'big-one (car (car sent))))))))
+      (delete-file file))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

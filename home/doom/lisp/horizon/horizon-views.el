@@ -31,6 +31,7 @@
 (require 'horizon-author)
 (require 'horizon-tutor)
 (require 'horizon-shelf)
+(require 'horizon-prompt)
 
 (declare-function horizon "horizon")
 (declare-function horizon--show "horizon")
@@ -799,7 +800,7 @@ settings (name, languages, what you do, interests …), where each can be
 changed and removed.  It goes with every request from then on, so that
 examples, language and tone fit you.  It is in your state file only."
   (interactive
-   (list (read-string "Introduce yourself (what you do and like, your languages; empty: not now): ")))
+   (list (horizon-prompt-read "Introduce yourself (what you do and like, your languages; empty: not now): ")))
   (if (string-blank-p words) (message "Nothing said; the fields are in the settings")
     (let ((before (horizon-about :more)))
       ;; Kept first, whole: sorting it needs the model, having it does not.

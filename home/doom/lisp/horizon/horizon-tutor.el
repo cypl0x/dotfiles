@@ -39,6 +39,7 @@
 (require 'horizon-learner)
 (require 'horizon-course)
 (require 'horizon-author)
+(require 'horizon-prompt)
 
 (defcustom horizon-tutor-directory
   (expand-file-name "horizon/tutors/" (or (getenv "XDG_DATA_HOME") "~/.local/share"))
@@ -246,7 +247,7 @@ text); it draws on that first when you ask."
   (interactive
    (let* ((region (and (use-region-p)
                        (buffer-substring-no-properties (region-beginning) (region-end))))
-          (wish (read-string "The tutor you want (who, expert in what, how it speaks): "))
+          (wish (horizon-prompt-read "The tutor you want (who, expert in what, how it speaks): "))
           (file (and (not region)
                      (let ((name (read-file-name "A file it knows (empty: none): " nil "" nil)))
                        (and (not (string-blank-p name)) (file-regular-p name) name)))))

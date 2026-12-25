@@ -30,6 +30,7 @@
 (require 'horizon-course)
 (require 'horizon-author)
 (require 'horizon-tutor)
+(require 'horizon-prompt)
 (require 'transient)
 
 (declare-function evil-make-overriding-map "ext:evil-core")
@@ -428,7 +429,7 @@ the keyboard is on, or the whole of what is shown."
          (entry (or (horizon-ask--kind kind) (user-error "Nothing known to ask as %s" kind)))
          (context (horizon-ask-context place text))
          (question (or (nth 3 entry)
-                       (let ((typed (read-string (format "Ask about %s: " (plist-get context :about)))))
+                       (let ((typed (horizon-prompt-read (format "Ask about %s: " (plist-get context :about)))))
                          (if (string-blank-p typed) (user-error "Nothing asked") typed))))
          (thread (horizon-ask--thread context))
          (turn (list :question (if (nth 3 entry) (nth 2 entry) question)
@@ -690,7 +691,7 @@ and what you answered."
 The buffer, its kind and the lines around are told along."
   (interactive
    (list (if (use-region-p) (buffer-substring-no-properties (region-beginning) (region-end))
-           (read-string "Ask Horizon about: " (thing-at-point 'symbol t)))))
+           (horizon-prompt-read "Ask Horizon about: " (thing-at-point 'symbol t)))))
   (let ((kind (intern (completing-read
                        (format "Ask about %s: " (horizon-ask--cut (string-trim text) 40))
                        (mapcar (lambda (kind) (symbol-name (car kind))) horizon-ask-kinds) nil t nil nil "explain"))))

@@ -35,6 +35,7 @@
 (declare-function evil-make-overriding-map "ext:evil-core")
 (declare-function evil-set-initial-state "ext:evil-core")
 (declare-function horizon-ask "horizon-ask")
+(autoload 'horizon-prompt-read "horizon-prompt")
 (declare-function horizon-ask-menu "horizon-ask")
 (defvar evil-snipe-disabled-modes)
 
@@ -402,7 +403,7 @@ HOW is `easier', `harder', or nil to say in words how it should be."
            ("easier" 'easier) ("harder" 'harder))))
   (let* ((course (horizon-session--get :course)) (lesson (horizon-session--get :lesson))
          (wish (or (cdr (assq how horizon-session-wishes))
-                   (read-string "How should this lesson be? "))))
+                   (horizon-prompt-read "How should this lesson be? "))))
     (unless (and course lesson horizon-anew-function) (user-error "Only a lesson can be composed anew"))
     (when (string-blank-p wish) (user-error "Nothing said"))
     (horizon-session--cancel-timer)

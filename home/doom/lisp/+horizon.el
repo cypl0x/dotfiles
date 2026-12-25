@@ -21,6 +21,9 @@
 ;;   SPC L P   what is being made: every request, its time and tokens; the
 ;;             same is in the mode line, small (click it)
 ;;   SPC L w   note a topic for later
+;;   in every prompt of Horizon: C-c ' writes it in a buffer of its own;
+;;             @model: @effort: @file: @buffer: @region @lang: @scope:
+;;             (TAB completes), C-c m/e/f pick, C-r an earlier one, C-c ? help
 ;;   H in Embark (C-;)   ask the tutor about the target
 ;;   [[horizon:COURSE/LESSON]]   an Org link to a lesson; org-store-link in
 ;;             a lesson makes one

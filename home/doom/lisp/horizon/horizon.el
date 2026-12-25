@@ -25,6 +25,7 @@
 (require 'horizon-author)
 (require 'horizon-mascot)
 (require 'horizon-indicator)
+(require 'horizon-prompt)
 
 (declare-function evil-make-overriding-map "ext:evil-core")
 (declare-function evil-set-initial-state "ext:evil-core")
@@ -325,6 +326,14 @@ there, drawn again."
             (or host (list :emit #'horizon--home-emit :bar #'horizon--home-bar
                            :menu #'horizon-ask-menu))
             horizon--waiting nil horizon--overview nil)
+      ;; What a prompt said about its model holds for what is done in the
+      ;; view its answer brought: the questions before a course, and on.
+      (when-let* ((said horizon-author-directives)
+                  (emit (plist-get horizon-ui-host :emit)))
+        (setq horizon-ui-host
+              (plist-put (copy-sequence horizon-ui-host) :emit
+                         (lambda (&rest arguments)
+                           (let ((horizon-author-directives said)) (apply emit arguments))))))
       (unless horizon--in-place (pop-to-buffer-same-window buffer))
       (horizon-ui-set-tree tree))
     (unless keep (horizon--to-top))
@@ -577,7 +586,8 @@ What was remembered of its exercises goes: they are no longer there."
                                                           (capitalize (symbol-name (car scope)))
                                                           (nth 2 scope) (nth 3 scope)))
                                   horizon-scopes)
-                :value 1))
+                ;; As the prompt said it (@scope), else the middle one.
+                :value ,(or (cl-position (plist-get horizon--questions :scope) horizon-scopes :key #'car) 1)))
        (:type field :id "horizon-wishes"
         :props (:label "Wishes for the lessons"
                 :placeholder "optional: more code, no multiple choice, lots of pictures, …"))
@@ -648,7 +658,11 @@ Whoever writes a question tends to write the right option first."
 MATERIAL is a text to build it on: a document, a region, the keys of a
 package as they are in this Emacs."
   (interactive)
-  (let* ((request (or request (read-string "What do you want to learn? ")))
+  (let* ((asked (null request))
+         (request (or request (horizon-prompt-read "What do you want to learn? " nil t)))
+         ;; What went along with the words (@file, @buffer, @region) is what it is built on.
+         (material (or material (and asked (plist-get horizon-prompt-said :material))))
+         (scope (and asked (plist-get horizon-prompt-said :scope)))
          (known (let (lines)
                   (maphash (lambda (topic answers) (push (format "On \"%s\":\n%s" topic answers) lines))
                            (plist-get (horizon-state) :profile))
@@ -664,7 +678,8 @@ package as they are in this Emacs."
                       (message "Horizon: no questions came back: %s" why))
              (setq horizon--questions
                    (horizon--mix-probes
-                    (plist-put (plist-put intake :request request) :material material)))
+                    (plist-put (plist-put (plist-put intake :request request) :material material)
+                               :scope scope)))
              ;; The questions are drawn where the wait was, also when the
              ;; learner is in another window or buffer by now: coming back,
              ;; they find the questions, not a wait that nothing ends.
@@ -769,7 +784,7 @@ KEEP: it is there already and drawn again."
                      ('write (horizon--write-introduction (horizon-course id) nil 'here))
                      ('anew (horizon--write-introduction
                              (horizon-course id)
-                             (read-string "What should the introduction be like? ") 'here))
+                             (horizon-prompt-read "What should the introduction be like? ") 'here))
                      ('kinds (horizon-introduction-kinds (horizon-course id)))
                      ('icons (horizon-icons (horizon-course id)))
                      ('as (horizon-introduction-show-as (horizon-course id) (car arguments)))
@@ -890,7 +905,7 @@ There one chooses the way its introduction is written."
                      (pcase name
                        ('kind (horizon-introduction-as course (car arguments)))
                        ('own (horizon-introduction-as
-                              course 'own (read-string "How should it begin? ")))
+                              course 'own (horizon-prompt-read "How should it begin? ")))
                        ('surprise
                         (let ((left (cl-set-difference
                                      (horizon-introduction-kind-names)
@@ -988,7 +1003,7 @@ There the model draws one for the topic, or one of the library is chosen."
                      (pcase name
                        ('draw (horizon--draw-icon (horizon-course id)))
                        ('wish (horizon--draw-icon (horizon-course id)
-                                                  (read-string "What should the icon show, or be like? ")))
+                                                  (horizon-prompt-read "What should the icon show, or be like? ")))
                        ('take (give (lambda (icon) (list :name (car arguments) :hue (plist-get icon :hue)))))
                        ('hue (give (lambda (icon) (plist-put (copy-sequence icon) :hue (car arguments)))))
                        ('back (horizon))))
@@ -1303,7 +1318,7 @@ An article, a cheat sheet, snippets, a worked example, a glossary: say
 what, and on what.  It is an Org file of yours from then on, there
 without a model.  In a lesson it is written for that lesson unless you
 say otherwise; ABOUT is what is told about where you are."
-  (interactive (list (read-string "Something to read (what, on what): ")))
+  (interactive (list (horizon-prompt-read "Something to read (what, on what): ")))
   (when (string-blank-p wish) (user-error "Nothing asked for"))
   (let ((about (or about (horizon--material-about)))
         (wishes (horizon-pref :wishes)))

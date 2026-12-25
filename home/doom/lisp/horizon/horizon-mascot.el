@@ -26,6 +26,7 @@
 (require 'horizon-ui-figure)
 (require 'horizon-learner)
 (require 'horizon-author)
+(require 'horizon-prompt)
 
 (defconst horizon-mascot-moods '(glad waiting asleep) "The moods a mascot has.")
 
@@ -245,7 +246,7 @@ its menu has what it can do."
   "Have a mascot of your own drawn, as you describe it in WISH.
 It replaces the sun on the home view; `horizon-mascot-reset' brings the
 sun back.  The mascot is switched on if it was off."
-  (interactive (list (read-string "The mascot you want (what it is, how it looks): ")))
+  (interactive (list (horizon-prompt-read "The mascot you want (what it is, how it looks): ")))
   (when (string-blank-p wish) (user-error "Nothing said about the mascot"))
   (message "Horizon: the mascot is being drawn …")
   (horizon-author-ask

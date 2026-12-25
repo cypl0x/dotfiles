@@ -268,13 +268,24 @@ WHAT is a request's :what; the middle one of the last twenty that came back."
                                 :object-type 'alist :array-type 'list
                                 :null-object nil :false-object :false))))))
 
+(defvar horizon-author-directives nil
+  "What a prompt said about how it is to be answered: a plist, or nil.
+:model and :effort stand in for `horizon-model' and `horizon-effort'.  It
+holds for the requests sent while it is set, and for those their answers
+set off: an answer is handed on with it in force again.")
+
 (defun horizon-author-send (prompt system callback)
   "Send PROMPT with SYSTEM by `horizon-author-function'; CALLBACK as there.
-Every request of Horizon goes this way, and what the learner said about
-themselves goes with it."
-  (funcall horizon-author-function prompt
-           (if-let* ((about (horizon-about-text))) (concat system "\n\n" about) system)
-           callback))
+Every request of Horizon goes this way; what the learner said about
+themselves goes with it, and `horizon-author-directives' are obeyed."
+  (let* ((said horizon-author-directives)
+         (horizon-model (or (plist-get said :model) horizon-model))
+         (horizon-effort (or (plist-get said :effort) horizon-effort)))
+    (funcall horizon-author-function prompt
+             (if-let* ((about (horizon-about-text))) (concat system "\n\n" about) system)
+             (if said
+                 (lambda (&rest answer) (let ((horizon-author-directives said)) (apply callback answer)))
+               callback))))
 
 (defun horizon-author-ask (prompt system callback)
   "Send PROMPT with SYSTEM; CALLBACK gets the answer's JSON as an alist, or

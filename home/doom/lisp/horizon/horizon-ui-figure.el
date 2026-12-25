@@ -897,7 +897,10 @@ asked five times a second."
     (dolist (window (window-list-1 nil 'never 'visible))
       (with-current-buffer (window-buffer window)
         (when (derived-mode-p 'horizon-ui-view-mode)
-          (let ((at (window-start window)) (end (or (window-end window) (point-max)))
+          ;; Where the window ends as it is now: right after a view was drawn
+          ;; the end known from the last redisplay is that of the view before,
+          ;; and what moves would be taken for out of sight, and the timer rest.
+          (let ((at (window-start window)) (end (or (window-end window t) (point-max)))
                 (inhibit-read-only t) (modified (buffer-modified-p)))
             (while (and at (< at end)
                         (setq at (text-property-not-all at end 'horizon-ui-frames nil)))
