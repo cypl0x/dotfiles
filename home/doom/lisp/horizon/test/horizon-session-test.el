@@ -251,9 +251,11 @@
         (horizon-session-continue)
         (should-not (string-match-p "Think of noon" (buffer-string)))
         (should (timerp (horizon-session--get :timer)))
-        ;; The timer shows the hint when the view is on screen.
+        ;; The timer shows the hint when the view is on screen.  It is run
+        ;; by hand: waiting for it failed once on a busy machine (CI).
         (cl-letf (((symbol-function 'get-buffer-window) (lambda (&rest _) (selected-window))))
-          (sleep-for 0.15))
+          (let ((timer (horizon-session--get :timer)))
+            (apply (timer--function timer) (timer--args timer))))
         (should (string-match-p "Think of noon" (buffer-string)))))))
 
 (ert-deftest horizon/session-leave-and-come-back ()
