@@ -20,6 +20,7 @@
 (autoload 'strata-record-mode "strata-record" nil t)
 (autoload 'strata-record-status "strata-record" nil t)
 
+(defvar byte-compile-warnings)
 (defvar strata-author-functions)
 (defvar strata-program-authors)
 (defvar strata-directory)
@@ -47,6 +48,7 @@
 (defun +strata-compile ()
   "Compile strata in memory: it runs at every key typed.
 Doom loads these files as source, which is three times as slow here."
+  (require 'bytecomp)                   ; else its variable is a lexical one here
   (let ((byte-compile-warnings nil) (inhibit-message t))
     (mapatoms
      (lambda (symbol)

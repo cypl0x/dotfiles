@@ -84,9 +84,9 @@
       (let ((strata-program-authors '(("\\`strata-test-program" :author agent :name "p")))
             (this-command nil) (buffer (current-buffer)))
         (run-at-time 0 nil (lambda () (with-current-buffer buffer (strata-test-program "a"))))
-        (sleep-for 0.02)
+        (while (= (buffer-size) 0) (sleep-for 0.01))
         (run-at-time 0 nil (lambda () (with-current-buffer buffer (insert "b"))))
-        (sleep-for 0.02)
+        (while (= (buffer-size) 1) (sleep-for 0.01))
         ;; The user gives the command: it is theirs, whatever it calls.
         (call-interactively (lambda () (interactive) (strata-test-program "c")))))
     (should (equal '((agent "a") (unknown "b") (user "c"))
