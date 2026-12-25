@@ -493,12 +493,15 @@ NUMBER is the lane.  Return (SVG . AREAS)."
 
 (defun strata-timeline--image (svg width height &optional map)
   "The image of SVG, WIDTH by HEIGHT, with the areas MAP."
-  (apply #'create-image
+  ;; Not by `create-image': given a map, it draws the picture once only to
+  ;; know its size, which takes twenty times as long as all the rest here.
+  (append
+   (list 'image :type 'svg :scale 1 :ascent 'center :data
          (encode-coding-string
           (format "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" font-family=\"%s, monospace\">%s</svg>"
                   width height (strata-timeline--escape (format "%s" (face-attribute 'default :family nil t))) svg)
-          'utf-8)
-         'svg t :scale 1 :ascent 'center (and map (list :map map))))
+          'utf-8))
+   (and map (list :map map))))
 
 (defun strata-timeline--draw-row (row line)
   "The image for ROW, which is at LINE."
@@ -703,8 +706,8 @@ Long pauses are cut short: else a night would take most of the room."
               strata--newest-function (lambda () (when strata--turns (strata-timeline--to-turn (car strata--turns))))
               track-mouse t cursor-type nil
               strata-timeline--where (make-hash-table :test 'eq))
-  (hl-line-mode -1)
-  (setq-local global-hl-line-mode nil)
+  ;; The chosen card shows where one is.
+  (setq-local hl-line-range-function #'ignore)
   (jit-lock-register #'strata-timeline--draw)
   (add-hook 'post-command-hook #'strata-timeline--moved -10 t)
   (add-hook 'window-size-change-functions #'strata-timeline--resized nil t)
