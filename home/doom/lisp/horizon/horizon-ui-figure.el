@@ -753,5 +753,77 @@ together decide a third, or for a pattern over rows and columns."
                         (when-let* ((note (horizon-ui-value node :note context)))
                           (propertize (format "%s" note) 'face 'horizon-ui-dim)))))))
 
+;;;; drawing: a picture drawn freely, still or moving
+
+(defvar horizon-ui--animation nil "The timer that moves the drawings, while one is in sight.")
+
+(defun horizon-ui--animate ()
+  "Show the next frame of every moving drawing in sight; rest when there is none."
+  (let (found)
+    (dolist (window (window-list-1 nil 'never 'visible))
+      (with-current-buffer (window-buffer window)
+        (when (derived-mode-p 'special-mode)
+          (let ((at (window-start window)) (end (or (window-end window) (point-max)))
+                (inhibit-read-only t) (modified (buffer-modified-p)))
+            (while (and at (< at end)
+                        (setq at (text-property-not-all at end 'horizon-ui-frames nil)))
+              (let* ((frames (get-text-property at 'horizon-ui-frames))
+                     (stop (or (next-single-property-change at 'horizon-ui-frames nil end) end))
+                     (n (mod (1+ (or (get-text-property at 'horizon-ui-frame) 0)) (length frames))))
+                (setq found t)
+                (with-silent-modifications
+                  (put-text-property at stop 'horizon-ui-frame n)
+                  (put-text-property at stop 'display (nth n frames)))
+                (setq at stop)))
+            (set-buffer-modified-p modified)))))
+    (unless found
+      (when horizon-ui--animation (cancel-timer horizon-ui--animation))
+      (setq horizon-ui--animation nil))))
+
+(defun horizon-ui--drawing-problem (frame)
+  "What is wrong with FRAME, the inside of an SVG picture, or nil."
+  (cond ((not (stringp frame)) "is no text")
+        ((> (length frame) 12000) "is longer than 12000 characters")
+        ((string-match-p "<script\\|<foreignObject\\|href=[\"']\\(?:https?\\|file\\|data\\):\\|<!ENTITY" frame)
+         "reaches outside the picture or brings a script")
+        ((with-temp-buffer
+           (insert "<svg xmlns=\"http://www.w3.org/2000/svg\">" frame "</svg>")
+           (and (fboundp 'libxml-parse-xml-region)
+                (not (ignore-errors (libxml-parse-xml-region (point-min) (point-max))))))
+         "is not well-formed SVG")))
+
+(horizon-ui-define drawing
+    "A picture drawn freely, where no other figure fits: a sketch of a
+thing, a scene, a small character.  Each frame is the inside of an SVG
+picture `width' by `height' units large (shapes, paths, text; no <svg>
+around it, nothing from outside, no script).  With several frames it
+moves, one after the other.  Use the colours given in the context of the
+request if any; say in `text' what it shows, for who has no pictures."
+  :group figure
+  :props ((frames (list string) "The frames, each the inside of an SVG picture." :required t)
+          (text string "What it shows, in words." :required t)
+          (width integer "How many units, and pixels, wide." :default 160)
+          (height integer "How many units, and pixels, high." :default 120)
+          (every number "Seconds a frame stays; 0 for the first frame only." :default 0.6))
+  :problems (lambda (node)
+           (cl-loop for frame in (horizon-ui-prop node :frames) for n from 1
+                    for problem = (horizon-ui--drawing-problem frame)
+                    when problem collect (format "frame %d %s" n problem)))
+  :draw (lambda (node context)
+          (let* ((frames (cl-remove-if #'horizon-ui--drawing-problem (horizon-ui-prop node :frames)))
+                 (width (max 16 (min 480 (horizon-ui-prop node :width 160))))
+                 (height (max 16 (min 360 (horizon-ui-prop node :height 120))))
+                 (every (horizon-ui-prop node :every 0.6)))
+            (if (not (and frames (horizon-ui--graphical-p context)))
+                (list (propertize (format "[%s]" (horizon-ui-prop node :text "a picture")) 'face 'horizon-ui-dim))
+              (let* ((lines (mapcar (lambda (frame) (horizon-ui-picture frame width height nil context)) frames))
+                     (images (mapcar (lambda (line) (get-text-property 0 'display line)) lines))
+                     (line (car lines)))
+                (when (and (cdr images) (numberp every) (> every 0))
+                  (setq line (propertize line 'horizon-ui-frames images 'horizon-ui-frame 0))
+                  (unless (or horizon-ui--animation noninteractive)
+                    (setq horizon-ui--animation (run-with-timer every every #'horizon-ui--animate))))
+                (list line))))))
+
 (provide 'horizon-ui-figure)
 ;;; horizon-ui-figure.el ends here

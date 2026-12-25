@@ -64,6 +64,49 @@
       (should (string-match-p "builds on sun" text))
       (should (string-match-p "Suggest what to learn next" text)))))
 
+(ert-deftest horizon/mascot-only-when-wanted-and-of-ones-own ()
+  (horizon-views-test--with
+    ;; None unless wanted.
+    (should-not (horizon-mascot-node 2))
+    (horizon-set-pref :mascot t)
+    ;; Nothing done yet: it waits, and says what is due.
+    (should (eq 'waiting (horizon-mascot-mood)))
+    (should (string-match-p "2 things are due" (horizon-mascot-words 'waiting 2)))
+    (let* ((node (horizon-mascot-node 2))
+           (checked (horizon-ui-check (copy-tree node))))
+      ;; The sun that comes along is a drawing that passes its own check.
+      (should-not (cdr checked))
+      (should (= 4 (length (horizon-ui-prop (car (horizon-ui-children (car checked))) :frames)))))
+    (dolist (mood horizon-mascot-moods)
+      (dolist (frame (horizon-mascot--sun mood)) (should-not (horizon-ui--drawing-problem frame))))
+    ;; Still: one frame.
+    (horizon-set-pref :mascot 'still)
+    (should (= 1 (length (horizon-ui-prop (car (horizon-ui-children (horizon-mascot-node 0))) :frames))))
+    ;; Days decide the mood.
+    (cl-letf (((symbol-function 'horizon-active-days) (lambda () '("2026-03-01"))))
+      (should (eq 'glad (horizon-mascot-mood "2026-03-01")))
+      (should (eq 'waiting (horizon-mascot-mood "2026-03-02")))
+      (should (eq 'asleep (horizon-mascot-mood "2026-03-09"))))
+    ;; One of the learner's own: drawn by the model, checked, kept.
+    (let* ((frame "<circle cx='70' cy='55' r='20' fill='#888'/>")
+           (replies (list "{\"name\": \"Bad\", \"moods\": {\"glad\": [\"<script>x</script>\"], \"waiting\": [\"<circle\"]}}"
+                          (format "{\"name\": \"Pip\", \"moods\": {\"glad\": [\"%s\", \"%s\"], \"waiting\": [\"%s\"], \"asleep\": [\"%s\"]}}"
+                                  frame frame frame frame)))
+           (horizon-author-function (lambda (_prompt _system callback) (funcall callback (pop replies) nil))))
+      (horizon-mascot-make "a small owl")
+      (should-not (horizon-pref :mascot-own))
+      (horizon-mascot-make "a small owl")
+      (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))
+      (horizon-set-pref :mascot t)
+      (should (equal (list frame) (horizon-ui-prop (car (horizon-ui-children (horizon-mascot-node 0))) :frames)))
+      (horizon-mascot-reset)
+      (should-not (horizon-pref :mascot-own)))
+    ;; On the home view it is there, and the view has nothing wrong.
+    (let ((horizon-home-function #'horizon))
+      (horizon)
+      (should-not problems)
+      (should (string-match-p "Nothing is due\\|due" (horizon-views-test--text))))))
+
 (ert-deftest horizon/something-to-read-is-written-as-a-file ()
   (horizon-views-test--with
     (let* ((sent nil)

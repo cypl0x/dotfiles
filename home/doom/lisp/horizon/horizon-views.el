@@ -64,6 +64,8 @@
                                       (horizon-pref :tutor))))
               (horizon-set-pref :tutor (unless (string-blank-p words) words))
               (horizon-save) (horizon-views-refresh)))
+    ('mascot-make (call-interactively #'horizon-mascot-make))
+    ('mascot-reset (horizon-mascot-reset) (horizon-views-refresh))
     ('new-tutor (call-interactively #'horizon-new-tutor))
     ('choose-tutor (call-interactively #'horizon-choose-tutor) (horizon-views-refresh))
     ('open-tutor (call-interactively #'horizon-open-tutor))
@@ -500,6 +502,12 @@ NAMES is an alist of what KEY holds to the words shown for it."
           :props (:prompt "Make the second word the first, with as few keys as you can."
                   :start "▮world hello" :goal "hello world" :mode "text"
                   :hints ("Emacs has a command that swaps two words.")))
+    (drawing :type drawing
+             :props (:text "A ball that bounces" :width 160 :height 90 :every 0.4
+                     :frames ("<circle cx='80' cy='25' r='12' fill='#51afef'/><line x1='20' y1='80' x2='140' y2='80' stroke='#888'/>"
+                              "<circle cx='80' cy='50' r='12' fill='#51afef'/><line x1='20' y1='80' x2='140' y2='80' stroke='#888'/>"
+                              "<ellipse cx='80' cy='70' rx='14' ry='10' fill='#51afef'/><line x1='20' y1='80' x2='140' y2='80' stroke='#888'/>"
+                              "<circle cx='80' cy='50' r='12' fill='#51afef'/><line x1='20' y1='80' x2='140' y2='80' stroke='#888'/>")))
     (write :type write
            :props (:prompt "Why does a bed in the shade need less water than one in the sun?"
                    :answer "In the shade less water leaves the soil and the leaves, because both stay cooler; so the same watering lasts longer."
@@ -568,6 +576,15 @@ The examples in the descriptions are also sent to the model; these are not.")
                   '((off "Nothing" "Nothing is counted for show")
                     (minimal "Points and a level" "Shown quietly on the home view and at the end of a lesson")
                     (full "Also days in a row" "Points, level, and the days in a row")))
+       ,@(options "A mascot on the home view" :mascot (horizon-pref :mascot)
+                  '((nil "None" "No figure")
+                    (t "Moving" "A small figure that moves a little and says what there is to do")
+                    (still "Still" "The figure, without movement")))
+       (:type row :children
+        ((:type button :props (:label "Have a mascot of your own drawn" :action (emit mascot-make)
+                               :info "Say what it is and how it looks; it is drawn for you in three moods"))
+         ,@(when (horizon-pref :mascot-own)
+             '((:type button :props (:label "The sun again" :action (emit mascot-reset)))))))
        ,@(options "Energy" :energy (horizon-pref :energy)
                   '((nil "Not counted" "Lessons can always be started")
                     (t "Counted" "Five to begin with; a miss at the first try costs one, one comes back every half hour and by every review; at none, new lessons wait")))

@@ -23,6 +23,7 @@
 (require 'subr-x)
 (require 'horizon-session)
 (require 'horizon-author)
+(require 'horizon-mascot)
 
 (declare-function evil-make-overriding-map "ext:evil-core")
 (declare-function evil-set-initial-state "ext:evil-core")
@@ -89,6 +90,7 @@
     `(:type stack :props (:gap 1)
       :children
       ((:type heading :props (:text "Horizon"))
+       ,@(when-let* ((mascot (horizon-mascot-node due))) (list mascot))
        (:type row :children
         ((:type stat :props (:label "Due for review" :value ,due
                              :note ,(if (> due 0) "r starts the review" "nothing to repeat now")))

@@ -71,7 +71,9 @@ worked out.  BODY runs in the view's buffer."
 PLIST: :props, a list of (NAME TYPE DOC [:required t] [:default VALUE]
 \[:live t]); :children, `nodes' when it holds other nodes; :group; :draw, a
 function of the node and the drawing context that returns a block;
-:example, a node that shows a good use.  A TYPE is string, text (with Org
+:example, a node that shows a good use; :problems, a function of the node
+that returns sentences on what is wrong with it beyond the kinds of its
+properties.  A TYPE is string, text (with Org
 markup), number, integer, boolean, any, expr, node, (enum A B...), (list
 TYPE) or (object PROP...).  A :live property may be an expression."
   (declare (indent 2) (doc-string 2))
@@ -260,10 +262,15 @@ What is wrong is pushed onto the list in the cell PROBLEMS, with PATH."
         (when (and children (not (plist-get part :children)))
           (push (cons where "cannot hold other nodes (they are left out)") (car problems))
           (setq children nil))
-        (list :type type :id (horizon-ui-id node) :props props
-              :children (delq nil (mapcar (lambda (child)
-                                            (horizon-ui--check-node child where problems))
-                                          children)))))))
+        (let ((made (list :type type :id (horizon-ui-id node) :props props
+                          :children (delq nil (mapcar (lambda (child)
+                                                        (horizon-ui--check-node child where problems))
+                                                      children)))))
+          ;; What only the part itself can tell.
+          (when-let* ((own (plist-get part :problems)))
+            (dolist (sentence (ignore-errors (funcall own made)))
+              (push (cons where sentence) (car problems))))
+          made)))))
 
 (defun horizon-ui--name-nodes (node)
   "Give every node of the tree NODE an id that has none, and make ids differ."

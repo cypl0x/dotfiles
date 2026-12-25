@@ -367,6 +367,26 @@ has units, a unit has lessons, a lesson has steps.")
     (dolist (name names) (should (string-match-p (concat "→\\(.\\|\n\\)*Node " name " (leads to)") text)))
     (dolist (line lines) (should (<= (string-width line) 60)))))
 
+(ert-deftest horizon/drawing-is-checked-and-has-words ()
+  (let* ((good "<circle cx='10' cy='10' r='5'/>")
+         (checked (horizon-ui-check
+                   (list :type 'drawing :props (list :text "A dot" :frames (list good "<circle" "<script>x</script>")))))
+         (context (list :width 60 :frontend 'terminal :spots (list nil) :state #'ignore)))
+    ;; A frame that is no picture, and one that brings a script, are named.
+    (should (= 2 (length (cdr checked))))
+    (should (string-match-p "frame 2" (cdr (nth 0 (cdr checked)))))
+    (should (string-match-p "script" (cdr (nth 1 (cdr checked)))))
+    ;; Without pictures it is its words.
+    (should (equal '("[A dot]") (mapcar #'substring-no-properties (horizon-ui-draw (car checked) context))))
+    ;; With pictures: the good frame only, and one frame does not move.
+    (let ((line (car (horizon-ui-draw (car checked) (plist-put (copy-sequence context) :frontend 'graphical)))))
+      (should (eq 'image (car (get-text-property 0 'display line))))
+      (should-not (get-text-property 0 'horizon-ui-frames line)))
+    (let ((line (car (horizon-ui-draw
+                      (car (horizon-ui-check (list :type 'drawing :props (list :text "Two" :frames (list good good)))))
+                      (plist-put (copy-sequence context) :frontend 'graphical)))))
+      (should (= 2 (length (get-text-property 0 'horizon-ui-frames line)))))))
+
 (ert-deftest horizon/task-is-done-in-a-practice-buffer ()
   (horizon-ui-test--with-view
       '(:type task :id "t" :props (:prompt "Swap the words." :start "▮world hello" :goal "hello world"
