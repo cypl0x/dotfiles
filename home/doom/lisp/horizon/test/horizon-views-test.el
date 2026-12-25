@@ -1758,5 +1758,53 @@ one key puts everything back.  Answers to exercises are left alone."
       ;; The answer typed into the exercise is still there.
       (should (= 7 (horizon-ui-held "q"))))))
 
+(ert-deftest horizon/labels-of-points-keep-apart ()
+  "In a plot the label of a point lies on no other label and on no point."
+  (let* ((points '((60 300 "right angle") (120 300 "b") (60 200 "a") (400 100 nil) (630 20 "far corner")))
+         (size 12) (char (* 0.6 size))
+         (places (horizon-ui--label-places points size 640 320))
+         (boxes (cl-loop for (_x _y label) in points for place in places
+                         when place
+                         collect (pcase-let* ((`(,x ,y ,anchor) place)
+                                              (w (* char (string-width label)))
+                                              (x0 (pcase anchor ("start" x) ("end" (- x w)) (_ (- x (/ w 2.0))))))
+                                   (list x0 (- y size) (+ x0 w) (+ y 2)))))
+         (apart (lambda (a b) (or (<= (nth 2 a) (nth 0 b)) (>= (nth 0 a) (nth 2 b))
+                                  (<= (nth 3 a) (nth 1 b)) (>= (nth 1 a) (nth 3 b))))))
+    (should (= 5 (length places)))
+    (should-not (nth 3 places))
+    ;; With nothing in the way a label is right above its point.
+    (should (equal '(70 192 "start") (nth 2 places)))
+    ;; There "right angle" would lie on the point of "b": it went elsewhere.
+    (should-not (equal '(70 292 "start") (car places)))
+    (cl-loop for (a . rest) on boxes
+             do (dolist (b rest) (should (funcall apart a b))))
+    ;; On no point, and inside the picture.
+    (dolist (box boxes)
+      (should (and (>= (nth 0 box) 0) (<= (nth 2 box) 640) (>= (nth 1 box) 0) (<= (nth 3 box) 320)))
+      (dolist (point points)
+        (should (funcall apart box (list (- (car point) 7) (- (cadr point) 7)
+                                         (+ (car point) 7) (+ (cadr point) 7))))))))
+
+(ert-deftest horizon/a-point-given-in-whole-numbers-is-where-it-belongs ()
+  "A point at 5 of 10 is drawn half way up, also when all are whole numbers."
+  (let* ((node (car (horizon-ui-check
+                     (copy-tree '(:type plot :id "p"
+                                  :props (:from 0 :to 12 :low 0 :high 10
+                                          :curves ((:y (- 4 (* 2 (var "x")))))
+                                          :points ((:x 0 :y 0 :label "corner") (:x 0 :y 5 :label "a"))))))))
+         (line (car (horizon-ui--plot-svg node (list :width 80 :frontend 'graphical
+                                                     :state #'ignore :spots (list nil)))))
+         (svg (plist-get (cdr (get-text-property 0 'display line)) :data))
+         (heights nil) (at 0))
+    (while (string-match "<circle cx=\"[0-9.]+\" cy=\"\\([0-9.]+\\)\"" svg at)
+      (push (string-to-number (match-string 1 svg)) heights)
+      (setq at (match-end 0)))
+    (setq heights (nreverse heights))
+    (should (= 2 (length heights)))
+    ;; The picture is 320 high with 12 above and 30 below the curves.
+    (should (= 290.0 (nth 0 heights)))
+    (should (= 151.0 (nth 1 heights)))))
+
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

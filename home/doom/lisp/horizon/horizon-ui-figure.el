@@ -96,6 +96,48 @@
           (if weight (format " font-weight=\"%s\"" weight) "")
           (horizon-ui--escape text)))
 
+(defun horizon-ui--label-places (points size width height)
+  "Where the labels of POINTS go so that none lies on another or on a point.
+POINTS is a list of (X Y LABEL) in pixels, SIZE the height of the letters,
+WIDTH and HEIGHT those of the picture.  One (X Y ANCHOR) for each point, in
+their order; nil for a point without a label.  A label is tried to the
+right above its point first, then on the other sides; one that finds no
+free place stays right above."
+  (let* ((char (* 0.6 size))
+         (dots (mapcar (lambda (point) (list (- (car point) 7) (- (cadr point) 7)
+                                             (+ (car point) 7) (+ (cadr point) 7)))
+                       points))
+         boxes)
+    (mapcar
+     (lambda (point)
+       (pcase-let ((`(,cx ,cy ,label) point))
+         (when label
+           (let* ((w (* char (string-width label)))
+                  (box (lambda (place)
+                         (pcase-let ((`(,x ,y ,anchor) place))
+                           (let ((x0 (pcase anchor ("start" x) ("end" (- x w)) (_ (- x (/ w 2.0))))))
+                             (list x0 (- y size) (+ x0 w) (+ y 2))))))
+                  (free (lambda (place)
+                          (let ((b (funcall box place)))
+                            (and (>= (nth 0 b) 0) (<= (nth 2 b) width)
+                                 (>= (nth 1 b) 0) (<= (nth 3 b) height)
+                                 (not (cl-some (lambda (other)
+                                                 (and (< (nth 0 b) (nth 2 other)) (> (nth 2 b) (nth 0 other))
+                                                      (< (nth 1 b) (nth 3 other)) (> (nth 3 b) (nth 1 other))))
+                                               (append boxes dots)))))))
+                  (places (list (list (+ cx 10) (- cy 8) "start")
+                                (list (- cx 10) (- cy 8) "end")
+                                (list (+ cx 10) (+ cy 8 size) "start")
+                                (list (- cx 10) (+ cy 8 size) "end")
+                                (list cx (- cy 12) "middle")
+                                (list cx (+ cy 12 size) "middle")
+                                (list (+ cx 10) (- cy 12 size) "start")
+                                (list (- cx 10) (- cy 12 size) "end")))
+                  (place (or (cl-find-if free places) (car places))))
+             (push (funcall box place) boxes)
+             place))))
+     points)))
+
 (defun horizon-ui--area (x0 y0 x1 y1 area)
   "The entry of a picture's map for the rectangle and AREA, in a list.
 Nil without AREA."
@@ -347,7 +389,9 @@ mouse is over it.  One axis only; at most six series."
          (y-high (if (numberp set-high) set-high (if ys (apply #'max ys) 1.0)))
          (y-high (if (> y-high y-low) y-high (+ y-low 1.0)))
          (px (lambda (x) (+ left (* inner-w (/ (- x x-low) (max 1e-9 (- x-high x-low)))))))
-         (py (lambda (y) (+ top (* inner-h (- 1 (/ (- (min y-high (max y-low y)) y-low) (- y-high y-low)))))))
+         ;; As a fraction: with whole numbers all round, 4 of 10 would be 0.
+         (py (lambda (y) (+ top (* inner-h (- 1 (/ (- (min y-high (max y-low y)) y-low)
+                                                    (float (- y-high y-low))))))))
          (front (horizon-ui--front)) (muted (horizon-ui--muted)) (faint (horizon-ui--faint))
          parts areas)
     (cl-flet ((add (&rest strings) (dolist (s strings) (push s parts))))
@@ -404,11 +448,16 @@ mouse is over it.  One axis only; at most six series."
                                      (horizon-ui--back))
                              (horizon-ui--text (+ (funcall px x) 9) (- (funcall py value) 8)
                                                (horizon-ui-number value) front "start" nil "bold"))))))
-      (cl-loop for (x y label) in marks for n from 0
-               do (let ((cx (funcall px x)) (cy (funcall py y)))
-                    (add (format "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"6\" fill=\"%s\" stroke=\"%s\" stroke-width=\"2\"/>"
+      ;; The points, and their labels where none lies on another.
+      (let* ((dots (cl-loop for (x y label) in marks
+                            collect (list (funcall px x) (funcall py y) label)))
+             (size (* 0.72 (cdr (horizon-ui--cell))))
+             (places (horizon-ui--label-places dots size width height)))
+        (cl-loop for (cx cy label) in dots for place in places
+                 do (add (format "<circle cx=\"%.1f\" cy=\"%.1f\" r=\"6\" fill=\"%s\" stroke=\"%s\" stroke-width=\"2\"/>"
                                  cx cy (horizon-ui-colour 'warning) (horizon-ui--back)))
-                    (when label (add (horizon-ui--text (+ cx 10) (- cy 8) label front))))))
+                 (when place
+                   (add (horizon-ui--text (nth 0 place) (nth 1 place) label front (nth 2 place)))))))
     (list (horizon-ui-picture (string-join (nreverse parts)) width height areas context))))
 
 (horizon-ui-define plot
