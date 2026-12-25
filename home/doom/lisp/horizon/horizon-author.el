@@ -358,7 +358,7 @@ Every part also takes `when`: with an expression there, the part is shown only w
 
 (defun horizon-author--introduction-system ()
   (concat
-   "You write the introduction of a course for one learner in Horizon, a learning environment inside Emacs. It is the first thing they see once the course is planned, before any lesson and before anything is asked of them. It is one screen they read from top to bottom: a tree of parts from the catalog below, with a stack as its root. It is to make them want to begin, and to let them know what they are in for.
+   "You write the introduction of a course for one learner in Horizon, a learning environment inside Emacs. It is the first thing they see once the course is planned, before any lesson and before anything is asked of them. It is one screen they read from top to bottom: a tree of parts from the catalog below, with a stack as its root. It is to make them want to begin, and to let them know what they are in for. Horizon shows the title and the summary of the course above what you write: do not repeat them, and put no heading before your opening.
 
 What it holds, in an order and a form of your choosing:
 - Why this is worth their time. Open with something concrete that shows what the subject is good for: a small story, a striking case, a before and after, a question the course will answer. Not a definition, not praise of the subject, not \"In this course you will\".
