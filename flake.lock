@@ -1337,11 +1337,11 @@
         "ref-vscode-lean4": "ref-vscode-lean4"
       },
       "locked": {
-        "lastModified": 1798196304,
-        "narHash": "sha256-UW5gkp8Iqxzv6OFHfezYbReOl+fnd7pqHAp8KlQDZ+E=",
+        "lastModified": 1798197108,
+        "narHash": "sha256-cJFH+IDfR3cPhrqZhS1bxmyECBVxzTBOnLzmqi9yjJs=",
         "owner": "cypl0x",
         "repo": "slender",
-        "rev": "e4d38958059139ccab81e1c9b8c4e2514f9230ea",
+        "rev": "2076570a345f5ef95d307c2ba64bbb11e6e173aa",
         "type": "github"
       },
       "original": {
