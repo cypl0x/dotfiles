@@ -447,7 +447,7 @@ next of its remarks, and its menu has what it can do."
               (should (equal (plist-get course :material) "The bed by the wall is 120 cm wide."))
               ;; The icon alone is drawn from what the course is, not from it.
               (should (cl-every (lambda (request)
-                                  (or (eq (cdr request) horizon-author--icon-system)
+                                  (or (string-prefix-p horizon-author--icon-system (cdr request))
                                       (string-match-p "120 cm wide" (car request))))
                                 sent))
               ;; Questions, plan, introduction, icon, the one lesson.
@@ -503,10 +503,12 @@ the home view, sorted into fields by the model, and goes with every request."
       (progn
         (let ((horizon-author-function
                (lambda (prompt system callback) (push (list prompt system) sent) (when answer (funcall callback answer nil)))))
-          ;; Nothing said: nothing is added to a request, and the home view asks.
+          ;; Nothing said: nothing about the learner is added to a request
+          ;; (only how the model notes what it learns), and the home view asks.
           (should-not (horizon-about-text))
           (horizon-author-ask "p" "the system" #'ignore)
-          (should (equal "the system" (nth 1 (car sent))))
+          (should (string-prefix-p "the system\n\nIf, while doing this" (nth 1 (car sent))))
+          (should-not (string-search "Who the learner is" (nth 1 (car sent))))
           (let ((horizon-home-function #'horizon))
             (horizon)
             (with-current-buffer horizon-home-buffer
@@ -1523,6 +1525,67 @@ again and left out, one that is wanted now is not asked for twice."
               (horizon-course-restore (car removed)))))
         (should (equal text (with-temp-buffer (insert-file-contents file) (buffer-string))))
         (should (= 1 (length (horizon-courses))))))))
+
+(ert-deftest horizon/what-is-noted-about-the-learner-lasts ()
+  "Notes are written by the learner and by the model, go along, and are forgotten."
+  (horizon-views-test--with
+    (let (sent)
+      (should-not (horizon-notebook-notes))
+      ;; The learner notes something; twice is once.
+      (should (horizon-notebook-add "Likes examples from the garden."))
+      (should-not (horizon-notebook-add "likes examples from the garden."))
+      (should (equal '("Likes examples from the garden.")
+                     (mapcar #'horizon-notebook-words (horizon-notebook-notes))))
+      ;; It goes with a request, with how the model notes more; what the
+      ;; answer notes is taken off it and kept.
+      (let ((horizon-author-function
+             (lambda (_prompt system callback)
+               (setq sent system)
+               (funcall callback "{\"a\": 1}\nREMEMBER: Mixes up rows and beds.\nFORGET: Likes examples from the garden.\n" nil)))
+            answer)
+        (horizon-author-send "p" "s" (lambda (text _why) (setq answer text)))
+        (should (string-search "Likes examples from the garden." sent))
+        (should (string-search "REMEMBER: " sent))
+        (should (equal "{\"a\": 1}" answer)))
+      (should (equal '("Mixes up rows and beds.")
+                     (mapcar #'horizon-notebook-words (horizon-notebook-notes))))
+      (should (string-search "(horizon" (car (horizon-notebook-notes))))
+      (should (equal '("Likes examples from the garden.")
+                     (mapcar #'horizon-notebook-words (horizon-notebook-forgotten))))
+      ;; Such a line inside an answer is part of the answer.
+      (should (equal "a\nREMEMBER: x\nb" (horizon-notebook-take "a\nREMEMBER: x\nb")))
+      ;; By hand in the file: a line added there counts, also unsaved in a buffer.
+      (with-current-buffer (find-file-noselect (horizon-notebook-file))
+        (unwind-protect
+            (progn
+              (goto-char (point-min))
+              (re-search-forward "^\\* Remembered\n")
+              (insert "- Reads German and English.\n")
+              (should (member "Reads German and English." (horizon-notebook-notes)))
+              ;; A change made meanwhile goes through that buffer.
+              (horizon-notebook-add "Has twenty minutes a day.")
+              (should-not (buffer-modified-p))
+              (should (string-search "Has twenty minutes a day." (buffer-string))))
+          (set-buffer-modified-p nil)
+          (kill-buffer)))
+      (should (= 3 (length (horizon-notebook-notes))))
+      ;; The view shows them; forgetting and remembering again from there.
+      (horizon-notebook)
+      (should-not problems)
+      (should (string-search "Mixes up rows and beds." (horizon-views-test--text)))
+      (should (string-search "Forgotten (1)" (horizon-views-test--text)))
+      (horizon-views--emit 'note-forget 0)
+      (should (= 2 (length (horizon-notebook-notes))))
+      (should-not (member "Has twenty minutes a day." (mapcar #'horizon-notebook-words (horizon-notebook-notes))))
+      (horizon-views--emit 'note-again 0)
+      (should (= 3 (length (horizon-notebook-notes))))
+      ;; The model notes nothing by itself when that is turned off, and is not asked to.
+      (horizon-views--emit 'note-itself)
+      (should-not (horizon-notebook-by-itself-p))
+      (should-not (string-search "REMEMBER: " (horizon-notebook-text)))
+      (should (equal "ok" (horizon-notebook-take "ok\nREMEMBER: Something new.")))
+      (should (= 3 (length (horizon-notebook-notes))))
+      (should-not problems))))
 
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

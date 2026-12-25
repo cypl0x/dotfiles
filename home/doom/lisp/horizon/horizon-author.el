@@ -38,6 +38,7 @@
 (require 'subr-x)
 (require 'json)
 (require 'horizon-course)
+(require 'horizon-notebook)
 
 (declare-function familiar-request "ext:familiar")
 (declare-function familiar-agent-available-p "ext:familiar-agent")
@@ -336,20 +337,22 @@ set off: an answer is handed on with it in force again.")
 (defun horizon-author-send (prompt system callback)
   "Send PROMPT with SYSTEM by `horizon-author-function'; CALLBACK as there.
 Every request of Horizon goes this way; what the learner said about
-themselves goes with it, and `horizon-author-directives' are obeyed."
+themselves and what was noted about them goes with it, what the answer
+notes about them is taken off it, and `horizon-author-directives' are
+obeyed."
   (let* ((said horizon-author-directives)
          (course horizon-author-course)
-         (about (horizon-about-text))
+         (about (when-let* ((parts (delq nil (list (horizon-about-text) (horizon-notebook-text)))))
+                  (string-join parts "\n\n")))
+         (where (and course (plist-get (horizon-course course) :title)))
          (horizon-author--parts (horizon-author-footprint prompt system about))
          (horizon-model (or (plist-get said :model) horizon-model))
          (horizon-effort (or (plist-get said :effort) horizon-effort)))
     (funcall horizon-author-function prompt
              (if about (concat system "\n\n" about) system)
-             (if (or said course)
-                 (lambda (&rest answer)
-                   (let ((horizon-author-directives said) (horizon-author-course course))
-                     (apply callback answer)))
-               callback))))
+             (lambda (&rest answer)
+               (let ((horizon-author-directives said) (horizon-author-course course))
+                 (apply callback (horizon-notebook-take (car answer) where) (cdr answer)))))))
 
 (defun horizon-author-ask (prompt system callback)
   "Send PROMPT with SYSTEM; CALLBACK gets the answer's JSON as an alist, or

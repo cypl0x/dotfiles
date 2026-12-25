@@ -72,6 +72,11 @@
 (defun horizon-views--emit (name &rest arguments)
   (pcase name
     ('home (horizon))
+    ('note (call-interactively #'horizon-remember) (horizon-notebook))
+    ('note-file (find-file-other-window (horizon-notebook-file)))
+    ('note-itself (horizon-set-pref :notes-by-itself (if (horizon-notebook-by-itself-p) 'off 'on)) (horizon-notebook))
+    ('note-forget (horizon-notebook-forget (nth (car arguments) (reverse (horizon-notebook-notes)))) (horizon-notebook))
+    ('note-again (horizon-notebook-again (nth (car arguments) (reverse (horizon-notebook-forgotten)))) (horizon-notebook))
     ('restore (horizon-restore-course (nth (car arguments) (horizon-removed-courses))) (horizon-removed))
     ('forget (let ((one (nth (car arguments) (horizon-removed-courses))))
                (when (yes-or-no-p (format "Delete \"%s\" for good? " (plist-get one :title)))
@@ -794,6 +799,61 @@ while it is in sight."
   (add-hook 'horizon-author-request-functions #'horizon--progress-refresh)
   (unless (or horizon--progress-timer noninteractive)
     (setq horizon--progress-timer (run-with-timer 5 5 #'horizon--progress-refresh))))
+
+;;;; What is remembered about the learner
+
+;;;###autoload
+(defun horizon-remember (words)
+  "Note WORDS about yourself; they go with every request from now on."
+  (interactive (list (read-string "Remember about you: ")))
+  (if (horizon-notebook-add words)
+      (message "Noted. It goes with every request from now on.")
+    (message "That was noted already, or nothing was said."))
+  (when (eq horizon-views--current #'horizon-notebook) (horizon-notebook)))
+
+;;;###autoload
+(defun horizon-notebook ()
+  "Show what Horizon remembers about you, to add to, correct and forget."
+  (interactive)
+  (let ((notes (reverse (horizon-notebook-notes)))
+        (forgotten (reverse (horizon-notebook-forgotten))))
+    (horizon-views--show
+     "What Horizon remembers" #'horizon-notebook
+     `((:type text
+        :props (:tone dim
+                :text "Notes about you that last: what you know, how you like to learn, where you stumble. They go with every request, so that a lesson made next month knows what was found out today. You write them, and the model does when it learns something worth keeping."))
+       (:type row :children
+        ((:type button :props (:label "Note something" :tone good :action (emit note)
+                               :info "A sentence about you, in your words"))
+         (:type button :props (:label "Open the file" :action (emit note-file)
+                               :info "An Org file: change, add and remove lines by hand"))
+         (:type button
+          :props (:label ,(if (horizon-notebook-by-itself-p) "The model notes things by itself: yes"
+                            "The model notes things by itself: no")
+                  :tone plain :action (emit note-itself)
+                  :info "Whether the model may add a note when it learns something about you that lasts. You see each one when it is made, and can forget it here"))))
+       ,@(if (null notes)
+             '((:type callout :props (:tone note :title "Nothing yet"
+                                      :text "Nothing was noted so far.")))
+           (cl-loop for note in notes for n from 0
+                    collect
+                    ;; A card of its own, so that the words have the whole
+                    ;; width: beside a button they would get a column.
+                    `(:type card
+                      :props (:title ,(string-trim (substring note 0 (- (length note)
+                                                                        (length (horizon-notebook-words note))))))
+                      :children
+                      ((:type text :props (:text ,(horizon-notebook-words note)))
+                       (:type button :props (:label "Forget" :tone plain :action (emit note-forget ,n)
+                                             :info "It goes with no request any more; it stays under Forgotten"))))))
+       ,@(when forgotten
+           `((:type fold :id "horizon-forgotten" :props (:label ,(format "Forgotten (%d)" (length forgotten)))
+              :children
+              ,(cl-loop for note in forgotten for n from 0
+                        collect
+                        `(:type row :children
+                          ((:type button :props (:label "Remember again" :tone plain :action (emit note-again ,n)))
+                           (:type text :props (:tone dim :text ,(horizon-notebook-words note)))))))))))))
 
 ;;;; Removed courses
 

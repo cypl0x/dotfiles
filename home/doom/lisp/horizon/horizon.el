@@ -253,6 +253,7 @@ A plist :request :topic :questions :material.")
     (horizon-usage "lightning" "What the model took" "tokens, time and worth, in depth")
     (horizon-gallery "puzzle" "Parts" "every part lessons are composed from, to try out")
     (horizon-shelves "book" "Shelves" "courses others made, to take in")
+    (horizon-notebook "brain" "What Horizon remembers" "notes about you that go with every request")
     (horizon-settings "key" "Settings" "how Horizon is for you")
     (horizon-itself "compass" "Horizon itself" "what it is, what there is of it here, where it lies"))
   "The views of Horizon: the command that shows one, its icon, its name,
