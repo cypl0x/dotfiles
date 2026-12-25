@@ -55,6 +55,8 @@
 (autoload 'horizon-choose-tutor "horizon-tutor" nil t)
 (autoload 'horizon-open-tutor "horizon-tutor" nil t)
 (autoload 'horizon-mascot-make "horizon-mascot" nil t)
+(autoload 'horizon-mascot-change "horizon-mascot" nil t)
+(autoload 'horizon-mascot-back "horizon-mascot" nil t)
 (autoload 'horizon-shelves "horizon-shelf" nil t)
 (autoload 'horizon-mascot-reset "horizon-mascot" nil t)
 (autoload 'horizon-map "horizon-views" nil t)

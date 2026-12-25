@@ -122,6 +122,9 @@
     ('shelf-put (call-interactively #'horizon-shelf-put) (horizon-views-refresh))
     ('take (horizon-import-course (car arguments)) (horizon))
     ('mascot-make (call-interactively #'horizon-mascot-make))
+    ('mascot-change (call-interactively #'horizon-mascot-change))
+    ('mascot-earlier (call-interactively #'horizon-mascot-back) (horizon-views-refresh))
+    ('mascot-back (horizon-mascot-back (nth (car arguments) (horizon-mascot-kept))) (horizon-views-refresh))
     ('mascot-reset (horizon-mascot-reset) (horizon-views-refresh))
     ('new-tutor (call-interactively #'horizon-new-tutor))
     ('choose-tutor (call-interactively #'horizon-choose-tutor) (horizon-views-refresh))
@@ -1073,7 +1076,33 @@ remembered.  What is being composed right now goes on with the old one."
         ((:type button :props (:label "Have a mascot of your own drawn" :action (emit mascot-make)
                                :info "Say what it is and how it looks; it is drawn for you in three moods"))
          ,@(when (horizon-pref :mascot-own)
-             '((:type button :props (:label "The sun again" :action (emit mascot-reset)))))))
+             '((:type button :props (:label "Change it, in your words" :action (emit mascot-change)
+                                     :info "Say what should be different; the one you have is kept"))
+               (:type button :props (:label "The sun again" :action (emit mascot-reset)))))))
+       ,@(when-let* ((kept (horizon-mascot-kept)))
+           `((:type fold :id "horizon-mascots"
+              :props (:label ,(format "Every mascot that was drawn (%d)" (length kept)))
+              :children
+              ,(cl-loop
+                for one in kept for n from 0
+                collect
+                `(:type row :children
+                  ((:type drawing
+                    :props (:frames ,(plist-get (plist-get one :moods) 'glad)
+                            :text ,(or (plist-get one :name) "A mascot") :width 140 :height 110))
+                   (:type stack :children
+                    ((:type text :props (:text ,(format "*%s*%s" (plist-get one :name)
+                                                        (if (equal (plist-get one :kept)
+                                                                   (plist-get (horizon-pref :mascot-own) :kept))
+                                                            "  /the one you have/" ""))))
+                     (:type text
+                      :props (:tone dim
+                              :text ,(concat (format-time-string "%F %R" (plist-get one :kept))
+                                             (if (plist-get one :wish) (concat " · " (plist-get one :wish)) "")
+                                             (if (plist-get one :from)
+                                                 (format " · changed from %s" (plist-get one :from)) ""))))
+                     ,@(unless (equal (plist-get one :kept) (plist-get (horizon-pref :mascot-own) :kept))
+                         `((:type button :props (:label "Wear again" :tone plain :action (emit mascot-back ,n)))))))))))))
        ,@(options "Energy" :energy (horizon-pref :energy)
                   '((nil "Not counted" "Lessons can always be started")
                     (t "Counted" "Five to begin with; a miss at the first try costs one, one comes back every half hour and by every review; at none, new lessons wait")))

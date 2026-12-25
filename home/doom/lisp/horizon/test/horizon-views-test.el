@@ -1526,6 +1526,52 @@ again and left out, one that is wanted now is not asked for twice."
         (should (equal text (with-temp-buffer (insert-file-contents file) (buffer-string))))
         (should (= 1 (length (horizon-courses))))))))
 
+(ert-deftest horizon/every-mascot-is-kept-and-can-be-worn-again ()
+  "A mascot is changed by words; the ones before are kept and come back."
+  (horizon-views-test--with
+    (let* ((frame "<circle cx='70' cy='55' r='%d' fill='#888'/>")
+           (reply (lambda (name r)
+                    (format "{\"name\": \"%s\", \"moods\": {\"glad\": [\"%s\"], \"waiting\": [\"%s\"], \"asleep\": [\"%s\"]}}"
+                            name (format frame r) (format frame r) (format frame r))))
+           (replies (list (funcall reply "Pip" 20) (funcall reply "Pip with a hat" 25)))
+           sent given
+           (horizon-author-function (lambda (prompt _system callback)
+                                      (push prompt sent)
+                                      (funcall callback (pop replies) nil))))
+      (cl-letf (((symbol-function 'strata-record-file) (lambda (file &rest _) (push file given) t)))
+        (should-error (horizon-mascot-change "a hat"))
+        (horizon-mascot-make "a small owl")
+        (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))
+        (should (equal "a small owl" (plist-get (horizon-pref :mascot-own) :wish)))
+        ;; Changed by words: the model gets the one there is and the wish.
+        (horizon-mascot-change "give it a hat")
+        (should (string-search "r='20'" (car sent)))
+        (should (string-search "give it a hat" (car sent)))
+        (let ((own (horizon-pref :mascot-own)))
+          (should (equal "Pip with a hat" (plist-get own :name)))
+          (should (equal "Pip" (plist-get own :from))))
+        ;; Both are kept, each in a file strata was given.
+        (let ((kept (horizon-mascot-kept)))
+          (should (equal '("Pip with a hat" "Pip") (mapcar (lambda (one) (plist-get one :name)) kept)))
+          (should (= 2 (length given)))
+          ;; The sun again: nothing is lost; the first one is worn again.
+          (horizon-mascot-reset)
+          (should-not (horizon-pref :mascot-own))
+          (should (= 2 (length (horizon-mascot-kept))))
+          (horizon-mascot-back (cadr kept))
+          (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))
+          (should (= 2 (length (horizon-mascot-kept))))))
+      ;; One from before mascots were kept is kept when it is replaced.
+      (horizon-set-pref :mascot-own (list :name "Old" :moods (plist-get (horizon-pref :mascot-own) :moods)))
+      (horizon-mascot-reset)
+      (should (member "Old" (mapcar (lambda (one) (plist-get one :name)) (horizon-mascot-kept))))
+      ;; The settings list them, each to be worn again.
+      (horizon-settings)
+      (should-not problems)
+      (should (string-search "Every mascot that was drawn (3)" (horizon-views-test--text)))
+      (horizon-views--emit 'mascot-back 0)
+      (should (equal "Old" (plist-get (horizon-pref :mascot-own) :name))))))
+
 (ert-deftest horizon/what-is-noted-about-the-learner-lasts ()
   "Notes are written by the learner and by the model, go along, and are forgotten."
   (horizon-views-test--with

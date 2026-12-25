@@ -16,7 +16,12 @@
 ;; The learner can have one of their own drawn by saying what it should be
 ;; (`horizon-mascot-make'): the model draws frames for each mood as SVG,
 ;; they are checked like any `drawing', and kept with the learner's state.
-;; `horizon-mascot-reset' brings the sun back.
+;; `horizon-mascot-reset' brings the sun back.  `horizon-mascot-change'
+;; changes the one there is, again by saying how.
+;;
+;; Every mascot that was drawn is kept in a file of its own
+;; (`horizon-mascot-directory'), and strata is given it where it records:
+;; one that was replaced can be worn again (`horizon-mascot-back').
 
 ;;; Code:
 
@@ -211,6 +216,8 @@ its menu has what it can do."
                          ,(if still '("Move again" . (emit mascot-how t))
                             '("Stand still" . (emit mascot-how still)))
                          ("Have one of my own drawn…" . (emit mascot-make))
+                         ,@(when own '(("Change it, in my words…" . (emit mascot-change))))
+                         ,@(when (horizon-mascot-kept) '(("An earlier one…" . (emit mascot-earlier))))
                          ,@(when own '(("The sun again" . (emit mascot-reset))))
                          ("Go away (the settings bring it back)" . (emit mascot-how nil))
                          "--")))
@@ -241,6 +248,94 @@ its menu has what it can do."
     (if problems (cons nil (string-join (nreverse problems) "; "))
       (cons (list :name (if (stringp name) name "Your mascot") :moods made) nil))))
 
+;;;; Every mascot is kept
+
+(declare-function strata-record-file "strata-record")
+
+(defun horizon-mascot-directory ()
+  "Where every mascot that was drawn is kept."
+  (expand-file-name "mascots/" horizon-state-directory))
+
+(defun horizon-mascot--keep (mascot)
+  "Write MASCOT to a file of its own; MASCOT with :kept, when that was."
+  (let* ((time (float-time))
+         (mascot (plist-put (copy-sequence mascot) :kept time))
+         (directory (horizon-mascot-directory))
+         (file (expand-file-name (format "%s--%s.el" (format-time-string "%Y%m%dT%H%M%S" time)
+                                         (horizon-slug (or (plist-get mascot :name) "mascot")))
+                                 directory))
+         (print-length nil) (print-level nil) (coding-system-for-write 'utf-8-unix))
+    (make-directory directory t)
+    (with-temp-file file (insert ";;; A mascot of Horizon, as data.  -*- lisp-data -*-\n" (prin1-to-string mascot) "\n"))
+    (when (fboundp 'strata-record-file)
+      (ignore-errors (strata-record-file file '(:author agent :name "horizon"))))
+    mascot))
+
+(defun horizon-mascot-kept ()
+  "Every mascot that was drawn, newest first."
+  (let ((directory (horizon-mascot-directory)))
+    (when (file-directory-p directory)
+      (sort (delq nil
+                  (mapcar (lambda (file)
+                            (let ((mascot (with-temp-buffer
+                                            (insert-file-contents file)
+                                            (ignore-errors (read (current-buffer))))))
+                              (and (consp mascot) (plist-get mascot :moods) mascot)))
+                          (directory-files directory t "\\.el\\'")))
+            (lambda (a b) (> (or (plist-get a :kept) 0) (or (plist-get b :kept) 0)))))))
+
+(defun horizon-mascot--wear (mascot)
+  "Let MASCOT be the one on the home view; one never kept is kept first."
+  (when-let* ((worn (horizon-pref :mascot-own))
+              ((not (plist-get worn :kept))))
+    ;; One from before mascots were kept is not lost by being replaced.
+    (horizon-mascot--keep worn))
+  (horizon-set-pref :mascot-own mascot)
+  (when (and mascot (not (horizon-pref :mascot))) (horizon-set-pref :mascot t))
+  (horizon-save)
+  mascot)
+
+(defun horizon-mascot--drawn (json why wish &optional from)
+  "Take the mascot the model drew as JSON, or say WHY there is none.
+WISH is what was asked for; FROM the name of the one it was changed from."
+  (pcase-let ((`(,mascot . ,wrong) (if json (horizon-mascot--from-json json) (cons nil why))))
+    (if (null mascot) (message "Horizon: no mascot was drawn: %s" wrong)
+      (let ((mascot (horizon-mascot--keep
+                     (append mascot (list :wish wish) (and from (list :from from))))))
+        (horizon-mascot--wear mascot)
+        (message "Horizon: %s is on the home view from now on" (plist-get mascot :name))))))
+
+;;;###autoload
+(defun horizon-mascot-change (wish)
+  "Change the mascot you have as you say in WISH; the one before is kept."
+  (interactive (list (horizon-prompt-read "Change the mascot (what should be different): ")))
+  (let ((own (or (horizon-pref :mascot-own) (user-error "There is only the sun; have one of your own drawn first"))))
+    (when (string-blank-p wish) (user-error "Nothing said about the mascot"))
+    (message "Horizon: the mascot is being changed …")
+    (horizon-author-ask
+     (concat "The mascot as it is now:\n"
+             (json-encode `((name . ,(plist-get own :name))
+                            (moods . ,(cl-loop for (mood frames) on (plist-get own :moods) by #'cddr
+                                               collect (cons mood (vconcat frames))))))
+             "\n\nChange it like this, and leave everything else about it as it is: " wish)
+     horizon-mascot--system
+     (lambda (json why) (horizon-mascot--drawn json why wish (plist-get own :name))))))
+
+;;;###autoload
+(defun horizon-mascot-back (mascot)
+  "Wear MASCOT, one of `horizon-mascot-kept', again."
+  (interactive
+   (let* ((kept (or (horizon-mascot-kept) (user-error "No mascot was kept")))
+          (names (mapcar (lambda (one)
+                           (cons (format "%s  (%s)%s" (plist-get one :name)
+                                         (format-time-string "%F %R" (plist-get one :kept))
+                                         (if (plist-get one :wish) (concat "  " (plist-get one :wish)) ""))
+                                 one))
+                         kept)))
+     (list (cdr (assoc (completing-read "Wear again: " names nil t) names)))))
+  (horizon-mascot--wear mascot)
+  (message "Horizon: %s is back" (plist-get mascot :name)))
+
 ;;;###autoload
 (defun horizon-mascot-make (wish)
   "Have a mascot of your own drawn, as you describe it in WISH.
@@ -252,21 +347,14 @@ sun back.  The mascot is switched on if it was off."
   (horizon-author-ask
    (concat "The mascot I want: " wish)
    horizon-mascot--system
-   (lambda (json why)
-     (pcase-let ((`(,mascot . ,wrong) (if json (horizon-mascot--from-json json) (cons nil why))))
-       (if (null mascot) (message "Horizon: no mascot was drawn: %s" wrong)
-         (horizon-set-pref :mascot-own mascot)
-         (unless (horizon-pref :mascot) (horizon-set-pref :mascot t))
-         (horizon-save)
-         (message "Horizon: %s is on the home view from now on" (plist-get mascot :name)))))))
+   (lambda (json why) (horizon-mascot--drawn json why wish))))
 
 ;;;###autoload
 (defun horizon-mascot-reset ()
   "Bring the sun over the horizon back as the mascot."
   (interactive)
-  (horizon-set-pref :mascot-own nil)
-  (horizon-save)
-  (message "Horizon: the sun is back"))
+  (horizon-mascot--wear nil)
+  (message "Horizon: the sun is back; the one you had is kept"))
 
 (provide 'horizon-mascot)
 ;;; horizon-mascot.el ends here
