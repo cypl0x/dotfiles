@@ -64,7 +64,8 @@ quietly.  `full': also the days in a row and what was reached."
 shown), :shown (how many were shown), :total, :firsts (a table of an
 exercise's key to its first credit), :misses (a table of an entry's key to
 how often it came back), :started, :changed (when something was last
-done), :timer.")
+done), :timer, :past (the entries gone through, the last one first) and
+:kept (a table of an entry to what its parts held when it was left).")
 
 (defun horizon-session--get (key) (plist-get horizon-session key))
 (defun horizon-session--set (key value) (setq horizon-session (plist-put horizon-session key value)))
@@ -93,11 +94,28 @@ done), :timer.")
         :props (:label ,(format "%d of %d%s" shown total (if (plist-get entry :again) "  ·  once more" ""))
                 :value ,(1- shown) :max ,total))
        ,(plist-get entry :tree)
-       (:type button :id "horizon-continue"
-        :props (:when (:lisp (horizon-session-step-done-p))
-                :label ,(if (cdr (horizon-session--get :queue)) "Continue" "Finish")
-                :action (emit continue) :tone good
-                :info "Go on to the next step"))))))
+       (:type row :children
+        (,@(when (horizon-session--get :past)
+             `((:type button :id "horizon-back"
+                :props (:label "Back" :action (emit back)
+                        :info "Show the step before again, as you left it (b)"))))
+         ,@(when (horizon-session--theory-steps entry)
+             `((:type button :id "horizon-theory"
+                :props (:when (:lisp (horizon-session--open-exercise))
+                        :label "Look at the theory" :action (emit theory)
+                        :info "What was explained before, below the exercise (t)"))))
+         (:type button :id "horizon-continue"
+          :props (:when (:lisp (horizon-session-step-done-p))
+                  :label ,(if (cdr (horizon-session--get :queue)) "Continue" "Finish")
+                  :action (emit continue) :tone good
+                  :info "Go on to the next step"))))))))
+
+(defun horizon-session--keep ()
+  "Remember what the parts of the step shown hold, for when it is shown again."
+  (when-let* ((entry (horizon-session--entry)))
+    (unless (horizon-session--get :kept)
+      (horizon-session--set :kept (make-hash-table :test #'eq)))
+    (puthash entry (copy-hash-table horizon-ui--values) (horizon-session--get :kept))))
 
 (defun horizon-session--show ()
   "Show the entry that is first in the queue, or the end."
@@ -105,6 +123,9 @@ done), :timer.")
   (if-let* ((entry (horizon-session--entry)))
       (progn
         (clrhash horizon-ui--values)
+        ;; A step one comes back to is as it was left.
+        (when-let* ((kept (horizon-session--get :kept)) (values (gethash entry kept)))
+          (maphash (lambda (name value) (puthash name value horizon-ui--values)) values))
         ;; A step that comes once more is mixed anew.
         (setq horizon-ui-salt (horizon-session--get :shown))
         (horizon-session--set :changed (float-time))
@@ -117,7 +138,10 @@ done), :timer.")
         ;; do is further down, the keyboard waits for the first key.
         (setq horizon-ui--focus nil)
         (horizon-ui--step 1 t)
-        (when (equal (car horizon-ui--focus) "horizon-progress") (horizon-ui--step 1 t))
+        ;; Not on the bar of how far it is, and not on the way back.
+        (dotimes (_ 3)
+          (when (member (car horizon-ui--focus) '("horizon-progress" "horizon-back" "horizon-theory"))
+            (horizon-ui--step 1 t)))
         (when-let* ((window (get-buffer-window (current-buffer)))
                     ((> (count-lines (point-min) (point)) (- (window-body-height window) 5))))
           (setq horizon-ui--focus nil)
@@ -207,6 +231,8 @@ done), :timer.")
   (interactive)
   (cond ((null (horizon-session--entry)) (horizon-session--emit 'home))
         ((horizon-session-step-done-p)
+         (horizon-session--keep)
+         (horizon-session--set :past (cons (horizon-session--entry) (horizon-session--get :past)))
          (horizon-session--set :queue (cdr (horizon-session--get :queue)))
          (horizon-session--set :shown (1+ (horizon-session--get :shown)))
          (horizon-session--show))
@@ -230,6 +256,156 @@ done), :timer.")
       (horizon-session--graded node 0.0)))
   (horizon-session-continue))
 
+(defun horizon-session-back ()
+  "Show the step before again, as it was left.
+What was answered there stays answered; Continue leads forward again, and
+the step one came from is as it was left, too."
+  (interactive)
+  (let ((past (horizon-session--get :past)))
+    (cond ((null (horizon-session--entry))
+           (message "This is the end; \"Again\" starts the lesson anew"))
+          ((null past) (message "This is the first step"))
+          (t (horizon-session--keep)
+             (horizon-session--set :past (cdr past))
+             (horizon-session--set :queue (cons (car past) (horizon-session--get :queue)))
+             (horizon-session--set :shown (1- (horizon-session--get :shown)))
+             (horizon-session--show)))))
+
+;;;; The theory, looked at again beside an exercise
+
+(defun horizon-session--without-exercises (node)
+  "NODE without the exercises in it; nil when nothing is left."
+  (cond ((horizon-ui-exercise-p node) nil)
+        ((plist-get node :children)
+         (when-let* ((children (delq nil (mapcar #'horizon-session--without-exercises
+                                                 (plist-get node :children)))))
+           (plist-put (copy-sequence node) :children children)))
+        (t node)))
+
+(defun horizon-session--theory-steps (entry)
+  "What was explained before ENTRY in its lesson: a list of (INDEX . TREE),
+the step just before first.  Exercises are left out."
+  (when-let* ((index (plist-get entry :index))
+              (course (if (horizon-session--get :course) (horizon-session--get :course)
+                        (horizon-course (plist-get entry :course))))
+              (lesson (if (horizon-session--get :lesson) (horizon-session--get :lesson)
+                        (horizon-course-lesson course (plist-get entry :lesson)))))
+    ;; Asked for at every key: worked out once for an entry.
+    (unless (horizon-session--get :theories)
+      (horizon-session--set :theories (make-hash-table :test #'eq)))
+    (let* ((table (horizon-session--get :theories))
+           (known (gethash entry table 'none)))
+      (if (not (eq known 'none)) known
+        (puthash entry
+                 (cl-loop for step in (reverse (seq-take (plist-get lesson :steps) (1- index)))
+                          for n downfrom (1- index)
+                          for tree = (horizon-session--without-exercises (copy-tree step))
+                          when tree collect (cons n tree))
+                 table)))))
+
+(defvar-local horizon-session--theory nil
+  "In the buffer of the theory: (STEPS . AT), the steps to look at as
+`horizon-session--theory-steps' gives them and the number of the one shown.")
+
+(defvar horizon-session-theory-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map horizon-ui-view-mode-map)
+    (define-key map (kbd "q") #'horizon-session-theory-close)
+    (define-key map (kbd "t") #'horizon-session-theory-close)
+    (define-key map (kbd "p") #'horizon-session-theory-earlier)
+    (define-key map (kbd "n") #'horizon-session-theory-later)
+    map)
+  "Keys where the theory is looked at again.")
+
+(define-derived-mode horizon-session-theory-mode horizon-ui-view-mode "Horizon"
+  "What was explained before, to look at beside an exercise.
+\\{horizon-session-theory-mode-map}")
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'horizon-session-theory-mode 'normal)
+  (evil-make-overriding-map horizon-session-theory-mode-map 'normal))
+(with-eval-after-load 'evil-snipe
+  (add-to-list 'evil-snipe-disabled-modes 'horizon-session-theory-mode))
+
+(defun horizon-session--theory-show ()
+  (pcase-let* ((`(,steps . ,at) horizon-session--theory)
+               (`(,index . ,tree) (nth at steps)))
+    (horizon-ui-set-tree
+     `(:type stack :props (:gap 1)
+       :children
+       (,tree
+        (:type row :children
+         (,@(when (nth (1+ at) steps)
+              `((:type button :props (:label "Earlier" :action (emit earlier)
+                                      :info "The step before this one (p)"))))
+          ,@(when (> at 0)
+              `((:type button :props (:label "Later" :action (emit later)
+                                      :info "The step after this one (n)"))))
+          (:type button :props (:label "Close" :action (emit close)
+                                :info "Back to the exercise (q)")))))))
+    (setq horizon-ui-host
+          (plist-put horizon-ui-host :title (format "Step %d, to look at again" index)))
+    (horizon-ui--set-header)
+    (goto-char (point-min))))
+
+(defun horizon-session-theory-earlier ()
+  "Show the step before the one shown."
+  (interactive)
+  (if (nth (1+ (cdr horizon-session--theory)) (car horizon-session--theory))
+      (progn (cl-incf (cdr horizon-session--theory)) (horizon-session--theory-show))
+    (message "Nothing was explained before this")))
+
+(defun horizon-session-theory-later ()
+  "Show the step after the one shown."
+  (interactive)
+  (if (> (cdr horizon-session--theory) 0)
+      (progn (cl-decf (cdr horizon-session--theory)) (horizon-session--theory-show))
+    (message "This is the last step before the exercise")))
+
+(defun horizon-session-theory-close ()
+  "Close the theory and go back to the exercise."
+  (interactive)
+  (quit-window t))
+
+(defun horizon-session-theory ()
+  "Look at what was explained before, in a window below the exercise.
+The exercise stays where it is and as it is; q there closes the theory."
+  (interactive)
+  (let* ((entry (horizon-session--entry))
+         (steps (and entry (horizon-session--theory-steps entry)))
+         (lesson (horizon-session--get :lesson)))
+    (if (null steps) (message "Nothing was explained before this step")
+      (horizon-log :what 'peek :kind (horizon-session--get :kind)
+                   :course (plist-get entry :course) :lesson (plist-get entry :lesson)
+                   :step (plist-get entry :index))
+      (when lesson (horizon-lesson-prepare lesson))
+      (let ((buffer (get-buffer-create "*horizon-theory*")))
+        (with-current-buffer buffer
+          (unless (derived-mode-p 'horizon-session-theory-mode) (horizon-session-theory-mode))
+          (setq horizon-session--theory (cons steps 0))
+          (setq horizon-ui-host
+                (list :emit (lambda (name &rest _)
+                              (pcase name
+                                ('earlier (horizon-session-theory-earlier))
+                                ('later (horizon-session-theory-later))
+                                ('close (horizon-session-theory-close))))
+                      :bar (lambda ()
+                             (append
+                              (when (nth (1+ (cdr horizon-session--theory)) (car horizon-session--theory))
+                                (list (list "p" "earlier" #'horizon-session-theory-earlier
+                                            "the step before this one")))
+                              (when (> (cdr horizon-session--theory) 0)
+                                (list (list "n" "later" #'horizon-session-theory-later
+                                            "the step after this one")))
+                              (list (list "q" "close" #'horizon-session-theory-close
+                                          "back to the exercise"))))
+                      :menu (lambda (place) (and (fboundp 'horizon-ask-menu) (horizon-ask-menu place))))))
+        ;; Below the exercise, whatever rules for windows there are.
+        (let ((display-buffer-alist nil))
+          (select-window (display-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
+                                                  (window-height . 0.45)))))
+        (horizon-session--theory-show)))))
+
 (defun horizon-session-hint ()
   "Show the next hint of the exercise that waits."
   (interactive)
@@ -251,6 +427,8 @@ done), :timer.")
 (defun horizon-session--emit (name &rest arguments)
   (pcase name
     ('continue (horizon-session-continue))
+    ('back (horizon-session-back))
+    ('theory (horizon-session-theory))
     ('home (horizon-session--cancel-timer)
            (if horizon-home-function (funcall horizon-home-function) (quit-window)))
     ('next-lesson (when horizon-next-lesson-function
@@ -372,6 +550,8 @@ Where the course does not say, the short name itself in plain words."
     (set-keymap-parent map horizon-ui-view-mode-map)
     (define-key map (kbd "c") #'horizon-session-continue)
     (define-key map (kbd "H") #'horizon-session-hint)
+    (define-key map (kbd "b") #'horizon-session-back)
+    (define-key map (kbd "t") #'horizon-session-theory)
     (define-key map (kbd "S") #'horizon-session-skip)
     (define-key map (kbd "q") #'horizon-session-leave)
     (define-key map (kbd "a") #'horizon-ask)
@@ -420,7 +600,12 @@ HOW is `easier', `harder', or nil to say in words how it should be."
          ((horizon-session--open-exercise)
           (append (list (list "c" "check" #'horizon-session-continue "see how the answer did"))
                   (when (horizon-ui-prop (horizon-session--open-exercise) :hints)
-                    (list (list "H" "hint" #'horizon-session-hint "show the next hint"))))))
+                    (list (list "H" "hint" #'horizon-session-hint "show the next hint")))
+                  (when (horizon-session--theory-steps (horizon-session--entry))
+                    (list (list "t" "theory" #'horizon-session-theory
+                                "look at what was explained before, below the exercise"))))))
+   (when (and (horizon-session--entry) (horizon-session--get :past))
+     (list (list "b" "back" #'horizon-session-back "show the step before again, as you left it")))
    (when (fboundp 'horizon-ask)
      (list (list "a" "ask" #'horizon-ask "ask about what the keyboard is on, or the step")))
    (list (list "q" "leave" #'horizon-session-leave "leave; the lesson waits where it was left"))))
@@ -469,7 +654,9 @@ HOW is `easier', `harder', or nil to say in words how it should be."
                  entries)))
     (unless entries (user-error "This lesson has no steps yet"))
     (horizon-session--open 'lesson course lesson rest
-                           (list :shown (1+ (- (length entries) (length rest)))
+                           ;; Taken up again in the middle, the way back is open.
+                           (list :past (reverse (seq-take entries (- (length entries) (length rest))))
+                                 :shown (1+ (- (length entries) (length rest)))
                                  :total (length entries)))))
 
 (defun horizon-session--alone (step exercise)

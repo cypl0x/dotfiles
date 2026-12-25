@@ -270,5 +270,70 @@
         (should (string-match-p "2 of 3" (buffer-string)))
         (should (string-match-p "Which bed" (buffer-string)))))))
 
+(ert-deftest horizon/session-back-and-the-theory-again ()
+  "A step gone through can be shown again as it was left, and what was
+explained before can be looked at below an exercise."
+  (horizon-test--with-state
+    (let* ((course (horizon-test--course)) (lesson (horizon-course-lesson course "light")))
+      (horizon-course-write course)
+      (horizon-session-start course lesson)
+      (with-current-buffer "*horizon*"
+        ;; The first step: no way back, nothing explained before.
+        (should-not (string-match-p "Back" (buffer-string)))
+        (should-not (assoc "b" (horizon-session--bar)))
+        (horizon-session-back)
+        (should (string-match-p "1 of 3" (buffer-string)))
+        (horizon-session-continue)
+        ;; The exercise: the way back, and the theory to look at.
+        (should (string-match-p "Back" (buffer-string)))
+        (should (string-match-p "Look at the theory" (buffer-string)))
+        (should (assoc "b" (horizon-session--bar)))
+        (should (assoc "t" (horizon-session--bar)))
+        ;; The keyboard is on the exercise, not on the way back.
+        (should (equal "q1" (car horizon-ui--focus)))
+        (horizon-ui-run '(answer "q1" 0))
+        (horizon-session-continue)
+        (should (string-match-p "Yes\\." (buffer-string)))
+        ;; Answered, there is nothing to look up any more.
+        (should-not (string-match-p "Look at the theory" (buffer-string)))
+        (horizon-session-continue)
+        (should (string-match-p "3 of 3" (buffer-string)))
+        (horizon-ui-hold "q2" 7)
+        ;; Back: the step before as it was left, answered, and not counted again.
+        (let ((answers (lambda () (cl-count 'answer (horizon-log-events)
+                                            :key (lambda (event) (plist-get event :what))))))
+          (should (= 1 (funcall answers)))
+          (horizon-session-back)
+          (should (string-match-p "2 of 3" (buffer-string)))
+          (should (string-match-p "Yes\\." (buffer-string)))
+          (should (horizon-session-step-done-p))
+          (horizon-session-back)
+          (should (string-match-p "light into sugar" (buffer-string)))
+          (horizon-session-continue)
+          (horizon-session-continue)
+          ;; Forward again: what was typed and not yet checked is still there.
+          (should (string-match-p "3 of 3" (buffer-string)))
+          (should (= 7 (horizon-ui-held "q2")))
+          (should (= 1 (funcall answers))))
+        ;; The theory, below: the step before without its exercise is the first one.
+        (horizon-session-theory))
+      (with-current-buffer "*horizon-theory*"
+        (should (string-match-p "light into sugar" (buffer-string)))
+        (should-not (string-match-p "Which bed" (buffer-string)))
+        (should (string-match-p "Close" (buffer-string)))
+        (should-not (string-match-p "Earlier" (buffer-string)))
+        (horizon-session-theory-close))
+      (should-not (get-buffer "*horizon-theory*"))
+      (should (cl-find 'peek (horizon-log-events) :key (lambda (event) (plist-get event :what))))
+      (with-current-buffer "*horizon*"
+        ;; Left in the middle and taken up again, the way back is still open.
+        (horizon-session-leave))
+      (horizon-session-start course lesson)
+      (with-current-buffer "*horizon*"
+        (should (string-match-p "3 of 3" (buffer-string)))
+        (horizon-session-back)
+        (should (string-match-p "2 of 3" (buffer-string)))
+        (should (string-match-p "Which bed" (buffer-string)))))))
+
 (provide 'horizon-session-test)
 ;;; horizon-session-test.el ends here
