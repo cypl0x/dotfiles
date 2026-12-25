@@ -122,7 +122,36 @@ Each a plist: :what (in words), :state (`flying', `done' or `failed'),
 that came so far) and :first (when the first of them came); once it ended
 also :seconds,
 :first-token, :input, :output and :cached (tokens), :equivalent (what it
-would cost at the prices of the paid interface), :why (it failed).")
+would cost at the prices of the paid interface), :why (it failed).
+:parts is of what it was made, as `horizon-author-footprint' says it, and
+:course the course it was for, if it was for one.")
+
+(defvar horizon-author-course nil
+  "The id of the course the requests sent now are for, or nil.
+Bound by what composes for a course; it holds for the requests their
+answers set off as well.")
+
+(defvar horizon-author--parts nil
+  "Of what the request being sent is made: see `horizon-author-footprint'.")
+
+(defun horizon-author-footprint (prompt system &optional about)
+  "Of what a request is made, in characters: a plist.
+:instructions is SYSTEM, what Horizon tells the model about the work;
+:about is ABOUT, what the learner said about themselves; :material is what
+of PROMPT is material handed over (files, a buffer); :words is the rest of
+PROMPT, the wish and what Horizon knows that bears on it."
+  (let ((material 0) (at 0) (prompt (or prompt "")))
+    ;; Material is marked where it is put into a prompt.
+    (while (setq at (text-property-any at (length prompt) 'horizon-part 'material prompt))
+      (let ((end (or (text-property-not-all at (length prompt) 'horizon-part 'material prompt) (length prompt))))
+        (cl-incf material (- end at))
+        (setq at end)))
+    (list :instructions (length system) :about (length about)
+          :material material :words (- (length prompt) material))))
+
+(defun horizon-author-tokens (characters)
+  "About how many tokens CHARACTERS are: an estimate, four to a token."
+  (ceiling (or characters 0) 4.0))
 
 (defvar horizon-author-request-functions nil
   "Called with a request when it was sent, and again when it ended.
@@ -151,7 +180,9 @@ The request is one of `horizon-author--requests'.")
   "Note that PROMPT with SYSTEM is sent now; return the request."
   (let ((request (list :what (horizon-author--purpose system) :state 'flying :started (float-time)
                        :model (horizon-model-id) :sent (+ (length prompt) (length system))
-                       :written 0 :first nil)))
+                       :written 0 :first nil
+                       :parts (or horizon-author--parts (horizon-author-footprint prompt system))
+                       :course horizon-author-course)))
     (push request horizon-author--requests)
     (when-let* ((rest (nthcdr 199 horizon-author--requests))) (setcdr rest nil))
     (run-hook-with-args 'horizon-author-request-functions request)
@@ -174,7 +205,9 @@ The request is one of `horizon-author--requests'.")
     (horizon-log :what 'request :purpose (plist-get request :what) :ok (and ok t)
                  :model (plist-get request :model) :seconds (plist-get request :seconds)
                  :input (plist-get request :input) :output (plist-get request :output)
-                 :cached (plist-get request :cached) :equivalent (plist-get request :equivalent))
+                 :cached (plist-get request :cached) :equivalent (plist-get request :equivalent)
+                 :first-token (plist-get request :first-token) :sent (plist-get request :sent)
+                 :parts (plist-get request :parts) :course (plist-get request :course))
     (run-hook-with-args 'horizon-author-request-functions request)))
 
 (defun horizon-author-usage (&optional requests)
@@ -183,7 +216,7 @@ The request is one of `horizon-author--requests'.")
 A request may also be an event of the log."
   (let ((count 0) (flying 0) (failed 0) (seconds 0.0) (input 0) (output 0) (cached 0) (equivalent 0.0))
     ;; Work of this machine is no request to the model: it is not counted here.
-    (dolist (request (seq-remove (lambda (request) (plist-get request :local))
+    (dolist (request (seq-remove (lambda (request) (or (null request) (plist-get request :local)))
                                  (or requests horizon-author--requests)))
       (cl-incf count)
       (pcase (plist-get request :state)
@@ -305,12 +338,17 @@ set off: an answer is handed on with it in force again.")
 Every request of Horizon goes this way; what the learner said about
 themselves goes with it, and `horizon-author-directives' are obeyed."
   (let* ((said horizon-author-directives)
+         (course horizon-author-course)
+         (about (horizon-about-text))
+         (horizon-author--parts (horizon-author-footprint prompt system about))
          (horizon-model (or (plist-get said :model) horizon-model))
          (horizon-effort (or (plist-get said :effort) horizon-effort)))
     (funcall horizon-author-function prompt
-             (if-let* ((about (horizon-about-text))) (concat system "\n\n" about) system)
-             (if said
-                 (lambda (&rest answer) (let ((horizon-author-directives said)) (apply callback answer)))
+             (if about (concat system "\n\n" about) system)
+             (if (or said course)
+                 (lambda (&rest answer)
+                   (let ((horizon-author-directives said) (horizon-author-course course))
+                     (apply callback answer)))
                callback))))
 
 (defun horizon-author-ask (prompt system callback)
@@ -453,7 +491,8 @@ material only the passages that speak of it."
                 (concat (substring material 0 horizon-author-material-limit) "\n[cut off here]")
               material)))
     (concat "\n\n# Material the course is built on\nThe learner handed this over with the request; it matters more than anything you know about the topic yourself. Read all of it, from its beginning to its end, before you write anything. Teach what is in it, with its own names, keys and numbers, and do not put other facts in their place. Whatever you ask the learner, ask it about what is in here: which part of it they need, what of it they know already. Where it says \"left out here\" or \"cut off here\", a passage is missing that you were not given.\n\n"
-            material
+            ;; Marked, so that what a request is made of can be told.
+            (propertize material 'horizon-part 'material)
             "\n")))
 
 (defun horizon-author-intake (request known callback &optional material)
@@ -705,7 +744,8 @@ or nil and why.  WISH is what the learner wants of it, or nil.  KIND is a
 name from `horizon-introduction-kinds'; without one it is the kind the
 course has, or the one new courses begin with.  Each kind is kept once:
 the one written now is shown, the others stay in the course."
-  (let* ((kind (let ((name (or kind (plist-get course :introduction-kind))))
+  (let* ((horizon-author-course (plist-get course :id))
+         (kind (let ((name (or kind (plist-get course :introduction-kind))))
                  (if (and name (horizon-introduction-kind name)
                           (not (plist-get (horizon-introduction-kind name) :document)))
                      name
@@ -804,6 +844,7 @@ JSON: {\"icon\": {\"frames\": [\"…\"], \"move\": \"wiggle\", \"hue\": 2, \"tex
 CALLBACK gets the course as it is then, with the icon in its file, or nil
 and why.  WISH is what the learner wants of it, or nil."
   (let* ((id (plist-get course :id))
+         (horizon-author-course id)
          (system horizon-author--icon-system)
          (prompt (horizon-author--icon-prompt
                   course wish
@@ -988,7 +1029,8 @@ The least distance to any of them, from 0 (a copy) to 1; nil for the first."
   "Compose the steps of LESSON of COURSE.
 CALLBACK gets the course as it is then, with the lesson written into its
 file, or nil and why."
-  (let* ((system (horizon-author--lesson-system horizon-author-lisp))
+  (let* ((horizon-author-course (plist-get course :id))
+         (system (horizon-author--lesson-system horizon-author-lisp))
          (prompt (horizon-author--lesson-prompt course lesson))
          (id (plist-get lesson :id))
          (started (float-time)))

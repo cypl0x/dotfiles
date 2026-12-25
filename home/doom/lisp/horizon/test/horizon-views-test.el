@@ -1175,6 +1175,19 @@ again and left out, one that is wanted now is not asked for twice."
           (should (string-search "big-one, small-one"
                                  (cadr (should-error (horizon-prompt-parse "@model:huge x") :type 'user-error))))
           (should-error (horizon-prompt-material '(:region t) nil) :type 'user-error)
+          ;; How much goes to the model is told while it is written.
+          (let ((footprint (horizon-prompt-footprint (format "Tides for sailors @model:small @file:%s @region" file)
+                                                     "0123456789")))
+            (should (= 17 (plist-get footprint :words)))
+            (should (= 33 (plist-get footprint :files)))
+            (should (= 10 (plist-get footprint :region)))
+            (should (= 2 (plist-get footprint :count)))
+            (should (>= (plist-get footprint :tokens) 15))
+            (should (string-match-p "\\`≈ [0-9]+ tokens: your words 5, what goes along 11"
+                                    (horizon-prompt-footprint-words footprint))))
+          ;; A keyword half written is words still; nothing written is nothing.
+          (should (= 9 (plist-get (horizon-prompt-footprint "x @model:") :words)))
+          (should-not (horizon-prompt-footprint-words (horizon-prompt-footprint "")))
           (should (string-search "low tide" (horizon-prompt-material '(:region t) "low tide")))
           ;; Completion: the keywords after @, their values after the colon.
           (with-temp-buffer
@@ -1283,6 +1296,77 @@ again and left out, one that is wanted now is not asked for twice."
         (should (string-suffix-p ".org" (car shown)))
         (should (eq 'failed (plist-get (car horizon-author--requests) :state)))
         (should (equal "no lualatex" (plist-get (car horizon-author--requests) :why)))))))
+
+(ert-deftest horizon/what-the-model-took-is-told-in-depth ()
+  (require 'horizon-usage)
+  (horizon-views-test--with
+    (let* ((now (float-time (encode-time '(0 0 12 20 6 2031 nil nil nil))))
+           (day 86400)
+           (horizon-models '((large "Large" "") (small "Small" "")))
+           (horizon-usage-span nil)
+           (events
+            (list (list :time (- now (* 9 day)) :what 'request :purpose "the plan of a course" :ok t :model 'large
+                        :seconds 60.0 :input 4000 :output 2000 :cached 0 :equivalent 0.5 :first-token 4.0
+                        :parts '(:instructions 3000 :about 200 :material 6000 :words 800))
+                  (list :time (- now (* 2 day)) :what 'request :purpose "a lesson" :ok t :model 'large :course "garden"
+                        :seconds 100.0 :input 10000 :output 5000 :cached 8000 :equivalent 1.0 :first-token 2.0
+                        :parts '(:instructions 9000 :about 200 :material 0 :words 800))
+                  (list :time (- now (* 2 day)) :what 'composed :kind 'lesson :course "garden" :lesson "light")
+                  (list :time (- now 3600) :what 'request :purpose "a lesson" :ok nil :model 'small :course "garden"
+                        :seconds 20.0 :equivalent 0.0)
+                  (list :time (- now 1800) :what 'request :purpose "an icon" :ok t :model 'small :course "garden"
+                        :seconds 10.0 :input 1000 :output 500 :cached 0 :equivalent 0.25 :first-token 1.0)
+                  (list :time (- now 600) :what 'answer :first t :credit 1)))
+           (report (horizon-usage-report events nil now)))
+      ;; All of it, and each way of cutting it; the dearest first.
+      (should (= 4 (plist-get (plist-get report :sum) :count)))
+      (should (= 1 (plist-get (plist-get report :sum) :failed)))
+      (should (= 1.75 (plist-get (plist-get report :sum) :equivalent)))
+      (should (equal '("a lesson" "the plan of a course" "an icon") (mapcar #'car (plist-get report :by-purpose))))
+      (should (= 2 (plist-get (cdr (assoc "a lesson" (plist-get report :by-purpose))) :count)))
+      (should (equal '("Large" "Small") (mapcar #'car (plist-get report :by-model))))
+      (should (= 1.25 (plist-get (cdr (assoc "garden" (plist-get report :by-course))) :equivalent)))
+      ;; Every day of the span is there, also those nothing was asked on.
+      (should (= 10 (length (plist-get report :days))))
+      (should (equal "2031-06-11" (car (car (plist-get report :days)))))
+      (should (= 0 (plist-get (cdr (nth 3 (plist-get report :days))) :count)))
+      ;; Of what the requests were made.
+      (should (equal '(12000 400 6000 1600)
+                     (mapcar (lambda (key) (plist-get (plist-get report :parts) key)) '(:instructions :about :material :words))))
+      (should (= 2.0 (plist-get report :first)))
+      (should (= (/ 7500 170.0) (plist-get report :speed)))
+      (should (= (/ 1.25 7.0) (plist-get report :a-day)))
+      (should (= 1.0 (plist-get (car (plist-get report :largest)) :equivalent)))
+      ;; A span leaves out what is older; today is its first day.
+      (should (= 2 (plist-get (plist-get (horizon-usage-report events 1 now) :sum) :count)))
+      (should (= 3 (plist-get (plist-get (horizon-usage-report events 7 now) :sum) :count)))
+      (should (= 7 (length (plist-get (horizon-usage-report events 7 now) :days))))
+      (should (zerop (plist-get (plist-get (horizon-usage-report nil nil now) :sum) :count)))
+      ;; What is to come: the lesson not composed yet, by what one took.
+      (let ((come (car (horizon-usage-to-come events))))
+        (should (equal "garden" (plist-get come :course)))
+        (should (= (plist-get come :missing) (/ (plist-get come :worth) 1.0)))
+        (should (= (* 120.0 (plist-get come :missing)) (plist-get come :seconds))))
+      ;; A request says of what it is made; material is told from the words.
+      (let* ((sent nil)
+             (horizon-author-function (lambda (_prompt _system _callback) (setq sent horizon-author--parts))))
+        (horizon-author-send (concat "Teach me" (horizon-author--material "0123456789")) "You do." #'ignore)
+        (should (= 10 (plist-get sent :material)))
+        (should (= 7 (plist-get sent :instructions)))
+        (should (> (plist-get sent :words) 8)))
+      (should (= 3 (horizon-author-tokens 9)))
+      ;; The view shows it, and the span can be chosen.
+      (cl-letf (((symbol-function 'horizon-log-events) (lambda () events)))
+        (horizon-usage)
+        (should-not problems)
+        (let ((text (horizon-views-test--text)))
+          (dolist (words '("What the model took" "By what it was for" "By model" "By course" "A garden"
+                           "Of what the requests were made" "Instructions" "The largest requests"
+                           "What is still to come" "$1.75" "Large"))
+            (should (string-search words text))))
+        (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'usage-span 1))
+        (should (eql 1 horizon-usage-span))
+        (should-not problems)))))
 
 (provide 'horizon-views-test)
 ;;; horizon-views-test.el ends here

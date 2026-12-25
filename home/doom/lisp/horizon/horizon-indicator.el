@@ -26,6 +26,7 @@
 (require 'horizon-ui-figure)
 
 (declare-function horizon-progress "horizon-views")
+(declare-function horizon-usage "horizon-usage")
 (declare-function horizon-select-model "horizon-views" (model))
 (declare-function horizon-select-effort "horizon-views" (effort))
 (declare-function horizon "horizon")
@@ -198,6 +199,7 @@ come back, on and on.  With tooltips, all of it."
           (easy-menu-create-menu
            "Horizon"
            `(["All of it in detail" horizon-indicator-open]
+             ["What the model took, in depth" horizon-usage]
              ["Horizon's home view" horizon]
              "--"
              ,@(if flying

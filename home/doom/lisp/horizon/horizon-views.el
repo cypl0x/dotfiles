@@ -63,6 +63,9 @@
 (defvar horizon-views--map-hidden nil
   "The states whose concepts the map leaves out, until Emacs ends.")
 
+(defvar horizon-usage-span)
+(declare-function horizon-usage "horizon-usage")
+
 (defun horizon-views--emit (name &rest arguments)
   (pcase name
     ('home (horizon))
@@ -84,6 +87,9 @@
            (horizon-apply-prefs) (horizon-views-refresh))
     ('select-model (call-interactively #'horizon-select-model))
     ('settings (horizon-settings))
+    ('progress (horizon-progress))
+    ('usage (require 'horizon-usage) (horizon-usage))
+    ('usage-span (require 'horizon-usage) (setq horizon-usage-span (car arguments)) (horizon-usage))
     ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))
     ('compose (horizon-compose-all (horizon-course (car arguments))) (horizon-progress))
     ('compose-stop (horizon-author-stop (horizon-course (car arguments))) (horizon-progress))
@@ -769,7 +775,9 @@ while it is in sight."
                                      :value ,(round (* 100 share)) :max 100
                                      :info ,(format "%s" (or (plist-get limit :status) ""))))))
        (:type row :children
-        ((:type button :props (:label ,(format "The model: %s…" (horizon-model-label)) :action (emit select-model)))
+        ((:type button :props (:label "What it all took, in depth" :action (emit usage)
+                               :info "By day, by what it was for, by model and by course; of what the requests were made; what is still to come"))
+         (:type button :props (:label ,(format "The model: %s…" (horizon-model-label)) :action (emit select-model)))
          (:type button :props (:label "Settings" :action (emit settings))))))))
   ;; A request that comes back is shown at once, the seconds every few.
   (add-hook 'horizon-author-request-functions #'horizon--progress-refresh)

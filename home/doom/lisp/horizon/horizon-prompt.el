@@ -227,8 +227,78 @@ REGION is what was selected where the prompt was asked for."
 
 ;;;; Showing what is a keyword
 
+(declare-function horizon-indicator-count "horizon-indicator" (number))
+
+(defvar horizon-prompt--region nil
+  "What was selected where the prompt being written was asked for, or nil.")
+
+(defvar horizon-prompt--sizes (make-hash-table :test #'equal)
+  "How many characters of a file go along: its name to (TIME . CHARACTERS).")
+
+(defun horizon-prompt--file-size (file)
+  "How many characters of FILE go along, or nil if it cannot be read.
+A PDF is read once to know, and again only when it changed."
+  (let* ((path (expand-file-name file)) (attributes (file-attributes path)))
+    (when (and attributes (file-readable-p path) (not (file-directory-p path)))
+      (if (not (string-match-p "\\.pdf\\'" (downcase path)))
+          (min (file-attribute-size attributes) horizon-prompt-file-limit)
+        (let ((known (gethash path horizon-prompt--sizes))
+              (time (file-attribute-modification-time attributes)))
+          (if (equal (car known) time) (cdr known)
+            (let ((size (ignore-errors (length (horizon-prompt--file-text path)))))
+              (puthash path (cons time size) horizon-prompt--sizes)
+              size)))))))
+
+(defun horizon-prompt-footprint (text &optional region)
+  "Of what the prompt TEXT is made before it is sent, in characters: a plist.
+:words is what was written without its keywords, :files, :buffers and
+:region what goes along by them (REGION is what was selected), :about what
+the learner said about themselves, which goes with every request, and
+:tokens about how many tokens all of it is.  What Horizon tells the model
+about the work comes on top and is not in it: that depends on the work."
+  (pcase-let* ((`(,words . ,said) (condition-case nil (horizon-prompt-parse text)
+                                    ;; A keyword that is being written: all of it is words still.
+                                    (user-error (list text))))
+               (files (apply #'+ (mapcar (lambda (file) (or (horizon-prompt--file-size file) 0)) (plist-get said :files))))
+               (buffers (apply #'+ (mapcar (lambda (name)
+                                             (if-let* ((buffer (get-buffer name)))
+                                                 (min (buffer-size buffer) horizon-prompt-file-limit)
+                                               0))
+                                           (plist-get said :buffers))))
+               (region (if (plist-get said :region) (length region) 0))
+               (about (length (horizon-about-text))))
+    (list :words (length words) :files files :buffers buffers :region region :about about
+          :count (+ (length (plist-get said :files)) (length (plist-get said :buffers)) (if (> region 0) 1 0))
+          :tokens (horizon-author-tokens (+ (length words) files buffers region about)))))
+
+(defun horizon-prompt-footprint-words (footprint)
+  "FOOTPRINT of `horizon-prompt-footprint' in a few words.
+Nil while nothing is written."
+  (require 'horizon-indicator)
+  (let ((along (+ (plist-get footprint :files) (plist-get footprint :buffers) (plist-get footprint :region))))
+    (when (> (+ (plist-get footprint :words) along) 0)
+      (concat (format "≈ %s tokens" (horizon-indicator-count (plist-get footprint :tokens)))
+              (when (or (> along 0) (> (plist-get footprint :about) 0))
+                (concat ": "
+                        (string-join
+                         (delq nil
+                               (list (format "your words %s" (horizon-indicator-count (horizon-author-tokens (plist-get footprint :words))))
+                                     (and (> along 0)
+                                          (format "what goes along %s" (horizon-indicator-count (horizon-author-tokens along))))
+                                     (and (> (plist-get footprint :about) 0)
+                                          (format "about you %s" (horizon-indicator-count (horizon-author-tokens (plist-get footprint :about)))))))
+                         ", ")))))))
+
+(defun horizon-prompt--footprint-here ()
+  "The footprint of what is written in this buffer or minibuffer, in words."
+  (horizon-prompt-footprint-words
+   (horizon-prompt-footprint
+    (buffer-substring-no-properties (if (minibufferp) (minibuffer-prompt-end) (point-min)) (point-max))
+    horizon-prompt--region)))
+
 (defun horizon-prompt--light ()
-  "Mark the keywords in what is written; while it is empty, say what can be done."
+  "Mark the keywords in what is written; while it is empty, say what can be done.
+Once something is written, say at its end how much goes to the model."
   (remove-overlays (point-min) (point-max) 'horizon-prompt t)
   (let ((from (if (minibufferp) (minibuffer-prompt-end) (point-min))))
     (save-excursion
@@ -239,12 +309,15 @@ REGION is what was selected where the prompt was asked for."
           (overlay-put overlay 'face 'font-lock-keyword-face))
         ;; The blank after it may begin the next one.
         (goto-char (match-end 1))))
-    (when (and (minibufferp) (= from (point-max)))
-      (let ((overlay (make-overlay from from)))
+    (when (minibufferp)
+      (let ((overlay (make-overlay (point-max) (point-max)))
+            (words (if (= from (point-max))
+                       "  @ model, effort, file…   C-c ' a buffer of its own   C-c ? all of it"
+                     (when-let* ((footprint (ignore-errors (horizon-prompt--footprint-here))))
+                       (concat "    " footprint)))))
         (overlay-put overlay 'horizon-prompt t)
-        (overlay-put overlay 'after-string
-                     (propertize "  @ model, effort, file…   C-c ' a buffer of its own   C-c ? all of it"
-                                 'face 'shadow 'cursor t))))))
+        (when words
+          (overlay-put overlay 'after-string (propertize words 'face 'shadow 'cursor t)))))))
 
 ;;;; Reading in the minibuffer, or in a buffer
 
@@ -361,7 +434,12 @@ Returns what was written, when it is taken."
                       (horizon-prompt--button "C-c C-k throw away" #'horizon-prompt-drop) "   "
                       (horizon-prompt--button "C-c m model" #'horizon-prompt-pick-model) "   "
                       (horizon-prompt--button "C-c f file" #'horizon-prompt-pick-file) "   "
-                      (horizon-prompt--button "C-c ? all of it" #'horizon-prompt-help)))
+                      (horizon-prompt--button "C-c ? all of it" #'horizon-prompt-help)
+                      ;; How much goes to the model, as it is written.
+                      '(:eval (when-let* ((footprint (ignore-errors (horizon-prompt--footprint-here))))
+                                ;; The sum here, where room is short; the parts when the mouse is on it.
+                                (concat "   " (propertize (car (split-string footprint ":")) 'face 'shadow
+                                                          'help-echo (concat footprint ".  What Horizon tells the model about the work comes on top.")))))))
           (when (bound-and-true-p evil-local-mode) (ignore-errors (evil-insert-state)))
           (recursive-edit)
           (and (buffer-local-value 'horizon-prompt--taken buffer)
@@ -387,6 +465,7 @@ the region) is put under the words, unless APART is non-nil: then it is
 only in `horizon-prompt-said' as :material, for a caller that hands it on
 by itself."
   (let* ((region (and (use-region-p) (buffer-substring-no-properties (region-beginning) (region-end))))
+         (horizon-prompt--region region)
          (written
           ;; Without a keyboard (a test, a script) the words are simply read.
           (if noninteractive (read-string prompt initial)
@@ -415,7 +494,9 @@ by itself."
       (concat words
               (and (plist-get said :lang) (not (string-blank-p words))
                    (format "\n\nWrite everything in %s." (plist-get said :lang)))
-              (and material (not apart) (concat "\n\n# What goes along\n" material))))))
+              ;; Marked, so that what a request is made of can be told.
+              (and material (not apart)
+                   (concat "\n\n# What goes along\n" (propertize material 'horizon-part 'material)))))))
 
 (provide 'horizon-prompt)
 ;;; horizon-prompt.el ends here

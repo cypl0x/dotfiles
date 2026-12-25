@@ -38,6 +38,7 @@
 (declare-function horizon-gallery "horizon-views")
 (declare-function horizon-settings "horizon-views")
 (declare-function horizon-progress "horizon-views")
+(declare-function horizon-usage "horizon-usage")
 (declare-function horizon-introduce-yourself "horizon-views" (words))
 
 (defconst horizon-home-buffer "*horizon-home*")
@@ -246,6 +247,7 @@ A plist :request :topic :questions :material.")
     ('compose (horizon-compose-all (horizon-course (car arguments))))
     ('compose-stop (horizon-author-stop (horizon-course (car arguments))) (horizon))
     ('progress (require 'horizon-views) (horizon-progress))
+    ('usage (require 'horizon-usage) (horizon-usage))
     ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
     ;; The mascot jumps and says its next remark; then it is as it was.
