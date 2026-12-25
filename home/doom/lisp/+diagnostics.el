@@ -202,6 +202,25 @@ integrates with the theme rather than shouting over it."
 (with-eval-after-load 'flymake (+diagnostics-apply-look-h))
 (with-eval-after-load 'jinx (+diagnostics-apply-look-h))
 
+;;;; Wrapped lines keep their indent ────────────────────────────────────────
+;;
+;; Flycheck copies the indent of wrapped lines from where a diagnostic starts
+;; onto all of it.  One over several lines (a remark on a paragraph) gave each
+;; of them the first line's: text after a list item went on too far right.
+
+(defun +diagnostics--keep-indents-a (_err overlay)
+  "Take Flycheck's indent off OVERLAY if it goes over several lines."
+  (when-let* ((buf (overlay-buffer overlay)))
+    (with-current-buffer buf
+      (save-excursion
+        (goto-char (overlay-start overlay))
+        (when (< (line-end-position) (1- (overlay-end overlay)))
+          (overlay-put overlay 'wrap-prefix nil)
+          (overlay-put overlay 'line-prefix nil))))))
+
+(with-eval-after-load 'flycheck
+  (advice-add 'flycheck--setup-highlighting :after #'+diagnostics--keep-indents-a))
+
 ;;;; Focus: box the diagnostic at point or under the mouse ────────────────────
 
 ;; A thin padded box in the severity's color frames whichever diagnostic

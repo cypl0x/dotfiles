@@ -5340,6 +5340,35 @@ DEADLINE: <2020-01-02 Do>
   (require 'transient)
   (load (expand-file-name "+agent" test-lisp-dir) nil t))
 
+(ert-deftest diagnostics/a-remark-over-lines-leaves-their-indents ()
+  (load (expand-file-name "+diagnostics" test-lisp-dir) nil t)
+  (with-temp-buffer
+    (insert "- one\ntwo\n")
+    (let ((one (make-overlay 1 6)) (whole-line (make-overlay 1 7)) (both (make-overlay 1 9)))
+      (dolist (ov (list one whole-line both))
+        (overlay-put ov 'wrap-prefix "  ")
+        (+diagnostics--keep-indents-a nil ov))
+      (should (equal (overlay-get one 'wrap-prefix) "  "))
+      (should (equal (overlay-get whole-line 'wrap-prefix) "  "))
+      (should-not (overlay-get both 'wrap-prefix))
+      (delete-overlay both)
+      (should-not (+diagnostics--keep-indents-a nil both)))))
+
+(ert-deftest agent/wrapped-lines-align-while-composing ()
+  (test-agent--load)
+  (with-temp-buffer
+    (setq-local line-prefix "  ")
+    ;; Elsewhere nothing changes.
+    (should (equal (+agent-compose-wrap-a "  ") "  "))
+    (setq major-mode 'agent-shell-viewport-edit-mode)
+    (should (equal (+agent-compose-wrap-a "  ") "    "))
+    (should (equal (+agent-compose-wrap-a "") "  "))
+    (+agent-compose-wrap-h)
+    (pcase-dolist (`(,line . ,width) '(("- a dash" . 2) ("  12. a number" . 6) ("3) a" . 3) ("2026 was" . 0)))
+      (erase-buffer)
+      (insert line "\n")
+      (should (= width (string-width (or (let ((paragraph-start "\\`\\'a")) (fill-context-prefix (point-min) (point-max))) "")))))))
+
 (ert-deftest agent/header-menus-ask-in-the-minibuffer ()
   (test-agent--load)
   (let* (did asked

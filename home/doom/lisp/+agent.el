@@ -390,6 +390,29 @@ It takes the bottom of the shell's window, as wide as the shell."
 
 (add-hook 'agent-shell-viewport-edit-mode-hook #'+agent-compose-font-lock-h)
 
+;;;; Wrapped lines align while composing ────────────────────────────────────
+;;
+;; agent-shell shifts the text by `line-prefix'; adaptive-wrap's indent for
+;; the rest of a wrapped line replaces the buffer's `wrap-prefix' and knew
+;; nothing of that: a list item went on under its dash, not its text.  Plain
+;; lines get the shift too: an empty indent would win over the buffer's.
+
+(defun +agent-compose-wrap-a (prefix)
+  "Put the shift of a prompt's text before PREFIX, a wrapped line's indent."
+  (if (and (derived-mode-p 'agent-shell-viewport-edit-mode)
+           (stringp line-prefix))
+      (concat line-prefix prefix)
+    prefix))
+
+(advice-add 'adaptive-wrap-fill-context-prefix :filter-return #'+agent-compose-wrap-a)
+
+(defun +agent-compose-wrap-h ()
+  "Let numbered items hang like those with a dash."
+  (setq-local adaptive-fill-regexp
+              (concat "\\(?:[ \t]*[0-9]+[.)][ \t]+\\|" (default-value 'adaptive-fill-regexp) "\\)")))
+
+(add-hook 'agent-shell-viewport-edit-mode-hook #'+agent-compose-wrap-h)
+
 ;;;; The prompt queue, listed ────────────────────────────────────────────────
 ;;
 ;; agent-shell has commands to add to its queue (`agent-shell-prompt-queue',
