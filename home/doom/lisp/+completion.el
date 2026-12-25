@@ -765,10 +765,14 @@ directory taken as ./ (~/Pictures/./) without its /./."
              ;; 2026-11-06).  Remote candidates sort as oldest.
              (time (lambda (f)
                      (let ((path (expand-file-name f dir)))
+                       ;; Nor need it be readable: a mount whose server is gone
+                       ;; (~/.gvfs/: "Transport endpoint is not connected")
+                       ;; signals, and one such entry ended the completion.
                        (or (gethash path cache)
                            (puthash path (float-time (or (and (not (file-remote-p path))
-                                                              (file-attribute-modification-time
-                                                               (file-attributes path)))
+                                                              (ignore-errors
+                                                                (file-attribute-modification-time
+                                                                 (file-attributes path))))
                                                          0))
                                     cache)))))
              (dot (lambda (f) (member f '("./" "../")))))
