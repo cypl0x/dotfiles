@@ -37,12 +37,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Vellumory, the PDF reader for Emacs (home/vellumory.nix), at a release
-    # tag or a main commit with green CI (now: fd9caf3, main 2026-12-24, 7
-    # past v0.1.6: Lean 4.37.1, e I interleave, DjVu text, cache budgets);
+    # tag or a main commit with green CI (now: 38b7398, main 2026-12-25, 64
+    # past v0.1.7: qpdf in the archives, book view, EPUB contents, sidebar
+    # toggle, annotation notes in a window, encrypted and gzipped PDFs);
     # to upgrade, change the ref here and the :pin in
     # home/doom/packages.el. With its own nixpkgs, not ours: its worker is
     # built and tested against that one.
-    vellumory.url = "github:cypl0x/vellumory/fd9caf3c5ea2865d509b13abb2bea38ed50dfbbc";
+    vellumory.url = "github:cypl0x/vellumory/38b739822d65bd58314dc1cf2756f42a88179e0d";
     # AI coding agent CLIs (auto-bumped upstream). Prefer this over stale
     # nixpkgs packages for harnesses like grok/claude-code. Do not set
     # inputs.nixpkgs.follows — keep numtide's pinned nixpkgs so their

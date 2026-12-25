@@ -1505,17 +1505,17 @@
         "nixpkgs-lean": "nixpkgs-lean_2"
       },
       "locked": {
-        "lastModified": 1798112922,
-        "narHash": "sha256-DtMKIBjfX91fC9vvH/nPz5PIiWsBWEnuT4VIdPJYQbs=",
+        "lastModified": 1798204276,
+        "narHash": "sha256-VEmRefAyJnBMUcNlcZYVYDS+kt1t9OqasQNFP4GTMII=",
         "owner": "cypl0x",
         "repo": "vellumory",
-        "rev": "fd9caf3c5ea2865d509b13abb2bea38ed50dfbbc",
+        "rev": "38b739822d65bd58314dc1cf2756f42a88179e0d",
         "type": "github"
       },
       "original": {
         "owner": "cypl0x",
         "repo": "vellumory",
-        "rev": "fd9caf3c5ea2865d509b13abb2bea38ed50dfbbc",
+        "rev": "38b739822d65bd58314dc1cf2756f42a88179e0d",
         "type": "github"
       }
     }
