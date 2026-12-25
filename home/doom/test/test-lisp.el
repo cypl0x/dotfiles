@@ -244,8 +244,11 @@
 (ert-deftest usage-beyond/transcript-prompts-through-jq ()
   (skip-unless (executable-find "jq"))
   (load (expand-file-name "+usage-beyond" test-lisp-dir) nil t)
-  (let ((file (make-temp-file "transcript" nil ".jsonl"))
-        (+usage-beyond--prompt-cache (make-hash-table :test #'equal)))
+  (let* ((directory (file-name-as-directory (make-temp-file "transcript" t)))
+         (file (expand-file-name "p/t.jsonl" directory))
+         (+agent-logs-directory (expand-file-name "slim/" directory))
+         (+agent-logs-roots `(("far" . ,directory))))
+    (make-directory (file-name-directory file))
     (with-temp-file file
       (insert "{\"type\":\"user\",\"timestamp\":\"2026-11-06T08:00:00Z\",\"cwd\":\"/home/u/dotfiles\",\"message\":{\"content\":\"Fix the popup colors\"}}\n"
               "{\"type\":\"user\",\"isMeta\":true,\"cwd\":\"/x\",\"message\":{\"content\":\"meta\"}}\n"
@@ -254,8 +257,8 @@
               "{\"type\":\"assistant\",\"message\":{\"content\":\"no\"}}\n"))
     (unwind-protect
         (should (equal (mapcar #'cdr (+usage-beyond--file-prompts file))
-                       '(("dotfiles" "Fix the popup colors") ("todo" "And the tests"))))
-      (delete-file file))))
+                       '(("far:dotfiles" "Fix the popup colors") ("far:todo" "And the tests"))))
+      (delete-directory directory t))))
 
 (ert-deftest usage-beyond/secrets-redacted-recent-prompts-only-evidence-never-waits ()
   (load (expand-file-name "+usage-beyond" test-lisp-dir) nil t)
@@ -271,17 +274,14 @@
     (should (equal (+usage-beyond-redact prose) prose)))
   ;; A transcript touched today but begun long ago: its old prompts are out.
   (cl-letf (((symbol-function 'executable-find) (lambda (&rest _) "/bin/jq"))
-            ((symbol-function 'file-expand-wildcards)
-             (lambda (pat &rest _) (and (string-match-p "claude" pat) '("/t.jsonl"))))
+            ((symbol-function '+agent-logs-files) (lambda (&rest _) '("/t.jsonl")))
+            ((symbol-function 'file-expand-wildcards) #'ignore)
             ((symbol-function 'file-attributes)
              (lambda (&rest _) (list nil nil nil nil nil (current-time))))
             ((symbol-function '+usage-beyond--file-prompts)
              (lambda (&rest _) (list (list "2020-01-01T00:00:00Z" "old" "then")
                                      (list (format-time-string "%FT%TZ" nil t) "new" "now")))))
-    (let ((+usage-beyond--prompt-cache (make-hash-table :test #'equal)))
-      (puthash "/gone.jsonl" '(nil) +usage-beyond--prompt-cache)
-      (should (equal (mapcar #'caddr (+usage-beyond--agent-prompts)) '("new")))
-      (should-not (gethash "/gone.jsonl" +usage-beyond--prompt-cache))))
+    (should (equal (mapcar #'caddr (+usage-beyond--agent-prompts)) '("new"))))
   ;; Evidence: a fresh summary as is; a stale one meanwhile, read anew aside.
   (let ((refreshed 0))
     (cl-letf (((symbol-function '+usage-beyond-refresh) (lambda () (cl-incf refreshed))))
@@ -294,6 +294,28 @@
       (let ((+usage-beyond--summary-cache nil))
         (should-not (+usage-beyond--evidence))
         (should (= refreshed 2))))))
+
+(ert-deftest usage-beyond/the-commands-wait-for-a-child-emacs ()
+  (load (expand-file-name "+usage-beyond" test-lisp-dir) nil t)
+  (let ((+usage-beyond-sources nil) (+usage-beyond--refresh nil) (+usage-beyond--waiting nil)
+        (+usage-beyond--summary-cache nil) asked)
+    (cl-letf (((symbol-function '+usage-beyond-summary) (lambda () (error "Not in this Emacs")))
+              ((symbol-function 'pop-to-buffer) #'ignore)
+              ((symbol-function '+usage-beyond--ask) (lambda (text) (push text asked))))
+      (unwind-protect
+          (progn
+            ;; Both wait for the same child.
+            (+usage/beyond)
+            (with-current-buffer "*usage beyond Emacs*" (should (string-search "Reading the shell" (buffer-string))))
+            (+usage/suggest-everywhere)
+            (should (length= +usage-beyond--waiting 2))
+            (with-timeout (30 (ert-fail "No summary"))
+              (while (not asked) (accept-process-output nil 0.05)))
+            (should (equal asked '("")))
+            (should-not +usage-beyond--waiting)
+            (with-current-buffer "*usage beyond Emacs*"
+              (should-not (string-search "Reading the shell" (buffer-string)))))
+        (kill-buffer "*usage beyond Emacs*")))))
 
 
 ;;; +daemon

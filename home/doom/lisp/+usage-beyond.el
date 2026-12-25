@@ -10,9 +10,9 @@
 ;;             Hyprland's event socket while +usage-mode is on
 ;;   browser   Firefox's history: visits per site (domains only, never
 ;;             addresses or titles)
-;;   AI        your prompts: to Claude Code (its transcripts in
-;;             ~/.claude), Codex (~/.codex) and familiar (Emacs): how many,
-;;             where, how they start, the ones you repeat
+;;   AI        your prompts: to Claude Code (its transcripts, of every
+;;             machine: `+agent-logs-roots'), Codex (~/.codex) and familiar
+;;             (Emacs): how many, where, how they start, the ones you repeat
 ;;   tmux      its sessions and windows, when it runs
 ;;
 ;;   M-x +usage/beyond               the report, per category
@@ -23,7 +23,7 @@
 ;; Read on demand, local.  Only what a report or a suggestion shows leaves
 ;; Emacs, and only when you ask the model (the summary, not the data), with
 ;; what looks like a password, token or key in it replaced (`+usage-beyond-redact').
-;; For +usage/tip the summary is read in a child Emacs, never in this one.
+;; The summary is read in a child Emacs, never in the one you work in.
 ;;
 ;;; Code:
 
@@ -37,6 +37,11 @@
   (autoload '+analytics-ask
     (expand-file-name "+analytics-ask"
                       (file-name-directory (or load-file-name buffer-file-name default-directory)))))
+
+(eval-and-compile
+  (let ((directory (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
+                                            buffer-file-name default-directory))))
+    (require '+agent-logs (expand-file-name "+agent-logs" directory))))
 
 (defvar +usage-beyond-days 30 "Days read back.")
 
@@ -324,9 +329,6 @@ Firefox locks its database while it runs: a copy is read."
 
 ;;;; AI prompts
 
-(defvar +usage-beyond--prompt-cache (make-hash-table :test #'equal)
-  "Transcript file → (MTIME . PROMPTS), PROMPTS a list of (TIME PROJECT TEXT).")
-
 (defconst +usage-beyond--jq
   (concat "select(.type==\"user\" and (.isMeta|not) and (.isCompactSummary|not)) "
           "| [.timestamp, (.cwd // \"\"), (if (.message.content|type)==\"string\" then .message.content "
@@ -344,26 +346,25 @@ Firefox locks its database while it runs: a copy is read."
        (not (string-match-p "\\`[ \n]*\\(?:<\\|Stop hook feedback\\|\\[Request interrupted\\|Caveat:\\|A session-scoped Stop hook\\|This session is being continued\\|[Uu]nknown skill:\\)" text))))
 
 (defun +usage-beyond--file-prompts (file &optional codex)
-  "The prompts in transcript FILE (CODEX: a Codex one).
-Cached while the file doesn't change."
-  (let ((mtime (file-attribute-modification-time (file-attributes file)))
-        (hit (gethash file +usage-beyond--prompt-cache)))
-    (if (and hit (equal (car hit) mtime)) (cdr hit)
-      (let (prompts)
-        (with-temp-buffer
-          (when (eql 0 (call-process "jq" nil t nil "-r" (if codex +usage-beyond--jq-codex +usage-beyond--jq) file))
-            (goto-char (point-min))
-            (while (not (eobp))
-              (when-let* ((row (ignore-errors (json-parse-string (buffer-substring (point) (line-end-position))
-                                                                 :array-type 'list))))
-                (when (+usage-beyond--prompt-p (nth 2 row))
-                  (push (list (nth 0 row) (file-name-nondirectory (directory-file-name (nth 1 row)))
-                              (truncate-string-to-width (string-trim (nth 2 row)) 300))
-                        prompts)))
-              (forward-line 1))))
-        (setq prompts (nreverse prompts))
-        (puthash file (cons mtime prompts) +usage-beyond--prompt-cache)
-        prompts))))
+  "The prompts in transcript FILE (CODEX: a Codex one): (TIME PROJECT TEXT).
+Claude Code's are read from their extract, see `+agent-logs-slim'."
+  (let ((machine (and (not codex) (+agent-logs-machine file))) prompts)
+    (with-temp-buffer
+      (when (if codex (eql 0 (call-process "jq" nil t nil "-r" +usage-beyond--jq-codex file))
+              (+agent-logs-jq file +usage-beyond--jq "-r")
+              t)
+        (goto-char (point-min))
+        (while (not (eobp))
+          (when-let* ((row (ignore-errors (json-parse-string (buffer-substring (point) (line-end-position))
+                                                             :array-type 'list))))
+            (when (+usage-beyond--prompt-p (nth 2 row))
+              (push (list (nth 0 row)
+                          (concat (and machine (concat machine ":"))
+                                  (file-name-nondirectory (directory-file-name (nth 1 row))))
+                          (truncate-string-to-width (string-trim (nth 2 row)) 300))
+                    prompts)))
+          (forward-line 1))))
+    (nreverse prompts)))
 
 (defun +usage-beyond--agent-prompts ()
   "Prompts to Claude Code and Codex in the last `+usage-beyond-days' days:
@@ -372,18 +373,16 @@ Cached while the file doesn't change."
     (let* ((since (+usage-beyond--since))
            ;; Transcripts stamp in UTC ISO 8601, which sorts as text.
            (since-iso (format-time-string "%FT%T" since t))
-           seen out)
-      (dolist (spec '((claude . "~/.claude/projects/*/*.jsonl") (codex . "~/.codex/sessions/*/*/*/*.jsonl")))
-        (dolist (file (file-expand-wildcards (expand-file-name (cdr spec))))
+           out)
+      (pcase-dolist (`(,tool . ,files)
+                     `((claude . ,(+agent-logs-files))
+                       (codex . ,(file-expand-wildcards (expand-file-name "~/.codex/sessions/*/*/*/*.jsonl")))))
+        (dolist (file files)
           (when (> (float-time (file-attribute-modification-time (file-attributes file))) since)
-            (push file seen)
-            (dolist (p (+usage-beyond--file-prompts file (eq (car spec) 'codex)))
+            (dolist (p (+usage-beyond--file-prompts file (eq tool 'codex)))
               ;; A transcript written today may have begun months ago.
               (when (string> (or (car p) "") since-iso)
-                (push (cons (car spec) p) out))))))
-      ;; Transcripts gone or out of the window leave the cache.
-      (maphash (lambda (f _) (unless (member f seen) (remhash f +usage-beyond--prompt-cache)))
-               +usage-beyond--prompt-cache)
+                (push (cons tool p) out))))))
       out)))
 
 (defvar familiar-history-directory)
@@ -489,24 +488,39 @@ Secrets in quoted commands and prompts are replaced (`+usage-beyond-redact')."
 (defun +usage/beyond ()
   "What you do outside Emacs: shell, desktop, browser, AI prompts, tmux."
   (interactive)
-  (message "Reading the shell, desktop, browser and AI histories…")
-  (let ((text (+usage-beyond-summary)))
-    (with-current-buffer (get-buffer-create "*usage beyond Emacs*")
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (insert "#+title: What you do outside Emacs\n\n"
-                "M-x +usage/suggest-everywhere asks for suggestions from this (the summary goes to the model).\n\n"
-                text))
-      (org-mode)
-      (read-only-mode 1)
-      (goto-char (point-min))
-      (pop-to-buffer (current-buffer)))
-    (message nil)))
+  (let ((buffer (get-buffer-create "*usage beyond Emacs*")))
+    (+usage-beyond--show buffer "Reading the shell, desktop, browser and AI histories…\n")
+    (pop-to-buffer buffer)
+    (+usage-beyond-refresh
+     (lambda (text)
+       (when (buffer-live-p buffer)
+         (+usage-beyond--show buffer (or text "The histories could not be read; *Messages* says why.\n")))))))
+
+(defun +usage-beyond--show (buffer text)
+  "Make TEXT, Org, what BUFFER shows."
+  (with-current-buffer buffer
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert "#+title: What you do outside Emacs\n\n"
+              "M-x +usage/suggest-everywhere asks for suggestions from this (the summary goes to the model).\n\n"
+              text))
+    (org-mode)
+    (read-only-mode 1)
+    (goto-char (point-min))))
 
 (defun +usage/suggest-everywhere ()
   "Suggestions per category (shell, desktop, browser, AI, Emacs), then
-workflows across tools: do X in tool Y, with Z's integration, to skip W."
+workflows across tools: do X in tool Y, with Z's integration, to skip W.
+The conversation opens when what it is about has been read, in the background."
   (interactive)
+  (message "Reading the shell, desktop, browser and AI histories…")
+  (+usage-beyond-refresh
+   (lambda (text)
+     (if text (+usage-beyond--ask text)
+       (message "The histories could not be read; *Messages* says why")))))
+
+(defun +usage-beyond--ask (summary)
+  "Ask for suggestions from SUMMARY and from what Emacs counts itself."
   (+analytics-ask
    :title (concat "how I work, from local records: my Emacs use and, outside Emacs, my shell (Atuin), "
                   "desktop (Hyprland), browser (sites only), AI prompts and tmux")
@@ -518,19 +532,22 @@ workflows across tools: do X in tool Y, with Z's integration, to skip W."
    :digest (concat (let ((+usage-evidence-functions
                           (remq #'+usage-beyond--evidence +usage-evidence-functions)))
                      (if (fboundp '+usage-evidence) (+usage-evidence) ""))
-                   "\n\n" (+usage-beyond-summary))
+                   "\n\n" summary)
    :buffer (get-buffer "*usage beyond Emacs*")
-   :elisp '(("(+usage-beyond-summary)" . "the summary outside Emacs, read anew")
+   :elisp '(("(cdr +usage-beyond--summary-cache)" . "the summary outside Emacs")
             ("(+usage--merged)" . "every Emacs command with its counts by how it was invoked")
             ("(key-binding (kbd \"SPC x y\"))" . "what a key runs here (nil: free)"))))
 
 (defvar +usage-beyond--summary-cache nil "(TIME . SUMMARY), for the suggestions.")
 (defvar +usage-beyond--refresh nil "The child Emacs reading the summary anew, while it runs.")
+(defvar +usage-beyond--waiting nil "Functions to call with the summary when it is read.")
 (defconst +usage-beyond--file (or load-file-name buffer-file-name))
 
-(defun +usage-beyond-refresh ()
+(defun +usage-beyond-refresh (&optional then)
   "Read the summary anew in a child Emacs; `+usage-beyond--summary-cache' gets it.
-The transcripts are hundreds of MB of JSON: seconds of jq, not in this Emacs."
+The transcripts are gigabytes of JSON: seconds of jq, not in this Emacs.
+THEN is called with the summary, nil when it could not be read."
+  (when then (push then +usage-beyond--waiting))
   (unless (process-live-p +usage-beyond--refresh)
     (when (memq 'desktop +usage-beyond-sources) (ignore-errors (+usage-beyond-desktop-save)))
     (let ((out (generate-new-buffer " *usage-beyond refresh*"))
@@ -547,11 +564,16 @@ The transcripts are hundreds of MB of JSON: seconds of jq, not in this Emacs."
                             "--eval" (prin1-to-string `(progn ,setup (princ (+usage-beyond-summary)))))
              :sentinel (lambda (proc _)
                          (unless (process-live-p proc)
-                           (when (eql 0 (process-exit-status proc))
-                             (setq +usage-beyond--summary-cache
-                                   (cons (float-time) (with-current-buffer out (buffer-string)))))
-                           (kill-buffer out)
-                           (kill-buffer err))))))))
+                           (let ((text (and (eql 0 (process-exit-status proc))
+                                            (with-current-buffer out (buffer-string))))
+                                 (waiting (nreverse +usage-beyond--waiting)))
+                             (setq +usage-beyond--waiting nil)
+                             (if text (setq +usage-beyond--summary-cache (cons (float-time) text))
+                               (message "+usage-beyond: %s"
+                                        (with-current-buffer err (string-trim (buffer-string)))))
+                             (kill-buffer out)
+                             (kill-buffer err)
+                             (dolist (fn waiting) (funcall fn text))))))))))
 
 (defun +usage-beyond--evidence ()
   "For +usage/suggest and +usage/tip: the summary of what happens outside Emacs.
