@@ -125,10 +125,31 @@ Doom loads these files as source, which is three times as slow here."
                   (interpreted-function-p (symbol-function symbol)))
          (byte-compile symbol))))))
 
+(defvar +strata--dropped-times nil "When lists of functions were put back lately.")
+
+(defun +strata-put-back (variable buffer functions)
+  "Put FUNCTIONS back into VARIABLE, BUFFER's own or everybody's.
+Emacs drops all of them when one fails; font-lock, the footprint of agents
+and others then stand still.  The one that failed is back as well: after
+three times within a minute the rest stays out, and you are told."
+  (let ((now (float-time)))
+    (setq +strata--dropped-times
+          (cons now (seq-filter (lambda (time) (< (- now time) 60)) +strata--dropped-times)))
+    (if (length> +strata--dropped-times 3)
+        (when (length= +strata--dropped-times 4)
+          (message "A function in `%s' keeps failing; see `strata-hooks-dropped'" variable))
+      (if (null buffer)
+          (let ((now-in (default-toplevel-value variable)))
+            (set-default-toplevel-value
+             variable (append functions (seq-difference now-in functions))))
+        (with-current-buffer buffer
+          (set (make-local-variable variable) functions))))))
+
 (defun +strata-start ()
   "Record, in the Emacs that is used: the daemon, not one started for a test."
   (require 'strata-record)
   (add-hook 'strata-author-functions #'+strata-agent)
+  (add-hook 'strata-hooks-dropped-functions #'+strata-put-back)
   ;; Answers stream into a conversation from timers and process output.
   (setq strata-program-authors
         '(("\\`familiar-\\(ask\\|document\\|acp\\|agent\\)-" . +strata--conversation)

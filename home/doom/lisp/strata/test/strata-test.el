@@ -210,6 +210,61 @@
       (insert "!") (save-buffer))
     (strata-test--right)))
 
+(ert-deftest strata/record-hooks-dropped ()
+  "Emacs empties the lists when one function fails; the recorder comes back."
+  (dolist (how (list (lambda (&rest _) (error "Broken"))
+                     (lambda (&rest _) (signal 'quit nil))
+                     (lambda (&rest _) (throw 'strata-test 1))))
+    (dolist (variable '(before-change-functions after-change-functions))
+      (dolist (own '(nil t))
+        (strata-test--recording
+          (let* ((file (expand-file-name "a.txt" work)) (other (lambda (&rest _))) told
+                 (strata-hooks-dropped nil) (last-command 'strata-test)
+                 (strata-hooks-dropped-functions
+                  (list (lambda (&rest args) (push args told)))))
+            (write-region "one\n" nil file nil 'silent)
+            (unwind-protect
+                (with-current-buffer (find-file-noselect file)
+                  (add-hook variable other nil own)
+                  (insert "a")
+                  (save-buffer)
+                  (add-hook variable how nil own)
+                  (catch 'strata-test (condition-case nil (insert "b") ((error quit) nil)))
+                  (should-not (if own (symbol-value variable) (default-value variable)))
+                  ;; Everybody's before the next first change, a buffer's own
+                  ;; after the command.
+                  (if own (run-hooks 'post-command-hook)
+                    (set-buffer-modified-p nil))
+                  (insert "c")
+                  (should (memq (alist-get variable strata--hooks) (default-value variable)))
+                  (should (equal (list variable (and own (current-buffer))) (seq-take (car told) 2)))
+                  (should (memq other (nth 2 (car told))))
+                  (should (= 1 (length told)))
+                  (save-buffer)
+                  ;; A function told before a change also prevents it.
+                  (should (seq-some (lambda (step) (pcase step (`(edit user ,_ "" "c") t)))
+                                    (strata-test--steps))))
+              (remove-hook variable other)
+              (remove-hook variable how))
+            (strata-test--right)))))))
+
+(ert-deftest strata/record-hooks-bound-on-purpose ()
+  "A list bound to nil for a while is left alone."
+  (strata-test--recording
+    (let ((file (expand-file-name "a.txt" work)) (strata-hooks-dropped nil))
+      (write-region "one\n" nil file nil 'silent)
+      (with-current-buffer (find-file-noselect file)
+        (insert "0")
+        (let ((before-change-functions nil) (after-change-functions nil))
+          (insert "a")
+          (should-not before-change-functions)
+          (should-not after-change-functions))
+        (insert "b")
+        (save-buffer))
+      (should-not strata-hooks-dropped)
+      (should (member '(gap unknown 2 "" "a") (strata-test--steps)))
+      (strata-test--right))))
+
 (ert-deftest strata/record-keeps-state ()
   "Point, match data, the mark's state and undo are as without recording."
   (strata-test--recording

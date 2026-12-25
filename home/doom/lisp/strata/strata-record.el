@@ -126,6 +126,76 @@ WHERE says which part it is."
            (save-match-data ,@body)
          (error (strata--failed ,where err) nil)))))
 
+;;;; Hooks that were dropped
+
+;; When one function of `before-change-functions' or `after-change-functions'
+;; ends by an error, a quit or a throw, Emacs empties the whole variable, the
+;; buffer's own list if it has one, else everybody's (`reset_var_on_error' in
+;; insdel.c; no variable watcher is told).  From then on nobody hears of
+;; changes: here they were found later, as gaps without an author, for an
+;; hour and a half (2026-12-25).  So the lists are remembered at every edit
+;; and looked at where it costs nothing.
+
+(defvar strata-hooks-dropped-functions nil
+  "Called when Emacs dropped the functions told of changes.
+With the variable, the buffer whose own list it was or nil, and the list as
+it was.  The recorder's own are back already.")
+
+(defvar strata-hooks-dropped nil
+  "What `strata--mend-hooks' found, newest first.
+Each is (TIME VARIABLE BUFFER-NAME COMMAND FUNCTIONS).")
+
+(defconst strata--hooks '((before-change-functions . strata--before)
+                          (after-change-functions . strata--after))
+  "The variables Emacs may empty, and what is to be in them.")
+
+(defvar strata--hooks-seen (list nil nil) "The lists of all buffers, as last seen whole.")
+(defvar-local strata--hooks-seen-here nil "This buffer's own lists, as last seen whole.")
+
+(defun strata--see-hooks ()
+  "Remember the lists as they are: called by one of their functions."
+  (let ((before (default-toplevel-value 'before-change-functions))
+        (after (default-toplevel-value 'after-change-functions)))
+    (when (memq #'strata--before before) (setcar strata--hooks-seen before))
+    (when (memq #'strata--after after) (setcar (cdr strata--hooks-seen) after)))
+  (unless (and (eq (car strata--hooks-seen-here) before-change-functions)
+               (eq (cadr strata--hooks-seen-here) after-change-functions))
+    (setq strata--hooks-seen-here (list before-change-functions after-change-functions))))
+
+(defun strata--dropped (variable buffer functions)
+  "Note that VARIABLE was emptied, BUFFER's own or everybody's.
+FUNCTIONS were in it."
+  (strata--count :dropped)
+  (push (list (format-time-string "%F %T") variable (and buffer (buffer-name buffer))
+              (or this-command last-command) functions)
+        strata-hooks-dropped)
+  (when (nthcdr 20 strata-hooks-dropped)
+    (setcdr (nthcdr 19 strata-hooks-dropped) nil))
+  (run-hook-with-args 'strata-hooks-dropped-functions variable buffer functions))
+
+(defun strata--mend-hooks (&optional here)
+  "Put the recorder back where Emacs dropped it.
+With HERE look at this buffer's own lists as well.  They may be bound to
+nil for a while on purpose, which can't be told from dropped: so only
+between commands."
+  (condition-case err
+      (cl-loop
+       for (variable . function) in strata--hooks for i from 0 do
+       (let ((value (default-toplevel-value variable)))
+         (unless (memq function value)
+           ;; Before the others, as in `strata-record-mode'.
+           (set-default-toplevel-value variable (cons function value))
+           (strata--dropped variable nil (nth i strata--hooks-seen))))
+       (when (and here (local-variable-p variable) (null (symbol-value variable))
+                  (nth i strata--hooks-seen-here))
+         (kill-local-variable variable)
+         (strata--dropped variable (current-buffer) (nth i strata--hooks-seen-here))))
+    (error (strata--failed 'hooks err))))
+
+(defun strata--mend-hooks-here ()
+  "`strata--mend-hooks' between two commands."
+  (strata--mend-hooks t))
+
 ;;;; Which buffers
 
 (defun strata--left-out-p (buffer)
@@ -391,6 +461,7 @@ Non-nil if they differed."
 (defun strata--after (beg end length)
   "Enter the change that left BEG to END where LENGTH characters were."
   (strata--safely 'after
+    (strata--see-hooks)
     (with-current-buffer (or (buffer-base-buffer) (current-buffer))
       (let ((doc (gethash (current-buffer) strata--docs))
             (tick (buffer-chars-modified-tick)))
@@ -404,7 +475,7 @@ Non-nil if they differed."
                           (<= (+ beg length) (1+ (buffer-size mirror)))
                           (= (buffer-size)
                              (+ (buffer-size mirror) (- (- end beg) length)))))
-                ;; The hooks were told something else than what happened.
+                ;; They were told something else than what happened.
                 (progn (strata--count :mended)
                        (if (buffer-live-p mirror) (strata--compare doc kind author)
                          (strata--base doc author)))
@@ -474,6 +545,10 @@ It is up to date with the buffer."
   "Write the numbers down and tidy the stores."
   (strata--safely 'idle
     (dolist (store strata--open) (strata-store-flush store))
+    (maphash (lambda (buffer doc)
+               (when (and (strata-doc-p doc) (buffer-live-p buffer))
+                 (with-current-buffer buffer (strata--mend-hooks t))))
+             strata--docs)
     (when strata--stat
       (strata--put
        (list 'stat (strata--now)
@@ -552,6 +627,8 @@ The record is in `strata-directory'.  Turning this off stops it."
   (when (timerp strata--timer) (cancel-timer strata--timer))
   (remove-hook 'before-change-functions #'strata--before)
   (remove-hook 'after-change-functions #'strata--after)
+  (remove-hook 'post-command-hook #'strata--mend-hooks-here)
+  (remove-hook 'first-change-hook #'strata--mend-hooks)
   (remove-hook 'after-save-hook #'strata--saved)
   (remove-hook 'after-revert-hook #'strata--saved)
   (remove-hook 'kill-buffer-hook #'strata--closed)
@@ -566,6 +643,12 @@ The record is in `strata-directory'.  Turning this off stops it."
     ;; Before the others, so that what they change without the hooks shows.
     (add-hook 'before-change-functions #'strata--before -90)
     (add-hook 'after-change-functions #'strata--after -90)
+    (setq strata--hooks-seen (list (default-value 'before-change-functions)
+                                   (default-value 'after-change-functions)))
+    (add-hook 'post-command-hook #'strata--mend-hooks-here -90)
+    ;; For what no command changes: Emacs runs it before the first change
+    ;; after a save, just before it looks into `before-change-functions'.
+    (add-hook 'first-change-hook #'strata--mend-hooks)
     (add-hook 'after-save-hook #'strata--saved 90)
     (add-hook 'after-revert-hook #'strata--saved 90)
     (add-hook 'kill-buffer-hook #'strata--closed 90)
