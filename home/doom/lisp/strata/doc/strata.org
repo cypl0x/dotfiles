@@ -72,7 +72,9 @@ lists the turns in all documents.
 #+attr_texinfo: :table-type ftable :indic command
 - strata :: Show the turns of this document.
 - strata-refresh (g) :: Read them again.  With Evil: =g r=.
-- strata-more (+) :: Look further back.
+- strata-more (+) :: Look further back, four times as far.  The list and the
+  timeline begin with the newest 5000 steps; the timeline reads the next 5000
+  by itself when its end comes near, until the row "The record begins here".
 - strata-everywhere (a) :: Change between this document and all documents.
 - strata-go (RET) :: Go to the place shown.
 - strata-next-place (n), strata-previous-place (p) :: Show the next or the

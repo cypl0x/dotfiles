@@ -121,16 +121,18 @@ seconds; nil: there is no such button."
       (pcase-let ((`(,h ,s ,l) (apply #'color-rgb-to-hsl (color-name-to-rgb colour))))
         (apply #'color-rgb-to-hex (append (color-hsl-to-rgb h s (* l 0.65)) '(2)))))))
 
-(defun strata-timeline--collect (turns)
-  "Set the agents from TURNS, which are newest first."
-  (let (agents)
+(defun strata-timeline--collect (turns &optional keep)
+  "Set the agents from TURNS, which are newest first.
+Those in KEEP, agents as before, keep their place and colour: there are
+cards drawn in it."
+  (let ((agents (mapcar (lambda (entry) (list (nth 0 entry) 0 (nth 2 entry) (nth 3 entry))) keep)))
     (dolist (turn (reverse turns))
       (let* ((key (strata-timeline--key turn)) (entry (assoc key agents)))
         (if entry (progn (cl-incf (nth 1 entry) (strata-turn-count turn))
                          (setf (nth 2 entry) (strata-turn-who turn)))
           (setq agents (nconc agents (list (list key (strata-turn-count turn) (strata-turn-who turn) nil)))))))
-    (let ((n -1))
-      (dolist (entry agents)
+    (let ((n (1- (cl-count-if (lambda (entry) (eq 'agent (plist-get (nth 2 entry) :author))) keep))))
+      (dolist (entry (nthcdr (length keep) agents))
         (setf (nth 3 entry)
               (cond ((eq (car entry) 'user) (face-foreground 'strata-timeline-user nil t))
                     ((eq 'agent (plist-get (nth 2 entry) :author)) (strata-timeline--colour (cl-incf n)))
@@ -200,13 +202,13 @@ row's own; :links the taking back that begins, passes and ends here."
 
 (defun strata-timeline--lanes (rows)
   "Add to ROWS which turns go on beside them and what leads to what."
-  (let ((active nil) (links nil) (index (make-hash-table :test 'equal)))
+  (let ((active nil) (links nil) (index nil))
     (setq strata-timeline--took (make-hash-table :test 'eq))
     ;; Which row has a step, for what was taken back.
     (cl-loop for row across rows for i from 0 do
              (dolist (turn (delq nil (list (plist-get row :left) (plist-get row :right))))
                (dolist (part (strata-turn-parts turn))
-                 (dolist (seq (cdr part)) (puthash (cons (car part) seq) (cons i turn) index)))))
+                 (push (list (car part) (apply #'min (last (cdr part))) (cadr part) (cdr part) i turn) index))))
     (cl-loop for row across rows for i from 0 do
              ;; Beside a pause goes on what still lasts after it.
              (when-let* ((time (or (strata-timeline--time row)
@@ -222,7 +224,10 @@ row's own; :links the taking back that begins, passes and ends here."
                    (push (cons turn lane) active))
                  (when-let* ((takes (plist-get (strata-turn-who turn) :takes))
                              (doc (caar (strata-turn-parts turn)))
-                             (there (gethash (cons doc (cdar (last takes))) index)))
+                             (seq (cdar (last takes)))
+                             (there (cl-loop for (of from to seqs row turn) in index
+                                             when (and (eql doc of) (<= from seq to) (memq seq seqs))
+                                             return (cons row turn))))
                    (puthash turn (cdr there) strata-timeline--took)
                    (when (> (car there) i)
                      (push (list i (car there) side (if (strata-timeline--agent-p (cdr there)) :right :left)) links))))))
@@ -598,6 +603,8 @@ Long pauses are cut short: else a night would take most of the room."
 
 (defvar-local strata-timeline--head nil "What is where in the head: (:spots LIST :chips LIST :split Y).")
 
+(defvar-local strata-timeline--older nil "Where the older steps begin that were not read yet, or nil.")
+(defvar-local strata-timeline--reading nil "The timer that will read older steps.")
 (defvar-local strata-timeline--chip nil "The author under the mouse in the head, as its key, or nil.")
 
 (defun strata-timeline--head-image ()
@@ -709,6 +716,8 @@ Those of the mouse are in strata-mouse.el.")
   (setq-local hl-line-range-function (lambda () (cons (point) (point))))
   (jit-lock-register #'strata-timeline--draw)
   (add-hook 'post-command-hook #'strata-timeline--moved -10 t)
+  (add-hook 'post-command-hook #'strata-timeline--read-older-soon 10 t)
+  (add-hook 'window-scroll-functions #'strata-timeline--scrolled nil t)
   (add-hook 'pre-command-hook #'strata-timeline--rest-now nil t)
   (add-hook 'window-size-change-functions #'strata-timeline--resized nil t)
   (add-hook 'kill-buffer-hook #'strata-timeline--stop nil t))
@@ -903,7 +912,9 @@ Those of the mouse are in strata-mouse.el.")
           strata--marked nil strata-timeline--hover nil
           strata-timeline--all (cl-remove-if (lambda (turn) (and doc (plist-get (strata-turn-who turn) :rest)
                                                                  (strata--taken-p turn strata-timeline--pairs)))
-                                             (strata-turns store doc strata--most)))
+                                             (strata-turns store doc strata--most))
+          strata-timeline--older strata-turns-before)
+    (when (timerp strata-timeline--reading) (cancel-timer strata-timeline--reading) (setq strata-timeline--reading nil))
     (strata-timeline--collect strata-timeline--all)
     (strata-timeline--set-width)
     (strata-timeline--fill)
@@ -917,23 +928,142 @@ Those of the mouse are in strata-mouse.el.")
     ;; At once: until then the head is that of the list.
     (strata-timeline--set-head)))
 
+(defun strata-timeline--make-rows ()
+  "Return the rows for `strata--turns'; the last one tells what follows."
+  (let ((rows (strata-timeline--arrange strata--turns)))
+    ;; Whether a turn's line goes on below its own card.
+    (cl-loop for i from 0 below (1- (length rows)) do
+             (let ((next (mapcar #'car (plist-get (aref rows (1+ i)) :through))) (row (aref rows i)))
+               (when (memq (plist-get row :left) next) (setq row (append row '(:left-on t))))
+               (when (and (plist-get row :right) (memq (plist-get row :right) next)) (setq row (append row '(:right-on t))))
+               (setf (aref rows i) row)))
+    (cond (strata-timeline--older (vconcat rows '((:gap "Older ones follow…"))))
+          ((zerop (length rows)) rows)
+          (t (vconcat rows '((:gap "The record begins here")))))))
+
+(defun strata-timeline--insert-rows (from)
+  "Write the rows from the one numbered FROM on at point."
+  (cl-loop for i from from below (length strata-timeline--rows) for row = (aref strata-timeline--rows i) do
+           (insert (propertize (strata-timeline--plain row) 'strata-row i
+                               'strata-turn (or (plist-get row :right) (plist-get row :left)))
+                   "\n")))
+
+;; What is read at first are the newest steps; when the end comes near, the
+;; next older ones are read, and only the rows that they change are written.
+
+(defvar strata-timeline--part 5000 "How many older steps are read at a time.")
+(defvar strata-timeline--piece 1250 "How many of them in one go, so that no key has to wait.")
+
+(defun strata-timeline--near-end-p (window)
+  "Non-nil if WINDOW shows one of the last rows, or almost."
+  ;; Worked out anew: until the next redisplay the old value is wrong.
+  (let ((seen (max (window-point window) (window-end window t))))
+    (save-excursion
+      (goto-char (point-max))
+      (forward-line -25)
+      (<= (point) seen))))
+
+(defun strata-timeline--read-older-soon (&optional buffer)
+  "Read older steps for BUFFER in a moment if the end of the rows is near then.
+Not looked at now: where the window ends is known once it is drawn."
+  (with-current-buffer (or buffer (current-buffer))
+    (when (and strata-timeline--older (not (timerp strata-timeline--reading)))
+      (setq strata-timeline--reading (run-with-timer 0.02 nil #'strata-timeline--read-older-now (current-buffer))))))
+
+(defun strata-timeline--read-older-now (buffer)
+  "Read older steps for BUFFER if its window is near the end of the rows."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq strata-timeline--reading nil)
+      (when-let* ((window (get-buffer-window nil 'visible)) ((strata-timeline--near-end-p window)))
+        (strata-timeline--read-older buffer)))))
+
+(defun strata-timeline--read-older (buffer &optional done changed)
+  "Read the next older steps for BUFFER, and show them a moment later.
+DONE is how many were read since rows were written last, CHANGED the turns
+that got longer by that."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq strata-timeline--reading nil)
+      (with-demoted-errors "strata: %S"
+        (when strata-timeline--older
+          (let* ((store (strata--store)) (document (and (not strata--everywhere) (strata--document)))
+                 (doc (and document (strata-doc-id document)))
+                 (older (strata-turns store doc strata-timeline--piece strata-timeline--older)) (next strata-turns-before)
+                 (done (+ (or done 0) strata-timeline--piece))
+                 (joined (strata-turns-join strata-timeline--all
+                                            (cl-remove-if (lambda (turn) (and doc (plist-get (strata-turn-who turn) :rest)
+                                                                              (strata--taken-p turn strata-timeline--pairs)))
+                                                          older))))
+            (when doc
+              (setq strata-timeline--moves
+                    (vconcat (strata-store-moves store doc strata-timeline--piece
+                                                 (and (> (length strata-timeline--moves) 0) (car (aref strata-timeline--moves 0))))
+                             strata-timeline--moves)))
+            (cl-incf strata--most strata-timeline--piece)
+            (setq strata-timeline--all (car joined) strata-timeline--older next
+                  ;; In a timer of its own: keys and the wheel go first.
+                  changed (append (cdr joined) changed)
+                  strata-timeline--reading
+                  (if (and next (< done strata-timeline--part))
+                      (run-with-timer 0.001 nil #'strata-timeline--read-older buffer done changed)
+                    (run-with-timer 0.001 nil #'strata-timeline--show-older buffer changed)))))))))
+
+(defun strata-timeline--same-row-p (a b)
+  "Non-nil if the rows A and B look the same."
+  (and (cl-every (lambda (key) (equal (plist-get a key) (plist-get b key)))
+                 '(:gap :day :left-lane :right-lane :left-on :right-on))
+       (eq (plist-get a :left) (plist-get b :left)) (eq (plist-get a :right) (plist-get b :right))
+       (equal (length (plist-get a :links)) (length (plist-get b :links)))
+       (let ((one (plist-get a :through)) (two (plist-get b :through)))
+         (and (= (length one) (length two))
+              (cl-every (lambda (x y) (and (eq (car x) (car y)) (eql (cdr x) (cdr y)))) one two)))))
+
+(defun strata-timeline--show-older (buffer changed)
+  "Write the rows of BUFFER that older steps added; the turns CHANGED got longer."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq strata-timeline--reading nil)
+      (let ((old strata-timeline--rows) (inhibit-read-only t) (from 0) (window (get-buffer-window nil 'visible)))
+        (dolist (turn changed) (remhash turn strata-timeline--where))
+        (strata-timeline--collect strata-timeline--all strata-timeline--agents)
+        (setq strata--turns (cl-remove-if-not #'strata-timeline--shown-p strata-timeline--all)
+              strata-timeline--rows (strata-timeline--make-rows))
+        (while (and (< from (min (length old) (length strata-timeline--rows)))
+                    (let ((row (aref strata-timeline--rows from)))
+                      (and (strata-timeline--same-row-p (aref old from) row)
+                           (not (memq (plist-get row :left) changed)) (not (memq (plist-get row :right) changed)))))
+          (cl-incf from))
+        (let ((line (line-number-at-pos)) (top (and window (line-number-at-pos (window-start window))))
+              (scroll (and window (window-vscroll window t))))
+          (with-silent-modifications
+            (goto-char (point-min)) (forward-line from)
+            (delete-region (point) (point-max))
+            (strata-timeline--insert-rows from))
+          (goto-char (point-min)) (forward-line (1- line))
+          (when window
+            (set-window-point window (point))
+            (when (> top from)
+              (set-window-start window (save-excursion (goto-char (point-min)) (forward-line (1- top)) (point)) t)
+              (set-window-vscroll window scroll t))))
+        (strata-timeline--set-head-soon)
+        (when (fboundp 'strata-timeline--prepare-soon) (strata-timeline--prepare-soon))
+        ;; Still at the end: filtered, or gone there with one key.
+        (strata-timeline--read-older-soon)))))
+
+(defun strata-timeline--scrolled (window _start)
+  "Read older steps if WINDOW comes near the end."
+  (strata-timeline--read-older-soon (window-buffer window)))
+
 (defun strata-timeline--fill ()
   "Write the rows for what is not filtered out."
   (let ((inhibit-read-only t))
     (setq strata--turns (cl-remove-if-not #'strata-timeline--shown-p strata-timeline--all)
-          strata-timeline--rows (strata-timeline--arrange strata--turns)
+          strata-timeline--rows (strata-timeline--make-rows)
           strata-timeline--chosen nil strata-timeline--hover nil)
-    ;; Whether a turn's line goes on below its own card.
-    (cl-loop for i from 0 below (1- (length strata-timeline--rows)) do
-             (let ((next (mapcar #'car (plist-get (aref strata-timeline--rows (1+ i)) :through))) (row (aref strata-timeline--rows i)))
-               (when (memq (plist-get row :left) next) (setq row (append row '(:left-on t))))
-               (when (and (plist-get row :right) (memq (plist-get row :right) next)) (setq row (append row '(:right-on t))))
-               (setf (aref strata-timeline--rows i) row)))
     (erase-buffer)
-    (cl-loop for row across strata-timeline--rows for i from 0 do
-             (insert (propertize (strata-timeline--plain row) 'strata-row i
-                                 'strata-turn (or (plist-get row :right) (plist-get row :left)))
-                     "\n"))
+    (strata-timeline--insert-rows 0)
+    (strata-timeline--read-older-soon)
     (when (bobp)
       (insert (if strata-timeline--all "  Nothing matches.  f: show all authors  /: other words\n"
                 "  Nothing changed here since strata records.  a: all documents\n")))))
@@ -950,7 +1080,11 @@ Those of the mouse are in strata-mouse.el.")
   (when (and (buffer-live-p buffer) (get-buffer-window buffer 'visible)
              (not (minibufferp (window-buffer (selected-window)))))
     (with-current-buffer buffer
-      (when (and (not strata--marked) (not (equal strata-timeline--state (strata-timeline--state))))
+      ;; Far down, with older steps read, new ones wait until the top is back.
+      (when (and (not strata--marked) (not (equal strata-timeline--state (strata-timeline--state)))
+                 (or (<= strata--most (default-value 'strata--most))
+                     (= (window-start (get-buffer-window buffer 'visible)) (point-min))))
+        (setq strata--most (default-value 'strata--most))
         (with-demoted-errors "strata: %S"
           (if-let* ((window (get-buffer-window buffer 'visible)))
               (with-selected-window window (strata-timeline--refresh))))))))
@@ -995,12 +1129,12 @@ Those of the mouse are in strata-mouse.el.")
   "Choose the card in the line point is in now."
   (when (derived-mode-p 'strata-timeline-mode)
     (when (and (eobp) (bolp) (not (bobp))) (forward-line -1))
-    ;; A pause always has a row below it.
+    ;; A pause always has a row below it, but the last row tells the end.
     (when-let* ((n (get-text-property (line-beginning-position) 'strata-row))
                 ((plist-get (aref strata-timeline--rows n) :gap)))
-      (forward-line 1))
+      (forward-line (if (= n (1- (length strata-timeline--rows))) -1 1)))
     (let ((n (get-text-property (line-beginning-position) 'strata-row)))
-      (unless (or (null n) (eql n (car strata-timeline--chosen)))
+      (unless (or (null n) (plist-get (aref strata-timeline--rows n) :gap) (eql n (car strata-timeline--chosen)))
         (strata-timeline--choose (or (cdr strata-timeline--chosen) :right))))))
 
 (defcustom strata-timeline-glide 0.14

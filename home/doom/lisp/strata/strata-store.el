@@ -338,8 +338,9 @@ A line that can't be read is given as (broken FILE LINE)."
                          "SELECT * FROM step WHERE doc = ? AND seq BETWEEN ? AND ? ORDER BY seq"
                          (list doc from (or to most-positive-fixnum)))))
 
-(defun strata-store-outline (store doc most)
+(defun strata-store-outline (store doc most &optional before)
   "The newest MOST steps in STORE, of DOC or if nil of all, oldest first.
+BEFORE is where to begin: a step's number, or if DOC is nil a time.
 Each is (DOC SEQ TIME KIND WHO DELETED INSERTED TEXT): two lengths and the
 beginning of the text."
   (nreverse
@@ -350,9 +351,9 @@ beginning of the text."
            (apply #'sqlite-select (strata-store-handle store)
                   (concat "SELECT doc, seq, time, kind, who, coalesce(length(del), 0), coalesce(length(ins), 0), "
                           "substr(CASE WHEN length(ins) > 0 THEN ins ELSE del END, 1, 160) FROM step "
-                          (if doc "WHERE doc = ? ORDER BY seq DESC LIMIT ?"
-                            "ORDER BY time DESC, seq DESC LIMIT ?"))
-                  (list (if doc (list doc most) (list most)))))))
+                          (if doc "WHERE doc = ? AND seq < ? ORDER BY seq DESC LIMIT ?"
+                            "WHERE time < ? ORDER BY time DESC, seq DESC LIMIT ?"))
+                  (list (append (and doc (list doc)) (list (or before most-positive-fixnum) most)))))))
 
 (defun strata-store-by (store doc numbers)
   "The edits of DOC in STORE by the authors NUMBERS: a list of (SEQ NUMBER)."
@@ -367,12 +368,13 @@ beginning of the text."
                  "SELECT who, count(*) FROM step WHERE doc = ? AND seq > ? AND seq <= ? AND ins IS NOT NULL GROUP BY who"
                  (list doc from to)))
 
-(defun strata-store-moves (store doc most)
+(defun strata-store-moves (store doc most &optional before)
   "The newest MOST edits of DOC in STORE, oldest first, without their text.
+With BEFORE only those before the step of that number.
 Each is (SEQ POS DELETED INSERTED), the last two lengths."
   (nreverse (sqlite-select (strata-store-handle store)
-                           "SELECT seq, pos, length(del), length(ins) FROM step WHERE doc = ? AND ins IS NOT NULL ORDER BY seq DESC LIMIT ?"
-                           (list doc most))))
+                           "SELECT seq, pos, length(del), length(ins) FROM step WHERE doc = ? AND seq < ? AND ins IS NOT NULL ORDER BY seq DESC LIMIT ?"
+                           (list doc (or before most-positive-fixnum) most))))
 
 (defun strata-store-step-before (store doc time)
   "The number of the last step of DOC in STORE before TIME, or 0."

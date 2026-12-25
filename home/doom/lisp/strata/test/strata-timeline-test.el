@@ -209,6 +209,63 @@ Its buffer is bound to `document'."
 
 ;;; strata-timeline-test.el ends here
 
+(ert-deftest strata-timeline/colours-stay-when-older-ones-come ()
+  "An older agent gets a colour of its own, the others keep theirs."
+  (cl-flet ((turn (id) (strata-turn--make :who (list :author 'agent :id id :name id) :count 2)))
+    (with-temp-buffer
+      (let ((newer (list (turn "b") (turn "a"))))
+        (strata-timeline--collect newer)
+        (let ((before (mapcar (lambda (entry) (cons (car entry) (nth 3 entry))) strata-timeline--agents)))
+          (strata-timeline--collect (append newer (list (turn "a") (turn "old"))) strata-timeline--agents)
+          (pcase-dolist (`(,key . ,colour) before)
+            (should (equal colour (nth 3 (assoc key strata-timeline--agents)))))
+          (should (= 3 (length strata-timeline--agents)))
+          (should (equal '(4 2 2) (mapcar #'cadr strata-timeline--agents)))
+          (should-not (member (nth 3 (car (last strata-timeline--agents))) (mapcar #'cdr before))))))))
+
+(ert-deftest strata-timeline/the-end-is-near-only-at-the-end ()
+  "At the top of many rows no older steps are read, at the last rows they are."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (dotimes (_ 200) (insert "row\n"))
+      (cl-letf (((symbol-function 'window-end) (lambda (&rest _) (point-min))))
+        (goto-char (point-min))
+        (should-not (strata-timeline--near-end-p (selected-window)))
+        (goto-char (point-max))
+        (should (strata-timeline--near-end-p (selected-window)))))))
+
+(ert-deftest strata-timeline/older-steps-are-read-in-parts ()
+  "Read in parts, the rows are those of one reading, and the view stays."
+  (strata-timeline-test--in
+    (let* ((shape (lambda () (mapcar (lambda (row) (list (plist-get row :gap)
+                                                         (mapcar (lambda (side) (when-let* ((turn (plist-get row side)))
+                                                                                  (list (strata-turn-begin turn) (strata-turn-end turn)
+                                                                                        (strata-turn-count turn) (strata-turn-parts turn)
+                                                                                        (strata-turn-gone turn) (strata-turn-new turn))))
+                                                                 '(:left :right))
+                                                         (length (plist-get row :through)) (length (plist-get row :links))))
+                                     strata-timeline--rows)))
+           (whole (funcall shape)) (moves strata-timeline--moves) (strata-timeline--part 4) (strata-timeline--piece 2) (reads 0))
+      (should (equal "The record begins here" (plist-get (aref strata-timeline--rows (1- (length strata-timeline--rows))) :gap)))
+      (setq strata--most 2)
+      (cl-letf (((symbol-function 'strata-timeline--read-older-soon) #'ignore))
+        (strata-timeline--refresh)
+        (should strata-timeline--older)
+        (should (< (length strata-timeline--rows) (length whole)))
+        (let ((line (line-number-at-pos)))
+          (while (and strata-timeline--older (< (cl-incf reads) 200))
+            (strata-timeline--read-older (current-buffer))
+            (while strata-timeline--reading
+              (let ((timer strata-timeline--reading))
+                (cancel-timer timer)
+                (apply (timer--function timer) (timer--args timer)))))
+          (should (= line (line-number-at-pos)))))
+      (should (> reads 1))
+      (should (equal whole (funcall shape)))
+      (should (equal moves strata-timeline--moves))
+      (should (= (length whole) (count-lines (point-min) (point-max)))))))
+
 (ert-deftest strata-timeline/the-author-under-the-mouse-lights-up ()
   "The head is drawn anew once per author under the mouse, not per movement."
   (with-temp-buffer

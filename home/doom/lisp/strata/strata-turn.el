@@ -28,6 +28,7 @@
 (cl-defstruct (strata-turn (:constructor strata-turn--make) (:copier nil))
   "What one author did in one go."
   who                                   ; the author's plist
+  number                                ; and the number in the store
   begin end                             ; milliseconds since 1970
   (count 0) (gone 0) (new 0)            ; steps, characters taken away and put in
   sample                                ; text of the largest step
@@ -49,19 +50,62 @@
         ((eq (plist-get who :author) 'program) (list 'program (plist-get who :name)))
         (t (plist-get who :author))))
 
-(defun strata-turns (store doc &optional most)
-  "The turns in the newest MOST steps of DOC (nil: of all) in STORE, newest first."
+(defvar strata-turns-before nil
+  "Where the steps begin that `strata-turns' did not read, nil if none are left.
+To be given to it as BEFORE for the next part.")
+
+(defun strata-turn--outline (store doc most before)
+  "The newest MOST steps of DOC in STORE before BEFORE, oldest first.
+Sets `strata-turns-before'."
+  (let* ((steps (strata-store-outline store doc most before)) (full (= (length steps) most)))
+    (if doc (setq strata-turns-before (and full (nth 1 (car steps))))
+      ;; Of all documents: several steps may be of the same moment, and the
+      ;; part must not end among them.
+      (let* ((time (nth 2 (car steps))) (rest (and full (seq-drop-while (lambda (step) (= (nth 2 step) time)) steps))))
+        (setq strata-turns-before (and full (if rest (1+ time) time)))
+        (when rest (setq steps rest))))
+    steps))
+
+(defun strata-turns-join (newer older)
+  "The turns NEWER and OLDER as one list; both are newest first.
+OLDER ends where NEWER begins, so a turn may be in both by a part: those are
+made one, in the turn of NEWER.  Return (TURNS . CHANGED): those made longer."
+  (let ((first (make-hash-table :test 'equal)) (seen (make-hash-table :test 'equal)) changed rest)
+    (cl-flet ((key (turn) (strata-turn--key (strata-turn-who turn) (strata-turn-number turn))))
+      (dolist (turn newer) (puthash (key turn) turn first))
+      (dolist (turn older)
+        (let* ((key (key turn)) (into (and (not (gethash key seen)) (gethash key first))))
+          (puthash key t seen)
+          (if (not (and into (<= (- (strata-turn-begin into) (strata-turn-end turn)) (strata-turn--pause (strata-turn-who turn)))))
+              (push turn rest)
+            (push into changed)
+            (setf (strata-turn-begin into) (strata-turn-begin turn))
+            (cl-incf (strata-turn-count into) (strata-turn-count turn))
+            (cl-incf (strata-turn-gone into) (strata-turn-gone turn))
+            (cl-incf (strata-turn-new into) (strata-turn-new turn))
+            (when (> (strata-turn-largest turn) (strata-turn-largest into))
+              (setf (strata-turn-largest into) (strata-turn-largest turn) (strata-turn-sample into) (strata-turn-sample turn)))
+            (setf (strata-turn-commands into) (cl-union (strata-turn-commands into) (strata-turn-commands turn) :test #'equal))
+            (pcase-dolist (`(,doc . ,seqs) (strata-turn-parts turn))
+              (setf (alist-get doc (strata-turn-parts into)) (append (alist-get doc (strata-turn-parts into)) seqs)))))))
+    (cons (append newer (nreverse rest)) changed)))
+
+(defun strata-turn--pause (who)
+  "How long the author WHO may pause within a turn, in milliseconds."
+  (* 1000 (alist-get (plist-get who :author) strata-turn-pauses (alist-get nil strata-turn-pauses))))
+
+(defun strata-turns (store doc &optional most before)
+  "The turns in the newest MOST steps of DOC (nil: of all) in STORE, newest first.
+With BEFORE those before it, see `strata-turns-before'."
   (let ((authors (strata-store-who store)) (open (make-hash-table :test 'equal)) turns)
     (pcase-dolist (`(,doc ,seq ,time ,kind ,number ,gone ,new ,text)
-                   (strata-store-outline store doc (or most 5000)))
+                   (strata-turn--outline store doc (or most 5000) before))
       (unless (or (memq kind '(mark close goto)) (and (eq kind 'base) (= seq 1)))
         (let* ((who (gethash number authors)) (key (strata-turn--key who number))
                (turn (gethash key open)))
           (when (or (null turn)
-                    (> (- time (strata-turn-end turn))
-                       (* 1000 (alist-get (plist-get who :author) strata-turn-pauses
-                                          (alist-get nil strata-turn-pauses)))))
-            (setq turn (strata-turn--make :who who :begin time))
+                    (> (- time (strata-turn-end turn)) (strata-turn--pause who)))
+            (setq turn (strata-turn--make :who who :number number :begin time))
             (puthash key turn open)
             (push turn turns))
           (setf (strata-turn-end turn) time)
