@@ -51,8 +51,8 @@
     llm-agents.url = "github:numtide/llm-agents.nix";
     # NEO Emacs (Rust core), a second Emacs for testing beside the main one
     # (home/neomacs.nix).  No follows: its own nixpkgs keeps upstream's
-    # Cachix (eval-exec.cachix.org) hits; the v0.0.20 release is cached there.
-    neomacs.url = "github:eval-exec/neomacs/47fa15cc69ae8f8da1ca3fac25e0beb700e8c118";
+    # Cachix (eval-exec.cachix.org) hits; releases are cached there (v0.0.22), main is not.
+    neomacs.url = "github:eval-exec/neomacs/7bde082a594000f974b95abaf283de3c5dd7a3c6";
     # slender, the Lean 4 mode (home/slender.nix). Its Lisp and Doom module load
     # live from the checkout (home/doom/init.el); this pins only the server.
     # To take the latest main: `nix flake update slender`, then nrs.

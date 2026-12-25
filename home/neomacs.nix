@@ -9,7 +9,7 @@
 # as a second Emacs for testing, beside the main one, with the same Doom
 # config.  Nothing here shadows `emacs' or `emacsclient':
 #
-#   neomacs             NEO Emacs v0.0.20 running ~/.config/doom, its Doom
+#   neomacs             NEO Emacs v0.0.22 running ~/.config/doom, its Doom
 #                       build in ~/.local/share/neomacs-doom (the package
 #                       checkouts are the main Emacs's, linked: nothing is
 #                       cloned twice), server name "neomacs"
