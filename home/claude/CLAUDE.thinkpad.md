@@ -5,9 +5,12 @@
   --flake .#thinkpad`). `sudo` needs no password for exactly that command.
   Inside the command sandbox `sudo` does not work; this one command runs
   outside it.
-- The connection is often metered. Before anything that downloads (a switch
-  with new packages, `doom sync`), run the dry run, state the size, and ask.
-  The dry run understates; say so.
+  Run it without asking whenever a change needs it.
+- Only the iPhone's hotspot is metered (`nmcli -t -f NAME connection show
+  --active` names the network). On it, before anything that downloads (a
+  switch with new packages, `doom sync`): run the dry run, state the size,
+  and ask. The dry run understates; say so. On any other network the size
+  does not matter.
 - Desktop: Hyprland with the Lua configuration. `hyprctl dispatch` takes
   `hl.dsp.*` calls there; scripts use `hypr-dispatch`, Emacs uses
   `+hyprland--dispatch`.
