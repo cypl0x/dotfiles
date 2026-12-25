@@ -636,7 +636,11 @@ started ahead ends when its time is up, or with the next that doesn't fit."
   (test-ask-agent--with "claude-pong.jsonl" nil
     (let ((familiar-ask-backend 'agent))
       (familiar-ask--agent-prewarm (with-current-buffer origin (familiar-ask--capture)))
-      (let ((spare (plist-get familiar-ask--agent-spare :session)))
+      (let ((spare (plist-get familiar-ask--agent-spare :session))
+            (deadline (+ (float-time) 5)))
+        ;; Slow to start, it wrote its arguments over the other's.
+        (while (and (string-empty-p (test-ask-agent--file args)) (< (float-time) deadline))
+          (accept-process-output nil 0.02))
         (familiar-ask "what is this @fast" nil (with-current-buffer origin (familiar-ask--capture)))
         (test-ask-agent--wait)
         (with-current-buffer (test-ask-agent--conversation)
