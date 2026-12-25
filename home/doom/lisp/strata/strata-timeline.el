@@ -909,7 +909,9 @@ Those of the mouse are in strata-mouse.el.")
                                                                 (= (cdr chosen) (strata-turn-begin turn))))
                                             strata--turns))
                     (car strata--turns))))
-      (when turn (strata-timeline--to-turn turn (not at-top))))))
+      (when turn (strata-timeline--to-turn turn (not at-top))))
+    ;; At once: until then the head is that of the list.
+    (strata-timeline--set-head)))
 
 (defun strata-timeline--fill ()
   "Write the rows for what is not filtered out."
