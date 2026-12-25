@@ -9,6 +9,11 @@
 (require 'server)
 (load (expand-file-name "shims" (file-name-directory (or load-file-name buffer-file-name))) nil t)
 
+;; familiar's variables, bound here before familiar is loaded.
+(defvar familiar-models)
+(defvar familiar-history-directory)
+(defvar familiar-history-enabled)
+
 (defconst test-lisp-dir
   (expand-file-name "../lisp/" (file-name-directory (or load-file-name buffer-file-name))))
 
@@ -3086,7 +3091,7 @@ names the pages and the keys that work here."
       (should (string-match-p "Test has no scope"
                               (cadr (should-error (+analytics/scope) :type 'user-error))))
       (let ((line (substring-no-properties (+analytics--header))))
-        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  9 Test" line))
+        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  9 Test" line))
         (should (string-match-p "│  \\? all keys · r range · e export · a ask · Z zap · q close" line))
         (should-not (string-match-p "scope" line)))
       ;; The page's own key is in its own map.
@@ -5140,6 +5145,7 @@ right under it, keyword values at column 12."
 (ert-deftest themes/too-dim-text-gets-just-readable-same-hue ()
   "A foreground below 4.5:1 moves in lightness only, just far enough:
 lighter on a dark background, darker on a light one; readable ones stay."
+  (load (expand-file-name "+themes" test-lisp-dir) nil t)
   (require 'color)
   (let* ((dark (+themes-readable-color "#62686E" "#242730" 4.5))
          (light (+themes-readable-color "#ff8c00" "#ffffff" 4.5))
@@ -7595,6 +7601,136 @@ collecting the files `org-roam-db-update-file' is asked for."
           (should (string-search "Nothing the records can show" (buffer-string)))
           (should (string-search "2 dismissed" (buffer-string))))
       (delete-file +usage-analytics-suggestions-file))))
+
+;;;; +prose-analytics: how a text, or many, reads
+
+(defmacro test-prose-analytics--with (&rest body)
+  "Run BODY in a directory `dir' with every file of the page in it."
+  (declare (indent 0))
+  `(let* ((dir (file-name-as-directory (make-temp-file "test-prose" t)))
+          (process-environment (cons "GIT_CEILING_DIRECTORIES=/tmp" process-environment)))
+     (add-to-list 'load-path (expand-file-name "well-formed" test-lisp-dir))
+     (load (expand-file-name "+prose-analytics" test-lisp-dir) nil t)
+     (let ((+prose-index-file (expand-file-name "cache/index.eld" dir))
+           (+prose-analytics-history-file (expand-file-name "cache/history.eld" dir))
+           (+prose-analytics-dismissed-file (expand-file-name "cache/dismissed.eld" dir))
+           (+prose-tips-file (expand-file-name "cache/tips.eld" dir))
+           (+prose-analytics--index nil)
+           (+prose-analytics-vault (expand-file-name "vault" dir)))
+       (make-directory +prose-analytics-vault)
+       (unwind-protect (progn ,@body)
+         (delete-directory dir t)))))
+
+(defconst test-prose-analytics--long
+  (concat "This sentence was written by a person who, in order to make a point that could have been "
+          "made in a few words, went on and on about the thing that had been noticed by everybody "
+          "else in the room a long time before the person had even started to speak about it. ")
+  "A sentence that is too long, too hard and passive.")
+
+(ert-deftest prose-analytics/one-text-says-what-to-do-first ()
+  (test-prose-analytics--with
+    (let ((file (expand-file-name "a.org" dir)))
+      (with-temp-file file
+        (insert "#+title: A\n\n* Easy\n\nThe cat sat down. It was a warm day and the sun was out. "
+                "We ate.\n\n* Hard\n\n" test-prose-analytics--long test-prose-analytics--long "\n"))
+      (let ((source (find-file-noselect file)))
+        (unwind-protect
+            (with-temp-buffer
+              (+prose-analytics-mode)
+              (setq +prose-analytics--source source)
+              (+prose-analytics--render)
+              (let* ((text (buffer-substring-no-properties (point-min) (point-max)))
+                     (suggestions (plist-get +prose-analytics--data :suggestions))
+                     (impacts (mapcar (lambda (s) (plist-get s :impact)) suggestions)))
+                (dolist (part '("Figures" "Suggestions" "Sections compared" "Easy" "Hard"
+                                "the score goes from" "Readability" "Sentence lengths"))
+                  (should (string-search part text)))
+                (should (equal impacts (sort (copy-sequence impacts) #'>)))
+                ;; RET on a section goes to it in the text.
+                (goto-char (point-min))
+                (search-forward "Sections compared")
+                (search-forward "Hard")
+                (save-window-excursion
+                  (+analytics-suggest/open)
+                  (should (eq (window-buffer) source))
+                  (should (equal (with-current-buffer source (buffer-substring (point) (line-end-position)))
+                                 "* Hard")))
+                ;; x hides one for good, U brings it back.
+                (goto-char (point-min))
+                (+analytics-suggest/next)
+                (let ((title (plist-get (+analytics-suggest-at-point) :title)))
+                  (+analytics-suggest/dismiss)
+                  (should-not (string-search title (buffer-string)))
+                  (should (string-search "1 dismissed are not shown" (buffer-string)))
+                  (+analytics-suggest/undismiss)
+                  (should (string-search title (buffer-string))))
+                ;; The question's digest and the export hold them too.
+                (should (string-search (plist-get (car suggestions) :title) (+prose-analytics--digest)))
+                (load (expand-file-name "+analytics-export" test-lisp-dir) nil t)
+                (should (equal (mapcar #'car (+analytics-export-prose-tables))
+                               '("suggestions" "sections" "findings"))))
+              ;; One line a day, however often one looks.
+              (should (= (length (cdr (assoc file (+prose-analytics--history)))) 1))
+              ;; A section alone.
+              (setq +prose-analytics--scope 'section
+                    +prose-analytics--place (with-current-buffer source
+                                              (goto-char (point-min)) (search-forward "The cat") (point-marker)))
+              (+prose-analytics--render)
+              (should (string-search "a.org: Easy" (buffer-string)))
+              (should (< (length (plist-get +prose-analytics--data :words)) 25)))
+          (kill-buffer source))))))
+
+(ert-deftest prose-analytics/many-texts-are-checked-by-another-emacs ()
+  (test-prose-analytics--with
+    (let ((default-directory +prose-analytics-vault))
+      (write-region (concat "* A\n\n" test-prose-analytics--long test-prose-analytics--long "\n") nil "a.org")
+      (make-directory "copy")
+      (copy-file "a.org" "copy/a.org")
+      (write-region "The cat sat down.  It was warm.\n" nil "b.txt")
+      (write-region "#+title: Nothing else\n" nil "empty.org")
+      (write-region "(not prose)" nil "c.el"))
+    (with-temp-buffer
+      (+prose-analytics-mode)
+      (setq +prose-analytics--scope 'vault)
+      (+prose-analytics--show)
+      (should +prose-index-progress)
+      (should (string-search "Checking in the background" (+prose-analytics--status +prose-analytics--data)))
+      (let ((until (+ (float-time) 30)))
+        (while (and +prose-index-progress (< (float-time) until)) (accept-process-output nil 0.05)))
+      ;; Drawn again by itself; the copy counts once, the empty file not.
+      (let ((sum (plist-get +prose-analytics--data :sum)))
+        (should (= (length (plist-get +prose-analytics--data :files)) 4))
+        (should (= (plist-get sum :files) 2))
+        (should-not (plist-get +prose-analytics--data :stale))
+        (should (assq 'long-sentence (plist-get sum :rules))))
+      (dolist (part '("Every file is checked" "Texts that need work most" "a.org" "What comes up most"))
+        (should (string-search part (buffer-string))))
+      (should (= #o600 (file-modes +prose-index-file)))
+      ;; A changed file, and only that, is asked about again.
+      (write-region "Now it rains.\n" nil (expand-file-name "b.txt" +prose-analytics-vault))
+      (set-file-times (expand-file-name "b.txt" +prose-analytics-vault) (time-add nil 60))
+      (+prose-analytics-refresh)
+      (should (equal (mapcar #'file-name-nondirectory (plist-get +prose-analytics--data :stale)) '("b.txt"))))))
+
+(ert-deftest prose-analytics/the-tip-is-kept-and-not-given-twice ()
+  (test-prose-analytics--with
+    (let (prompt (familiar-models '((smart . test-model))))
+      (add-to-list 'load-path (expand-file-name "familiar" test-lisp-dir))
+      (skip-unless (require 'familiar nil t))
+      (cl-letf (((symbol-function 'familiar-request)
+                 (lambda (p &rest args) (setq prompt p) (funcall (plist-get args :callback) " Write shorter. " nil))))
+        (with-temp-buffer
+          (text-mode)
+          (insert test-prose-analytics--long)
+          (+prose/tip)
+          (should (string-search "<text>" prompt))
+          (should (equal (mapcar #'cdr (+prose--tips)) '("Write shorter.")))
+          (+prose/tip)
+          (should (string-search "Not again what these said:\n- Write shorter." prompt)))
+        (with-temp-buffer
+          (text-mode)
+          (insert "Too short.")
+          (should-error (+prose/tip) :type 'user-error))))))
 
 ;;;; +perf-analytics: how Emacs itself is doing
 

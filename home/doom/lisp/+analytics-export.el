@@ -57,6 +57,7 @@
 (declare-function +claude-md--all-suggestions "+claude-md" ())
 (declare-function +perf-analytics-data "+perf-analytics" ())
 (declare-function +perf-analytics-suggestions "+perf-analytics" (data))
+(defvar +prose-analytics--data)
 (declare-function +claude-md--age "+claude-md" (birth now))
 (declare-function +claude-md--day "+claude-md" (iso))
 
@@ -178,6 +179,37 @@ buffers, the timers, and the notes taken while watching."
                           (cons (format-time-string "%F %T" (car note))
                                 (append (seq-subseq note 1 7) (list (format "%.2f" (nth 7 note))))))
                         (reverse (plist-get data :notes)))))))
+
+(defun +analytics-export-prose-tables ()
+  "The prose page's data: suggestions, then the findings and sections of one
+text, or the files and rules of many."
+  (let* ((data (or +prose-analytics--data (user-error "The figures are not there yet")))
+         (suggestions (list "suggestions" '("worth" "suggestion" "evidence")
+                            (mapcar (lambda (s) (list (plist-get s :impact) (plist-get s :title)
+                                                      (string-join (plist-get s :why) " ")))
+                                    (plist-get data :suggestions)))))
+    (if (plist-get data :root)
+        (list suggestions
+              (list "files" '("file" "changed" "words" "sentences" "score" "reading_ease" "language")
+                    (mapcar (lambda (r)
+                              (list (plist-get r :file) (format-time-string "%F" (plist-get r :mtime))
+                                    (plist-get r :words) (plist-get r :sentences) (plist-get r :score)
+                                    (plist-get r :ease) (plist-get r :lang)))
+                            (plist-get data :records)))
+              (list "rules" '("rule" "count" "level" "files")
+                    (mapcar (lambda (r) (mapcar (lambda (v) (if (symbolp v) (format "%s" v) v)) (seq-take r 4)))
+                            (plist-get (plist-get data :sum) :rules))))
+      (list suggestions
+            (list "sections" '("section" "words" "score" "reading_ease" "findings")
+                  (mapcar (lambda (s) (list (plist-get s :title) (plist-get s :words) (plist-get s :score)
+                                            (round (plist-get s :ease)) (plist-get s :findings)))
+                          (plist-get data :sections)))
+            (list "findings" '("line" "rule" "level" "message" "text")
+                  (with-current-buffer (plist-get data :buf)
+                    (mapcar (lambda (f) (list (line-number-at-pos (nth 0 f) t) (format "%s" (nth 2 f))
+                                              (format "%s" (nth 3 f)) (nth 4 f)
+                                              (string-clean-whitespace (or (nth 6 f) ""))))
+                            (plist-get data :findings))))))))
 
 (defun +analytics-export-claude-md-tables ()
   "The CLAUDE.md page's data: the marks, the suggestions, every rule."

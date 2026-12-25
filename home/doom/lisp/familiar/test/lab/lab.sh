@@ -87,6 +87,10 @@ EOF
                +perf-freeze-dir \"$LAB/state/freezes/\"
                +perf-freeze-threshold most-positive-fixnum
                +perf-analytics-dismissed-file \"$LAB/state/perf-suggestions.eld\"))
+       (setq +prose-index-file "$LAB/state/prose-index.eld"
+             +prose-analytics-history-file "$LAB/state/prose-history.eld"
+             +prose-analytics-dismissed-file "$LAB/state/prose-suggestions.eld"
+             +prose-tips-file "$LAB/state/prose-tips.eld")
        (savehist-mode -1) (recentf-mode -1)
        ;; No ghost-text suggestions: each would be a paid request to the API.
        (remove-hook 'prog-mode-hook 'minuet-auto-suggestion-mode)

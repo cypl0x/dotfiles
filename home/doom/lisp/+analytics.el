@@ -4,7 +4,7 @@
 ;;
 ;; The analytics pages (how Emacs is used, mobile data, prompts, familiar's
 ;; requests, a CLAUDE.md) grew one by one, each with keys of its own.  Here
-;; they become one thing with six pages:
+;; they become one thing with seven pages:
 ;;
 ;;   - The same key means the same on every page:
 ;;
@@ -12,7 +12,7 @@
 ;;       s    scope (which data)          f    another file
 ;;       e    export                      a    ask an agent about the figures
 ;;       g r  refresh (g without evil)    q    close
-;;       1-6  the other pages             ?    every key of this page
+;;       1-7  the other pages             ?    every key of this page
 ;;
 ;;     A page that has no range says so; it does not do something else.
 ;;     What only one page can do has a capital or a key of its own there
@@ -26,9 +26,10 @@
 ;;
 ;;   - A page has one name, +THING/analytics, as a menu is +THING/menu:
 ;;     +usage/analytics, +datapass/analytics, +prompt/analytics,
-;;     +familiar/analytics, +claude-md/analytics.  M-x analytics lists them
+;;     +familiar/analytics, +claude-md/analytics, +perf/analytics,
+;;     +prose/analytics.  M-x analytics lists them
 ;;     all, M-x usage analytics finds one.  By whichever way a page is
-;;     opened (its name, a key 1-6, the menu, M-x +analytics/go), it
+;;     opened (its name, a key 1-7, the menu, M-x +analytics/go), it
 ;;     behaves the same: in this window when you are on a page, and
 ;;     remembered as the page `+analytics' opens next.  +analytics/ is for
 ;;     what belongs to all pages: the verbs (+analytics/range, …),
@@ -115,7 +116,20 @@
             ("n" "Next suggestion" +perf-analytics/next-suggestion)
             ("p" "Previous suggestion" +perf-analytics/previous-suggestion)
             ("L" "Typing lags: measure 30 s, an agent looks" +perf-analytics/measure-lag)
-            ("P" "Emacs is slow: profile 30 s, an agent looks" +perf-analytics/profile))))
+            ("P" "Emacs is slow: profile 30 s, an agent looks" +perf-analytics/profile)))
+    (prose
+     :key "7" :name "Prose" :what "how a text, or everything you wrote, reads"
+     :command +prose/analytics :mode +prose-analytics-mode
+     :act +analytics-suggest/open :range +prose-analytics-range :scope +prose-analytics-scope
+     :file +prose-analytics-file :refresh +prose-analytics-refresh :ask +prose-analytics-ask
+     :tables +analytics-export-prose-tables
+     :more (("x" "Dismiss the suggestion" +analytics-suggest/dismiss "dismiss")
+            ("U" "Bring back the dismissed" +analytics-suggest/undismiss)
+            ("n" "Next suggestion" +analytics-suggest/next)
+            ("p" "Previous suggestion" +analytics-suggest/previous)
+            ("T" "One tip for your writing, from a model" +prose/tip "tip")
+            ("c" "Check the files that changed" +prose-analytics-check)
+            ("K" "Stop that check" +prose-index-stop))))
   "The analytics pages: (ID . PLIST).
 :key, :name, :what, :command (opens the page), :mode (its major mode), a
 command for each verb of `+analytics-verbs' the page has, :tables (a
@@ -214,7 +228,7 @@ See `+analytics--open-page-a'." (car page)))
 
 ;;;###autoload
 (defun +analytics ()
-  "Open analytics: the page you were on last (1-6 there go to the others)."
+  "Open analytics: the page you were on last (1-7 there go to the others)."
   (interactive)
   (+analytics/go +analytics-last))
 

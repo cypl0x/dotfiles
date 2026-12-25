@@ -721,8 +721,15 @@ text: no quotes, no explanation.")
 (define-derived-mode +prose-improve-mode special-mode "Improve"
   "A rewrite proposal: C-c C-c applies it, g asks again, q keeps yours.")
 
+;; The text, the project, the vault or everything, with what to do about it.
+(when (bound-and-true-p doom-user-dir)
+  (dolist (command '(+prose/analytics +prose/tip))
+    (autoload command (expand-file-name "lisp/+prose-analytics" doom-user-dir) nil t)))
+
 (map! :leader
       (:prefix ("P" . "prose")
+       :desc "Analytics"         "a" #'+prose/analytics
+       :desc "One tip for this text" "t" #'+prose/tip
        :desc "Writing mode"      "w" #'+prose/writing-mode
        :desc "Reading mode (no marks)" "r" #'+prose/reading-mode
        :desc "Text stats"        "s" #'+prose/text-stats
