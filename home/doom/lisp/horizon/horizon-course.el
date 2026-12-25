@@ -261,6 +261,66 @@
       (setq id (format "%s-%d" base (cl-incf n))))
     id))
 
+;;;; Giving a course away, taking one in
+
+(defun horizon--lisp-in (data)
+  "The pieces of Emacs Lisp in DATA, the data of steps, each as text."
+  (let (found)
+    (cl-labels ((walk (thing)
+                  (when (consp thing)
+                    (cond ((eq (car thing) :lisp) (push (format "%S" (car-safe (cdr thing))) found))
+                          ((and (eq (car thing) 'lisp) (stringp (car-safe (cdr thing))))
+                           (push (cadr thing) found)))
+                    (while (consp thing)
+                      (walk (car thing))
+                      (setq thing (cdr thing))))))
+      (walk data))
+    (nreverse found)))
+
+(defun horizon-course-lisp (course)
+  "The Emacs Lisp COURSE brings along: a list of (LESSON-TITLE . TEXTS)."
+  (cl-loop for lesson in (horizon-course-lessons course)
+           for own = (plist-get lesson :lisp)
+           for texts = (append (and own (not (string-blank-p own)) (list own))
+                               (horizon--lisp-in (plist-get lesson :steps))
+                               (horizon--lisp-in (plist-get lesson :kept)))
+           when texts collect (cons (plist-get lesson :title) texts)))
+
+(defun horizon-course-export (course file &optional material)
+  "Write COURSE to FILE for someone else; FILE.
+What is the learner's own stays here: what they said about themselves,
+their wishes, what they asked and kept.  The material the course was
+built on goes along only when MATERIAL is non-nil."
+  (let* ((copy (copy-tree course))
+         (coding-system-for-write 'utf-8-unix))
+    (dolist (key (append '(:profile :asked :wishes :file) (unless material '(:material))))
+      (setq copy (plist-put copy key nil)))
+    (dolist (lesson (horizon-course-lessons copy))
+      (dolist (key '(:kept :wishes))
+        (when (plist-member lesson key) (plist-put lesson key nil))))
+    (with-temp-file file (insert (horizon-course-text copy)))
+    file))
+
+(defun horizon-course-import (file &optional without-lisp)
+  "Take the course in FILE in among the learner's own; the course.
+It gets a name none of theirs has, and begins without any progress.
+With WITHOUT-LISP the lessons that bring Emacs Lisp come empty, to be
+composed anew here."
+  (let ((course (with-temp-buffer
+                  (insert-file-contents file)
+                  (horizon-course-parse (buffer-string)))))
+    (unless (horizon-course-lessons course) (user-error "There is no course in %s" file))
+    (when without-lisp
+      (let ((bringing (mapcar #'car (horizon-course-lisp course))))
+        (dolist (lesson (horizon-course-lessons course))
+          (when (member (plist-get lesson :title) bringing)
+            (dolist (key '(:steps :lisp :kept :scheme))
+              (when (plist-member lesson key) (plist-put lesson key nil)))))))
+    (setq course (plist-put course :id (horizon-course-fresh-id (or (plist-get course :id)
+                                                                    (plist-get course :title)))))
+    (horizon-course-write course)
+    (horizon-course (plist-get course :id))))
+
 ;;;; What is wrong with a course
 
 (defun horizon-lesson-prepare (lesson)

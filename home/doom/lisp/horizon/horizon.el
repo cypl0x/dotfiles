@@ -70,7 +70,9 @@
              `((:type button :props (:label ,(format "%s: %s" (if (> done 0) "Go on" "Start") (plist-get next :title))
                                      :tone good :action (emit lesson ,id ,(plist-get next :id))))))
          (:type button :props (:label "Open the file" :action (emit file ,id)
-                               :info "The course is an Org file you can read and change"))))
+                               :info "The course is an Org file you can read and change"))
+         (:type button :props (:label "Give away" :action (emit export ,id)
+                               :info "Write the course to a file for someone else: the lessons, without your answers, questions and progress"))))
        (:type fold :id ,(concat "lessons-" id) :props (:label "All lessons")
         :children
         ,(cl-loop for unit in (plist-get course :units)
@@ -111,6 +113,8 @@
            `((:type callout
               :props (:tone tip :title "No course yet"
                       :text "Press *n* and say what you want to learn: a topic, a skill, a question. Horizon asks what it needs to know, finds out where you stand, and composes a course for you."))))
+       (:type button :props (:label "Take in a course from a file" :tone plain :action (emit import)
+                             :info "A course someone gave you; it begins without progress"))
        ,@(when todo
            `((:type heading :props (:level 2 :text "Wanted to learn"))
              ,@(mapcar (lambda (topic)
@@ -128,6 +132,9 @@
     ('review (horizon-session-review))
     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
     ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))
+    ('export (let ((course (horizon-course (car arguments))))
+               (horizon-export-course course (horizon--read-export-file course))))
+    ('import (call-interactively #'horizon-import-course))
     ('map (require 'horizon-views) (horizon-map))
     ('timeline (require 'horizon-views) (horizon-timeline))
     ('analytics (require 'horizon-views) (horizon-analytics))
@@ -412,6 +419,82 @@ package as they are in this Emacs."
       (setq-local horizon--home-shown nil horizon--intake intake))))
 
 ;;;###autoload
+(defun horizon--read-course (prompt)
+  "Ask with PROMPT for one of the learner's courses."
+  (let ((titles (mapcar (lambda (course) (cons (plist-get course :title) course)) (horizon-courses))))
+    (unless titles (user-error "There is no course yet"))
+    (cdr (assoc (completing-read prompt titles nil t) titles))))
+
+(defun horizon--read-export-file (course)
+  ;; A directory is an answer too: the file is then named after the course.
+  (read-file-name (format "Write the course to (a directory, or a file; %s.org): " (plist-get course :id))
+                  nil (concat (plist-get course :id) ".org")))
+
+(defun horizon-export-course (course file)
+  "Write COURSE to FILE for someone else.
+The lessons go, as composed; what you said about yourself, your wishes,
+what you asked, and your progress stay here."
+  (interactive (let ((course (horizon--read-course "Course to give away: ")))
+                 (list course (horizon--read-export-file course))))
+  (when (file-directory-p file)
+    (setq file (expand-file-name (concat (plist-get course :id) ".org") file)))
+  (let* ((material (plist-get course :material))
+         (with (and material
+                    (y-or-n-p (format "The course was built on material of yours (%d characters).  Give that away too? "
+                                      (length (format "%s" material)))))))
+    (horizon-course-export course file with)
+    (message "Written to %s: the lessons, without your answers, questions and progress%s"
+             (abbreviate-file-name file)
+             (cond ((not material) "") (with ", with the material") (t ", without the material")))))
+
+(defun horizon--show-lisp (bringing)
+  "Show the Emacs Lisp of a course: BRINGING is what `horizon-course-lisp' gave."
+  (with-current-buffer (get-buffer-create "*horizon-import*")
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (dolist (entry bringing)
+        (insert (format ";;;; Lesson: %s\n\n" (car entry)))
+        (dolist (text (cdr entry)) (insert text "\n\n")))
+      (emacs-lisp-mode)
+      (setq buffer-read-only t)
+      (goto-char (point-min)))
+    (display-buffer (current-buffer))))
+
+(defun horizon-import-course (file &optional lisp)
+  "Take the course in FILE in among your own; it begins without progress.
+A course may bring Emacs Lisp, which runs in this Emacs when such a
+lesson opens: then you are asked, and can look at it first.  LISP
+answers that beforehand: `with' or `without'."
+  (interactive "fCourse file: ")
+  (let* ((bringing (horizon-course-lisp
+                    (with-temp-buffer (insert-file-contents file) (horizon-course-parse (buffer-string)))))
+         (choice (cond ((null bringing) 'with) (lisp)))
+         (pieces (apply #'+ (mapcar (lambda (entry) (length (cdr entry))) bringing))))
+    (while (not choice)
+      (pcase (car (read-multiple-choice
+                   (format "This course brings Emacs Lisp (%s in %s), which would run in this Emacs.  Take it in?"
+                           (if (= pieces 1) "one piece" (format "%d pieces" pieces))
+                           (if (cdr bringing) (format "%d lessons" (length bringing)) "one lesson"))
+                   '((?y "with it" "The lessons as they were made.")
+                     (?l "look first" "Show all the Emacs Lisp it brings, then ask again.")
+                     (?w "without" "Those lessons come empty and are composed anew here.")
+                     (?q "not at all" "Leave the file alone."))))
+        (?y (setq choice 'with))
+        (?w (setq choice 'without))
+        (?l (horizon--show-lisp bringing))
+        (_ (user-error "Nothing was taken in"))))
+    (let ((course (horizon-course-import file (eq choice 'without))))
+      ;; What was shown to look at goes, with the window made for it.
+      (when (get-buffer "*horizon-import*") (quit-windows-on "*horizon-import*" t))
+      (when (called-interactively-p 'any) (horizon))
+      (message "Taken in: %s%s" (plist-get course :title)
+               (if (and bringing (eq choice 'without))
+                   (if (cdr bringing)
+                       (format "; %d lessons are composed anew when you open them" (length bringing))
+                     "; one lesson is composed anew when you open it")
+                 ""))
+      course)))
+
 (defun horizon-review ()
   "Repeat what is due."
   (interactive)

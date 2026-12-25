@@ -156,7 +156,9 @@ working in this kind of buffer, with the keys as they are bound here."
        :desc "Parts lessons are made of"      "p" #'horizon-gallery
        :desc "Settings"                       "," #'horizon-settings
        :desc "The questions for a new course" "q" #'horizon-resume-intake
-       :desc "Learn later"                    "w" #'horizon-want))
+       :desc "Learn later"                    "w" #'horizon-want
+       :desc "Give a course away (file)"      "e" #'horizon-export-course
+       :desc "Take in a course (file)"        "i" #'horizon-import-course))
 
 (provide '+horizon)
 ;;; +horizon.el ends here

@@ -78,6 +78,45 @@
         (should (re-search-forward "^\\*\\*\\* Step 1$" nil t)))
       (should (equal (list read) (horizon-courses))))))
 
+(ert-deftest horizon/course-given-away-and-taken-in ()
+  (horizon-test--with-state
+    (let* ((course (horizon-test--course))
+           (out (expand-file-name "given.org" root)))
+      (setq course (plist-put course :profile '(:knows "nothing of it")))
+      (setq course (plist-put course :material "Notes of mine."))
+      (let ((lesson (car (horizon-course-lessons course))))
+        (plist-put lesson :steps
+                   (append (plist-get lesson :steps)
+                           (list '(:type text :props (:text (:lisp (concat "a" "b")))))))
+        (setcdr (last lesson) (list :kept (list '(:question "What I asked")))))
+      (horizon-course-write course)
+      (setq course (horizon-course "garden"))
+      (should (equal (mapcar #'car (horizon-course-lisp course))
+                     (list (plist-get (car (horizon-course-lessons course)) :title))))
+      ;; Given away: the lessons, nothing about the learner, no material.
+      (horizon-course-export course out)
+      (let ((text (with-temp-buffer (insert-file-contents out) (buffer-string))))
+        (should (string-match-p "Step 1" text))
+        (should-not (string-match-p "nothing of it\\|Notes of mine\\|What I asked" text)))
+      ;; Their own course is as it was.
+      (should (plist-get (horizon-course "garden") :profile))
+      ;; Taken in: another name, no progress; asked once about the Emacs Lisp.
+      (let* ((asked 0)
+             (taken (cl-letf (((symbol-function 'read-multiple-choice)
+                               (lambda (&rest _) (cl-incf asked) '(?w "without"))))
+                      (horizon-import-course out))))
+        (should (= asked 1))
+        (should (equal (plist-get taken :id) "garden-2"))
+        (should (= 2 (length (horizon-courses))))
+        ;; Without: the lesson that brought it is empty, to be composed anew.
+        (should (horizon-lesson-ready-p (car (horizon-course-lessons course))))
+        (should-not (horizon-lesson-ready-p (car (horizon-course-lessons taken))))
+        (should-not (horizon-course-lisp taken)))
+      (let ((taken (horizon-import-course out 'with)))
+        (should (equal (plist-get taken :id) "garden-3"))
+        (should (horizon-course-lisp taken)))
+      (should-error (horizon-import-course (expand-file-name "state/" root))))))
+
 (ert-deftest horizon/lesson-problems-and-shape ()
   (let* ((course (horizon-test--course))
          (good (horizon-course-lesson course "light"))
