@@ -41,6 +41,8 @@
                 (list :id "water" :title "Water" :objective "Decide when to water."
                       :concepts '("water") :steps nil))))))
 
+(defvar horizon--questions)
+
 (defmacro horizon-test--with-state (&rest body)
   "Run BODY with the learner's state and courses in a fresh directory."
   (declare (indent 0))
@@ -49,6 +51,7 @@
           (horizon-directory (expand-file-name "courses/" root))
           (horizon-tutor-directory (expand-file-name "tutors/" root))
           (horizon--state nil)
+          (horizon--questions nil)
           (horizon--course-cache (make-hash-table :test #'equal))
           (horizon-home-function #'ignore))
      (unwind-protect (progn ,@body)

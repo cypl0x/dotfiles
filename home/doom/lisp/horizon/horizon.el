@@ -81,6 +81,10 @@
                                (mapcar (lambda (lesson) (horizon--lesson-node course lesson))
                                        (plist-get unit :lessons)))))))))
 
+(defvar horizon--questions nil
+  "The questions of the course asked for last, until it is planned.
+A plist :request :topic :questions :material.")
+
 (defun horizon--home-tree ()
   (let* ((courses (horizon-courses))
          (due (length (horizon-memories-due)))
@@ -125,6 +129,14 @@
          (:type button :props (:label "Parts" :action (emit gallery)
                                :info "Every part lessons are composed from, to try out"))
          (:type button :props (:label "Settings" :action (emit settings)))))
+       ,@(when horizon--questions
+           `((:type callout
+              :props (:tone note :title "Questions are waiting"
+                      :text ,(format "For the course you asked for: %s" (plist-get horizon--questions :topic))))
+             (:type row :children
+              ((:type button :props (:label "Answer them" :tone good :action (emit questions)))
+               (:type button :props (:label "Drop them" :tone plain :action (emit drop-questions)
+                                     :info "No course is made from them"))))))
        ,@(if courses (mapcar #'horizon--course-node courses)
            `((:type callout
               :props (:tone tip :title "No course yet"
@@ -150,6 +162,8 @@
 (defun horizon--home-emit (name &rest arguments)
   (pcase name
     ('new (horizon-new-course (car arguments)))
+    ('questions (horizon-resume-intake))
+    ('drop-questions (setq horizon--questions nil) (horizon))
     ('review (horizon-session-review))
     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
     ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))
@@ -183,6 +197,13 @@
   (evil-set-initial-state 'horizon-home-mode 'normal)
   (evil-make-overriding-map horizon-home-mode-map 'normal))
 
+(defvar horizon--in-place nil
+  "Non-nil while a view is drawn into the home buffer without going there.
+For what arrives from the model while the learner is somewhere else.")
+
+(defvar-local horizon--waiting nil
+  "What the home buffer waits for while it shows \"One moment\"; else nil.")
+
 (defun horizon--show (tree &optional host keep)
   "Show TREE in the home buffer with HOST.
 It is shown from its top, unless KEEP says that it is the view that was
@@ -192,8 +213,9 @@ there, drawn again."
       (unless (derived-mode-p 'horizon-home-mode) (horizon-home-mode))
       (setq horizon-ui-host
             (or host (list :emit #'horizon--home-emit :bar #'horizon--home-bar
-                           :menu #'horizon-ask-menu)))
-      (pop-to-buffer-same-window buffer)
+                           :menu #'horizon-ask-menu))
+            horizon--waiting nil)
+      (unless horizon--in-place (pop-to-buffer-same-window buffer))
       (horizon-ui-set-tree tree))
     (unless keep (horizon--to-top))
     buffer))
@@ -267,6 +289,31 @@ What was never chosen there stays as the options say."
     ((:type heading :props (:text ,title))
      (:type callout :props (:tone note :title "One moment" :text ,words)))))
 
+(defun horizon--wait (title words)
+  "Show that TITLE is being made, with WORDS; return what stands for the wait.
+`horizon--arrived' takes that when the thing is there."
+  (let ((token (list title)))
+    (horizon--show (horizon--waiting-tree title words))
+    (with-current-buffer horizon-home-buffer
+      (setq-local horizon--home-shown nil horizon--waiting token))
+    token))
+
+(defun horizon--arrived (token)
+  "Where the learner is now that what TOKEN waited for is there.
+`here': they look at the wait, go on in their window.  `behind': the wait
+is still in the home buffer but they are elsewhere; draw there without
+taking them along.  nil: the home buffer shows something else by now."
+  (let ((buffer (get-buffer horizon-home-buffer)))
+    (cond ((not (and buffer (eq token (buffer-local-value 'horizon--waiting buffer)))) nil)
+          ((eq (window-buffer) buffer) 'here)
+          (t 'behind))))
+
+(defun horizon--back-home (how)
+  "Put the home view where a wait was; HOW is what `horizon--arrived' said.
+A wait never stays behind as if something were still being made."
+  (if how (let ((horizon--in-place (eq how 'behind))) (horizon))
+    (horizon--refresh-home)))
+
 (defun horizon-open-lesson (course id)
   "Work through the lesson ID of COURSE; it is composed first if it has to be."
   (let ((lesson (horizon-course-lesson course id)))
@@ -278,17 +325,20 @@ What was never chosen there stays as the options say."
           ((horizon-lesson-ready-p lesson)
            (horizon-lesson-prepare lesson)
            (horizon-session-start course lesson))
-          (t (horizon--show (horizon--waiting-tree
-                             (plist-get lesson :title)
-                             "This lesson is being composed for you. That takes a minute or two; it opens by itself."))
-             (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
-             (horizon-author-lesson
-              course lesson
-              (lambda (now why)
-                (cond ((null now) (horizon) (message "Horizon: the lesson could not be composed: %s" why))
-                      ((eq (window-buffer) (get-buffer horizon-home-buffer))
-                       (horizon-open-lesson now id))
-                      (t (message "Horizon: \"%s\" is ready" (plist-get lesson :title))))))))))
+          (t (let ((token (horizon--wait
+                           (plist-get lesson :title)
+                           "This lesson is being composed for you. That takes a minute or two; it opens by itself.")))
+               (horizon-author-lesson
+                course lesson
+                (lambda (now why)
+                  (let ((how (horizon--arrived token)))
+                    (cond ((null now) (horizon--back-home how)
+                           (message "Horizon: the lesson could not be composed: %s" why))
+                          ((eq how 'here) (horizon-open-lesson now id))
+                          ;; Elsewhere by now: the lesson does not open under
+                          ;; their hands, the home view says that it is ready.
+                          (t (horizon--back-home how)
+                             (message "Horizon: \"%s\" is ready" (plist-get lesson :title))))))))))))
 
 (defun horizon-lesson-anew (course lesson wish)
   "Have LESSON of COURSE composed anew, following WISH, and open it.
@@ -311,7 +361,7 @@ What was remembered of its exercises goes: they are no longer there."
 
 ;;;; A new course
 
-(defvar-local horizon--intake nil "The intake shown in this buffer: a plist :request :topic :questions.")
+
 
 (defun horizon--intake-tree (intake)
   (let ((questions (plist-get intake :questions)))
@@ -366,7 +416,7 @@ Whoever writes a question tends to write the right option first."
 
 (defun horizon--intake-answers ()
   "What the learner answered in the intake shown: an alist for the author."
-  (cl-loop for question in (plist-get horizon--intake :questions)
+  (cl-loop for question in (plist-get horizon--questions :questions)
            collect
            (let* ((id (plist-get question :id)) (held (horizon-ui-held id))
                   (options (plist-get question :options))
@@ -380,24 +430,28 @@ Whoever writes a question tends to write the right option first."
 
 (defun horizon--make-course ()
   "Plan the course from the intake shown, then compose its lessons."
-  (let* ((intake horizon--intake)
+  (let* ((intake horizon--questions)
          (request (plist-get intake :request))
          (answers (horizon-author-answers-text (plist-get intake :questions) (horizon--intake-answers)))
          (scope (car (nth (or (horizon-ui-held "horizon-scope") 1) horizon-scopes)))
-         (wishes (horizon-ui-held "horizon-wishes")))
+         (wishes (horizon-ui-held "horizon-wishes"))
+         token)
     (puthash (plist-get intake :topic) answers (plist-get (horizon-state) :profile))
     (horizon-save)
-    (horizon--show (horizon--waiting-tree (plist-get intake :topic)
-                                          "Your course is being planned. The first lesson follows right after; the rest are composed while you learn."))
-    (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
+    (setq token (horizon--wait (plist-get intake :topic)
+                               "Your course is being planned. The first lesson follows right after; the rest are composed while you learn."))
     (horizon-author-outline
      request answers scope wishes
      (lambda (course why)
-       (if (null course)
-           (progn (horizon) (message "Horizon: the course could not be planned: %s" why))
-         (setq horizon--busy (cons (cons (plist-get course :id) "Composing the lessons…") horizon--busy))
-         (when (eq (window-buffer) (get-buffer horizon-home-buffer)) (horizon))
-         (horizon-author-rest course)))
+       (let ((how (horizon--arrived token)))
+         (if (null course)
+             ;; The questions stay, to be sent again from the home view.
+             (progn (horizon--back-home how)
+                    (message "Horizon: the course could not be planned: %s" why))
+           (setq horizon--questions nil
+                 horizon--busy (cons (cons (plist-get course :id) "Composing the lessons…") horizon--busy))
+           (horizon--back-home how)
+           (horizon-author-rest course))))
      (plist-get intake :material))))
 
 ;;;###autoload
@@ -412,39 +466,35 @@ package as they are in this Emacs."
                            (plist-get (horizon-state) :profile))
                   (string-join (seq-take lines 3) "\n\n"))))
     (when (string-blank-p request) (user-error "Nothing to learn"))
-    (horizon--show (horizon--waiting-tree request "Thinking about what to ask you…"))
-    (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil))
-    (horizon-author-intake
-     request known
-     (lambda (intake why)
-       (if (null intake)
-           (progn (horizon) (message "Horizon: no questions came back: %s" why))
-         (let ((intake (horizon--mix-probes
-                        (plist-put (plist-put intake :request request) :material material))))
-           (with-current-buffer (get-buffer-create horizon-home-buffer)
-             (let ((shown (eq (window-buffer) (current-buffer))))
-               (save-selected-window
-                 (unless shown (message "Horizon: the questions for \"%s\" are ready (M-x horizon-resume-intake)" request))
-                 (when shown
-                   (horizon--show (horizon--intake-tree intake)
-                                  (list :emit (lambda (name &rest _)
-                                                (when (eq name 'make) (horizon--make-course)))
-                                        :bar (lambda () (list (list "q" "leave" #'horizon)))))
-                   (setq-local horizon--home-shown nil)))
-               (setq-local horizon--intake intake))))))
-     material)))
+    (let ((token (horizon--wait request "Thinking about what to ask you…")))
+      (horizon-author-intake
+       request known
+       (lambda (intake why)
+         (let ((how (horizon--arrived token)))
+           (if (null intake)
+               (progn (horizon--back-home how)
+                      (message "Horizon: no questions came back: %s" why))
+             (setq horizon--questions
+                   (horizon--mix-probes
+                    (plist-put (plist-put intake :request request) :material material)))
+             ;; The questions are drawn where the wait was, also when the
+             ;; learner is in another window or buffer by now: coming back,
+             ;; they find the questions, not a wait that nothing ends.
+             (if how (let ((horizon--in-place (eq how 'behind))) (horizon-resume-intake))
+               (horizon--refresh-home))
+             (unless (eq how 'here)
+               (message "Horizon: the questions for \"%s\" are ready%s" request
+                        (if how "" " (on the home view)"))))))
+       material))))
 
 (defun horizon-resume-intake ()
   "Show the questions of the course that was last asked for."
   (interactive)
-  (let ((intake (and (get-buffer horizon-home-buffer)
-                     (buffer-local-value 'horizon--intake (get-buffer horizon-home-buffer)))))
-    (unless intake (user-error "No questions are waiting"))
-    (horizon--show (horizon--intake-tree intake)
-                   (list :emit (lambda (name &rest _) (when (eq name 'make) (horizon--make-course)))
-                         :bar (lambda () (list (list "q" "leave" #'horizon)))))
-    (with-current-buffer horizon-home-buffer
-      (setq-local horizon--home-shown nil horizon--intake intake))))
+  (unless horizon--questions (user-error "No questions are waiting"))
+  (horizon--show (horizon--intake-tree horizon--questions)
+                 (list :emit (lambda (name &rest _) (when (eq name 'make) (horizon--make-course)))
+                       :bar (lambda () (list (list "q" "leave" #'horizon)))))
+  (with-current-buffer horizon-home-buffer (setq-local horizon--home-shown nil)))
 
 (defun horizon--read-course (prompt)
   "Ask with PROMPT for one of the learner's courses."

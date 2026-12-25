@@ -302,7 +302,7 @@
           (progn
             (horizon--show (horizon--intake-tree intake))
             (with-current-buffer horizon-home-buffer
-              (setq-local horizon--intake intake)
+              (setq horizon--questions intake)
               ;; Untouched: no aim was given, and no probe was answered.
               (should-not (cdr (assoc "aim" (horizon--intake-answers))))
               (should-not (cdr (assoc "p1" (horizon--intake-answers))))
@@ -335,6 +335,49 @@
               (should (equal (plist-get course :material) "The bed by the wall is 120 cm wide."))
               (should (cl-every (lambda (request) (string-match-p "120 cm wide" (car request))) sent))
               (should (= 3 (length sent)))))
+        (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
+
+(ert-deftest horizon/what-arrives-is-drawn-where-the-wait-was ()
+  ;; The questions came while the learner was in another buffer: the home
+  ;; buffer kept saying "One moment" although nothing was running any more.
+  (horizon-test--with-state
+    (let* ((answer nil)
+           (horizon-author-function (lambda (_prompt _system callback) (setq answer callback)))
+           (questions "{\"topic\": \"Beds\", \"questions\": [{\"id\": \"aim\", \"kind\": \"ask\", \"question\": \"What for?\", \"options\": [\"Herbs\", \"Roots\"]}]}")
+           (elsewhere (generate-new-buffer " *elsewhere*")))
+      (unwind-protect
+          (progn
+            ;; Elsewhere when they arrive: drawn behind, nobody is taken along.
+            (horizon-new-course "beds")
+            (should (string-match-p "One moment" (horizon-views-test--text)))
+            (switch-to-buffer elsewhere)
+            (funcall answer questions nil)
+            (should (eq (window-buffer) elsewhere))
+            (should-not (string-match-p "One moment" (horizon-views-test--text)))
+            (should (string-match-p "What for\\?" (horizon-views-test--text)))
+            ;; Looking at it: drawn there, as before.
+            (setq horizon--questions nil)
+            (horizon-new-course "beds")
+            (funcall answer questions nil)
+            (should (eq (window-buffer) (get-buffer horizon-home-buffer)))
+            (should (string-match-p "What for\\?" (horizon-views-test--text)))
+            ;; Gone on to another view: that one stays, the home view tells.
+            (setq horizon--questions nil)
+            (horizon-new-course "beds")
+            (let ((horizon-home-function #'horizon)) (horizon))
+            (funcall answer questions nil)
+            (should-not (string-match-p "What for\\?" (horizon-views-test--text)))
+            (should (string-match-p "Questions are waiting" (horizon-views-test--text)))
+            (with-current-buffer horizon-home-buffer (horizon--home-emit 'questions))
+            (should (string-match-p "What for\\?" (horizon-views-test--text)))
+            ;; Nothing came back while elsewhere: no wait is left behind.
+            (setq horizon--questions nil)
+            (horizon-new-course "beds")
+            (switch-to-buffer elsewhere)
+            (funcall answer nil "no line")
+            (should (eq (window-buffer) elsewhere))
+            (should-not (string-match-p "One moment" (horizon-views-test--text))))
+        (kill-buffer elsewhere)
         (when (get-buffer horizon-home-buffer) (kill-buffer horizon-home-buffer))))))
 
 (ert-deftest horizon/lesson-composed-anew-on-a-wish ()
