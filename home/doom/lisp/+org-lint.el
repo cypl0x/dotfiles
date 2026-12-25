@@ -421,7 +421,11 @@ first, which the heading rule reports on every one)."
   "Findings for flycheck: fresh when `+org-lint-due-p', else the last ones
 (their markers moved with your edits).  A key pressed meanwhile abandons
 the lint (the last findings stand) rather than waiting for it."
-  (let ((fresh (if (+org-lint-due-p) (while-no-input (+org-lint-findings)) t)))
+  (let ((fresh (if (+org-lint-due-p)
+                   ;; A key pressed while a hook runs, in a buffer made for the
+                   ;; check, would make Emacs drop everybody's change hooks.
+                   (while-no-input (let ((inhibit-modification-hooks t)) (+org-lint-findings)))
+                 t)))
     (unless (eq fresh t)                ; t: not due, or interrupted
       (dolist (f +org-lint--last) (set-marker (car f) nil))
       (setq +org-lint--last

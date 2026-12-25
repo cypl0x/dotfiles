@@ -133,7 +133,10 @@ WHERE says which part it is."
 ;; buffer's own list if it has one, else everybody's (`reset_var_on_error' in
 ;; insdel.c; no variable watcher is told).  From then on nobody hears of
 ;; changes: here they were found later, as gaps without an author, for an
-;; hour and a half (2026-12-25).  So the lists are remembered at every edit
+;; hour and a half (2026-12-25).  A function need not be faulty for that:
+;; `while-no-input' throws as soon as a key arrives, also out of a hook that
+;; runs because a temporary buffer is written to.  Code of that kind should
+;; bind `inhibit-modification-hooks'.  So the lists are remembered at every edit
 ;; and looked at where it costs nothing.
 
 (defvar strata-hooks-dropped-functions nil

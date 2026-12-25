@@ -205,7 +205,9 @@ idle.  Input interrupts the load; the command is then tried again later."
                     (let ((default-directory (if (file-directory-p default-directory)
                                                  default-directory
                                                user-emacs-directory))
-                          (inhibit-message t))
+                          (inhibit-message t)
+                          ;; Input during a hook would drop everybody's change hooks.
+                          (inhibit-modification-hooks t))
                       (ignore-errors (autoload-do-load (symbol-function command) command)))
                     'done)))
       ;; Interrupted: `while-no-input' returned t, the command stays pending.

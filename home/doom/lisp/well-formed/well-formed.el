@@ -813,7 +813,10 @@ nil for a buffer too large to check at all."
    (t
     (let ((result (while-no-input
                     (catch 'well-formed--out-of-time
-                      (let ((well-formed--deadline (+ (float-time) well-formed-check-slice)))
+                      (let ((well-formed--deadline (+ (float-time) well-formed-check-slice))
+                            ;; It writes in temporary buffers only.  Input during a
+                            ;; hook there would drop everybody's change hooks.
+                            (inhibit-modification-hooks t))
                         (well-formed-check))))))
       (if (eq result t) :interrupted result)))))
 

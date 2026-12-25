@@ -453,7 +453,7 @@ WINDOW is where it is seen.  Return the overlay, or nil if nothing fits."
   (let ((window (selected-window)))
     (when (and (eq (current-buffer) (window-buffer window)) (not (minibufferp)) (not (bound-and-true-p strata-blame-all-mode))
                (not (run-hook-with-args-until-success 'strata-blame-inhibit-functions)))
-      (when-let* ((entries (while-no-input (strata-blame--line))) ((consp entries)))
+      (when-let* ((entries (while-no-input (let ((inhibit-modification-hooks t)) (strata-blame--line)))) ((consp entries)))
         (strata-blame-hide)
         (if (invisible-p (pos-eol))
             ;; A folded heading: behind it there is no place for words.

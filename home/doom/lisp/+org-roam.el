@@ -369,7 +369,11 @@ what is left waits for the next pause.  Return non-nil when none is left."
                          (done (cond ((not (file-exists-p file)) t)
                                      (interruptible
                                       (not (eq t (while-no-input
-                                                   (+org-roam--index-file file)
+                                                   ;; It writes in buffers of its own.  A key pressed
+                                                   ;; while a hook runs there would make Emacs drop
+                                                   ;; everybody's change hooks.
+                                                   (let ((inhibit-modification-hooks t))
+                                                     (+org-roam--index-file file))
                                                    nil))))
                                      (t (+org-roam--index-file file) t))))
                     (when done (setq +org-roam--pending (delete file +org-roam--pending)))

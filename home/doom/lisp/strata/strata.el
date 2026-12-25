@@ -439,8 +439,10 @@ ACT non-nil: also if it was left out after something was taken back."
           (let ((message-log-max nil)) (message "RET opens the document of this turn"))
         ;; A key typed meanwhile comes first.
         (let ((computed (while-no-input
+                         ;; See "Hooks that were dropped" in strata-record.el.
+                         (let ((inhibit-modification-hooks t))
                           (condition-case err (or (strata--compute buffer turns) '(:differences nil))
-                            (error (message "%s" (error-message-string err)) nil)))))
+                            (error (message "%s" (error-message-string err)) nil))))))
           (when (consp computed)
             (strata--show buffer (append computed '(:kept 0 :unsure 0)) turns)))))))
 
