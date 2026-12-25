@@ -838,25 +838,51 @@ thing, a scene, a small character.  Each frame is the inside of an SVG
 picture `width' by `height' units large (shapes, paths, text; no <svg>
 around it, nothing from outside, no script).  With several frames it
 moves, one after the other.  Use the colours given in the context of the
-request if any; say in `text' what it shows, for who has no pictures."
+request if any; say in `text' what it shows, for who has no pictures.
+It can answer the mouse: other frames while the mouse is on it (`hover'),
+something a click does (`action')."
   :group figure
   :props ((frames (list string) "The frames, each the inside of an SVG picture." :required t)
           (text string "What it shows, in words." :required t)
           (width integer "How many units, and pixels, wide." :default 160)
           (height integer "How many units, and pixels, high." :default 120)
-          (every number "Seconds a frame stays; 0 for the first frame only." :default 0.6))
+          (every number "Seconds a frame stays; 0 for the first frame only." :default 0.6)
+          (hover (list string) "Frames shown instead while the mouse or the keyboard is on it.")
+          (action action "What a click on it does, if anything.")
+          (info string "Words for the echo area: more about what it shows.")
+          (does string "What a click does, in two or three words." :default "do it")
+          (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
   :problems (lambda (node)
-           (cl-loop for frame in (horizon-ui-prop node :frames) for n from 1
-                    for problem = (horizon-ui--drawing-problem frame)
-                    when problem collect (format "frame %d %s" n problem)))
+           (append
+            (cl-loop for frame in (horizon-ui-prop node :frames) for n from 1
+                     for problem = (horizon-ui--drawing-problem frame)
+                     when problem collect (format "frame %d %s" n problem))
+            (cl-loop for frame in (horizon-ui-prop node :hover) for n from 1
+                     for problem = (horizon-ui--drawing-problem frame)
+                     when problem collect (format "frame %d of hover %s" n problem))))
   :draw (lambda (node context)
-          (let* ((frames (cl-remove-if #'horizon-ui--drawing-problem (horizon-ui-prop node :frames)))
-                 (width (max 16 (min 480 (horizon-ui-prop node :width 160))))
+          (let* ((width (max 16 (min 480 (horizon-ui-prop node :width 160))))
                  (height (max 16 (min 360 (horizon-ui-prop node :height 120))))
-                 (every (horizon-ui-prop node :every 0.6)))
+                 (over (cl-remove-if #'horizon-ui--drawing-problem (horizon-ui-prop node :hover)))
+                 (action (horizon-ui-prop node :action))
+                 (menu (horizon-ui-prop node :menu))
+                 ;; One place, the whole picture, when it answers the mouse.
+                 (area (and (or over action menu) (horizon-ui--graphical-p context)
+                            (horizon-ui-spot context node :sub "all" :skip (not action) :act action
+                                             :title (horizon-ui-prop node :text "A picture")
+                                             :info (horizon-ui-prop node :info)
+                                             :does (and action (horizon-ui-prop node :does "do it"))
+                                             :menu menu)))
+                 (lit (and over (horizon-ui-lit-p node context "all")))
+                 (frames (if lit over
+                           (cl-remove-if #'horizon-ui--drawing-problem (horizon-ui-prop node :frames))))
+                 ;; Under the mouse it is lively.
+                 (every (if lit (min 0.2 (max 0.05 (horizon-ui-prop node :every 0.6)))
+                          (horizon-ui-prop node :every 0.6))))
             (if (not (and frames (horizon-ui--graphical-p context)))
                 (list (propertize (format "[%s]" (horizon-ui-prop node :text "a picture")) 'face 'horizon-ui-dim))
-              (let* ((lines (mapcar (lambda (frame) (horizon-ui-picture frame width height nil context)) frames))
+              (let* ((areas (horizon-ui--area 0 0 width height area))
+                     (lines (mapcar (lambda (frame) (horizon-ui-picture frame width height areas context)) frames))
                      (images (mapcar (lambda (line) (get-text-property 0 'display line)) lines))
                      (line (car lines)))
                 (when (and (cdr images) (numberp every) (> every 0))

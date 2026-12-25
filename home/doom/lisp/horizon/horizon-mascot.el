@@ -31,13 +31,17 @@
 
 ;;;; The sun that comes along
 
-(defun horizon-mascot--sun (mood)
-  "The frames of the sun over the horizon in MOOD, as SVG."
+(defun horizon-mascot--sun (mood &optional doing)
+  "The frames of the sun over the horizon in MOOD, as SVG.
+DOING is nil, `hover' (the mouse is on it: it looks up) or `poke' (it was
+clicked: it jumps, or wakes)."
   (let* ((gold (horizon-ui-colour 'warning :foreground "#e5a50a"))
          (line (horizon-ui-colour 'shadow :foreground "#888888"))
          (ink (horizon-ui--back))
          (y (pcase mood ('glad 50) ('asleep 84) (_ 62)))
-         (sun (lambda (eyes mouth turn)
+         (base y)
+         (sun (lambda (eyes mouth turn &optional lift)
+                (setq y (- base (or lift 0)))
                 (concat
                  ;; What is below the horizon is not seen.
                  "<clipPath id='above'><rect x='0' y='0' width='140' height='92'/></clipPath><g clip-path='url(#above)'>"
@@ -55,6 +59,9 @@
                  (pcase eyes
                    ('open (format "<circle cx='60' cy='%d' r='3.2' fill='%s'/><circle cx='80' cy='%d' r='3.2' fill='%s'/>"
                                   (- y 6) ink (- y 6) ink))
+                   ;; One eye opens: who is there?
+                   ('peek (format "<circle cx='60' cy='%d' r='3.2' fill='%s'/><path d='M76 %d h8' stroke='%s' stroke-width='2.5' stroke-linecap='round'/>"
+                                  (- y 6) ink (- y 6) ink))
                    (_ (format "<path d='M56 %d h8 M76 %d h8' stroke='%s' stroke-width='2.5' stroke-linecap='round'/>"
                               (- y 6) (- y 6) ink)))
                  (pcase mouth
@@ -62,15 +69,29 @@
                                    (+ y 7) ink))
                    ('small (format "<path d='M62 %d q8 5 16 0' stroke='%s' stroke-width='2.5' fill='none' stroke-linecap='round'/>"
                                    (+ y 9) ink))
+                   ('laugh (format "<path d='M58 %d q12 15 24 0 z' fill='%s' stroke='%s' stroke-width='2' stroke-linejoin='round'/>"
+                                   (+ y 5) ink ink))
                    (_ ""))
                  "</g>"
                  (format "<line x1='6' y1='92' x2='134' y2='92' stroke='%s' stroke-width='2' stroke-linecap='round'/>" line)))))
-    (pcase mood
-      ('asleep (list (concat (funcall sun 'shut 'none 0)
+    (pcase (cons mood doing)
+      ;; Asleep it lies low: under the mouse one eye opens, a click wakes it.
+      ('(asleep . hover) (list (funcall sun 'shut 'none 0 4) (funcall sun 'peek 'none 0 8)
+                               (funcall sun 'peek 'none 0 10) (funcall sun 'peek 'none 0 10)
+                               (funcall sun 'shut 'none 0 8)))
+      ('(asleep . poke) (cl-loop for lift in '(6 16 26 32 34 34 34 34)
+                                 collect (concat (funcall sun 'open 'small 0 lift)
+                                                 (format "<text x='108' y='40' fill='%s' font-size='18' font-weight='bold'>!</text>" gold))))
+      ;; Awake it looks up and its rays turn; a click makes it jump.
+      (`(,_ . hover) (cl-loop for turn in '(0.0 0.13 0.26 0.39 0.52 0.65)
+                              collect (funcall sun 'open 'smile turn 4)))
+      (`(,_ . poke) (cl-loop for lift in '(4 11 16 18 16 11 4 0) for turn from 0.0 by 0.2
+                             collect (funcall sun (if (>= lift 11) 'shut 'open) 'laugh turn lift)))
+      ('(asleep) (list (concat (funcall sun 'shut 'none 0)
                              (format "<text x='104' y='70' fill='%s' font-size='13'>z</text>" line))
                      (concat (funcall sun 'shut 'none 0)
                              (format "<text x='110' y='60' fill='%s' font-size='16'>z</text>" line))))
-      ('glad (list (funcall sun 'open 'smile 0.0) (funcall sun 'open 'smile 0.2)
+      ('(glad) (list (funcall sun 'open 'smile 0.0) (funcall sun 'open 'smile 0.2)
                    (funcall sun 'open 'smile 0.4) (funcall sun 'shut 'smile 0.2)))
       (_ (list (funcall sun 'open 'small 0.0) (funcall sun 'open 'small 0.2)
                (funcall sun 'open 'small 0.0) (funcall sun 'shut 'small 0.2))))))
@@ -102,24 +123,98 @@
                       (if (= due 1) "One thing is" (format "%d things are" due))))
              (t "Nothing is due. A lesson, or a question you have been carrying around?")))))
 
+(defun horizon-mascot--next ()
+  "The course and the lesson that would come next, as a cons, or nil."
+  (cl-loop for course in (horizon-courses)
+           for lesson = (horizon-course-next-lesson course)
+           when lesson return (cons course lesson)))
+
+(defun horizon-mascot-remarks (mood due)
+  "What the mascot can say in MOOD with DUE things to review, a list.
+The first is what it says by itself; a click goes on to the next."
+  (let* ((days (horizon-active-days))
+         (row (horizon-streak days))
+         (next (horizon-mascot--next)))
+    (delq nil
+          (list (horizon-mascot-words mood due)
+                (when next
+                  ;; Short, so that it stands beside the picture in one line.
+                  (format "Next would be \"%s\"."
+                          (truncate-string-to-width (plist-get (cdr next) :title) 44 nil nil "…")))
+                (cond ((>= row 2) (format "%d days in a row now. One lesson today keeps it going." row))
+                      (days (format "You have been here on %d day%s. Any day is a good one to go on."
+                                    (length days) (if (= 1 (length days)) "" "s")))
+                      (t "Nothing learned here yet. A course in your own words is one key away: o."))
+                "Anything on any view can be asked about: a right click on it, or m."
+                "A right click on me shows what I can do."))))
+
+(defvar horizon-mascot--poked 0.0 "When the mascot was clicked last, as a float time.")
+(defvar horizon-mascot--said 0 "Which of its remarks the mascot says, counted on by clicks.")
+
+(defconst horizon-mascot-poke-seconds 0.9
+  "How long the mascot is busy with a click before it is as it was.")
+
+(defun horizon-mascot-poke ()
+  "The mascot was clicked: it jumps, and says the next thing it has to say."
+  (setq horizon-mascot--poked (float-time)
+        horizon-mascot--said (1+ horizon-mascot--said)))
+
+(defun horizon-mascot--lifted (frame lifts)
+  "FRAME once for each of LIFTS, raised by so many units: a jump."
+  (mapcar (lambda (lift) (format "<g transform='translate(0 %s)'>%s</g>" (- lift) frame)) lifts))
+
 (defun horizon-mascot-node (&optional due)
   "The mascot as a node for a view, or nil when the learner wants none.
-DUE is how many things are due for review."
+DUE is how many things are due for review.  It answers the mouse: it looks
+up under it, a click makes it jump and say the next of its remarks, and
+its menu has what it can do."
   (when-let* ((how (horizon-pref :mascot)))
     (let* ((mood (horizon-mascot-mood))
+           (due (or due 0))
            (own (horizon-pref :mascot-own))
-           (frames (or (plist-get (plist-get own :moods) mood)
-                       (horizon-mascot--sun mood)))
-           (name (or (plist-get own :name) "The sun over the horizon")))
+           (mine (plist-get (plist-get own :moods) mood))
+           (frames (or mine (horizon-mascot--sun mood)))
+           (still (eq how 'still))
+           (poked (< (- (float-time) horizon-mascot--poked) horizon-mascot-poke-seconds))
+           (name (or (plist-get own :name) "The sun over the horizon"))
+           (remarks (horizon-mascot-remarks mood due))
+           (next (horizon-mascot--next)))
       `(:type columns :id "mascot" :props (:weights (1 4) :gap 2)
         :children
         ((:type drawing :id "mascot-picture"
-          :props (:frames ,(if (eq how 'still) (list (car frames)) frames)
-                  :text ,(format "%s, %s" name mood)
+          :props (:frames ,(cond (still (list (car frames)))
+                                 ;; One of the learner's own jumps as it is.
+                                 ((and poked mine) (horizon-mascot--lifted (car mine) '(4 10 14 15 14 10 4 0)))
+                                 (poked (horizon-mascot--sun mood 'poke))
+                                 (t frames))
+                  ;; While it jumps it does not look up as well.
+                  :hover ,(cond ((or still poked) nil)
+                                (mine (append (horizon-mascot--lifted (car mine) '(2 4))
+                                              (horizon-mascot--lifted (or (cadr mine) (car mine)) '(4 2))))
+                                (t (horizon-mascot--sun mood 'hover)))
+                  :text ,name
                   :width ,(or (plist-get own :width) 140) :height ,(or (plist-get own :height) 110)
-                  :every 0.7))
+                  :every ,(if poked 0.1 0.7)
+                  :action (emit mascot-poke)
+                  :info ,(pcase mood
+                           ('glad "glad that you were here today")
+                           ('asleep "it fell asleep while you were away")
+                           (_ "it waits for you"))
+                  :does "hear something else"
+                  :menu (,@(when (> due 0)
+                             `((,(format "Review what is due (%d)" due) . (emit review))))
+                         ,@(when next
+                             `((,(format "Go on: %s" (plist-get (cdr next) :title))
+                                . (emit lesson ,(plist-get (car next) :id) ,(plist-get (cdr next) :id)))))
+                         "--"
+                         ,(if still '("Move again" . (emit mascot-how t))
+                            '("Stand still" . (emit mascot-how still)))
+                         ("Have one of my own drawn…" . (emit mascot-make))
+                         ,@(when own '(("The sun again" . (emit mascot-reset))))
+                         ("Go away (the settings bring it back)" . (emit mascot-how nil))
+                         "--")))
          (:type text :id "mascot-words"
-          :props (:tone dim :text ,(horizon-mascot-words mood (or due 0)))))))))
+          :props (:tone dim :text ,(nth (mod horizon-mascot--said (length remarks)) remarks))))))))
 
 ;;;; One of the learner's own
 

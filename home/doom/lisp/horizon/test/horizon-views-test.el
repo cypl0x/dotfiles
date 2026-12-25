@@ -264,6 +264,66 @@ off the map and puts them back, and the map follows the mouse on it."
         (should (string-match-p "Feeds the beds" text))
         (should (string-match-p "Make a course" text))))))
 
+(ert-deftest horizon/mascot-answers-the-mouse ()
+  "Under the mouse the mascot looks up, a click makes it jump and say the
+next of its remarks, and its menu has what it can do."
+  (horizon-views-test--with
+   (horizon-set-pref :mascot t)
+   ;; Every mood has frames for the mouse on it and for a click, all drawable.
+   (dolist (mood horizon-mascot-moods)
+     (dolist (doing '(hover poke))
+       (let ((frames (horizon-mascot--sun mood doing)))
+         (should (cdr frames))
+         (should-not (equal frames (horizon-mascot--sun mood)))
+         (dolist (frame frames) (should-not (horizon-ui--drawing-problem frame))))))
+   (let ((horizon-mascot--poked 0.0) (horizon-mascot--said 0))
+     (cl-flet ((picture () (car (horizon-ui-children (horizon-mascot-node 2))))
+               (words () (horizon-ui-prop (cadr (horizon-ui-children (horizon-mascot-node 2))) :text)))
+       ;; As it is: it says what is due, looks up under the mouse, can be clicked.
+       (should (string-match-p "2 things are due" (words)))
+       (should (equal (horizon-mascot--sun 'waiting 'hover) (horizon-ui-prop (picture) :hover)))
+       (should (equal '(emit mascot-poke) (horizon-ui-prop (picture) :action)))
+       (let ((menu (horizon-ui-prop (picture) :menu)))
+         (should (equal '(emit review) (cdr (assoc "Review what is due (2)" menu))))
+         (should (equal '(emit lesson "garden" "light") (cdr (assoc "Go on: Light" menu))))
+         (should (equal '(emit mascot-how still) (cdr (assoc "Stand still" menu))))
+         (should (assoc "Have one of my own drawn…" menu))
+         (should-not (assoc "The sun again" menu)))
+       ;; It has more than one thing to say, each in one line beside it.
+       (let ((remarks (horizon-mascot-remarks 'waiting 2)))
+         (should (>= (length remarks) 4))
+         (should (cl-find-if (lambda (remark) (string-match-p "Next would be \"Light\"" remark)) remarks))
+         (dolist (remark remarks) (should (< (length remark) 80))))
+       ;; A click: it jumps for a moment and says the next thing.
+       (horizon-mascot-poke)
+       (should (equal (horizon-mascot--sun 'waiting 'poke) (horizon-ui-prop (picture) :frames)))
+       (should-not (horizon-ui-prop (picture) :hover))
+       (should (string-match-p "Next would be" (words)))
+       ;; Then it is as it was, and goes on saying what it said last.
+       (setq horizon-mascot--poked (- (float-time) 5))
+       (should (equal (horizon-mascot--sun 'waiting) (horizon-ui-prop (picture) :frames)))
+       (should (string-match-p "Next would be" (words)))
+       ;; From the home view, by its place there.
+       (let ((horizon-ui-frontend 'graphical))
+         (horizon)
+         (should-not problems)
+         (with-current-buffer horizon-home-buffer
+           (should (cl-find-if (lambda (spot) (equal (plist-get (cdr spot) :act) '(emit mascot-poke)))
+                               horizon-ui--spots))
+           (let ((before horizon-mascot--said))
+             (cl-letf (((symbol-function 'run-at-time) #'ignore))
+               (horizon-ui-run '(emit mascot-poke)))
+             (should (= (1+ before) horizon-mascot--said)))
+           ;; Standing still it neither looks up nor jumps, and says so in its menu.
+           (horizon-ui-run '(emit mascot-how still))))
+       (should (eq 'still (horizon-pref :mascot)))
+       (should-not (horizon-ui-prop (picture) :hover))
+       (should (= 1 (length (horizon-ui-prop (picture) :frames))))
+       (should (assoc "Move again" (horizon-ui-prop (picture) :menu)))
+       ;; Sent away, it is gone until the settings bring it back.
+       (with-current-buffer horizon-home-buffer (horizon-ui-run '(emit mascot-how nil)))
+       (should-not (horizon-mascot-node 2))))))
+
 (ert-deftest horizon/timeline-and-analytics-read-the-log ()
   (horizon-views-test--with
     (horizon-log :what 'answer :course "garden" :lesson "light" :part 'pick :concept "sun"
