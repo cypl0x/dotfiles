@@ -482,7 +482,11 @@ NAMES is an alist of what KEY holds to the words shown for it."
     (recall :type recall
             :props (:prompt "What is a closure? Say it to yourself, then look."
                     :answer "A function together with the variables it saw where it was made."))
-    (press :type press :props (:prompt "Press the keys that save a file in Emacs." :keys ("C-x" "C-s"))))
+    (press :type press :props (:prompt "Press the keys that save a file in Emacs." :keys ("C-x" "C-s")))
+    (task :type task
+          :props (:prompt "Make the second word the first, with as few keys as you can."
+                  :start "▮world hello" :goal "hello world" :mode "text"
+                  :hints ("Emacs has a command that swaps two words."))))
   "Examples for the gallery, for the parts whose description has none.
 The examples in the descriptions are also sent to the model; these are not.")
 

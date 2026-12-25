@@ -33,6 +33,7 @@
 
 (declare-function horizon-ui-held "horizon-ui-view")
 (declare-function horizon-ui-hold "horizon-ui-view")
+(declare-function horizon-ui-run "horizon-ui-view")
 (defvar horizon-ui--focus)
 (defvar horizon-ui--index)
 (defvar horizon-ui--values)
@@ -668,6 +669,120 @@ asked.  For keyboard commands, where the hands have to learn."
                                                 (list 'capture id) "then press the keys")
                             (when value
                               (concat "   " (mapconcat #'horizon-ui-key (split-string value " " t) " "))))))))))
+
+;;;; task: practice in a real buffer
+
+(defconst horizon-ui-practice-buffer "*horizon-practice*")
+
+(defvar-local horizon-ui--practice nil
+  "In a practice buffer: the view's buffer, the task's id and its start text.")
+
+(defun horizon-ui--practice-tidy (text)
+  "TEXT as it is compared: no cursor mark, no blanks at line ends or around."
+  (string-trim (replace-regexp-in-string "[ \t]+$" "" (string-replace "▮" "" (or text "")))))
+
+(defun horizon-ui--practice-fill (start)
+  "Put START into this buffer; the cursor goes where its ▮ is."
+  (let ((inhibit-read-only t))
+    (erase-buffer)
+    (insert start)
+    (goto-char (point-min))
+    (if (search-forward "▮" nil t) (delete-char -1) (goto-char (point-min)))
+    (set-buffer-modified-p nil)))
+
+(defun horizon-ui-practice-done ()
+  "Hand what this practice buffer holds back to the lesson, which judges it."
+  (interactive)
+  (pcase-let ((`(,view ,id) horizon-ui--practice)
+              (text (buffer-substring-no-properties (point-min) (point-max)))
+              (buffer (current-buffer)))
+    (unless (buffer-live-p view) (user-error "The lesson this belongs to is gone"))
+    (when-let* ((window (get-buffer-window buffer)))
+      (if (one-window-p) (switch-to-buffer view) (delete-window window)))
+    (kill-buffer buffer)
+    (when-let* ((window (get-buffer-window view))) (select-window window))
+    (with-current-buffer view
+      (horizon-ui-run (list 'answer id text))
+      (horizon-ui-run (list 'check id)))))
+
+(defun horizon-ui-practice-restart ()
+  "Put the practice buffer back to how the task began."
+  (interactive)
+  (horizon-ui--practice-fill (nth 2 horizon-ui--practice)))
+
+(defun horizon-ui-practice-leave ()
+  "Leave the practice buffer; the task stays open."
+  (interactive)
+  (let ((buffer (current-buffer)) (view (car horizon-ui--practice)))
+    (when-let* ((window (get-buffer-window buffer)))
+      (if (one-window-p) (when (buffer-live-p view) (switch-to-buffer view)) (delete-window window)))
+    (kill-buffer buffer)))
+
+(defvar horizon-ui-practice-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c C-c") #'horizon-ui-practice-done)
+    (define-key map (kbd "C-c C-r") #'horizon-ui-practice-restart)
+    (define-key map (kbd "C-c C-k") #'horizon-ui-practice-leave)
+    map)
+  "Keys of a practice buffer.")
+
+(define-minor-mode horizon-ui-practice-mode
+  "In a buffer made for a task: hand the result back to the lesson.
+The buffer belongs to no file and is thrown away afterwards."
+  :lighter " Practice" :keymap horizon-ui-practice-mode-map)
+
+(horizon-ui-define-action practise (id)
+  "[\"practise\", ID]: the practice buffer of the task ID opens below the lesson."
+  (let* ((node (horizon-ui--node id)) (view (current-buffer))
+         (start (horizon-ui-prop node :start ""))
+         (mode (intern (format "%s-mode" (horizon-ui-prop node :mode "text"))))
+         (buffer (get-buffer-create horizon-ui-practice-buffer)))
+    (with-current-buffer buffer
+      ;; The mode the learner would have there, with their own keys.
+      (if (and (commandp mode) (not (memq mode '(horizon-ui-practice-mode)))) (funcall mode) (text-mode))
+      (horizon-ui--practice-fill start)
+      (setq horizon-ui--practice (list view id start))
+      (horizon-ui-practice-mode 1)
+      (setq header-line-format
+            (substitute-command-keys
+             " Practice buffer, nothing of yours is touched.   \\[horizon-ui-practice-done] done   \\[horizon-ui-practice-restart] start over   \\[horizon-ui-practice-leave] leave")))
+    (pop-to-buffer buffer '((display-buffer-below-selected) (window-height . 0.45)))))
+
+(horizon-ui-define-exercise task
+    "A task done in a real buffer: the learner gets a practice buffer with
+the start text in it and edits it with their own keys until it reads like
+the goal.
+For what the hands must learn in an editor: moving and changing text,
+Org structure, refactoring a snippet.  The buffer belongs to no file and
+is thrown away, so nothing of theirs is touched.  Say in the prompt what
+to reach, not which keys to press, unless the keys are what is taught."
+  :props ((start string "The text the buffer begins with.  Put ▮ where the cursor is to stand." :required t)
+          (goal string "The text the buffer must hold in the end." :required t)
+          (also (list string) "Other texts that count as done as well.")
+          (mode string "The kind of buffer: text, org, emacs-lisp, python, …" :default "text"))
+  :ready (lambda (_node value) (stringp value))
+  :solution (lambda (node)
+              (concat "the buffer reads: "
+                      (string-join (split-string (horizon-ui--practice-tidy (horizon-ui-prop node :goal)) "\n") " ⏎ ")))
+  :grade (lambda (node value)
+           (let ((got (horizon-ui--practice-tidy value)))
+             (if (cl-some (lambda (wanted) (string= got (horizon-ui--practice-tidy wanted)))
+                          (cons (horizon-ui-prop node :goal) (horizon-ui-prop node :also)))
+                 (cons 1 nil)
+               (cons 0 "The buffer does not read as asked yet."))))
+  :body (lambda (node context locked)
+          (let* ((id (horizon-ui-id node)) (value (horizon-ui-state context id))
+                 (lines (lambda (text)
+                          (mapcar (lambda (line) (propertize (concat "  " line) 'face 'horizon-ui-code))
+                                  (split-string text "\n")))))
+            (append
+             (funcall lines (horizon-ui-prop node :start ""))
+             (list "")
+             (if locked
+                 (cons (propertize "What you made of it:" 'face 'horizon-ui-dim)
+                       (funcall lines (or value "")))
+               (list (horizon-ui--button (if value "Practise again" "Open the practice buffer") node "practise"
+                                         (list 'practise id) "edit it there, then C-c C-c")))))))
 
 ;;;; goal
 

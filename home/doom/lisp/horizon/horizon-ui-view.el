@@ -128,14 +128,18 @@ It may use (horizon-ui-held NAME) and (horizon-ui-hold NAME VALUE)."
   "Do ACTION, a list of an action's name and its arguments, then draw again.
 Arguments that are expressions are worked out first."
   (pcase-let* ((`(,name . ,arguments) action)
-               (entry (alist-get name horizon-ui-actions)))
+               (entry (alist-get name horizon-ui-actions))
+               (view (current-buffer)))
     (unless entry (user-error "No such action: %s" name))
     (let ((context (list :state (horizon-ui--state-function))))
       (apply (plist-get entry :run)
              (mapcar (lambda (argument) (horizon-ui-compute argument context)) arguments)))
-    (when (buffer-live-p (current-buffer))
-      (when-let* ((changed (plist-get horizon-ui-host :changed))) (funcall changed))
-      (horizon-ui-render))))
+    ;; An action may have gone to another buffer (a practice buffer): what
+    ;; is drawn again is the view it came from.
+    (when (buffer-live-p view)
+      (with-current-buffer view
+        (when-let* ((changed (plist-get horizon-ui-host :changed))) (funcall changed))
+        (horizon-ui-render)))))
 
 (defun horizon-ui--do (what)
   "Do WHAT: an action, a command or a function."
@@ -366,14 +370,18 @@ The part the keyboard is on comes first, then the first one in the view."
 (defun horizon-ui-click (event)
   "Do what the place clicked on does; EVENT is the click."
   (interactive "e")
-  (horizon-ui--in-window event
-    (when-let* ((place (horizon-ui--place-at event)))
-      ;; A place only the mouse reaches leaves the keyboard on its part.
-      (setq horizon-ui--focus (if (plist-get place :skip) (list (plist-get place :node))
-                                (horizon-ui--key place)))
-      (if (plist-get place :act) (horizon-ui-run (plist-get place :act))
-        (horizon-ui-render)
-        (horizon-ui--say place)))))
+  ;; A click selects the view, as a click does anywhere; what it starts may
+  ;; then select another window (a practice buffer), and that holds.
+  (let ((window (posn-window (event-start event))))
+    (when (and (windowp window) (buffer-local-value 'horizon-ui--tree (window-buffer window)))
+      (select-window window)
+      (when-let* ((place (horizon-ui--place-at event)))
+        ;; A place only the mouse reaches leaves the keyboard on its part.
+        (setq horizon-ui--focus (if (plist-get place :skip) (list (plist-get place :node))
+                                  (horizon-ui--key place)))
+        (if (plist-get place :act) (horizon-ui-run (plist-get place :act))
+          (horizon-ui-render)
+          (horizon-ui--say place))))))
 
 (defun horizon-ui-hover (event)
   "Light up the place in a picture the mouse is over; EVENT is the movement."

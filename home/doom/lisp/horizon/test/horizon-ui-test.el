@@ -353,5 +353,35 @@ has units, a unit has lessons, a lesson has steps.")
           (should-not (and (re-search-forward word nil t)
                            (format "%s: %s" (file-name-nondirectory file) (match-string 0)))))))))
 
+(ert-deftest horizon/task-is-done-in-a-practice-buffer ()
+  (horizon-ui-test--with-view
+      '(:type task :id "t" :props (:prompt "Swap the words." :start "▮world hello" :goal "hello world"
+                                    :also ("Hello world") :mode "text"))
+    (let ((view (current-buffer)))
+      (unwind-protect
+          (progn
+            (horizon-ui-run '(practise "t"))
+            (with-current-buffer horizon-ui-practice-buffer
+              ;; The start text without the mark, the cursor where the mark was.
+              (should (equal (buffer-string) "world hello"))
+              (should (= (point) 1))
+              (should (derived-mode-p 'text-mode))
+              (should-not buffer-file-name)
+              (erase-buffer) (insert "nothing like it")
+              (horizon-ui-practice-restart)
+              (should (equal (buffer-string) "world hello"))
+              (erase-buffer) (insert "hello world  \n")
+              (horizon-ui-practice-done))
+            ;; The buffer is gone, the lesson has judged what it held.
+            (should-not (get-buffer horizon-ui-practice-buffer))
+            (with-current-buffer view
+              (should (horizon-ui-exercise-checked-p "t"))
+              (should (= 1.0 (horizon-ui-exercise-credit "t")))))
+        (when (get-buffer horizon-ui-practice-buffer) (kill-buffer horizon-ui-practice-buffer)))))
+  (let ((node (car (horizon-ui-check
+                    (copy-tree '(:type task :id "t" :props (:prompt "p" :start "a" :goal "b" :also ("B"))))))))
+    (should (= 1 (horizon-ui-test--credit node "B")))
+    (should (= 0 (horizon-ui-test--credit node "a")))))
+
 (provide 'horizon-ui-test)
 ;;; horizon-ui-test.el ends here
