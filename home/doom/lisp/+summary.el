@@ -491,7 +491,8 @@ that belongs here, whole, in a buffer."
            (vellumory-highlight . "highlight") (vellumory-add-note . "note") (vellumory-annotations . "annotations")
            (vellumory-copy-selection . "copy") (vellumory-follow-link . "follow link") (vellumory-history-back . "back")
            (vellumory-history-forward . "forward") (vellumory-night-mode . "night") (vellumory-cycle-theme . "theme")
-           (vellumory-cycle-spread . "two pages") (vellumory-dispatch . "all commands") (quit-window . "quit")))
+           (vellumory-cycle-spread . "two pages") (vellumory-toggle-book-view . "book view")
+           (vellumory-sidebar-toggle . "sidebar") (vellumory-dispatch . "all commands") (quit-window . "quit")))
 
 (+summary-define 'familiar "Familiar"
   :modes '(familiar-ask-mode) :maps '(familiar-ask-mode-map) :prefix "\\`familiar-"
