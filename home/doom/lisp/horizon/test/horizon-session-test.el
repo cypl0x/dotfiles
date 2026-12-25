@@ -134,7 +134,24 @@
              (entries (cl-letf (((symbol-function 'float-time) (lambda (&rest _) later)))
                         (horizon-session-review-entries))))
         (should (= 1 (length entries)))
-        (should (eq 'pick (horizon-ui-type (plist-get (car entries) :tree))))))))
+        (should (equal '(pick) (mapcar #'horizon-ui-type
+                                       (horizon-ui-exercises (plist-get (car entries) :tree)))))))))
+
+(ert-deftest horizon/review-keeps-what-the-exercise-refers-to ()
+  (let* ((step (car (horizon-ui-check
+                     (copy-tree
+                      '(:type stack :children
+                        ((:type code :props (:text "lo = 5"))
+                         (:type card :props (:title "Two questions")
+                          :children
+                          ((:type number :id "first" :props (:prompt "What is lo here?" :answer 5))
+                           (:type number :id "second" :props (:prompt "And twice that?" :answer 10))))))))))
+         (alone (horizon-session--alone step (horizon-ui-find step "second"))))
+    ;; The code the question points at stays, the other question goes.
+    (should (equal '("second") (mapcar #'horizon-ui-id (horizon-ui-exercises alone))))
+    (should (horizon-ui-find alone (horizon-ui-id (car (horizon-ui-children step)))))
+    ;; The step itself is as it was.
+    (should (= 2 (length (horizon-ui-exercises step))))))
 
 (ert-deftest horizon/session-hint-comes-by-itself ()
   (horizon-test--with-state

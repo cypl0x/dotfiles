@@ -415,6 +415,19 @@ done), :timer.")
                            (list :shown (1+ (- (length entries) (length rest)))
                                  :total (length entries)))))
 
+(defun horizon-session--alone (step exercise)
+  "STEP with no exercise but EXERCISE.
+What the exercise refers to (\"the code above\", \"this plot\") stays on
+screen in a review; the other questions of the step do not."
+  (cl-labels ((strip (node)
+                (cond ((eq node exercise) node)
+                      ((horizon-ui-exercise-p node) nil)
+                      ((plist-get node :children)
+                       (plist-put (copy-sequence node) :children
+                                  (delq nil (mapcar #'strip (plist-get node :children)))))
+                      (t node))))
+    (strip step)))
+
 (defun horizon-session-review-entries (&optional limit)
   "The exercises due for review as entries, at most LIMIT."
   (let (entries)
@@ -424,9 +437,11 @@ done), :timer.")
                     (course (horizon-course (plist-get memory :course)))
                     (lesson (horizon-course-lesson course (plist-get memory :lesson)))
                     (step (nth (1- (or (plist-get memory :step) 1)) (plist-get lesson :steps)))
-                    (tree (car (horizon-ui-check (copy-tree step))))
+                    ;; The lesson may bring parts of its own.
+                    (tree (progn (horizon-lesson-prepare lesson)
+                                 (car (horizon-ui-check (copy-tree step)))))
                     (node (horizon-ui-find tree (plist-get memory :exercise))))
-          (push (list :tree node :index (plist-get memory :step) :memory id
+          (push (list :tree (horizon-session--alone tree node) :index (plist-get memory :step) :memory id
                       :course (plist-get course :id) :lesson (plist-get lesson :id)
                       :key id)
                 entries))))
