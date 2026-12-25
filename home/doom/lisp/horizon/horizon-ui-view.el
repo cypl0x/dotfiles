@@ -493,9 +493,27 @@ in every buffer."
           (horizon-ui-render)
           (horizon-ui--say place))))))
 
+(defun horizon-ui--say-line-help (event)
+  "Say the help of what EVENT is over in a mode line or a header line.
+A view follows the mouse, so every movement is an event, and Emacs empties
+the echo area for each; the help of a place is said only when it changes.
+Without this the help of everything in the mode line was gone after the
+first movement of the mouse on it, as long as a view was selected."
+  (when-let* (((not (bound-and-true-p tooltip-mode)))
+              (posn (event-start event))
+              ((memq (posn-area posn) '(mode-line header-line tab-line)))
+              (at (posn-string posn))
+              (help (get-text-property (cdr at) 'help-echo (car at)))
+              (words (if (functionp help)
+                         (ignore-errors (funcall help (posn-window posn) (car at) (cdr at)))
+                       help))
+              ((stringp words)))
+    (let ((message-log-max nil)) (message "%s" words))))
+
 (defun horizon-ui-hover (event)
   "Light up the place in a picture the mouse is over; EVENT is the movement."
   (interactive "e")
+  (horizon-ui--say-line-help event)
   (horizon-ui--in-window event
     (let* ((place (horizon-ui--place-at event))
            (spot (and (plist-get place :spot) place))

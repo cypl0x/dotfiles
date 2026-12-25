@@ -142,6 +142,36 @@ It begins at the angle FROM and goes over SWEEP degrees."
     (push "click: all of it in detail   right click: menu" lines)
     (string-join (nreverse lines) "\n")))
 
+(defun horizon-indicator-line ()
+  "The most important of `horizon-indicator-words', on one line."
+  (let* ((flying (horizon-indicator--flying))
+         (usage (horizon-author-usage))
+         (last (seq-find (lambda (request) (eq (plist-get request :state) 'failed)) horizon-author--requests)))
+    (string-join
+     (delq nil
+           (list (if flying
+                     (concat "Horizon is making "
+                             (mapconcat (lambda (request)
+                                          (format "%s (%s)" (plist-get request :what) (horizon-indicator--age request)))
+                                        (seq-take flying 3) ", ")
+                             (and (nthcdr 3 flying) (format " and %d more" (- (length flying) 3))))
+                   "Horizon: nothing is being made")
+                 (and last horizon-indicator--failed (format "failed: %s" (plist-get last :what)))
+                 (and (> (plist-get usage :count) 0)
+                      (format "%d requests, %s tokens in, %s out" (plist-get usage :count)
+                              (horizon-indicator-count (plist-get usage :input))
+                              (horizon-indicator-count (plist-get usage :output))))
+                 "click: all of it   right click: menu"))
+     "   ·   ")))
+
+(defun horizon-indicator-help (&rest _)
+  "What the mouse on the indicator is told.
+One line that fits the echo area: more lines make the echo area grow, the
+mode line move away from under the mouse, the words go, and the mode line
+come back, on and on.  With tooltips, all of it."
+  (if (bound-and-true-p tooltip-mode) (horizon-indicator-words)
+    (truncate-string-to-width (horizon-indicator-line) (max 20 (- (frame-width) 2)) nil nil "…")))
+
 (defun horizon-indicator-count (number)
   "NUMBER of tokens as one reads it: 950, 12.4k, 1.2M."
   (cond ((< number 1000) (number-to-string number))
@@ -221,7 +251,7 @@ It begins at the angle FROM and goes over SWEEP degrees."
          " "
          (propertize (concat (horizon-indicator--glyph state count horizon-indicator--tick) words)
                      '+modeline-element 'horizon
-                     'help-echo (lambda (&rest _) (horizon-indicator-words))
+                     'help-echo #'horizon-indicator-help
                      'mouse-face 'mode-line-highlight
                      'pointer 'hand
                      'local-map horizon-indicator-map)

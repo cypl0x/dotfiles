@@ -587,6 +587,12 @@ none, one or several wait; the view shows all of it; a progress bar is a place."
         (should (equal '(many . 2) (horizon-indicator-state)))
         (should (string-search " 2" (horizon-indicator-string)))
         (should (string-search "2 things at once" (horizon-indicator-words)))
+        ;; Under the mouse: one line, however much there is, so that the echo
+        ;; area does not grow and push the mode line away from the mouse.
+        (let ((tooltip-mode nil))
+          (should-not (string-search "\n" (horizon-indicator-help)))
+          (should (<= (string-width (horizon-indicator-help)) (frame-width)))
+          (should (string-search "an icon" (horizon-indicator-help))))
         ;; The pictures differ: none, one, several, and from frame to frame.
         (let ((pictures (list (horizon-indicator--svg 'idle 0 0 16) (horizon-indicator--svg 'one 1 0 16)
                               (horizon-indicator--svg 'many 3 0 16) (horizon-indicator--svg 'one 1 1 16)
