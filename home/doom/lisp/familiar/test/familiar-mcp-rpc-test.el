@@ -9,6 +9,8 @@
 ;;; Code:
 
 (require 'ert)
+;; Before a test binds `server-name': loaded inside that, it is an error.
+(require 'server)
 (require 'familiar-mcp-rpc)
 (require 'familiar-mcp-socket)
 
