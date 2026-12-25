@@ -19,6 +19,9 @@
 ;;   SPC n r Y  sync: commit the vault; pull and push if it has a remote
 ;;   SPC n r A  self-contained: copy the screenshots notes link into the
 ;;              vault and fix the links (also on save)
+;;   SPC n r S  how self-contained the vault is, and what would help most
+;;   SPC n r a  the link at point into the vault: a file, or a web page as
+;;              one HTML file (+vault-contained.el)
 ;;
 ;;; Code:
 
@@ -135,7 +138,8 @@ mentions, file: links included, in a side window."
 ;;;; Tags and properties of the vault
 
 (defun +org-vault--files ()
-  (directory-files-recursively (+org-graph--root) "\\.org\\'" nil
+  ;; Not .#note.org, the lock of a note being edited.
+  (directory-files-recursively (+org-graph--root) "\\`[^.].*\\.org\\'" nil
                                (lambda (d) (not (string-match-p "/\\.git\\'" d)))))
 
 (defun +org-vault-tags ()
@@ -569,6 +573,14 @@ unsaved changes of yours gets its links fixed too and stays unsaved."
     total))
 
 (map! :leader :desc "Attachments: collect linked files into the vault" "n r A" #'+org-vault/collect)
+
+;; Everything else a note links, web pages too, and the page about it.
+(let ((file (expand-file-name "+vault-contained" (file-name-directory (or load-file-name buffer-file-name default-directory)))))
+  (dolist (command '(+vault/analytics +vault/import))
+    (autoload command file nil t)))
+(map! :leader
+      :desc "Self-contained? (page)" "n r S" #'+vault/analytics
+      :desc "Link at point into the vault" "n r a" #'+vault/import)
 
 ;;;; SPC n A — what you gave the agents
 

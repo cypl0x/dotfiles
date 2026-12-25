@@ -12,7 +12,7 @@
 ;;       s    scope (which data)          f    another file
 ;;       e    export                      a    ask an agent about the figures
 ;;       g r  refresh (g without evil)    q    close
-;;       1-8  the other pages             ?    every key of this page
+;;       1-9  the other pages             ?    every key of this page
 ;;
 ;;     A page that has no range says so; it does not do something else.
 ;;     What only one page can do has a capital or a key of its own there
@@ -27,9 +27,9 @@
 ;;   - A page has one name, +THING/analytics, as a menu is +THING/menu:
 ;;     +usage/analytics, +datapass/analytics, +prompt/analytics,
 ;;     +familiar/analytics, +claude-md/analytics, +perf/analytics,
-;;     +prose/analytics, +session/analytics.  M-x analytics lists them
+;;     +prose/analytics, +session/analytics, +vault/analytics.  M-x analytics lists them
 ;;     all, M-x usage analytics finds one.  By whichever way a page is
-;;     opened (its name, a key 1-8, the menu, M-x +analytics/go), it
+;;     opened (its name, a key 1-9, the menu, M-x +analytics/go), it
 ;;     behaves the same: in this window when you are on a page, and
 ;;     remembered as the page `+analytics' opens next.  +analytics/ is for
 ;;     what belongs to all pages: the verbs (+analytics/range, …),
@@ -147,7 +147,16 @@
             ("U" "Bring back the dismissed" +analytics-suggest/undismiss)
             ("n" "Next suggestion" +analytics-suggest/next)
             ("p" "Previous suggestion" +analytics-suggest/previous)
-            ("T" "One tip on prompting, from a model" +session/tip "tip"))))
+            ("T" "One tip on prompting, from a model" +session/tip "tip")))
+    (vault
+     :key "9" :name "Vault" :what "how much of what your notes need is in the vault"
+     :command +vault/analytics :mode +vault-contained-mode
+     :act +analytics-suggest/open :refresh +vault-contained-refresh
+     :tables +vault-contained-tables
+     :more (("x" "Dismiss the suggestion" +analytics-suggest/dismiss "dismiss")
+            ("U" "Bring back the dismissed" +analytics-suggest/undismiss)
+            ("n" "Next suggestion" +analytics-suggest/next)
+            ("p" "Previous suggestion" +analytics-suggest/previous))))
   "The analytics pages: (ID . PLIST).
 :key, :name, :what, :command (opens the page), :mode (its major mode), a
 command for each verb of `+analytics-verbs' the page has, :tables (a

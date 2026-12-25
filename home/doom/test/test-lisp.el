@@ -3096,7 +3096,7 @@ names the pages and the keys that work here."
   (let* ((ranged nil)
          (+analytics-pages
           (append +analytics-pages
-                  `((test :key "9" :name "Test" :what "a page for the test"
+                  `((test :key "0" :name "Test" :what "a page for the test"
                           :command ignore :mode test-analytics-page-mode
                           :range ,(lambda () (interactive) (setq ranged t))
                           :more (("Z" "Zap it" ignore "zap") ("Y" "Only in the menu" ignore)))))))
@@ -3109,7 +3109,7 @@ names the pages and the keys that work here."
       (should (string-match-p "Test has no scope"
                               (cadr (should-error (+analytics/scope) :type 'user-error))))
       (let ((line (substring-no-properties (+analytics--header))))
-        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  8 Session  9 Test" line))
+        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  8 Session  9 Vault  0 Test" line))
         (should (string-match-p "│  \\? all keys · r range · e export · a ask · Z zap · q close" line))
         (should-not (string-match-p "scope" line)))
       ;; The page's own key is in its own map.
@@ -7060,7 +7060,7 @@ A page without data still exports as shown."
          (+analytics-export-report-rows 3)
          (+analytics-pages
           (append +analytics-pages
-                  `((test :key "9" :name "Test" :what "a page for the test"
+                  `((test :key "0" :name "Test" :what "a page for the test"
                           :command ignore :mode test-analytics-export-mode
                           :tables ,(lambda () (list (list "commands" '("command" "how" "count" "share") rows)
                                                     (list "empty" '("a" "b") nil))))
