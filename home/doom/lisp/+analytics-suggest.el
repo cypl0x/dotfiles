@@ -25,6 +25,10 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
+(eval-and-compile
+  (require '+redact (expand-file-name
+                     "+redact" (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
+                                                        buffer-file-name default-directory)))))
 
 (defvar-local +analytics-suggest-file nil "File with the ids of this page's dismissed suggestions.")
 (defvar-local +analytics-suggest-refresh nil "Function that draws this page again.")
@@ -78,12 +82,13 @@
       (pop-to-buffer (current-buffer)))))
 
 (defun +analytics-suggest-tip (file prompt)
-  "Ask a model PROMPT for one tip; show it and keep it in FILE."
+  "Ask a model PROMPT for one tip; show it and keep it in FILE.
+What looks like a password or key in PROMPT stays here (`+redact')."
   (unless (require 'familiar nil t) (user-error "familiar isn't available"))
   (let ((model (alist-get 'smart familiar-models)))
     (message "✦ Looking for the one tip…")
     (familiar-request
-     prompt :task 'review :model model
+     (+redact prompt) :task 'review :model model
      :callback (lambda (response _info)
                  (if (not (stringp response)) (message "No tip: the request failed")
                    (let ((text (string-trim response)) (print-length nil) (print-level nil)

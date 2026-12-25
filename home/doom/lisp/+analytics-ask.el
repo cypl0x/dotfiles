@@ -24,6 +24,10 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(eval-and-compile
+  (require '+redact (expand-file-name
+                     "+redact" (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
+                                                        buffer-file-name default-directory)))))
 
 (declare-function familiar-ask "ext:familiar-ask" (prompt &optional fresh origin model))
 (defvar familiar-ask-agent-builtin-tools)
@@ -36,13 +40,14 @@ for the conversation the question starts.")
 
 (defun +analytics-ask-prompt (title question digest &optional sources elisp buffer)
   "The prompt for QUESTION about TITLE.
-DIGEST is the figures as text; SOURCES an alist of (WHAT . PATH); ELISP an
+DIGEST is the figures as text (what looks like a secret is taken out);
+SOURCES an alist of (WHAT . PATH); ELISP an
 alist of (FORM . WHAT-IT-RETURNS), FORM a string; BUFFER the analytics
 buffer."
   (concat
    (format "This is about %s.\n\n" title)
    (format "The question: %s\n\n" (string-trim question))
-   "A digest of the figures, as a start:\n\n" (string-trim digest) "\n\n"
+   "A digest of the figures, as a start:\n\n" (+redact (string-trim digest)) "\n\n"
    "The digest is short on purpose.  Where the data behind it is:\n"
    (if buffer
        (format "- the analytics buffer itself, with every figure and list: buffer_text on \"%s\"\n"

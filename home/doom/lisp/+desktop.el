@@ -832,6 +832,7 @@ charts for as long as it ran."
 
 (autoload '+datapass/analytics (expand-file-name "lisp/+datapass-analytics" doom-user-dir) nil t)
 (autoload '+prompt/analytics (expand-file-name "lisp/+prompt-analytics" doom-user-dir) nil t)
+(autoload '+prompt/tip (expand-file-name "lisp/+prompt-sessions" doom-user-dir) nil t)
 (map! :leader :desc "Prompt analytics" "o l p" #'+prompt/analytics)
 ;; The instruction file against what the sessions show.  Capital C: "o l c"
 ;; is the coding agent's menu.

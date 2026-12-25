@@ -22,7 +22,7 @@
 ;;
 ;; Read on demand, local.  Only what a report or a suggestion shows leaves
 ;; Emacs, and only when you ask the model (the summary, not the data), with
-;; what looks like a password, token or key in it replaced (`+usage-beyond-redact').
+;; what looks like a password, token or key in it replaced (`+redact').
 ;; The summary is read in a child Emacs, never in the one you work in.
 ;;
 ;;; Code:
@@ -41,7 +41,8 @@
 (eval-and-compile
   (let ((directory (file-name-directory (or (bound-and-true-p byte-compile-current-file) load-file-name
                                             buffer-file-name default-directory))))
-    (require '+agent-logs (expand-file-name "+agent-logs" directory))))
+    (require '+agent-logs (expand-file-name "+agent-logs" directory))
+    (require '+redact (expand-file-name "+redact" directory))))
 
 (defvar +usage-beyond-days 30 "Days read back.")
 
@@ -452,30 +453,10 @@ Claude Code's are read from their extract, see `+agent-logs-slim'."
 
 ;;;; Reports
 
-(defconst +usage-beyond--secret-res
-  '(;; Authorization: Bearer xyz (case matters: "basic idea" is prose)
-    ("\\(\\_<\\(?:Bearer\\|Basic\\) +\\)[^ \"']+" "\\1«…»")
-    ;; GITHUB_TOKEN=…, api_key=…
-    ("\\(\\_<[A-Za-z_]*\\(?:TOKEN\\|KEY\\|SECRET\\|PASS\\(?:WORD\\)?\\|AUTH\\)[A-Za-z_]*=\\)[^ \"']+" "\\1«…»" t)
-    ;; --password …, -p=…
-    ("\\(\\_<--?\\(?:password\\|passwd\\|token\\|api-key\\|secret\\)[= ]\\)[^ \"']+" "\\1«…»" t)
-    ;; Keys by their shape: sk-…, ghp_…, xoxb-…, and anything long and opaque.
-    ("\\_<\\(?:sk-\\|gh[pousr]_\\|github_pat_\\|xox[abpr]-\\)[^ \"']+" "«…»")
-    ("[A-Za-z0-9_+=-]\\{40,\\}" "«…»"))
-  "What looks like a secret in a command or prompt: (REGEXP REPLACEMENT CASE-FOLD).")
-
-(defun +usage-beyond-redact (text)
-  "TEXT with what looks like a password, token or key replaced by «…».
-Commands and prompts are quoted in the summary, and the summary may go
-to a model."
-  (pcase-dolist (`(,re ,rep ,fold) +usage-beyond--secret-res text)
-    (let ((case-fold-search fold))
-      (setq text (replace-regexp-in-string re rep text t)))))
-
 (defun +usage-beyond-summary ()
   "Everything outside Emacs, one Org section per category that has data.
-Secrets in quoted commands and prompts are replaced (`+usage-beyond-redact')."
-  (+usage-beyond-redact
+Secrets in quoted commands and prompts are replaced (`+redact')."
+  (+redact
    (mapconcat #'identity
               (delq nil (mapcar (lambda (src)
                                   (when (memq src +usage-beyond-sources)

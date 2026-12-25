@@ -36,6 +36,12 @@
   (expand-file-name "prompt-suggestions.eld" (or (bound-and-true-p doom-cache-dir) user-emacs-directory))
   "Where the suggestions taken off the page are kept.")
 
+(defvar +prompt-tips-file
+  (expand-file-name "prompt-tips.eld" (or (bound-and-true-p doom-cache-dir) user-emacs-directory))
+  "The tips `+prompt/tip' gave, newest first: ((TIME . TEXT) …).")
+
+(defvar +prompt-tip-days 30 "Days of prompts `+prompt/tip' looks at, away from the page.")
+
 ;;;; The index
 
 (defun +prompt-sessions--files ()
@@ -328,6 +334,71 @@ prompts take a moment, not half a minute."
                (format "%s failed %d of %d times: a line in CLAUDE.md may prevent it" tool failed calls) nil
                (and (> often 1) (format "%d× %s" often (+session-analytics--quote text 110)))))))
     (+analytics-suggest-sort out)))
+
+;;;; One tip
+
+(declare-function +prompt-analytics--since "+prompt-analytics")
+(defvar +prompt-analytics--projects)
+
+(defun +prompt-sessions--digest (prompts)
+  "What PROMPTS show, as text for a question: figures, findings, the prompts."
+  (let ((corrected (seq-filter #'+prompt-sessions--corrected-p prompts)))
+    (concat
+     (format "%d prompts in %d sessions, %d of them corrected by the next one, %d interrupted.\n"
+             (length prompts) (length (delete-dups (mapcar (lambda (p) (plist-get p :file)) prompts)))
+             (length corrected) (seq-count (lambda (p) (plist-get p :interrupted)) prompts))
+     "\nHow prompts with a habit went, and those without:\n"
+     (mapconcat (pcase-lambda (`((,what . ,_) ,with ,without ,a ,b))
+                  (format "- %s: %d prompts, %.0f%% corrected; without: %d, %.0f%%" what with a without b))
+                (+prompt-sessions-habit-rows prompts) "\n")
+     "\n\nCounted already, the most worth it first:\n"
+     (mapconcat (lambda (s) (format "- (%d) %s  %s" (plist-get s :impact) (plist-get s :title)
+                                    (string-join (plist-get s :why) " ")))
+                (seq-take (+prompt-sessions-suggestions prompts) 10) "\n")
+     "\n\nPrompts and the correction each got, the newest 15:\n"
+     (mapconcat (lambda (p) (format "- %s\n  then: %s" (+prompt-sessions--quote p 300)
+                                    (+session-analytics--quote (plist-get (plist-get p :next) :text) 200)))
+                (last corrected 15) "\n")
+     "\n\nThe newest 40 prompts and what each set off:\n"
+     (mapconcat (lambda (p) (format "- %s → %d tool calls, %.0f min" (+prompt-sessions--quote p 300)
+                                    (or (plist-get p :ncalls) 0) (+prompt-sessions--minutes p)))
+                (last prompts 40) "\n"))))
+
+(defun +prompt-tip-prompt (prompts)
+  "What a model is asked for the one tip about PROMPTS."
+  (concat "You coach somebody in working with coding agents.  Below is how they prompted, over many sessions, "
+          "and what came of it (\"inari:\" is another machine).\n"
+          "Give the ONE change that would help them most now: a wording, a line for CLAUDE.md, a command or "
+          "skill for what they type again and again, a way to split or check work.  Rest it on a figure or a "
+          "quote from below, and give the wording to use.  At most 70 words, plain text on one line, no "
+          "preamble, no praise.  Claim nothing the data does not show.\n"
+          (when-let* ((tips (seq-take (+analytics-suggest-tips +prompt-tips-file) 20)))
+            (concat "Already given, so suggest something else:\n"
+                    (mapconcat (lambda (tip) (concat "- " (cdr tip))) tips "\n") "\n"))
+          "\n<prompts>\n" (+prompt-sessions--digest prompts) "\n</prompts>\n"
+          (let ((file "~/.claude/CLAUDE.md"))
+            (when (file-readable-p file)
+              (concat "\nWhat every session of theirs reads already; do not suggest what it says:\n<claude-md>\n"
+                      (with-temp-buffer (insert-file-contents file nil 0 12000) (buffer-string))
+                      "\n</claude-md>\n")))))
+
+;;;###autoload
+(defun +prompt/tip (&optional list)
+  "One tip for your prompts, from all your sessions, in the echo area.
+It looks at the last `+prompt-tip-days' days; on the prompts page, at the range
+and the projects shown there.  With prefix arg LIST, the tips given so far
+instead.  Figures and quotes of your prompts go to the model."
+  (interactive "P")
+  (if list (+analytics-suggest-show-tips +prompt-tips-file "*prompt tips*")
+    (let ((prompts (if (derived-mode-p '+prompt-analytics-mode)
+                       (+prompt-sessions-prompts (+prompt-analytics--since) +prompt-analytics--projects)
+                     (+prompt-sessions-prompts (time-subtract nil (days-to-time +prompt-tip-days))))))
+      ;; What was typed since is read meanwhile, for the next one.
+      (cond (prompts (+prompt-sessions-update #'ignore)
+                     (+analytics-suggest-tip +prompt-tips-file (+prompt-tip-prompt prompts)))
+            ((+prompt-sessions-update (lambda () (message "Your prompts are read: ask for the tip again")))
+             (message "Reading your sessions first…"))
+            (t (user-error "No prompts here"))))))
 
 ;;;; Drawing
 

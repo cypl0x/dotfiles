@@ -102,6 +102,7 @@
      :refresh +prompt-analytics-refresh
      :tables +analytics-export-prompts-tables :ask +prompt-analytics--ai-ask
      :more (("b" "Your sessions, or the requests from Emacs" +prompt-analytics-switch "sessions/requests")
+            ("T" "One tip for your prompts, from a model" +prompt/tip "tip")
             ("x" "Dismiss the suggestion" +analytics-suggest/dismiss "dismiss")
             ("U" "Bring back the dismissed" +analytics-suggest/undismiss)
             ("n" "Next suggestion" +analytics-suggest/next)
