@@ -706,13 +706,15 @@ session go to the model."
          (+analytics-suggest-tip +session-tips-file (+session-tip-prompt data)))))))
 
 ;;;###autoload
-(defun +session/analytics ()
+(defun +session/analytics (&optional file)
   "Your prompts in this agent session and what they set off, with how to
 prompt better, the most worth it first.  Outside a session: the session of
-the agent-shell buffer used last, or the newest transcript."
+the agent-shell buffer used last, or the newest transcript.  From Lisp, FILE
+names the transcript."
   (interactive)
   (let* ((page (get-buffer-create "*session analytics*"))
-         (file (or (seq-some #'+session-analytics--shell-file
+         (file (or file
+                   (seq-some #'+session-analytics--shell-file
                              (if (derived-mode-p '+session-analytics-mode) nil (cons (current-buffer) (buffer-list))))
                    (buffer-local-value '+session-analytics--file page)
                    (car (+session-analytics--recent))

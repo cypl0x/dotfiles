@@ -1049,6 +1049,27 @@ pages open there.
 | =SPC m A= | in a PDF or on Dired's marked ones: summarize, review, translate, compare… |
 | =M-ß=     | any question about the PDF you read; =@a.pdf= names others                 |
 
+** =+analytics-overview.el= — All Analytics Pages at a Glance
+:PROPERTIES:
+:CUSTOM_ID: analytics-overview
+:END:
+
+=SPC o l $= opens the analytics page you were on last; =0= to =9= go to the
+others.  Page =0= is the overview: what changed much or should not wait,
+three figures of every page beside the days before, the figures day by day
+under each other, and the suggestions of all pages in one list.
+
+It opens at once with what was worked out last and works it out again in two
+Emacsen in the background when that is older than ten minutes
+(=+analytics-overview-data.el=).  Figures that have no past of their own are
+noted once a day.
+
+| Key       | What                                                             |
+|-----------+------------------------------------------------------------------|
+| =RET=     | the page; on a day: all of that day; on a suggestion: go to it   |
+| =r= =g r= | figures of another number of days; work them out again           |
+| =x= =U=   | hide a suggestion here (its page keeps it); bring back the hidden |
+
 ** =+vault-contained.el= — How Much of the Vault Is in the Vault
 :PROPERTIES:
 :CUSTOM_ID: vault-contained

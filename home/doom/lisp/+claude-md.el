@@ -903,15 +903,17 @@ dismissed or applied; most worth it first."
         "q" #'quit-window))))
 
 ;;;###autoload
-(defun +claude-md/analytics (&optional choose)
+(defun +claude-md/analytics (&optional choose file)
   "CLAUDE.md analytics: an instruction file beside your sessions.
 In a buffer that holds one (CLAUDE.md, AGENTS.md, a rule file; it need not
 visit a file) that buffer is looked at, unsaved edits and all; elsewhere,
-or with CHOOSE (\\[universal-argument]), you are asked which."
+or with CHOOSE (\\[universal-argument]), you are asked which.  From Lisp, FILE
+names the file."
   (interactive "P")
-  (let ((target (if (and (not choose) (+claude-md--instruction-buffer-p))
-                    (+claude-md--target-of-buffer (current-buffer))
-                  (+claude-md--read-target))))
+  (let ((target (cond (file (+claude-md--target-of-file file))
+                      ((and (not choose) (+claude-md--instruction-buffer-p))
+                       (+claude-md--target-of-buffer (current-buffer)))
+                      (t (+claude-md--read-target)))))
     (with-current-buffer (get-buffer-create +claude-md-buffer-name)
       (unless (derived-mode-p '+claude-md-mode) (+claude-md-mode))
       (unless (equal (plist-get target :file) (plist-get +claude-md--target :file))

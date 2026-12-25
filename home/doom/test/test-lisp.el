@@ -3238,7 +3238,7 @@ names the pages and the keys that work here."
   (let* ((ranged nil)
          (+analytics-pages
           (append +analytics-pages
-                  `((test :key "0" :name "Test" :what "a page for the test"
+                  `((test :key "T" :name "Test" :what "a page for the test"
                           :command ignore :mode test-analytics-page-mode
                           :range ,(lambda () (interactive) (setq ranged t))
                           :more (("Z" "Zap it" ignore "zap") ("Y" "Only in the menu" ignore)))))))
@@ -3251,7 +3251,7 @@ names the pages and the keys that work here."
       (should (string-match-p "Test has no scope"
                               (cadr (should-error (+analytics/scope) :type 'user-error))))
       (let ((line (substring-no-properties (+analytics--header))))
-        (should (string-match-p "1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  8 Session  9 Vault  0 Test" line))
+        (should (string-match-p "0 Overview  1 Usage  2 Data  3 Prompts  4 familiar  5 CLAUDE.md  6 Emacs  7 Prose  8 Session  9 Vault  T Test" line))
         (should (string-match-p "│  \\? all keys · r range · e export · a ask · Z zap · q close" line))
         (should-not (string-match-p "scope" line)))
       ;; The page's own key is in its own map.
@@ -7204,6 +7204,7 @@ A page without data still exports as shown."
 commands with the ways they were run."
   (load (expand-file-name "+analytics" test-lisp-dir) nil t)
   (load (expand-file-name "+analytics-export" test-lisp-dir) nil t)
+  (dolist (page '("+analytics-overview" "+vault-contained")) (load (expand-file-name page test-lisp-dir) nil t))
   (dolist (page +analytics-pages)
     (should (fboundp (plist-get (cdr page) :tables))))
   (cl-letf (((symbol-function '+usage--merged)
@@ -7219,6 +7220,104 @@ commands with the ways they were run."
       (should (equal (cadr (+analytics-export-usage-tables))
                      '("suggestions" ("worth" "seconds" "suggestion" "evidence")
                        ((40 40 "Give x a key" "a b"))))))))
+
+(ert-deftest datapass/mb-are-not-taken-for-gb ()
+  "Below 1 GB the site says MB and the program drops the unit."
+  (load (expand-file-name "+desktop" test-lisp-dir) nil t)
+  (let ((read (+datapass--parse "{\"remaining_gb\": 512, \"total_gb\": 1.5, \"used_gb\": -510.5, \"percentage\": -34000}")))
+    (should (= (alist-get 'remaining_gb read) 0.5))
+    (should (= (alist-get 'used_gb read) 1.0))
+    (should (< 66 (alist-get 'percentage read) 67)))
+  (should (= (alist-get 'remaining_gb (+datapass--parse "{\"remaining_gb\": 8.4, \"total_gb\": 20}")) 8.4))
+  (should-not (+datapass--parse "no JSON")))
+
+(ert-deftest overview/data-by-day-and-for-another-emacs ()
+  "The data of a day is counted plan by plan; suggestions can be printed;
+a page that fails says why."
+  (load (expand-file-name "+analytics-overview-data" test-lisp-dir) nil t)
+  (let ((reading (lambda (time used total) (cons time `((used_gb . ,used) (total_gb . ,total) (valid_until . "26. December 2026"))))))
+    ;; A pass for the night between two readings of the plan; newest first.
+    (should (equal (+overview-data-used-by-day
+                    (list (funcall reading "2026-12-05T09:00:00" 14.0 80.0) (funcall reading "2026-12-05T01:00:00" 0.5 1.5)
+                          (funcall reading "2026-12-04T20:00:00" 12.0 80.0) (funcall reading "2026-12-04T10:00:00" 10.0 80.0)))
+                   '(("2026-12-04" . 2.0) ("2026-12-05" . 2.5)))))
+  (let ((plain (+overview-data--plain (list (list :id "a" :impact 5 :title (propertize "T" 'face 'bold) :why '("w") :do (lambda () 1))))))
+    (should (equal plain '((:id "a" :impact 5 :title "T" :why ("w")))))
+    (should (equal (read (prin1-to-string plain)) plain)))
+  (should (equal (mapcar (lambda (s) (list (plist-get s :id) (plist-get s :impact)))
+                         (+overview-data--insights '((info "Nothing" "to do") (warning "Down 34% by 01:00" "x") (recommend "R" "y"))))
+                 '(("Down #% by #" 60) ("R" 40))))
+  (cl-letf (((symbol-function '+overview-data-vault) (lambda () (error "No vault here"))))
+    (let ((record (+overview-data-record 'vault)))
+      (should (eq (plist-get record :page) 'vault))
+      (should (equal (plist-get record :error) "No vault here")))))
+
+(ert-deftest overview/one-page-from-all ()
+  "Figures with their change, what stands out, the days, one list of
+suggestions; drawn again, point stays on its line."
+  (load (expand-file-name "+analytics" test-lisp-dir) nil t)
+  (load (expand-file-name "+analytics-overview" test-lisp-dir) nil t)
+  (let* ((dir (make-temp-file "test-overview" t)) (today (format-time-string "%F")) (old (format-time-string "%F" (- (float-time) (* 9 86400))))
+         (+overview-file (expand-file-name "o.eld" dir)) (+overview-dismissed-file (expand-file-name "d.eld" dir))
+         (+overview--state nil) (+overview-days 7) (+overview--processes nil) (hidden (expand-file-name "usage.eld" dir))
+         (suggestion (lambda (id impact) (list :id id :impact impact :title (concat "do " id) :why '("because")))))
+    (unwind-protect
+        (progn
+          (with-temp-file hidden (prin1 '("gone") (current-buffer)))
+          (+overview--load)
+          (+overview--put (list :page 'usage :time (float-time) :alerts '("The house is on fire") :dismissed hidden
+                                :figures (list (list :id 'h :value 4.0 :text "4.0 h" :label "a day" :before 2.0)
+                                               (list :id 'n :value 10 :text "10" :label "small" :before 1 :floor 50))
+                                :rows `((h "Emacs" "h" ((,old . 2.0) (,today . 4.0))))
+                                :suggestions (mapcar (lambda (n) (funcall suggestion (nth n '("a" "b" "c" "d" "gone")) (- 90 n))) '(0 1 2 3 4))))
+          ;; A figure without a past: what was noted nine days ago is its past.
+          (setq +overview--state (plist-put +overview--state :kept (list (list "vault/degree" "self-contained" "%" (cons old 50.0)))))
+          (+overview--put (list :page 'vault :time (float-time)
+                                :figures (list (list :id 'degree :value 60.0 :text "60 %" :label "inside" :points t :good 'up))
+                                :keep '((degree "self-contained" "%" 60.0)) :suggestions (list (funcall suggestion "v" 99))))
+          (should (equal (+overview--kept 'vault 'degree) `((,old . 50.0) (,today . 60.0))))
+          (should (equal (seq-take (+overview--change 'vault '(:id degree :value 60.0 :points t :good up)) 2) '("+10 pt" success)))
+          (should (equal (car (+overview--change 'usage '(:id n :value 10 :before 1 :floor 50))) "="))
+          ;; The alert first; the small change is not spoken of.
+          (should (equal (mapcar #'car (+overview--notable)) '(usage usage vault)))
+          ;; Three of one page at most, none dismissed on its page.
+          (should (equal (mapcar (lambda (s) (plist-get s :id)) (+overview--suggestions)) '("vault/v" "usage/a" "usage/b" "usage/c")))
+          ;; Failed later: the figures stay, with the reason.
+          (+overview--put '(:page vault :time 1 :error "No vault"))
+          (should (plist-get (+overview--record 'vault) :figures))
+          (+overview--save)
+          (let ((state +overview--state)) (setq +overview--state nil) (+overview--load) (should (equal state +overview--state)))
+          (cl-letf (((symbol-function '+overview--update) #'ignore)) (+overview/analytics))
+          (with-current-buffer "*overview*"
+            (let ((text (buffer-string)))
+              (dolist (part '("The house is on fire" "4.0 h  \\+100 %" "No vault" "vault: \\|Vault: do v" "not read yet" "usual day"))
+                (should (string-match-p part text))))
+            (goto-char (point-min))
+            (search-forward "do b")
+            (let ((column (current-column)))
+              ;; Something new above the line.
+              (+overview--put (list :page 'datapass :time 1 :figures (list (list :id 'l :value 1 :text "1 GB" :label "left" :before 9))))
+              (+overview--redraw)
+              (should (equal (plist-get (+analytics-suggest-at-point) :id) "usage/b"))
+              (should (= column (current-column))))
+            ;; Dismissed here: gone here, the next of that page comes up.
+            (+analytics-suggest/dismiss)
+            (should-not (string-match-p "do b" (buffer-string)))
+            (should (string-match-p "do d" (buffer-string)))
+            ;; RET: a day is told, a line leads to its page.
+            (goto-char (point-min))
+            (let (said gone)
+              (while (not (equal (get-text-property (point) '+overview-day) today)) (forward-char 1))
+              (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args))))
+                        ((symbol-function '+analytics/go) (lambda (page) (setq gone page))))
+                (+overview-open)
+                (should (string-match-p "Emacs 4 h · self-contained 60 %" said))
+                (goto-char (text-property-any (point-min) (point-max) '+overview-page 'vault))
+                (+overview-open)
+                (should (eq gone 'vault)))))
+          (should (equal (mapcar #'car (+overview-tables)) '("figures" "days" "suggestions"))))
+      (when (get-buffer "*overview*") (kill-buffer "*overview*"))
+      (delete-directory dir t))))
 
 (ert-deftest analytics/export-and-ask-work-on-any-page-once-loaded ()
   "Long after the file was loaded (nothing says then where it came from),
