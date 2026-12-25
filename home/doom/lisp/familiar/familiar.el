@@ -61,7 +61,7 @@
 (defcustom familiar-models
   '((fast . claude-haiku-5-5)
     (smart . claude-sonnet-5-6)
-    (deep . claude-opus-5-5))
+    (deep . claude-opus-5-6))
   "Model for each tier, cheapest first.  A prefix argument escalates one tier.
 Exact model IDs: the API has no name that follows the newest model of a
 family (no \"sonnet\"), so a new one is a change here."

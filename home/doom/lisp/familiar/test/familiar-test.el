@@ -66,10 +66,10 @@ Requests are captured in `requests' as (PROMPT MODEL SYSTEM)."
   (should (eq (familiar--model 'commit) 'claude-haiku-5-5))
   (should (eq (familiar--model 'commit t) 'claude-sonnet-5-6))
   (should (eq (familiar--model 'fix) 'claude-sonnet-5-6))
-  (should (eq (familiar--model 'fix t) 'claude-opus-5-5))
+  (should (eq (familiar--model 'fix t) 'claude-opus-5-6))
   ;; The top tier does not overflow.
   (let ((familiar-task-tiers '((x . deep))))
-    (should (eq (familiar--model 'x t) 'claude-opus-5-5))))
+    (should (eq (familiar--model 'x t) 'claude-opus-5-6))))
 
 (ert-deftest familiar/requests-are-recorded-in-ledger ()
   (test-familiar--with "ok"
