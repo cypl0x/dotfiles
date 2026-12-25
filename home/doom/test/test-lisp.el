@@ -9256,7 +9256,7 @@ neither is one that is too large."
              (sqlite-execute db "INSERT INTO step VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)"
                              (list doc seq (- now (* 1000 ago)) kind pos del ins who)))
            (sqlite-execute db "INSERT INTO stat VALUES (?, ?)"
-                           (list (- now 1000) "(:worst 0.2 :stores ((sqlite 10 0.5) (files 10 0.1)) edit 4)"))
+                           (list (- now 1000) "(:own t :worst 0.2 :stores ((sqlite 10 0.5) (files 10 0.1)) edit 4)"))
            (sqlite-close db) (setq db nil)
            ,@body)
        (when db (sqlite-close db))

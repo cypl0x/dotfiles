@@ -77,7 +77,10 @@
                   (when (eq (plist-get author :author) 'unknown)
                     (cl-incf (alist-get (plist-get author :from) from 0 nil #'equal))))))
      (plist-get all :steps))
-    (dolist (stat (plist-get all :stats))
+    ;; Older notes timed an edit from before to after it, with all that
+    ;; others did between: where there are newer ones, they alone count.
+    (dolist (stat (let ((stats (plist-get all :stats)))
+                    (or (seq-filter (lambda (stat) (plist-get (cdr stat) :own)) stats) stats)))
       (let ((data (cdr stat)))
         (cl-loop for n in (plist-get data :times) for i from 0 do (cl-incf (aref times i) n))
         (setq worst (max worst (or (plist-get data :worst) 0)))

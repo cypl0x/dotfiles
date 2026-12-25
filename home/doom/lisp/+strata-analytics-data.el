@@ -178,13 +178,16 @@ how large the record is."
 
 (defun +strata-analytics--stat (db from)
   "What the recorder noted about itself in DB since FROM: a plist.
-:worst is its slowest write in seconds, :stores what each store took in
-all, as (NAME WRITES SECONDS)."
+:worst is the longest it took to record one edit, in seconds, :stores what
+each store took in all, as (NAME WRITES SECONDS)."
   (condition-case nil
       (let (worst stores)
         (pcase-dolist (`(,data) (sqlite-select db "SELECT data FROM stat WHERE time >= ? ORDER BY time" (list from)))
           (let ((plist (car (read-from-string data))))
-            (setq worst (max (or worst 0) (or (plist-get plist :worst) 0)))
+            ;; Without :own the time is from before an edit to after it, with
+            ;; all that others did between: no measure of the recorder.
+            (when (plist-get plist :own)
+              (setq worst (max (or worst 0) (or (plist-get plist :worst) 0))))
             (pcase-dolist (`(,name ,writes ,seconds) (plist-get plist :stores))
               (let ((cell (or (assq name stores) (car (push (list name 0 0.0) stores)))))
                 (cl-incf (nth 1 cell) writes) (cl-incf (nth 2 cell) seconds)))))
@@ -196,7 +199,7 @@ all, as (NAME WRITES SECONDS)."
 
 (defvar +strata-analytics-limits '(:unknown 1.0 :bytes-a-day 5e6 :write 0.05)
   "What the record is held to: per cent of edits without an author, bytes a
-day, seconds for one write.")
+day, seconds to record one edit.")
 
 (defun +strata-analytics--n (n)
   "N with commas between the thousands."
@@ -283,8 +286,8 @@ Plists as +analytics-suggest.el reads them; :do is a function, or nil."
                      (/ bytes 1e6) (/ (plist-get +strata-analytics-limits :bytes-a-day) 1e6))))
       (when-let* ((worst (plist-get data :worst)) ((> worst (plist-get +strata-analytics-limits :write))))
         (add "slow-write" (+ 35 (* 20 (log (/ worst (plist-get +strata-analytics-limits :write)) 10)))
-             (format "A write of the record took %.2f s" worst) nil nil
-             (format "No write should take more than %.2f s.  In all: %s."
+             (format "Recording one edit took %.2f s" worst) nil nil
+             (format "None should take more than %.2f s: you wait that long.  The stores in all: %s."
                      (plist-get +strata-analytics-limits :write)
                      (mapconcat (pcase-lambda (`(,name ,writes ,seconds)) (format "%s %s writes in %.2f s" name (+strata-analytics--n writes) seconds))
                                 (plist-get data :stores) ", ")))))

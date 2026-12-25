@@ -308,6 +308,22 @@
     (should (equal '(base edit edit undo undo close)
                    (mapcar #'car (strata-test--steps))))))
 
+(ert-deftest strata/an-edit-costs-what-strata-took ()
+  "What others do between the two hooks is not counted as the edit's cost."
+  (strata-test--recording
+    (with-current-buffer (get-buffer-create "strata-test-cost")
+      (insert "abc")
+      (setq strata--stat nil)
+      (fillarray strata--times 0)
+      ;; Another package's function on the hook, after strata's and slow.
+      (add-hook 'before-change-functions (lambda (&rest _) (sleep-for 0.12)) 90 t)
+      (insert "d")
+      (should (= 1 (cl-reduce #'+ strata--times)))
+      (should (< (plist-get strata--stat :spent) 0.05))
+      (should (< (plist-get strata--stat :worst) 0.05))
+      (set-buffer-modified-p nil)
+      (kill-buffer))))
+
 (defun strata-test--word ()
   "A few random characters."
   (let ((chars "abcAB \n\n\tüß€漢😀\\\"()*;"))

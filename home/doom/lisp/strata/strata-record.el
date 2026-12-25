@@ -468,12 +468,22 @@ Non-nil if they differed."
 
 ;;;; The hooks
 
-(defvar strata--began nil "When the change under way began.")
+(defvar strata--began nil
+  "How long `strata--before' took for the change under way, in seconds.
+What an edit cost is this and what `strata--after' takes: strata's own
+time.  From before to after there is also the change itself and every
+other function on the two hooks; counted so, one slow command of another
+package stood here as 2.5 s for an edit.")
 
 (defun strata--before (_beg _end)
   "Know the text before a change."
+  (let ((from (float-time)))
+    (strata--before-1)
+    (setq strata--began (- (float-time) from))))
+
+(defun strata--before-1 ()
+  "What `strata--before' does."
   (strata--safely 'before
-    (setq strata--began (float-time))
     (with-current-buffer (or (buffer-base-buffer) (current-buffer))
       (let ((doc (strata--doc (current-buffer))))
         (cond
@@ -492,6 +502,11 @@ Non-nil if they differed."
 (defun strata--after (beg end length)
   "Enter the change that left BEG to END where LENGTH characters were."
   (strata--safely 'after
+    (strata--after-1 beg end length (float-time))))
+
+(defun strata--after-1 (beg end length from)
+  "What `strata--after' does with BEG, END and LENGTH; it began at FROM."
+  (progn
     (strata--see-hooks)
     (with-current-buffer (or (buffer-base-buffer) (current-buffer))
       (let ((doc (gethash (current-buffer) strata--docs))
@@ -517,7 +532,7 @@ Non-nil if they differed."
                (save-restriction (widen) (buffer-substring-no-properties beg end))))
             (setf (strata-doc-tick doc) tick)
             (when strata--began
-              (let ((took (- (float-time) strata--began)))
+              (let ((took (+ strata--began (- (float-time) from))))
                 (strata--count :spent took)
                 (when (> took (or (plist-get strata--stat :worst) 0))
                   (setq strata--stat (plist-put strata--stat :worst took)))
@@ -583,7 +598,8 @@ It is up to date with the buffer."
     (when strata--stat
       (strata--put
        (list 'stat (strata--now)
-             (append (list :times (append strata--times nil)
+             ;; :own says that the times are strata's alone (see `strata--began').
+             (append (list :own t :times (append strata--times nil)
                            :stores (mapcar (lambda (store)
                                              (prog1 (list (strata-store-type store)
                                                           (strata-store-writes store)

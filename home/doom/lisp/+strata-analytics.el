@@ -511,7 +511,7 @@ COLOURS is the alist of `+strata-analytics--colours'."
                                          (/ limit 1e6) (/ (* 365 (/ bytes days)) 1e6))))
     (when worst
       (+analytics-suggest-figure (format "%.2f s" worst)
-                                 (format "the slowest write in the range; none should take more than %.2f" (plist-get +strata-analytics-limits :write))))
+                                 (format "the longest it took to record one edit; none should take more than %.2f" (plist-get +strata-analytics-limits :write))))
     (pcase-dolist (`(,name ,writes ,seconds) (plist-get data :stores))
       (+analytics-suggest-figure (format "%.2f ms" (/ (* 1000 seconds) (max 1 writes)))
                                  (format "a write to %s on average, of %s" name (+strata-analytics--number writes))))))
