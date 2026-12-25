@@ -234,10 +234,11 @@ two minutes (longer pauses aren't writing)."
   (insert-text-button label 'action (lambda (_) (pop-to-buffer buf) (goto-char pos))
                       'follow-link t 'help-echo (or help "Go there")))
 
-;;;###autoload
-(defun well-formed-report (&optional beg end)
-  "A report on the buffer (or region): scores, readability, tone, statistics."
-  (interactive (when (use-region-p) (list (region-beginning) (region-end))))
+(defun well-formed-report-data (&optional beg end)
+  "What the report on the buffer (or BEG..END) says, as a plist.
+:buf :beg :end :findings :prose (its paragraphs without headings) :paras (with
+them) :lang :sentences ((POS WORDS)...) :words :unique :read (readability)
+:tone :scores :style :spent (seconds writing it)."
   (let* ((buf (current-buffer))
          (beg (or beg (point-min))) (end (or end (point-max)))
          (findings (cl-remove-if-not (lambda (f) (and (>= (car f) beg) (<= (cadr f) end)))
@@ -260,11 +261,41 @@ two minutes (longer pauses aren't writing)."
          (scores (well-formed--scores findings nwords))
          (style (car (with-current-buffer buf (well-formed--document-settings))))
          (spent (gethash (or (buffer-file-name buf) (buffer-name buf)) (well-formed--times) 0)))
+    (list :buf buf :beg beg :end end :findings findings :prose prose :paras paras :lang lang
+          :sentences sentences :words words :unique unique :read read :tone tone
+          :scores scores :style style :spent spent)))
+
+;;;###autoload
+(defun well-formed-report (&optional beg end)
+  "A report on the buffer (or region): scores, readability, tone, statistics."
+  (interactive (when (use-region-p) (list (region-beginning) (region-end))))
+  (let ((data (well-formed-report-data beg end)))
     (with-current-buffer (get-buffer-create "*well-formed report*")
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (propertize (format "%s" (buffer-name buf)) 'face '(:weight bold :height 1.3))
-                (format "   %s · %s style\n\n" (if (equal lang "de") "German" "English") style))
+        (insert (propertize (format "%s" (buffer-name (plist-get data :buf)))
+                            'face '(:weight bold :height 1.3))
+                (format "   %s · %s style\n\n"
+                        (if (equal (plist-get data :lang) "de") "German" "English")
+                        (plist-get data :style)))
+        (well-formed-report-insert data)
+        (insert "\n" (propertize "g refresh · q quit · RET/click a bar, line or rule" 'face 'shadow) "\n")
+        (goto-char (point-min))
+        (well-formed-report-mode)
+        (setq-local well-formed--report-source
+                    (list (plist-get data :buf) (plist-get data :beg) (plist-get data :end))))
+      (pop-to-buffer (current-buffer)))))
+
+(defun well-formed-report-insert (data)
+  "Insert the sections of the report on DATA (`well-formed-report-data')."
+  (let* ((buf (plist-get data :buf)) (beg (plist-get data :beg)) (end (plist-get data :end))
+         (findings (plist-get data :findings)) (prose (plist-get data :prose))
+         (lang (plist-get data :lang)) (sentences (plist-get data :sentences))
+         (words (plist-get data :words)) (nwords (length words)) (unique (plist-get data :unique))
+         (read (plist-get data :read)) (tone (plist-get data :tone))
+         (scores (plist-get data :scores)) (spent (plist-get data :spent)))
+    (progn
+      (progn
         ;; Scores
         (insert (propertize "Scores\n" 'face 'well-formed-report-heading))
         (pcase-dolist (`(,cat . ,score) scores)
@@ -382,12 +413,7 @@ two minutes (longer pauses aren't writing)."
           (when top
             (insert "\n" (propertize "Words used most\n" 'face 'well-formed-report-heading))
             (dolist (e top)
-              (insert (format "  %-18s %3d " (car e) (cdr e)) (well-formed--bar (/ (float (cdr e)) (cdar top)) 20) "\n"))))
-        (insert "\n" (propertize "g refresh · q quit · RET/click a bar, line or rule" 'face 'shadow) "\n")
-        (goto-char (point-min))
-        (well-formed-report-mode)
-        (setq-local well-formed--report-source (list buf beg end)))
-      (pop-to-buffer (current-buffer)))))
+              (insert (format "  %-18s %3d " (car e) (cdr e)) (well-formed--bar (/ (float (cdr e)) (cdar top)) 20) "\n"))))))))
 
 (define-derived-mode well-formed-report-mode special-mode "WF Report"
   "The well-formed report."
