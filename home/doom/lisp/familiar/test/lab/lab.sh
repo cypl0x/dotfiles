@@ -9,6 +9,7 @@
 #   lab.sh start | stop
 #   lab.sh key ARGS…        as wtype: 'text', -k Return, -M alt x -m alt
 #   lab.sh click X Y [BUTTON] | move X Y | scroll X Y STEPS
+#     (VPTR_HOLD=5 keeps the mouse there for 5 s: a native menu needs one)
 #   lab.sh shot NAME        a PNG in $LAB/shots/
 #   lab.sh e 'LISP'         evaluate in the lab's Emacs
 set -eu

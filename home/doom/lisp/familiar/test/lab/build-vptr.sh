@@ -17,7 +17,8 @@ scanner=${WAYLAND_SCANNER:-$(command -v wayland-scanner 2>/dev/null ||
   pick '/nix/store/*-wayland-scanner-*-bin/bin/wayland-scanner')}
 xml=${VIRTUAL_POINTER_XML:-$(pick '/nix/store/*/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml')}
 [ -n "$xml" ] || xml=$(pick '/nix/store/*/share/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml')
-inc=${WAYLAND_INCLUDE:-$(pick '/nix/store/*-wayland-[0-9]*-dev')/include}
+# By the header: the pattern alone finds egl-wayland too, which has none.
+inc=${WAYLAND_INCLUDE:-$(dirname "$(pick '/nix/store/*-wayland-[0-9]*-dev/include/wayland-client.h')")}
 [ -n "$scanner" ] && [ -n "$xml" ] && [ -f "$inc/wayland-client.h" ] ||
   {
     echo "build-vptr: wayland-scanner, the protocol XML or the headers were not found" >&2

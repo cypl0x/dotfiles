@@ -61,6 +61,9 @@ int main(int argc, char **argv) {
   }
   wl_display_roundtrip(dpy);
   usleep(80000);
+  /* A native menu closes when the mouse goes away: VPTR_HOLD seconds more. */
+  const char *hold = getenv("VPTR_HOLD");
+  if (hold) sleep(atoi(hold));
   zwlr_virtual_pointer_v1_destroy(p);
   wl_display_roundtrip(dpy);
   wl_display_disconnect(dpy);
