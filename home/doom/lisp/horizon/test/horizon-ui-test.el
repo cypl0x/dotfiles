@@ -187,6 +187,12 @@
                       (:text "The south bed" :right t :why "Yes.")
                       (:text "The cellar" :why "No sun there at all.")))))
 
+(ert-deftest horizon/prose-with-a-list-after-a-line ()
+  "A list or a heading right after a plain line: a model wrote that, and it failed."
+  (let ((block (horizon-ui-prose "Two kinds:\n- *By looking:* the value.\n- By order: a bound.\n## After\nDone." 40)))
+    (should (equal '("Two kinds:" " • By looking: the value." " • By order: a bound." "After" "Done.")
+                   (mapcar #'substring-no-properties block)))))
+
 (ert-deftest horizon/pick-options-are-mixed ()
   "The place of the right option says nothing: it moves with the salt."
   (let ((firsts nil))

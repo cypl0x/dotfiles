@@ -120,7 +120,12 @@
           (insert "\n#+begin_src emacs-lisp\n" (string-trim lisp) "\n#+end_src\n"))
         (cl-loop for step in (plist-get lesson :steps) for n from 1
                  do (insert (format "\n*** Step %d\n#+begin_src lisp-data\n%s\n#+end_src\n"
-                                    n (horizon--print step))))))
+                                    n (horizon--print step))))
+        ;; What the learner asked and wanted to keep: there without a model.
+        (dolist (kept (plist-get lesson :kept))
+          (insert (format "\n*** Asked: %s\n#+begin_src lisp-data :kept t\n%s\n#+end_src\n"
+                          (horizon--one-line (or (plist-get kept :question) ""))
+                          (horizon--print kept))))))
     (buffer-string)))
 
 (defun horizon-course-file (course)
@@ -148,10 +153,11 @@
 
 (defun horizon-course-parse (text &optional file)
   "The course written as Org in TEXT; FILE is where it came from."
-  (let (course units unit lesson steps (case-fold-search t))
+  (let (course units unit lesson steps kept (case-fold-search t))
     (cl-flet ((close-lesson ()
                 (when lesson
                   (setq lesson (plist-put lesson :steps (nreverse steps)) steps nil)
+                  (when kept (setq lesson (plist-put lesson :kept (nreverse kept)) kept nil))
                   (setq unit (plist-put unit :lessons (append (plist-get unit :lessons) (list lesson)))
                         lesson nil)))
               (close-unit ()
@@ -165,6 +171,11 @@
             (let ((key (intern (concat ":" (downcase (match-string 1))))) (value (match-string 2)))
               (when (and (memq key '(:title :id :topic :summary :created :origin :tutor)) (null unit))
                 (setq course (plist-put course key value)))))
+           ((and lesson (looking-at "^#\\+begin_src lisp-data :kept"))
+            (let* ((start (line-beginning-position 2))
+                   (end (and (re-search-forward "^#\\+end_src" nil t) (line-beginning-position)))
+                   (data (and end (horizon--read-data (buffer-substring start end)))))
+              (when data (push data kept))))
            ((looking-at "^#\\+begin_src lisp-data")
             (let* ((start (line-beginning-position 2))
                    (end (and (re-search-forward "^#\\+end_src" nil t) (line-beginning-position)))

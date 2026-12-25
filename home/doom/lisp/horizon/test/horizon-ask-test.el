@@ -1,0 +1,142 @@
+;;; horizon-ask-test.el --- Tests for asking about what is on screen -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Run: emacs -Q --batch -l horizon-ask-test.el -f ert-run-tests-batch-and-exit
+;; Everything in here is invented; no model is asked.
+
+;;; Code:
+
+(require 'ert)
+(add-to-list 'load-path (expand-file-name ".." (file-name-directory (or load-file-name buffer-file-name))))
+(load (expand-file-name "horizon-session-test.el" (file-name-directory (or load-file-name buffer-file-name))) nil t)
+(require 'horizon-ask)
+
+(defmacro horizon-ask-test--with (answers &rest body)
+  "Run BODY in a session of the garden course; the model answers with ANSWERS in turn.
+What was sent is in `sent', newest first, as (PROMPT . SYSTEM)."
+  (declare (indent 1))
+  `(horizon-test--with-state
+     (let* ((sent nil)
+            (replies ,answers)
+            (horizon-ask--threads (make-hash-table :test #'equal))
+            (horizon-author-function
+             (lambda (prompt system callback)
+               (push (cons prompt system) sent)
+               (funcall callback (pop replies) nil)))
+            (course (horizon-test--course))
+            (lesson (horizon-course-lesson course "light")))
+       (ignore sent)
+       (horizon-course-write course)
+       (horizon-session-start course lesson)
+       (unwind-protect (with-current-buffer "*horizon*" ,@body)
+         (when (get-buffer horizon-ask-buffer) (kill-buffer horizon-ask-buffer))))))
+
+(defconst horizon-ask-test--reply
+  "{\"answer\": {\"type\": \"stack\", \"children\": [{\"type\": \"text\", \"text\": \"South beds get the noon sun.\"}]}}")
+
+(ert-deftest horizon/ask-knows-where-the-learner-is ()
+  (horizon-ask-test--with (list horizon-ask-test--reply)
+    (horizon-session-continue)
+    (let ((place (cddr (horizon-ui--place '("q1" . 1)))))
+      (horizon-ask-about 'explain place)
+      (let ((prompt (car (car sent))) (system (cdr (car sent))))
+        ;; Nothing of this was typed by the learner.
+        (should (string-match-p "Course: A garden (topic: growing vegetables)" prompt))
+        (should (string-match-p "Lesson: Light. Objective: Choose the bed for a plant." prompt))
+        (should (string-match-p "Which bed for tomatoes" prompt))
+        (should (string-match-p "not answered yet" prompt))
+        (should (string-match-p "What the learner points at" prompt))
+        (should (string-match-p "North" prompt))
+        (should (string-match-p "Explain this to me" prompt))
+        ;; An open exercise is not given away.
+        (should (string-match-p "NOT answered yet" system))
+        (should (string-match-p "catalog of parts" system))))
+    ;; The answer is shown beside the lesson, made of parts.
+    (with-current-buffer horizon-ask-buffer
+      (should (string-match-p "South beds get the noon sun" (buffer-string)))
+      (should (string-match-p "Explain this" (buffer-string))))))
+
+(ert-deftest horizon/ask-follows-up-in-one-conversation ()
+  (horizon-ask-test--with (list horizon-ask-test--reply
+                                "{\"answer\": {\"type\": \"text\", \"text\": \"Because the sun stands in the south at noon.\"}}")
+    (horizon-session-continue)
+    (horizon-ui-run '(answer "q1" 0))
+    (horizon-ui-run '(check "q1"))
+    (horizon-ask-about 'explain)
+    (horizon-ask-about 'deeper)
+    (let ((prompt (car (car sent))) (system (cdr (car sent))))
+      (should (string-match-p "Earlier in this conversation" prompt))
+      (should (string-match-p "South beds get the noon sun" prompt))
+      (should (string-match-p "credit 1.0 of 1" prompt))
+      ;; Answered: nothing to hold back any more.
+      (should-not (string-match-p "NOT answered yet" system)))
+    (let ((thread (gethash '("garden" "light") horizon-ask--threads)))
+      (should (= 2 (length (plist-get thread :turns))))
+      (should (= 1 (plist-get thread :at))))
+    ;; A question asked from inside an answer goes on in the same conversation
+    ;; and still knows the lesson.
+    (with-current-buffer horizon-ask-buffer
+      (let ((horizon-author-function (lambda (prompt _system _callback) (push (cons prompt nil) sent))))
+        (horizon-ask-about 'example))
+      (should (string-match-p "Course: A garden" (car (car sent))))
+      (should (string-match-p "Your last answer, as the learner sees it now" (car (car sent))))
+      (should (= 3 (length (plist-get (gethash '("garden" "light") horizon-ask--threads) :turns))))
+      (horizon-ask-back))
+    (with-current-buffer horizon-ask-buffer
+      (should (string-match-p "2 of 3" (buffer-string)))
+      (should (string-match-p "sun stands in the" (buffer-string)))
+      ;; The way on is not what was asked about.
+      (should (string-match-p "Step 2" (buffer-string)))
+      (horizon-ask-back)
+      (should (string-match-p "1 of 3" (buffer-string)))
+      (should (string-match-p "noon sun" (buffer-string))))))
+
+(ert-deftest horizon/ask-keeps-an-answer-in-the-course ()
+  (horizon-ask-test--with (list horizon-ask-test--reply)
+    (horizon-session-continue)
+    (horizon-ask-about 'example)
+    (with-current-buffer horizon-ask-buffer (horizon-ask-keep))
+    ;; It is in the file, and steps are still steps.
+    (let* ((read (horizon-course "garden")) (kept (plist-get (horizon-course-lesson read "light") :kept)))
+      (should (= 1 (length kept)))
+      (should (equal "Another example" (plist-get (car kept) :question)))
+      (should (= 3 (length (plist-get (horizon-course-lesson read "light") :steps)))))
+    ;; A conversation started afresh, as after a restart and without a model, has it.
+    (clrhash horizon-ask--threads)
+    (setq horizon-author-function (lambda (&rest _) (error "No model here")))
+    (horizon-ask-earlier)
+    (with-current-buffer horizon-ask-buffer
+      (should (string-match-p "kept" (buffer-string)))
+      (should (string-match-p "South beds get the noon sun" (buffer-string))))))
+
+(ert-deftest horizon/ask-takes-plain-words-for-an-answer ()
+  (horizon-ask-test--with (list "The sun is in the south." nil)
+    (horizon-ask-about 'simpler)
+    (with-current-buffer horizon-ask-buffer
+      (should (string-match-p "The sun is in the south" (buffer-string))))
+    (horizon-ask-about 'simpler)
+    (with-current-buffer horizon-ask-buffer
+      (should (string-match-p "No answer came" (buffer-string))))))
+
+(ert-deftest horizon/ask-is-in-the-menu-of-every-place ()
+  (horizon-ask-test--with nil
+    (horizon-session-continue)
+    (let ((items (horizon-ui--menu-items (cddr (horizon-ui--place '("q1" . 0))))))
+      (dolist (kind horizon-ask-kinds)
+        (should (assoc (format "Ask: %s" (nth 2 kind)) items))))))
+
+(ert-deftest horizon/ask-from-any-buffer ()
+  (horizon-ask-test--with (list horizon-ask-test--reply)
+    (with-temp-buffer
+      (rename-buffer "beds.txt" t)
+      (insert "The north bed lies in the shade.\nThe south bed has sun all day.\n")
+      (goto-char (point-min))
+      (horizon-ask-about 'explain nil "north bed")
+      (let ((prompt (car (car sent))))
+        (should (string-match-p "Emacs buffer \"beds.txt" prompt))
+        (should (string-match-p "north bed" prompt))
+        (should (string-match-p "south bed has sun" prompt))))))
+
+(provide 'horizon-ask-test)
+;;; horizon-ask-test.el ends here
