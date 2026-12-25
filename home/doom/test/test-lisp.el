@@ -540,6 +540,46 @@
   (should-not (+vellumory-latest-release ""))
   (should-not (+vellumory-latest-release "abc\trefs/heads/main\n")))
 
+(ert-deftest vellumory/main-head-is-read-beside-the-tags ()
+  (should (equal (+vellumory-main-head "aaa111\trefs/heads/main\nbbb222\trefs/tags/v0.1.0\n") "aaa111"))
+  (should-not (+vellumory-main-head "aaa111\trefs/heads/mainline\n"))
+  (should (equal (car (+vellumory-latest-release "aaa111\trefs/heads/main\nbbb222\trefs/tags/v0.1.0\n"))
+                 "v0.1.0")))
+
+(ert-deftest vellumory/update-advice-knows-a-pin-on-main ()
+  "A pin past the newest release is not told to go back to the release."
+  (let ((rel '("v0.1.7" . "2847822aaaa")))
+    ;; At the release.
+    (should (string-match-p "newest release, and the one in use\\'"
+                            (nth 1 (+vellumory-update-advice "2847822aaaa" rel "2847822aaaa" 0))))
+    (should (string-match-p "main has moved on (38b7398)"
+                            (nth 1 (+vellumory-update-advice "2847822aaaa" rel "38b7398bbbb" 0))))
+    ;; On main, past the release.
+    (should (equal (nth 1 (+vellumory-update-advice "38b7398bbbb" rel "38b7398bbbb" 64))
+                   "In use: main (38b7398), 64 past v0.1.7. Nothing newer."))
+    ;; Past the release, main went further.
+    (let ((advice (+vellumory-update-advice "38b7398bbbb" rel "ccc9999dddd" 64)))
+      (should (equal (car advice) "Vellumory: main has moved on"))
+      (should (string-match-p "64 past v0.1.7; main is ccc9999" (nth 1 advice)))
+      (should (string-match-p ":pin → ccc9999dddd," (nth 1 advice))))
+    ;; Older than the release.
+    (let ((advice (+vellumory-update-advice "1111111eeee" rel "38b7398bbbb" nil)))
+      (should (equal (car advice) "Vellumory v0.1.7 is out"))
+      (should (string-match-p ":pin → 2847822aaaa," (nth 1 advice))))
+    ;; No answer from the remote.
+    (should (nth 2 (+vellumory-update-advice "38b7398bbbb" nil nil nil)))))
+
+(ert-deftest vellumory/past-counts-commits-after-a-release ()
+  (test-lisp--with-repo
+   (let ((first (+vellumory--git "rev-parse" "HEAD")))
+     (should (equal (+vellumory--past first) 0))
+     (let ((default-directory (file-name-as-directory repo)))
+       (call-process "git" nil nil nil "-c" "user.name=t" "-c" "user.email=t@example.org"
+                     "commit" "-q" "--allow-empty" "-m" "two"))
+     (should (equal (+vellumory--past first) 1))
+     (should-not (+vellumory--past "0000000000000000000000000000000000000000"))
+     (should-not (+vellumory--past nil)))))
+
 
 ;;; +tldr
 

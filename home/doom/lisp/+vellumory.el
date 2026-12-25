@@ -8,10 +8,10 @@
 ;;   SPC m F   in a Vellumory buffer   capture feedback (`+vellumory/feedback')
 ;;   SPC X V   anywhere                same, via org-capture
 ;;   SPC n V                           open the feedback file
-;;   SPC m U   in a Vellumory buffer   is a newer release out? (`+vellumory/update')
+;;   SPC m U   in a Vellumory buffer   is something newer out? (`+vellumory/update')
 ;;
-;; The config pins a release (flake.nix tag + packages.el :pin); build info and
-;; the release check read the clone Doom built from.
+;; The config pins a release or a commit of main (flake.nix ref + packages.el
+;; :pin); build info and the check for newer ones read the clone Doom built from.
 ;;
 ;;; Code:
 
@@ -115,38 +115,69 @@ Annotated tags resolve to their commit (the ^{} line)."
     (car (sort tags (lambda (a b) (version< (substring (car b) 1)
                                             (substring (car a) 1)))))))
 
+(defun +vellumory-main-head (ls-remote-output)
+  "The commit of the main branch in LS-REMOTE-OUTPUT of `git ls-remote', or nil."
+  (when (string-match "^\\([0-9a-f]+\\)\trefs/heads/main$" ls-remote-output)
+    (match-string 1 ls-remote-output)))
+
+(defun +vellumory-update-advice (pinned latest main past)
+  "What to say about newer versions: (TITLE BODY), with a third t for a failure.
+PINNED is the commit in use, LATEST the newest release as (TAG . COMMIT),
+MAIN the commit of the main branch.  PAST is how many commits PINNED is
+past LATEST, nil when it is not past it (older, or not to be told)."
+  (let ((short (lambda (sha) (if sha (substring sha 0 (min 7 (length sha))) "?")))
+        (how "flake.nix ref and packages.el :pin → %s, then nrs and doom sync."))
+    (cond ((not latest) (list "Vellumory" "Could not read the releases" t))
+          ((equal (cdr latest) pinned)
+           (list "Vellumory"
+                 (if (and main (not (equal main pinned)))
+                     (format "%s is the newest release, and the one in use. main has moved on (%s)."
+                             (car latest) (funcall short main))
+                   (format "%s is the newest release, and the one in use" (car latest)))))
+          ((and past (equal main pinned))
+           (list "Vellumory"
+                 (format "In use: main (%s), %d past %s. Nothing newer."
+                         (funcall short pinned) past (car latest))))
+          (past
+           (list "Vellumory: main has moved on"
+                 (format (concat "In use: %s, %d past %s; main is %s. To take it: " how)
+                         (funcall short pinned) past (car latest)
+                         (funcall short main) (or main "its commit"))))
+          (t
+           (list (format "Vellumory %s is out" (car latest))
+                 (format (concat "In use: %s. To upgrade: " how)
+                         (funcall short pinned) (cdr latest)))))))
+
+(defun +vellumory--past (release)
+  "How many commits the clone in use is past the commit RELEASE, or nil.
+Nil too when the clone does not know RELEASE: then it is older than it."
+  (when (and release (+vellumory--git "merge-base" "--is-ancestor" release "HEAD"))
+    (when-let* ((n (+vellumory--git "rev-list" "--count" (concat release "..HEAD"))))
+      (string-to-number n))))
+
 ;;;###autoload
 (defun +vellumory/update ()
-  "Check GitHub for a Vellumory release newer than the one this config pins.
-The dotfiles pin a release (flake.nix: github:cypl0x/vellumory/vX.Y.Z, and the
-matching :pin in packages.el); this tells you what to change, it changes
-nothing itself."
+  "Check GitHub for a Vellumory newer than the one this config pins.
+The dotfiles pin a release or a commit of main (flake.nix:
+github:cypl0x/vellumory/REF, and the matching :pin in packages.el); this
+tells you what to change, it changes nothing itself."
   (interactive)
   (let ((pinned (+vellumory--git "rev-parse" "HEAD"))
         (buf (generate-new-buffer " *vellumory-ls-remote*")))
     (message "Vellumory: checking %s…" +vellumory-remote)
     (make-process
      :name "vellumory-ls-remote" :buffer buf :noquery t
-     :command (list "git" "ls-remote" "--tags" +vellumory-remote)
+     :command (list "git" "ls-remote" "--tags" "--heads" +vellumory-remote)
      :sentinel
      (lambda (proc _)
        (unless (process-live-p proc)
-         (let ((latest (and (zerop (process-exit-status proc))
-                            (+vellumory-latest-release
-                             (with-current-buffer buf (buffer-string))))))
+         (let* ((out (and (zerop (process-exit-status proc))
+                          (with-current-buffer buf (buffer-string))))
+                (latest (and out (+vellumory-latest-release out))))
            (kill-buffer buf)
-           (cond ((not latest)
-                  (+vellumory--notify "Vellumory" "Could not read the releases" t))
-                 ((equal (cdr latest) pinned)
-                  (+vellumory--notify "Vellumory"
-                                      (format "%s is the newest release, and the one in use"
-                                              (car latest))))
-                 (t
-                  (+vellumory--notify
-                   (format "Vellumory %s is out" (car latest))
-                   (format "In use: %s. To upgrade: flake.nix tag → %s, packages.el :pin → %s, then nrs and doom sync."
-                           (if pinned (substring pinned 0 7) "?")
-                           (car latest) (cdr latest)))))))))))
+           (apply #'+vellumory--notify
+                  (+vellumory-update-advice pinned latest (and out (+vellumory-main-head out))
+                                            (+vellumory--past (cdr latest))))))))))
 
 (map! :leader
       :desc "Vellumory feedback" "n V" #'+vellumory/open-feedback)
@@ -154,7 +185,7 @@ nothing itself."
       :map vellumory-mode-map
       :localleader
       :desc "Feedback" "F" #'+vellumory/feedback
-      :desc "Newer release?" "U" #'+vellumory/update)
+      :desc "Anything newer?" "U" #'+vellumory/update)
 ;; zm cycles the page colours (vellumory-evil); zM picks one.  Both were
 ;; reached through M-x in the usage log (zm 4 times, set-theme 4).
 (map! :after vellumory-evil :map vellumory-mode-map :n "zM" #'vellumory-set-theme)
