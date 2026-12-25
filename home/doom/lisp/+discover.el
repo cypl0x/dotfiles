@@ -817,7 +817,24 @@ Replaces `marginalia-annotate-binding'."
               (line (+discover-key-line sym nil 'marginalia-key)))
     (concat " (" line ")")))
 
+(defvar marginalia--advice-regexp)
+
+(defun +discover-function-doc-a (fn sym)
+  "Give the first line of SYM's docstring, and expand only that line.
+Around `marginalia--function-doc' (FN).  That expands the whole docstring
+to show one line of it; a mode's names its keymap, so the table of all its
+keys was built for every redraw of the list (25 ms for Vellumory's 28 kB,
+42 ms for Org's), and on 2026-12-25 one ended up in the M-x prompt."
+  (if-let* ((doc (ignore-errors (documentation sym t)))
+            ((stringp doc)))
+      (save-match-data
+        (when (string-match marginalia--advice-regexp doc)
+          (setq doc (substring doc (match-end 0))))
+        (substitute-command-keys (car (split-string doc "\n"))))
+    (funcall fn sym)))
+
 (with-eval-after-load 'marginalia
+  (advice-add 'marginalia--function-doc :around #'+discover-function-doc-a)
   (advice-add 'marginalia-annotate-binding :override #'+discover-annotate-binding-a))
 
 (defun +discover/menu-keys ()

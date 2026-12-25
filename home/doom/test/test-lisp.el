@@ -4669,6 +4669,20 @@ from this style (the others still match them literally)."
   (should (string-match-p (+discover-orderless-synonyms "image") "org-link-preview"))
   (should-not (+discover-orderless-synonyms "kill-ring-save")))
 
+(ert-deftest discover/one-line-of-a-docstring ()
+  "M-x shows a mode's first line without building the table of its keys."
+  (defvar marginalia--advice-regexp)
+  (defvar test-discover-map (make-sparse-keymap))
+  (let ((marginalia--advice-regexp "\\`:around advice: .*\n\n") (tables 0))
+    (cl-letf* (((symbol-function 'test-discover-mode)
+                (lambda () "Read `things'.\n\\{test-discover-map}\nMore." (interactive)))
+               ((symbol-function 'help--describe-map-tree) (lambda (&rest _) (cl-incf tables)))
+               (text-quoting-style 'straight))
+      (should (equal (+discover-function-doc-a #'ignore 'test-discover-mode) "Read 'things'."))
+      (should (= tables 0))
+      ;; Nothing to read: Marginalia's own way.
+      (should (eq (+discover-function-doc-a (lambda (_) 'theirs) 'test-discover-no-such) 'theirs)))))
+
 (ert-deftest discover/every-way-to-a-command ()
   "A command's keys are all named, shortest first, without the ones that
 cannot be typed or only double another; and the way through a menu."
