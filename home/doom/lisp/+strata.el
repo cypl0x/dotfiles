@@ -19,6 +19,9 @@
              (expand-file-name "strata" (file-name-directory (or load-file-name buffer-file-name))))
 
 (autoload 'strata "strata" nil t)
+(autoload 'strata-versions "strata" nil t)
+(autoload 'strata-backend-save "strata-backend" nil t)
+(autoload 'strata-backend-status "strata-backend" nil t)
 (autoload 'strata-record-mode "strata-record" nil t)
 (autoload 'strata-record-status "strata-record" nil t)
 
@@ -67,7 +70,16 @@ Doom loads these files as source, which is three times as slow here."
   (setq strata-program-authors
         '(("\\`familiar-\\(ask\\|document\\|acp\\|agent\\)-" :author agent :name "familiar")))
   (+strata-compile)
-  (strata-record-mode 1))
+  (strata-record-mode 1)
+  (require 'strata-backend)
+  (add-hook 'strata-backend-roots-functions #'+strata-agent-directories)
+  (strata-backend-mode 1))
+
+(defun +strata-agent-directories ()
+  "Where agents are at work: they also write with tools of their own."
+  (cl-loop for buffer in (buffer-list)
+           when (eq 'agent-shell-mode (buffer-local-value 'major-mode buffer))
+           collect (buffer-local-value 'default-directory buffer)))
 
 ;; The user's own daemon has no name; one with a name is the lab's.
 (when (eq t (daemonp))
@@ -78,6 +90,8 @@ Doom loads these files as source, which is three times as slow here."
 (defvar strata-list-mode-map)
 (defvar strata-view-mode-map)
 (declare-function strata-view-quit "strata")
+(declare-function strata-view-restore "strata")
+(declare-function strata-backend-mode "strata-backend")
 (declare-function evil-normalize-keymaps "ext:evil-core" (&optional state))
 (defvar evil-snipe-disabled-modes)
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
@@ -91,7 +105,7 @@ Doom loads these files as source, which is three times as slow here."
     (evil-make-overriding-map strata-list-mode-map 'normal)
     ;; There g is the beginning of other keys.
     (map! :map strata-list-mode-map :n "gr" #'strata-refresh)
-    (map! :map strata-view-mode-map :n "q" #'strata-view-quit)
+    (map! :map strata-view-mode-map :n "q" #'strata-view-quit :n "r" #'strata-view-restore)
     (add-hook 'strata-view-mode-hook #'evil-normalize-keymaps)
     (with-eval-after-load 'evil-snipe
       (add-to-list 'evil-snipe-disabled-modes 'strata-list-mode))))

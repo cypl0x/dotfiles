@@ -17,6 +17,8 @@
 ;;   x  only this place        s  only this section       n p  next, previous place
 ;;   U  all of this author since then                     t  the text as it was then
 ;;   d  as a diff              a  in all documents        q  close
+;;   v  versions of the file, as git or restic keep them, also of what other
+;;      programs wrote (with a prefix argument: of the whole project)
 ;;
 ;; Everything others wrote since stays, also inside text that had been moved.
 ;;
@@ -28,6 +30,7 @@
 (require 'subr-x)
 (require 'hl-line)
 (require 'strata-turn)
+(require 'strata-backend)
 
 (defface strata-gone '((t :inherit diff-removed :strike-through t))
   "Text that taking back removes." :group 'strata)
@@ -67,6 +70,7 @@
                      ("x" . strata-take-back-place) ("s" . strata-take-back-section)
                      ("m" . strata-mark) ("n" . strata-next-place) ("p" . strata-previous-place)
                      ("t" . strata-as-it-was) ("d" . strata-diff) ("a" . strata-everywhere)
+                     ("v" . strata-versions)
                      ("g" . strata-refresh) ("+" . strata-more) ("?" . strata-help)
                      ("q" . strata-quit) ("RET" . strata-go)))
       (define-key map (kbd key) command))
@@ -80,7 +84,7 @@
   (setq truncate-lines t
         header-line-format
         (substitute-command-keys
-         " \\<strata-list-mode-map>\\[strata-take-back] take back  \\[strata-take-back-place] only this place  \\[strata-take-back-section] this section  \\[strata-next-place]/\\[strata-previous-place] places  \\[strata-mark] mark  \\[strata-as-it-was] as it was then  \\[strata-diff] diff  \\[strata-everywhere] everywhere  \\[strata-help] help  \\[strata-quit] close"))
+         " \\<strata-list-mode-map>\\[strata-take-back] take back  \\[strata-take-back-place] this place  \\[strata-take-back-section] this section  \\[strata-next-place]/\\[strata-previous-place] places  \\[strata-mark] mark  \\[strata-as-it-was] as it was  \\[strata-diff] diff  \\[strata-everywhere] everywhere  \\[strata-versions] versions  \\[strata-help] help  \\[strata-quit] close"))
   (hl-line-mode)
   (add-hook 'post-command-hook #'strata--moved nil t)
   (add-hook 'kill-buffer-hook #'strata--clear nil t))
@@ -590,6 +594,7 @@ That is the Org heading, or the function."
 (defvar strata-view-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map "q" #'strata-view-quit)
+    (define-key map "r" #'strata-view-restore)
     map)
   "Keys where a text is shown as it was.")
 
@@ -599,13 +604,101 @@ That is the Org heading, or the function."
   (setq header-line-format
         (and strata-view-mode
              (substitute-command-keys
-              " \\<strata-view-mode-map>As it was then, only to read and copy.  \\[strata-view-quit] close"))))
+              " \\<strata-view-mode-map>As it was then.  \\[strata-view-restore] make the text like this again  \\[strata-view-quit] close"))))
+
+(defvar-local strata--viewed nil "The buffer whose former text this is.")
+
+(defun strata--view (buffer text time &optional from)
+  "Show TEXT, what BUFFER had at TIME in seconds, FROM a backend."
+  (let ((mode (buffer-local-value 'major-mode buffer))
+        (name (format "*%s as of %s%s*" (buffer-name buffer) (format-time-string "%F %H:%M" time)
+                      (if from (format " (%s)" from) ""))))
+    (with-current-buffer (get-buffer-create name)
+      ;; It is in the record already.
+      (let ((inhibit-read-only t) (strata--busy t)) (erase-buffer) (insert text))
+      (delay-mode-hooks (funcall mode))
+      (setq buffer-read-only t strata--viewed buffer)
+      (strata-view-mode)
+      (goto-char (point-min))
+      (pop-to-buffer (current-buffer) '((display-buffer-use-some-window) (inhibit-same-window . t))))))
+
+(defun strata-view-restore ()
+  "Make the text what is shown here again; that is an edit like any other."
+  (interactive nil strata-view-mode)
+  (let ((text (buffer-substring-no-properties 1 (point-max))) (name (buffer-name)) (buffer strata--viewed))
+    (unless (buffer-live-p buffer) (user-error "Its buffer is gone"))
+    (with-current-buffer buffer
+      (barf-if-buffer-read-only)
+      (save-restriction
+        (widen)
+        (let ((differences (strata-differences (buffer-substring-no-properties 1 (point-max)) text)))
+          (unless differences (user-error "The text is like this already"))
+          (undo-boundary)
+          (with-undo-amalgamate
+            (save-excursion
+              (pcase-dolist (`(,pos ,del ,ins) (reverse differences))
+                (goto-char pos) (insert ins) (delete-region (point) (+ (point) (length del))))))
+          (undo-boundary))))
+    (strata-view-quit)
+    (message "%s is like %s again; u in SPC U or undo takes that back" (buffer-name buffer) name)))
+
+(defun strata-versions (&optional all)
+  "Look at a former version of this file, as the backends keep them.
+They also have what other programs wrote.  With a prefix argument ALL,
+write a version of the whole project into a directory you name."
+  (interactive "P")
+  (let* ((buffer (if (derived-mode-p 'strata-list-mode) strata--target
+                   (or (buffer-base-buffer) (current-buffer))))
+         (file (buffer-file-name buffer))
+         (root (or (strata-backend-root (buffer-local-value 'default-directory buffer))
+                   (user-error "This is in no project that is kept")))
+         (relative (cond (all nil) (file (file-relative-name (file-truename file) root))
+                         (t (user-error "No file here; C-u gives the whole project"))))
+         (choices (cl-loop for backend in strata-backends append
+                           (cl-loop for (version time note) in (strata-backend-versions backend root relative)
+                                    collect (list (format "%s  %s  %s" (format-time-string "%F %a %H:%M:%S" time)
+                                                          backend (car (split-string note "\n")))
+                                                  backend version time))))
+         (choice (assoc (completing-read
+                         (format "%s as of: " (or relative (abbreviate-file-name root)))
+                         (lambda (string predicate action)
+                           (if (eq action 'metadata) '(metadata (display-sort-function . identity))
+                             (complete-with-action
+                              action (or choices (user-error "No version yet of %s" (or relative root)))
+                              string predicate)))
+                         nil t)
+                        choices)))
+    (pcase-let ((`(,_ ,backend ,version ,time) choice))
+      (if all
+          (let ((target (read-directory-name "Write it into the new directory: " nil nil nil
+                                             (format "%s-%s" (file-name-nondirectory (directory-file-name root))
+                                                     (format-time-string "%F-%H%M" time)))))
+            (when (and (file-exists-p target)
+                       (directory-files target nil directory-files-no-dot-files-regexp t))
+              (user-error "%s is not empty" target))
+            (make-directory target t)
+            (strata-backend-fetch backend root version target)
+            (dired target))
+        (let ((target (make-temp-file "strata" t)))
+          (unwind-protect
+              (progn
+                (strata-backend-fetch backend root version target relative)
+                (strata--view buffer (with-temp-buffer
+                                       (let ((coding-system-for-read
+                                              (buffer-local-value 'buffer-file-coding-system buffer)))
+                                         (insert-file-contents (expand-file-name relative target)))
+                                       (buffer-string))
+                              time backend))
+            (delete-directory target t)))))))
 
 (defun strata-view-quit ()
   "Close the text as it was and go back to the list."
   (interactive nil strata-view-mode)
   (quit-window t)
-  (when-let* ((window (get-buffer-window "*strata*"))) (select-window window)))
+  (when-let* ((window (get-buffer-window "*strata*")))
+    (select-window window)
+    (strata-refresh)
+    (strata--moved)))
 
 (defun strata-as-it-was ()
   "Show the text as it was after this turn, in a buffer of its own."
@@ -615,18 +708,8 @@ That is the Org heading, or the function."
          (last (cl-reduce #'max (strata--seqs (list turn) doc)))
          (now (with-current-buffer strata--target
                 (save-restriction (widen) (buffer-substring-no-properties 1 (point-max)))))
-         (steps (strata--edits (strata--store) doc (1+ last) now))
-         (mode (buffer-local-value 'major-mode strata--target))
-         (name (format "*%s as of %s*" (buffer-name strata--target)
-                       (format-time-string "%F %H:%M" (/ (strata-turn-end turn) 1000)))))
-    (with-current-buffer (get-buffer-create name)
-      ;; It is in the record already.
-      (let ((inhibit-read-only t) (strata--busy t)) (erase-buffer) (insert (car steps)))
-      (delay-mode-hooks (funcall mode))
-      (setq buffer-read-only t)
-      (strata-view-mode)
-      (goto-char (point-min))
-      (pop-to-buffer (current-buffer) '((display-buffer-use-some-window) (inhibit-same-window . t))))))
+         (steps (strata--edits (strata--store) doc (1+ last) now)))
+    (strata--view strata--target (car steps) (/ (strata-turn-end turn) 1000))))
 
 (defun strata-diff ()
   "Show what taking back would change as a diff."

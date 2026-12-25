@@ -360,6 +360,18 @@ beginning of the text."
                          (mapconcat #'number-to-string numbers ","))
                  (list doc)))
 
+(defun strata-store-authors (store doc from to)
+  "Who made the edits of DOC in STORE after step FROM up to TO: (NUMBER COUNT)."
+  (sqlite-select (strata-store-handle store)
+                 "SELECT who, count(*) FROM step WHERE doc = ? AND seq > ? AND seq <= ? AND ins IS NOT NULL GROUP BY who"
+                 (list doc from to)))
+
+(defun strata-store-step-before (store doc time)
+  "The number of the last step of DOC in STORE before TIME, or 0."
+  (or (caar (sqlite-select (strata-store-handle store)
+                           "SELECT max(seq) FROM step WHERE doc = ? AND time < ?" (list doc time)))
+      0))
+
 (defun strata-store-who (store)
   "The authors in STORE: a table of number to plist."
   (let ((table (make-hash-table)))
