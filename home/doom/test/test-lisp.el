@@ -5633,8 +5633,11 @@ lighter on a dark background, darker on a light one; readable ones stay."
     (unwind-protect
         (progn
           (load (expand-file-name "+info" link) nil t)
+          ;; A manual that writes its own Org file is named by a function.
           (pcase-dolist (`(,_ ,org ,_) +info-own-manuals)
-            (should (file-exists-p (expand-file-name org +info--root)))))
+            (should (if (stringp org)
+                        (file-exists-p (expand-file-name org +info--root))
+                      (symbolp org)))))
       (delete-file link))))
 
 (ert-deftest info/a-reference-is-read-from-the-package ()

@@ -230,9 +230,12 @@
   '(("doom-config" "lisp/README.org" "This Doom Emacs configuration: what it adds and how to learn it")
     ("org-roam-here" "docs/org-roam-here.org" "Org-roam as configured here")
     ("strata" "lisp/strata/doc/strata.org" "strata: who changed what, and how to take it back")
+    ("horizon" horizon-manual-org "Horizon: learn anything, composed for you")
     ("well-formed" "docs/well-formed.org" "well-formed, the writing assistant")
     ("agent-shell-here" "docs/agent-shell.org" "agent-shell as set up here, every command and option"))
-  "(NAME ORG-FILE (from home/doom) DESCRIPTION) of the manuals built for C-h i.")
+  "(NAME ORG-FILE (from home/doom) DESCRIPTION) of the manuals built for C-h i.
+ORG-FILE may be a function that returns the file: a manual that is partly
+read off its code writes itself that way.")
 
 (defconst +info--root
   ;; The link first, then up: ~/.config/doom/lisp is one, and what is above it
@@ -339,8 +342,9 @@ listing them; return the directory."
               "\x1f\nFile: dir,\tNode: Top\tThis is the top of the INFO tree\n\n* Menu:\n\n"
               "This configuration\n")
       (pcase-dolist (`(,name ,org ,desc) +info-own-manuals)
-        (let ((org (+info--with-reference (expand-file-name org root))))
-          (when (and (file-exists-p org) (ignore-errors (+docs--info-of org name)))
+        (let ((org (if (and (symbolp org) (fboundp org)) (ignore-errors (funcall org))
+                     (+info--with-reference (expand-file-name org root)))))
+          (when (and org (file-exists-p org) (ignore-errors (+docs--info-of org name)))
             (insert (format "* %s: (%s).%s%s.\n" name name (make-string (max 1 (- 22 (length name))) ?\s) desc))))))
     dir))
 
