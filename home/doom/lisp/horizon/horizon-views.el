@@ -54,6 +54,7 @@
         (list "g r" "again" #'horizon-views-refresh "read everything again")))
 
 (declare-function horizon-report-nodes "horizon-report")
+(declare-function horizon-matches "horizon-match")
 (declare-function horizon-report-emit "horizon-report")
 
 (defun horizon-views-refresh ()
@@ -94,6 +95,7 @@
     ('new (horizon-new-course (car arguments)))
     ('want (horizon-want (car arguments)) (message "Noted for later: %s" (car arguments)))
     ('suggest (horizon-views-suggest))
+    ('matches (horizon-matches))
     ('map-state (let ((state (car arguments)))
                   (setq horizon-views--map-hidden
                         (if (memq state horizon-views--map-hidden)
@@ -388,9 +390,13 @@ puts them back, and the map follows the mouse on it."
                                                    :info "Keep it on the home view as something wanted")))))))
                       suggested)
             '((:type text :props (:tone dim :text "Nothing suggested yet."))))
-        (:type button :props (:label ,(if suggested "Suggest anew" "Suggest what to learn next")
-                              :action (emit suggest)
-                              :info "The model looks at your courses and names broader, narrower and related topics")))))))
+        (:type row
+         :children
+         ((:type button :props (:label ,(if suggested "Suggest anew" "Suggest what to learn next")
+                                :action (emit suggest)
+                                :info "The model looks at your courses and names broader, narrower and related topics"))
+          (:type button :props (:label "Matches: one card at a time" :tone plain :action (emit matches)
+                                :info "An agent looks around at what you learn and work with, and brings courses that could suit you")))))))))
 
 ;;;; The timeline
 
