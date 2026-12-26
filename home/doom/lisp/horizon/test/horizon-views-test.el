@@ -1064,6 +1064,82 @@ texts; for the next lesson it shows what would be sent now."
             (should-not horizon-insight--current))
         (horizon-set-pref :insights nil))))))
 
+(ert-deftest horizon/analytics-has-a-report-the-model-composes-of-parts ()
+  "The report is asked for, checked, kept as a file and shown; earlier ones stay."
+  (horizon-views-test--with
+    (require 'horizon-report)
+    (let* ((now (float-time)) (asked nil) (finish nil)
+           (horizon-report--busy nil) (horizon-report--shown nil) (horizon-report--taken nil)
+           (good "{\"type\":\"stack\",\"children\":[{\"type\":\"heading\",\"level\":3,\"text\":\"What stands out\"},{\"type\":\"text\",\"text\":\"Nine of twelve first tries were right.\"}]}"))
+      (dotimes (n 12)
+        (horizon-log :what 'answer :time (- now (* 3600 n) 60) :first t :credit (if (< n 9) 1 0)
+                     :concept "sun" :part 'choice))
+      (setq horizon-insight--facts nil)
+      ;; A batch Emacs asks the model for nothing by itself.
+      (should-not (horizon-report--due-p))
+      (horizon-analytics)
+      (should-not problems)
+      (should (string-match-p "In depth" (horizon-views-test--text)))
+      (should (string-match-p "Have it written" (horizon-views-test--text)))
+      (should-not horizon-report--busy)
+      ;; What the agent hands in is checked before it is taken.
+      (should (string-match-p "\\`Not taken.*JSON" (horizon-report-tool-write "{no")))
+      (should (string-match-p "\\`Not taken" (horizon-report-tool-write "{\"type\":\"wobble\"}")))
+      (should (string-match-p "\\`Not taken"
+                              (horizon-report-tool-write
+                               "{\"type\":\"stack\",\"children\":[{\"type\":\"chart\",\"wrong\":1}]}")))
+      (should-not horizon-report--taken)
+      (should (string-match-p "\\`Sound" (horizon-report-tool-check good)))
+      (should (string-match-p "\\`Taken" (horizon-report-tool-write good)))
+      (should (eq (plist-get horizon-report--taken :type) 'stack))
+      (let ((horizon-report-agent-function
+             (lambda (wish done) (push wish asked) (setq finish done))))
+        ;; With numbers and no report yet, opening the view has one written.
+        (should (horizon-report--due-p))
+        (horizon-analytics)
+        (should (equal asked '(nil)))
+        (should horizon-report--busy)
+        (should (string-match-p "The report is being written" (horizon-views-test--text)))
+        ;; A second one is not begun beside it.
+        (horizon-report-write "again")
+        (should (equal asked '(nil)))
+        (funcall finish horizon-report--taken)
+        (should-not horizon-report--busy)
+        (should (= (length (horizon-report-files)) 1))
+        (should-not (horizon-report--due-p))
+        (setq problems nil)
+        (horizon-analytics)
+        (should-not problems)
+        (should (string-match-p "Nine of twelve first tries were right" (horizon-views-test--text)))
+        (should (string-match-p "from 12 answers" (horizon-views-test--text)))
+        (should (string-match-p "Write it anew" (horizon-views-test--text)))
+        (should (cl-find-if (lambda (e) (and (eq (plist-get e :what) 'composed) (eq (plist-get e :kind) 'report)))
+                            (horizon-log-events)))
+        ;; In the learner's words; the one before is kept and can be shown.
+        (horizon-report-write "only the evenings")
+        (should (equal (car asked) "only the evenings"))
+        (funcall finish (car (horizon-report--checked
+                              "{\"type\":\"text\",\"text\":\"In the evening it goes best.\"}")))
+        (should (= (length (horizon-report-files)) 2))
+        (horizon-analytics)
+        (should (string-match-p "In the evening it goes best" (horizon-views-test--text)))
+        (should (string-match-p "Asked for: only the evenings\\."
+                                (replace-regexp-in-string "[ \n]+" " " (horizon-views-test--text))))
+        (should (string-match-p "Earlier reports: 1" (horizon-views-test--text)))
+        (horizon-report-emit 'show (cadr (horizon-report-files)))
+        (should (string-match-p "Nine of twelve" (horizon-views-test--text)))
+        (should-not (string-match-p "In the evening it goes best" (horizon-views-test--text)))
+        ;; No report comes: said, and the newest stays.
+        (horizon-report-write)
+        (funcall finish nil "nothing")
+        (should-not horizon-report--busy)
+        (should (= (length (horizon-report-files)) 2)))
+      ;; Asking about the view hands the numbers over.
+      (let (place)
+        (cl-letf (((symbol-function 'horizon-ask) (lambda (&optional p) (setq place p))))
+          (horizon-report-emit 'ask))
+        (should (string-match-p "12 first tries, 9 of them right" (plist-get place :text)))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")

@@ -427,6 +427,29 @@ what it gave as =it=.  =:spark= gives numbers for a small line of bars,
 =:figure= a part of the library for the window, =:action= a list as for
 a tip.
 
+* The report on the analytics view
+
+The tables of the analytics view (=SPC L s=) are reckoned by Horizon.
+Under them, "In depth" is a report the model composes for you from the
+parts of the library: what stands out, charts of how it went, a forecast
+with a slider to move, facts (some simply curious), a drawn scene, what
+to do next.  The agent that writes it reads your numbers and the log
+with tools and reckons with a calculator; what it hands in is checked,
+and what does not hold goes back to it with what is wrong.
+
+- "Have it written" / "Write it anew" asks the model once.  The view
+  says so while it is written; you can go on working.
+- "In your words…" takes what the report should look at: one course,
+  the reviews, the evenings.
+- "Ask about this view" asks the tutor, who is told every number
+  behind the view.
+- Earlier reports stay, in the fold at the end; a click shows one.
+
+A report is a file under =reports/= in =horizon-state-directory=, so it
+is there without the model.  With =horizon-report-after= (3 days) it is
+written anew by itself when the view is opened, the newest is older than
+that and something was answered since; =nil= leaves it to you.
+
 * More ways to learn
 
 ** Introductions

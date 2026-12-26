@@ -53,6 +53,9 @@
   (list (list "q" "back" #'horizon "back to the home view")
         (list "g r" "again" #'horizon-views-refresh "read everything again")))
 
+(declare-function horizon-report-nodes "horizon-report")
+(declare-function horizon-report-emit "horizon-report")
+
 (defun horizon-views-refresh ()
   "Read and draw the overview shown again."
   (interactive)
@@ -151,6 +154,7 @@
     ('mascot-reset (horizon-mascot-reset) (horizon-views-refresh))
     ('tip (apply #'horizon-tips-emit arguments))
     ('insight (apply #'horizon-insight-emit arguments))
+    ('report (require 'horizon-report) (apply #'horizon-report-emit arguments))
     ('footprint (require 'horizon-footprint)
                 (if (memq (car arguments) '(text would choose directory))
                     (apply #'horizon-footprint-emit arguments)
@@ -523,6 +527,7 @@ NAMES is an alist of what KEY holds to the words shown for it."
                                                 (mapcar (lambda (c) (cons (plist-get c :id) (plist-get c :name)))
                                                         (horizon-views-concepts)))))
           '(:type text :props (:tone dim :text "No answers yet.")))
+       ,@(progn (require 'horizon-report) (horizon-report-nodes))
        (:type heading :props (:level 2 :text "How the model composed"))
        ,@(if (null composed)
              '((:type text :props (:tone dim :text "No lesson was composed on this machine yet.")))
