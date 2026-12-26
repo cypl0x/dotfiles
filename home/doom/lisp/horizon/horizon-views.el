@@ -147,7 +147,7 @@
         (horizon-prompt-read (format "Customize %s (what should be different): " (plist-get one :name)))
         one)))
     ('mascot-reset (horizon-mascot-reset) (horizon-views-refresh))
-    ('tip (if (eq (car arguments) 'strata) (horizon-tips-strata) (horizon-tips-emit (car arguments))))
+    ('tip (apply #'horizon-tips-emit arguments))
     ('new-tutor (call-interactively #'horizon-new-tutor))
     ('choose-tutor (call-interactively #'horizon-choose-tutor) (horizon-views-refresh))
     ('open-tutor (call-interactively #'horizon-open-tutor))

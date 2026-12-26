@@ -404,7 +404,7 @@ by its key; with a prefix argument one is chosen."
     ('mascot-customize (let ((horizon-mascot-customize-worn t)) (call-interactively #'horizon-mascot-customize)))
     ('mascot-customize-other (call-interactively #'horizon-mascot-customize))
     ('mascot-earlier (call-interactively #'horizon-mascot-back) (horizon))
-    ('tip (if (eq (car arguments) 'strata) (horizon-tips-strata) (horizon-tips-emit (car arguments))))
+    ('tip (apply #'horizon-tips-emit arguments))
     ('mascot-reset (horizon-mascot-reset) (horizon))
     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
     ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))

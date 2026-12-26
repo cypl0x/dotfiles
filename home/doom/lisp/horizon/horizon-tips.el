@@ -21,6 +21,18 @@
 ;; where it records.  `horizon-tips-timeline' shows it; the agent reads it
 ;; too, to see what was useful.
 ;;
+;; A tip can do something: a click on its words, or on the button that
+;; stands for it, shows more to read, opens a view, runs a command, sets an
+;; option or evaluates Lisp, as its maker said.  What the click does is
+;; said under the mouse before it happens, and what changes something asks
+;; first (`horizon-tips-confirm').  The menu of a tip is about that tip.
+;;
+;; What is done with a tip is written down as well, each thing a line: that
+;; it was shown, how long the mouse rested on which part of it, what was
+;; clicked or chosen, how it left, and the commands used before and after.
+;; A score comes of it (taken up, looked at, passed, turned down), which
+;; the timeline shows and the agent reads to make the next ones better.
+;;
 ;; Nothing is asked while no tip is in sight, while the learner is away,
 ;; or more often than `horizon-tips-gap'.  Until the first tips are there,
 ;; and without the model, a few that come with Horizon are shown.
@@ -33,11 +45,15 @@
 (require 'horizon-learner)
 (require 'horizon-course)
 (require 'horizon-author)
+(require 'horizon-ui-view)
 
 (declare-function horizon-icon-from-json "horizon-icon")
 (declare-function horizon-icon-problems "horizon-icon")
 (declare-function horizon-icon-names "horizon-icon")
-(declare-function horizon-ui-put-node "horizon-ui-view")
+(declare-function horizon-ask-menu "horizon-ask")
+(declare-function horizon-settings "horizon-views")
+(declare-function evil-make-overriding-map "ext:evil-core")
+(declare-function evil-set-initial-state "ext:evil-core")
 (declare-function horizon-views--show "horizon-views")
 (declare-function horizon--span "horizon-views")
 (declare-function horizon-memories-due "horizon-learner")
@@ -127,9 +143,10 @@ With this many or more it is told to take its time for a closer look."
   "The file every tip that was shown is written to, one in a line."
   (expand-file-name "tips/shown.eld" horizon-state-directory))
 
-(defun horizon-tips--keep (entry)
-  "Write ENTRY, a tip as it was shown, to `horizon-tips-file'; strata is given it."
-  (let ((file (horizon-tips-file))
+(defun horizon-tips--keep (entry &optional file)
+  "Write ENTRY, a plist, as a line of FILE; strata is given the file.
+Without FILE it is `horizon-tips-file'."
+  (let ((file (or file (horizon-tips-file)))
         ;; One in a line, whatever its words hold.
         (print-escape-newlines t)
         (print-length nil) (print-level nil) (coding-system-for-write 'utf-8-unix))
@@ -153,6 +170,180 @@ With this many or more it is told to take its time for a closer look."
           (forward-line 1))))
     (if count (seq-take entries count) entries)))
 
+;;;; What is done with a tip, written down
+
+(defun horizon-tips-impressions-file ()
+  "The file everything that happens with a tip is written to, one in a line."
+  (expand-file-name "tips/impressions.eld" horizon-state-directory))
+
+(defvar horizon-tips--before nil
+  "The last commands while tips matter, the newest first: each (COMMAND . TIME).")
+(defvar horizon-tips--after nil
+  "Tips that left, of which the commands that follow are collected.
+Each a plist :tip :shown :left :command (what it was about) :commands.")
+(defvar horizon-tips--hover nil "(PART . SINCE) while the mouse is on a part of the tip.")
+
+(defun horizon-tips--note (what &rest more)
+  "Write down that WHAT happened with the tip that is shown; MORE is a plist.
+With it go the time, how long the tip was there, where, and the commands
+before."
+  (when-let* ((tip horizon-tips--current))
+    (let ((now (float-time)))
+      (horizon-tips--keep
+       (append (list :time now :tip (plist-get tip :id) :shown (plist-get tip :shown) :what what
+                     :since (- now (or (plist-get tip :shown) now)) :at (plist-get tip :at)
+                     :before (mapcar #'car (seq-take horizon-tips--before 5)))
+               more)
+       (horizon-tips-impressions-file)))))
+
+(defun horizon-tips--settle (&optional all)
+  "Write down what followed the tips that left six commands or five minutes ago.
+With ALL, what followed every tip that left, as far as it is known."
+  (let ((now (float-time)))
+    (setq horizon-tips--after
+          (seq-remove
+           (lambda (watch)
+             (when (or all (>= (length (plist-get watch :commands)) 6)
+                       (> (- now (plist-get watch :left)) 300))
+               (let ((commands (reverse (plist-get watch :commands))))
+                 (horizon-tips--keep
+                  (list :time now :tip (plist-get watch :tip) :shown (plist-get watch :shown) :what 'after
+                        :commands commands
+                        :followed (and (plist-get watch :command)
+                                       (memq (plist-get watch :command) commands) t))
+                  (horizon-tips-impressions-file)))
+               t))
+           horizon-tips--after))))
+
+(defun horizon-tips--over-place (place)
+  "Note that the mouse came onto PLACE, or off all.
+For `horizon-ui-over-functions'."
+  (let* ((node (plist-get place :node))
+         (part (and horizon-tips--current (stringp node)
+                    (string-prefix-p horizon-tips--node-id node)
+                    (if (equal node horizon-tips--node-id) "icon"
+                      (string-remove-prefix (concat horizon-tips--node-id "-") node)))))
+    (unless (equal part (car horizon-tips--hover))
+      (horizon-tips--hover-end)
+      (when part (setq horizon-tips--hover (cons part (float-time)))))))
+
+(defun horizon-tips--hover-end ()
+  "The mouse left the part of the tip it was on: write down how long it was there."
+  (when-let* ((hover horizon-tips--hover))
+    (setq horizon-tips--hover nil)
+    (let ((for (- (float-time) (cdr hover))))
+      ;; Passing over it on the way elsewhere is no look at it.
+      (when (>= for 0.3) (horizon-tips--note 'hover :part (car hover) :for for)))))
+
+(defun horizon-tips-impressions (&optional count)
+  "What happened with the last COUNT (60) tips: a list, the newest tip first.
+Each is (SHOWN . EVENTS): when it was shown, and its events, oldest first."
+  (let ((file (horizon-tips-impressions-file))
+        (table (make-hash-table :test #'eql)) order)
+    (when (file-readable-p file)
+      (with-temp-buffer
+        ;; The end of the file is enough: it only grows.
+        (let ((size (file-attribute-size (file-attributes file))))
+          (insert-file-contents file nil (max 0 (- size 600000)) size)
+          (goto-char (point-min))
+          (when (> size 600000) (forward-line 1)))
+        (while (not (eobp))
+          (let ((event (ignore-errors
+                         (car (read-from-string (buffer-substring (point) (line-end-position)))))))
+            (when-let* (((consp event)) (shown (plist-get event :shown)))
+              (unless (gethash shown table) (push shown order))
+              (push event (gethash shown table))))
+          (forward-line 1))))
+    (mapcar (lambda (shown) (cons shown (reverse (gethash shown table))))
+            (seq-take order (or count 60)))))
+
+(defun horizon-tips--score (events)
+  "How a tip was taken, of its EVENTS: (POINTS . WORDS).
+Useful, done or followed by what it was about counts for it; a look of two
+seconds a little; turned down or passed at once against it."
+  (let ((points 0) (looked 0.0))
+    (dolist (event events)
+      (pcase (plist-get event :what)
+        ('said (pcase (plist-get event :value)
+                 ('useful (cl-incf points 3))
+                 ('not (cl-decf points 3))
+                 ('never (cl-decf points 4))
+                 ('off (cl-decf points 2))
+                 ((or 'stay 'more) (cl-incf points 1))
+                 ('next (when (< (or (plist-get event :since) 99) 4) (cl-decf points 1)))))
+        ('act (if (eq (plist-get event :answer) 'yes) (cl-incf points 3) (cl-decf points 1)))
+        ('after (when (plist-get event :followed) (cl-incf points 2)))
+        ('hover (cl-incf looked (or (plist-get event :for) 0)))))
+    (when (>= looked 2) (cl-incf points 1))
+    (cons points (cond ((>= points 3) "taken up") ((> points 0) "looked at")
+                       ((< points 0) "turned down") (t "passed")))))
+
+(defun horizon-tips--event-words (event)
+  "EVENT of a tip in a few words, with when in the tip's time it was."
+  (let ((at (format "%d s" (round (or (plist-get event :since) 0)))))
+    (pcase (plist-get event :what)
+      ('shown (format "shown %s for %d s, %d more waiting"
+                      (pcase (plist-get event :at) ('wait "on a wait") (_ "at home"))
+                      (round (or (plist-get event :seconds) 0)) (or (plist-get event :waiting) 0)))
+      ('hover (format "the mouse on its %s for %.1f s (until %s)" (plist-get event :part)
+                      (or (plist-get event :for) 0) at))
+      ('said (format "%s, by %s (at %s)"
+                     (pcase (plist-get event :value)
+                       ('useful "said: useful") ('not "said: not for me") ('never "said: never one like this")
+                       ('next "asked for the next") ('stay "let it stay longer") ('more "asked for more about it")
+                       ('why "asked why it was shown") ('off "switched tips off") ('timeline "opened the timeline")
+                       (value (format "%s" value)))
+                     (pcase (plist-get event :by) ('menu "its menu") ('mouse "a click") (_ "a key")) at))
+      ('act (format "%s: %s %s (at %s)"
+                    (if (eq (plist-get event :answer) 'yes) "did what it offers" "declined what it offers")
+                    (plist-get event :kind) (plist-get event :target) at))
+      ('failed (format "what it offers failed: %s" (plist-get event :error)))
+      ('left (format "left after %d s: %s" (round (or (plist-get event :stayed) 0)) (plist-get event :why)))
+      ('after (format "then: %s%s"
+                      (if (plist-get event :commands)
+                          (mapconcat #'symbol-name (plist-get event :commands) ", ")
+                        "nothing in five minutes")
+                      (if (plist-get event :followed) " (what the tip was about)" "")))
+      (what (format "%s" what)))))
+
+(defun horizon-tips--taken (impressions)
+  "How the tips of IMPRESSIONS were taken: an alist of the words to how many."
+  (let (counts)
+    (dolist (one impressions)
+      (cl-incf (alist-get (cdr (horizon-tips--score (cdr one))) counts 0 nil #'equal)))
+    counts))
+
+(defun horizon-tips-tool-impressions (&optional count)
+  "What the agent is told of what was done with the last COUNT (20) tips."
+  (let* ((all (horizon-tips-impressions (if (and (integerp count) (> count 0)) (min count 100) 20))))
+    (if (null all) "Nothing was written down about a tip yet."
+      (let ((taken (horizon-tips--taken all)))
+        (concat
+         (format "Of the last %d tips: %s.\n" (length all)
+                 (mapconcat (lambda (words) (format "%d %s" (alist-get words taken 0 nil #'equal) words))
+                            '("taken up" "looked at" "passed" "turned down") ", "))
+         (let (lines)
+           (dolist (where '(home wait))
+             (when-let* ((there (seq-filter (lambda (one) (eq where (plist-get (cadr one) :at))) all))
+                         (taken (horizon-tips--taken there)))
+               (push (format "%s: %d shown, %d taken up, %d turned down"
+                             (if (eq where 'wait) "On a wait" "At home") (length there)
+                             (alist-get "taken up" taken 0 nil #'equal)
+                             (alist-get "turned down" taken 0 nil #'equal))
+                     lines)))
+           (if lines (concat (string-join (nreverse lines) ". ") ".\n") ""))
+         "Taken up: said useful, did what it offers, or used what it was about afterwards. Looked at: the mouse rested on it. Passed: nothing. Turned down: not for me, never, or the next one asked for at once.\n"
+         "Each tip, newest first, with everything that happened and when in its time:\n"
+         (mapconcat
+          (lambda (one)
+            (let* ((events (cdr one)) (score (horizon-tips--score events))
+                   (first (cl-find 'shown events :key (lambda (event) (plist-get event :what)))))
+              (format "- %s | %s (%+d) | %s\n    %s"
+                      (format-time-string "%F %H:%M" (car one)) (cdr score) (car score)
+                      (or (plist-get first :text) "?")
+                      (mapconcat #'horizon-tips--event-words events "; "))))
+          all "\n"))))))
+
 ;;;; Which commands the learner used
 
 (defun horizon-tips--used-file () (expand-file-name "tips/used.eld" horizon-state-directory))
@@ -170,10 +361,22 @@ With this many or more it is told to take its time for a closer look."
               table))))
 
 (defun horizon-tips--note-command ()
-  "Count `this-command' if it is one of Horizon.  For `post-command-hook'."
-  (when (and (symbolp this-command) this-command
-             (string-prefix-p "horizon" (symbol-name this-command)))
-    (cl-incf (gethash this-command (horizon-tips--used) 0))))
+  "Count `this-command' if it is one of Horizon.  For `post-command-hook'.
+While a tip is shown, and shortly after one left, the command is kept as
+what came before a tip or followed it."
+  (when (and this-command (symbolp this-command)
+             ;; A view follows the mouse and leaves the command before as
+             ;; this one: a movement is not that command once more.
+             (not (mouse-movement-p last-input-event)))
+    (when (string-prefix-p "horizon" (symbol-name this-command))
+      (cl-incf (gethash this-command (horizon-tips--used) 0)))
+    (when (or horizon-tips--current horizon-tips--after)
+      (push (cons this-command (float-time)) horizon-tips--before)
+      (when-let* ((last (nthcdr 7 horizon-tips--before))) (setcdr last nil))
+      (when horizon-tips--after
+        (dolist (watch horizon-tips--after)
+          (plist-put watch :commands (cons this-command (plist-get watch :commands))))
+        (horizon-tips--settle)))))
 
 (defun horizon-tips--save-used ()
   "Write down how often which command was used."
@@ -344,13 +547,14 @@ GIVEN is the name of an icon of the library, or JSON as for a course's icon."
              (if problems (cons nil (concat "The icon: " (string-join problems " ")))
                (list icon))))))
 
-(defun horizon-tips--made (text seconds why details icon where command &optional but)
-  "A tip of what the agent gave, as (TIP) or (nil . WHAT-IS-WRONG)."
+(defun horizon-tips--made (text seconds why details icon where action target &optional but)
+  "A tip of what the agent gave, as (TIP) or (nil . WHAT-IS-WRONG).
+ACTION and TARGET say what a click on it does, as `horizon-tips--action'
+takes them."
   (let* ((text (and (stringp text) (string-trim text)))
          (icon (horizon-tips--icon icon))
          (where (and where (not (equal where "")) (intern (downcase (format "%s" where)))))
-         (named (and (stringp command) (not (string-blank-p command))))
-         (command (and named (intern-soft (string-trim command))))
+         (action (horizon-tips--action action target))
          (like (and text (horizon-tips--like-before text but))))
     (cond ((or (null text) (string-empty-p text)) (cons nil "A tip needs its text."))
           ((> (length text) 280) (cons nil "The text is longer than 280 characters: one idea, two sentences at most."))
@@ -359,9 +563,7 @@ GIVEN is the name of an icon of the library, or JSON as for a course's icon."
                                   (plist-get like :text))))
           ((cdr icon) icon)
           ((and where (not (memq where '(home wait any)))) (cons nil "`where' is home, wait or any."))
-          ((and named
-                (not (and command (commandp command) (string-prefix-p "horizon" (symbol-name command)))))
-           (cons nil "`command' must be a command of Horizon as horizon_commands lists them; leave it out otherwise."))
+          ((cdr action) action)
           (t (list (list :id (format "t%d" (cl-incf horizon-tips--count))
                          :text text
                          :seconds (max 6 (min 120 (if (numberp seconds) seconds 20)))
@@ -369,7 +571,8 @@ GIVEN is the name of an icon of the library, or JSON as for a course's icon."
                          :details (and (stringp details) (not (string-blank-p details)) (string-trim details))
                          :icon (car icon)
                          :where (if (memq where '(home wait)) where 'any)
-                         :command command
+                         :action (car action)
+                         :command (horizon-tips--action-command (car action))
                          :made (float-time)))))))
 
 (defun horizon-tips--queue-words ()
@@ -389,10 +592,10 @@ GIVEN is the name of an icon of the library, or JSON as for a course's icon."
 
 (defun horizon-tips-tool-queue () "What the agent is told of the queue." (horizon-tips--queue-words))
 
-(defun horizon-tips-tool-add (text seconds why &optional details icon where command place)
+(defun horizon-tips-tool-add (text seconds why &optional details icon where action target place)
   "Put a tip into the queue, as the agent asks; say what came of it.
 PLACE is where in the queue (1: the next), at its end without it."
-  (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where command)))
+  (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where action target)))
     (if (null tip) (concat "Not queued. " wrong)
       (let ((at (if (and (integerp place) (>= place 1)) (min (1- place) (length horizon-tips--queue))
                   (length horizon-tips--queue))))
@@ -409,11 +612,11 @@ PLACE is where in the queue (1: the next), at its end without it."
              (format "Dropped %s; %d wait." id (length horizon-tips--queue)))
     (format "No tip called %s waits (one that is shown cannot be dropped)." id)))
 
-(defun horizon-tips-tool-replace (id text seconds why &optional details icon where command)
+(defun horizon-tips-tool-replace (id text seconds why &optional details icon where action target)
   "Put another tip in the place of the one called ID."
   (let ((at (cl-position id horizon-tips--queue :key (lambda (tip) (plist-get tip :id)) :test #'equal)))
     (if (null at) (format "No tip called %s waits (one that is shown cannot be replaced)." id)
-      (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where command id)))
+      (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where action target id)))
         (if (null tip) (concat "Not replaced. " wrong)
           (setf (nth at horizon-tips--queue) tip)
           (format "%s is now %s, place %d of %d." id (plist-get tip :id) (1+ at) (length horizon-tips--queue)))))))
@@ -460,9 +663,248 @@ for the hover.")
             :why "comes with Horizon; shown until the agent's own tips are there"
             :details (nth 3 own)
             :icon (and (member (nth 2 own) (ignore-errors (horizon-icon-names))) (list :name (nth 2 own)))
-            :where 'any :command (car own) :made (float-time) :own t))))
+            :where 'any :action (list :kind 'command :target (car own)) :command (car own)
+            :made (float-time) :own t))))
+
+;;;; What a click on a tip does
+
+(defcustom horizon-tips-confirm 'changes
+  "When a tip asks before it does what a click on it does.
+`changes': before it sets something, evaluates Lisp or runs a command that
+is not Horizon's.  `always': before every command too.  `never': not at
+all.  What the click does is said under the mouse in every case."
+  :type '(choice (const :tag "Before what changes something" changes)
+                 (const :tag "Before every command" always)
+                 (const :tag "Never" never))
+  :group 'horizon)
+
+(defvar horizon-tips-confirm-function #'y-or-n-p
+  "What asks the learner before a tip does something: called with the question.")
+
+(defconst horizon-tips--views
+  '(("home" horizon "the home view")
+    ("settings" horizon-settings "the settings")
+    ("usage" horizon-usage "what the model took")
+    ("timeline" horizon-timeline "what was done, day by day")
+    ("map" horizon-map "the map of concepts")
+    ("analytics" horizon-analytics "how learning goes")
+    ("points" horizon-points "the points and the level")
+    ("notebook" horizon-notebook "what Horizon remembers about you")
+    ("progress" horizon-progress "what is being made")
+    ("parts" horizon-gallery "the parts lessons are made of")
+    ("manual" horizon-info "the manual")
+    ("shelves" horizon-shelves "the shelves of courses")
+    ("removed" horizon-removed "the courses that were removed")
+    ("tips" horizon-tips-timeline "every tip that was shown")
+    ("itself" horizon-itself "what Horizon is and where it lies"))
+  "The views a tip can lead to: a name, the command that shows it, words.")
+
+(defun horizon-tips--action (kind target)
+  "What a click does, of the KIND and TARGET given: (ACTION) or (nil . WRONG).
+ACTION is nil where nothing was asked for, else a plist :kind :target; for
+the kinds see `horizon-tips--system'."
+  (let ((kind (and kind (not (equal kind "")) (intern (downcase (string-trim (format "%s" kind))))))
+        (target (if (stringp target) (string-trim target) target)))
+    (cond
+     ((null kind) (list nil))
+     ((not (memq kind '(explain go command set lisp)))
+      (cons nil "`action' is explain, go, command, set or lisp; leave it out for none."))
+     ((or (null target) (equal target ""))
+      (cons nil (format "The action %s needs its `target'." kind)))
+     (t
+      (pcase kind
+        ('explain
+         (cond ((not (stringp target)) (cons nil "The target of explain is the explanation, as text."))
+               ((> (length target) 1500) (cons nil "The explanation is longer than 1500 characters."))
+               (t (list (list :kind 'explain :target target)))))
+        ('go
+         (let ((name (downcase (format "%s" target))))
+           (if (assoc name horizon-tips--views) (list (list :kind 'go :target name))
+             (cons nil (format "No view is called \"%s\"; there are: %s."
+                               name (mapconcat #'car horizon-tips--views " "))))))
+        ('command
+         (let ((command (if (symbolp target) target (intern-soft target))))
+           (if (and command (commandp command)) (list (list :kind 'command :target command))
+             (cons nil (format "\"%s\" is no command here. Take one that horizon_commands lists, or check with describe." target)))))
+        ('set
+         (pcase (condition-case nil
+                    (if (consp target) (list (car target) (cdr target))
+                      (pcase-let* ((`(,variable . ,end) (read-from-string target))
+                                   (`(,value . ,end) (read-from-string target end)))
+                        (and (string-blank-p (substring target end)) (list variable value))))
+                  (error nil))
+           (`(,(and variable (pred symbolp) (pred custom-variable-p)) ,value)
+            ;; The value is taken as it stands; a quote before it is what
+            ;; one writes in Lisp and means the same here.
+            (list (list :kind 'set :target (cons variable (if (eq (car-safe value) 'quote) (cadr value) value)))))
+           (`(,variable ,_)
+            (cons nil (format "\"%s\" is no user option here (check with describe); the target of set is an option and its new value, as in: horizon-tips-gap 60" variable)))
+           (_ (cons nil "The target of set is a user option and its new value as Lisp, as in: horizon-tips-gap 60"))))
+        ('lisp
+         (pcase (condition-case nil
+                    (if (stringp target)
+                        (pcase-let ((`(,form . ,end) (read-from-string target)))
+                          (and (string-blank-p (substring target end)) (list form)))
+                      (list target))
+                  (error nil))
+           (`(,form) (list (list :kind 'lisp :target form)))
+           (_ (cons nil "The target of lisp is one form that reads: wrap several in (progn …).")))))))))
+
+(defun horizon-tips--asks-p (action)
+  "Non-nil if the learner is asked before ACTION is done."
+  (pcase (plist-get action :kind)
+    ((or 'explain 'go) nil)
+    ('command (pcase horizon-tips-confirm
+                ('never nil)
+                ('always t)
+                (_ (not (string-prefix-p "horizon" (symbol-name (plist-get action :target)))))))
+    (_ (not (eq horizon-tips-confirm 'never)))))
+
+(defun horizon-tips--short (value &optional most)
+  "VALUE as it is written in Lisp, in one line of at most MOST (70) characters."
+  (let ((print-length 12) (print-level 4) (print-escape-newlines t))
+    (truncate-string-to-width (replace-regexp-in-string "[ \n\t]+" " " (prin1-to-string value))
+                              (or most 70) nil nil "…")))
+
+(defun horizon-tips--action-words (action)
+  "What ACTION is called and does: (LABEL DOES), both for the learner.
+DOES is what the click does, said under the mouse before it happens."
+  (let* ((target (plist-get action :target))
+         (asks (if (horizon-tips--asks-p action) "; asks first" "")))
+    (pcase (plist-get action :kind)
+      ('explain (list "More about it" "shows more about it, in a window below"))
+      ('go (list "Go there" (format "opens %s" (nth 2 (assoc target horizon-tips--views)))))
+      ('command
+       (let ((key (horizon-tips--key target))
+             (words (car (split-string (or (ignore-errors (documentation target t)) "") "\n"))))
+         (list (if key (format "Try it (%s)" key) "Try it")
+               (format "runs the command %s%s%s" target
+                       (if (string-empty-p words) "" (format " (%s)" (string-remove-suffix "." words)))
+                       asks))))
+      ('set (list "Set it"
+                  (format "sets %s to %s for this session (it is %s)%s" (car target)
+                          (horizon-tips--short (cdr target) 40)
+                          (if (boundp (car target)) (horizon-tips--short (symbol-value (car target)) 40) "not set")
+                          asks)))
+      ('lisp (list "Run it" (format "evaluates %s%s" (horizon-tips--short target) asks))))))
+
+(defun horizon-tips--action-command (action)
+  "The command ACTION comes to, if it comes to one."
+  (pcase (plist-get action :kind)
+    ('command (plist-get action :target))
+    ('go (nth 1 (assoc (plist-get action :target) horizon-tips--views)))))
+
+(defvar horizon-tips-more-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "q") #'quit-window)
+    map)
+  "Keys where more about a tip is read.")
+
+(define-derived-mode horizon-tips-more-mode horizon-ui-view-mode "Horizon"
+  "More about a tip, in a window of its own.
+\\{horizon-tips-more-mode-map}")
+
+(with-eval-after-load 'evil
+  (evil-set-initial-state 'horizon-tips-more-mode 'normal)
+  (evil-make-overriding-map horizon-tips-more-mode-map 'normal))
+
+(defun horizon-tips--popup (title children)
+  "Show CHILDREN under TITLE in a window below; the buffer."
+  (require 'horizon-ui)
+  (let ((buffer (get-buffer-create "*horizon-tip*")))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'horizon-tips-more-mode) (horizon-tips-more-mode))
+      (setq horizon-ui-host
+            (list :bar (lambda () (list (list "q" "close" #'quit-window "close this window")))
+                  :menu (and (fboundp 'horizon-ask-menu) #'horizon-ask-menu)))
+      (horizon-ui-set-tree
+       `(:type stack :props (:gap 1)
+         :children ((:type heading :props (:level 2 :text ,title)) ,@children))))
+    (pop-to-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
+                            (window-height . fit-window-to-buffer)))
+    buffer))
+
+(defun horizon-tips--more (tip &optional explanation)
+  "Show more about TIP in a window below: EXPLANATION first, if there is one."
+  (let ((action (plist-get tip :action)))
+    (horizon-tips--popup
+     "About this tip"
+     `((:type callout :props (:tone tip :text ,(plist-get tip :text)))
+       ,@(when explanation `((:type text :props (:text ,explanation))))
+       ,@(when (plist-get tip :details) `((:type text :props (:text ,(plist-get tip :details)))))
+       ,@(when (plist-get tip :why)
+           `((:type text :props (:tone dim :text ,(format "Why now: %s" (plist-get tip :why))))))
+       ,@(when (and action (not (eq (plist-get action :kind) 'explain)))
+           `((:type text :props (:tone dim :text ,(format "A click on it %s."
+                                                          (nth 1 (horizon-tips--action-words action)))))))
+       (:type text
+        :props (:tone dim
+                :text ,(format "%s  It stays %d s."
+                               (cond ((plist-get tip :own) "It comes with Horizon and looked at how things stand before it spoke.")
+                                     (t "The agent that makes the tips wrote it from what its tools showed."))
+                               (round (plist-get tip :seconds)))))))))
+
+(defun horizon-tips-act ()
+  "Do what a click on the tip that is shown does, asking first where it must."
+  (when-let* ((tip horizon-tips--current)
+              (action (plist-get tip :action)))
+    (pcase-let* ((`(,_label ,does) (horizon-tips--action-words action))
+                 (kind (plist-get action :kind))
+                 (target (plist-get action :target))
+                 (asks (horizon-tips--asks-p action))
+                 (yes (or (not asks)
+                          (funcall horizon-tips-confirm-function
+                                   (format "This tip %s. Do it? " (string-remove-suffix "; asks first" does))))))
+      (horizon-tips--note 'act :kind kind :target (horizon-tips--short target 200)
+                          :asked (and asks t) :answer (if yes 'yes 'no))
+      (cond
+       ((not yes) (message "Horizon: left as it is"))
+       ((eq kind 'explain)
+        ;; It is being read: it does not go away meanwhile.
+        (plist-put tip :reaction "read more")
+        (horizon-tips--stay)
+        (horizon-tips--more tip target))
+       ((memq kind '(go command))
+        (horizon-tips--leave (if (eq kind 'go) "went there" "tried it"))
+        (call-interactively (horizon-tips--action-command action)))
+       ((eq kind 'set)
+        (let ((before (and (boundp (car target)) (symbol-value (car target)))))
+          (customize-set-variable (car target) (cdr target))
+          (plist-put tip :reaction "set it")
+          (message "Horizon: %s is now %s for this session (it was %s)" (car target)
+                   (horizon-tips--short (cdr target) 40) (horizon-tips--short before 40))))
+       ((eq kind 'lisp)
+        (plist-put tip :reaction "ran it")
+        (condition-case err
+            (message "Horizon: it gave %s" (horizon-tips--short (eval target t)))
+          (error (horizon-tips--note 'failed :error (error-message-string err))
+                 (message "Horizon: that did not work: %s" (error-message-string err)))))))))
+
+(defun horizon-tips--stay ()
+  "Let the tip that is shown stay for its time once more, from now."
+  (when-let* ((tip horizon-tips--current))
+    (when horizon-tips--timer (cancel-timer horizon-tips--timer))
+    (setq horizon-tips--timer (run-at-time (plist-get tip :seconds) nil #'horizon-tips--over))))
 
 ;;;; Showing
+
+(defun horizon-tips--menu (tip)
+  "What the menu of TIP offers: entries about this tip, before all others."
+  (let ((action (plist-get tip :action)))
+    `(,@(unless (eq (plist-get action :kind) 'explain)
+          '(("More about it" . (emit tip menu more))))
+      ("Why this tip, why now" . (emit tip menu why))
+      "--"
+      ("Useful: more like it" . (emit tip menu useful))
+      ("Not for me: fewer like it" . (emit tip menu not))
+      ("Never one like this" . (emit tip menu never))
+      "--"
+      ("Let it stay longer" . (emit tip menu stay))
+      (,(format "The next tip (%d wait)" (length horizon-tips--queue)) . (emit tip menu next))
+      "--"
+      ("Every tip that was shown" . (emit tip menu timeline))
+      ("Where tips are shown: the settings" . (emit tip menu settings))
+      ("No tips any more" . (emit tip menu off)))))
 
 (defun horizon-tips-node (where)
   "The part a tip stands in on a view that is WHERE (`home' or `wait'), or nil.
@@ -472,37 +914,39 @@ being drawn anew."
     (let ((tip horizon-tips--current))
       (if (null tip)
           `(:type stack :id ,horizon-tips--node-id :children nil)
-        (let* ((command (plist-get tip :command))
-               (key (and command (horizon-tips--key command)))
-               (details (string-join
-                         (delq nil (list (plist-get tip :details)
-                                         (and (plist-get tip :why) (format "Why now: %s." (string-remove-suffix "." (plist-get tip :why))))
-                                         (format "It stays %d s." (round (plist-get tip :seconds)))))
-                         " ")))
+        (pcase-let* ((action (plist-get tip :action))
+                     (`(,label ,does) (and action (horizon-tips--action-words action)))
+                     (menu (horizon-tips--menu tip))
+                     (details (string-join
+                               (delq nil (list (plist-get tip :details)
+                                               (and (plist-get tip :why)
+                                                    (format "Why now: %s." (string-remove-suffix "." (plist-get tip :why))))
+                                               (format "It stays %d s." (round (plist-get tip :seconds)))))
+                               " ")))
           `(:type card :id ,horizon-tips--node-id
             :props (:title "Tip" :tone tip
                     ,@(when-let* ((icon (plist-get tip :icon)))
                         (list :icon (append icon (list :action '(emit tip next) :does "the next tip")))))
             :children
-            ((:type text :id "horizon-tip-text" :props (:text ,(plist-get tip :text) :info ,details))
+            ;; The words are the tip: a click on them does what it offers,
+            ;; said under the mouse before, and their menu is the tip's.
+            ((:type text :id "horizon-tip-text"
+              :props (:text ,(plist-get tip :text) :info ,details :menu ,menu
+                      ,@(when action (list :action '(emit tip act) :does does))))
              (:type row :id "horizon-tip-row" :children
-              (,@(when command
-                   `((:type button :id "horizon-tip-try"
-                      :props (:label ,(if key (format "Try it (%s)" key) "Try it")
-                              :action (emit tip try)
-                              :info ,(format "Does it now: %s"
-                                             (car (split-string (or (ignore-errors (documentation command t)) "") "\n")))))))
+              (,@(when action
+                   `((:type button :id "horizon-tip-act"
+                      :props (:label ,label :action (emit tip act) :does ,does :menu ,menu
+                              :info ,(concat (horizon-ui--sentence does) ".")))))
                (:type button :id "horizon-tip-useful"
-                :props (:label "Useful" :tone plain :action (emit tip useful)
+                :props (:label "Useful" :tone plain :action (emit tip useful) :menu ,menu
                         :info "Says so to the one who makes the tips: more like it"))
                (:type button :id "horizon-tip-not"
-                :props (:label "Not for me" :tone plain :action (emit tip not)
+                :props (:label "Not for me" :tone plain :action (emit tip not) :menu ,menu
                         :info "Says so to the one who makes the tips: fewer like it; the next one comes"))
                (:type button :id "horizon-tip-next"
-                :props (:label "Next" :tone plain :action (emit tip next)
-                        :info ,(format "The next tip now; %d wait" (length horizon-tips--queue))
-                        :menu (("Every tip that was shown" . (emit tip timeline))
-                               ("No tips any more" . (emit tip off))))))))))))))
+                :props (:label "Next" :tone plain :action (emit tip next) :menu ,menu
+                        :info ,(format "The next tip now; %d wait" (length horizon-tips--queue)))))))))))))
 
 (defun horizon-tips--draw ()
   "Show the tip of the moment where the part for it is."
@@ -516,19 +960,30 @@ being drawn anew."
                                  ;; Switched off meanwhile: the place stays, empty.
                                  `(:type stack :id ,horizon-tips--node-id :children nil)))))))
 
-(defun horizon-tips--leave (&optional reaction)
-  "Take the tip that is shown away and write it down, with REACTION if any."
+(defun horizon-tips--leave (&optional reaction why)
+  "Take the tip that is shown away and write it down, with REACTION if any.
+WHY says in a few words why it goes, where no reaction does."
   (when horizon-tips--timer (cancel-timer horizon-tips--timer) (setq horizon-tips--timer nil))
   (when-let* ((tip horizon-tips--current))
-    (setq horizon-tips--current nil)
-    (let ((reaction (or reaction (plist-get tip :reaction))))
+    (horizon-tips--hover-end)
+    (let ((reaction (or reaction (plist-get tip :reaction)))
+          (stayed (- (float-time) (or (plist-get tip :shown) (float-time)))))
+      (horizon-tips--note 'left :stayed stayed :why (or why reaction "its time was over"))
+      (setq horizon-tips--current nil)
+      ;; What the learner does next belongs to how the tip was taken.
+      (horizon-tips--settle)
+      (push (list :tip (plist-get tip :id) :shown (plist-get tip :shown) :left (float-time)
+                  :command (plist-get tip :command) :commands nil)
+            horizon-tips--after)
       (horizon-tips--keep
        (list :time (plist-get tip :shown) :id (plist-get tip :id) :text (plist-get tip :text)
              :details (plist-get tip :details) :why (plist-get tip :why)
              :where (plist-get tip :at) :context (plist-get tip :context)
              :seconds (plist-get tip :seconds)
-             :stayed (- (float-time) (or (plist-get tip :shown) (float-time)))
+             :stayed stayed
              :reaction reaction :command (plist-get tip :command)
+             :action (when-let* ((action (plist-get tip :action)))
+                       (list (plist-get action :kind) (horizon-tips--short (plist-get action :target) 200)))
              :icon (or (plist-get (plist-get tip :icon) :text) (plist-get (plist-get tip :icon) :name))
              :waiting (length horizon-tips--queue) :own (plist-get tip :own)))
       (when (and reaction (not (plist-get tip :own)))
@@ -543,15 +998,21 @@ being drawn anew."
       (setq horizon-tips--queue (delq tip horizon-tips--queue))
       (setq horizon-tips--current
             (append (list :shown (float-time) :at where :context (horizon-tips--context-words where)) tip))
+      (horizon-tips--note 'shown :text (plist-get tip :text) :seconds (plist-get tip :seconds)
+                          :waiting (length horizon-tips--queue) :own (plist-get tip :own)
+                          :action (plist-get (plist-get tip :action) :kind))
       (setq horizon-tips--timer
             (run-at-time (plist-get tip :seconds) nil #'horizon-tips--over))
       t)))
 
 (defun horizon-tips--over ()
-  "The time of the tip that is shown is over: the next one, where one is in sight."
+  "The time of the tip that is shown is over: the next one, where one is in sight.
+A tip the mouse is on stays: nothing goes away under the hand."
   (setq horizon-tips--timer nil)
-  (horizon-tips--leave)
-  (horizon-tips-look))
+  (if (and horizon-tips--hover (< (- (float-time) (cdr horizon-tips--hover)) 90))
+      (setq horizon-tips--timer (run-at-time 4 nil #'horizon-tips--over))
+    (horizon-tips--leave)
+    (horizon-tips-look)))
 
 ;;;###autoload
 (defun horizon-tips-look ()
@@ -562,7 +1023,7 @@ changed the queue.  Does nothing where no tip is in sight."
     (cond ((not (and where (horizon-tips-on-p where)))
            ;; Out of sight: the one shown does not use up its time unseen.
            (when horizon-tips--current
-             (horizon-tips--leave)))
+             (horizon-tips--leave nil "it went out of sight")))
           (t
            (unless horizon-tips--current (horizon-tips--next where))
            (horizon-tips--draw)
@@ -570,23 +1031,41 @@ changed the queue.  Does nothing where no tip is in sight."
 
 ;;;; What the learner does with a tip
 
-(defun horizon-tips-emit (what)
+(defun horizon-tips-emit (what &optional by)
   "Do WHAT the learner asked of the tip that is shown.
-`useful', `not', `next', `try' (do what it is about), `timeline', `off'."
-  (pcase what
-    ('timeline (horizon-tips-timeline))
-    ('off (horizon-set-pref :tips 'off) (horizon-save) (horizon-tips--leave "switched tips off")
-          (horizon-tips--draw)
-          (message "Horizon: no tips any more; the settings bring them back"))
-    ('try (when-let* ((command (plist-get horizon-tips--current :command)))
-            (plist-put horizon-tips--current :reaction "tried it")
-            (horizon-tips--leave "tried it")
-            (call-interactively command)))
-    (_ (horizon-tips--leave (pcase what ('useful "useful") ('not "not for me") (_ "asked for the next")))
-       (horizon-tips-look)
-       (pcase what
-         ('useful (message "Horizon: noted, more like it"))
-         ('not (message "Horizon: noted, fewer like it"))))))
+`act' (what a click on it does), `useful', `not', `never', `next', `stay',
+`more', `why', `timeline', `settings', `off', `strata'.  `menu' before one
+of them says that it came from the tip's menu; BY says so otherwise."
+  (if (eq what 'menu) (horizon-tips-emit by 'menu)
+    (let ((tip horizon-tips--current))
+      (unless (memq what '(act strata))
+        (horizon-tips--note 'said :value what
+                            :by (or by (if (mouse-event-p last-input-event) 'mouse 'key))))
+      (pcase what
+        ('act (horizon-tips-act))
+        ('strata (horizon-tips-strata))
+        ('timeline (horizon-tips-timeline))
+        ('settings (require 'horizon-views) (horizon-settings))
+        ('more (when tip (horizon-tips--stay) (horizon-tips--more tip)))
+        ('why (when tip
+                (message "Horizon: %s" (or (plist-get tip :why) "nothing was said about why"))))
+        ('stay (when tip
+                 (horizon-tips--stay)
+                 (message "Horizon: it stays for another %d s" (round (plist-get tip :seconds)))))
+        ('off (horizon-set-pref :tips 'off) (horizon-save) (horizon-tips--leave "switched tips off")
+              (horizon-tips--draw)
+              (message "Horizon: no tips any more; the settings bring them back"))
+        (_ (when (and (eq what 'never) tip (plist-get tip :own-name))
+             (horizon-set-pref :tips-never
+                               (cl-adjoin (plist-get tip :own-name) (horizon-pref :tips-never))))
+           (horizon-tips--leave (pcase what
+                                  ('useful "useful") ('not "not for me")
+                                  ('never "never one like this") (_ "asked for the next")))
+           (horizon-tips-look)
+           (pcase what
+             ('useful (message "Horizon: noted, more like it"))
+             ('not (message "Horizon: noted, fewer like it"))
+             ('never (message "Horizon: noted, none like it any more"))))))))
 
 ;;;; The agent
 
@@ -600,7 +1079,8 @@ Look before you write:
 - horizon_context: where the learner is, their courses and how far they are, what is due, their settings.
 - horizon_commands: every command of Horizon with its key, what it does, and how often this learner used it. A tip names only keys and commands this list has, exactly as it has them. Never make up a key.
 - horizon_emacs: what this Emacs is made of.
-- tips_shown: the tips shown before, with where, why, how long each stayed and what the learner did with it (useful, not for me, tried it, asked for the next, or nothing). Learn from it: what was useful, what was skipped, at which moment.
+- tips_shown: the tips shown before, with where, why, how long each stayed and what the learner did with it (useful, not for me, tried it, asked for the next, or nothing).
+- tips_impressions: everything that happened with each tip, second by second: how long the mouse rested on which part of it, what was clicked or chosen from its menu, whether what it offers was done or declined, how it left, and which commands the learner used right after it. Each tip has a score from it: taken up, looked at, passed, turned down. Learn from it: what was taken up, what was passed, at which moment and in which place, and how long a tip has to stay to be read.
 - describe, apropos (where you have them): Emacs' own knowledge of a function, a variable or a key.
 
 What a good tip is:
@@ -617,7 +1097,13 @@ For each tip you give:
 - details: one or two sentences more, shown when the mouse is on the tip: the how, a caveat, where it leads.
 - icon: a small picture for it. The name of an icon of the library, or one you draw, as JSON {\"frames\": [ … ], \"move\": …, \"hue\": …, \"text\": …}. Draw one where no icon of the library says it.
 - where: home, wait or any.
-- command: the command of Horizon the tip is about, if it is about one: the learner gets a button that does it.
+- action and target: what a click on the tip does, if it should do something. The learner gets a button for it too, and what it does is said under the mouse before it happens. action is one of:
+  - explain: target is a longer explanation, up to 1500 characters, shown in a window below: the how, an example, what to watch out for. For what does not fit into two sentences.
+  - go: target is a view of Horizon: home, settings, usage, timeline, map, analytics, points, notebook, progress, parts, manual, shelves, removed, tips, itself.
+  - command: target is a command, as horizon_commands lists it, or one of Emacs that you checked with describe. One that is not Horizon's asks the learner first.
+  - set: target is a user option and its new value as Lisp, as in: horizon-tips-gap 60. Check the option with describe first. It holds for the session and asks the learner first.
+  - lisp: target is one Lisp form, for what none of the others can do. Keep it small, say in the text exactly what it does, and never let it delete or send anything. It asks the learner first.
+  Give an action wherever the tip invites one to do something: a tip one can act on with one click is taken up more often than one that only tells.
 
 The queue is yours: tip_add (at its end, or at a place), tip_drop, tip_replace, tips_order, tips_queue. Keep three to six tips waiting. When you are told that the learner went elsewhere, look at what waits: drop or replace what no longer fits, and put first what fits now. When enough wait, use the turn for a closer look instead: read tips_shown and horizon_commands thoroughly, find what this learner has not found yet, and improve what waits.
 
@@ -654,7 +1140,8 @@ the first turn of a conversation."
           (more '((:name "details" :type string :description "One or two sentences more, for the hover" :optional t)
                   (:name "icon" :type string :description "The name of an icon of the library, or one drawn, as JSON" :optional t)
                   (:name "where" :type string :description "home, wait or any" :optional t)
-                  (:name "command" :type string :description "The command of Horizon it is about, if any" :optional t))))
+                  (:name "action" :type string :description "What a click on it does: explain, go, command, set or lisp" :optional t)
+                  (:name "target" :type string :description "What the action takes: the explanation, the view, the command, the option and its value, or the form" :optional t))))
       (append
        (list
         (gptel-make-tool :name "horizon_context" :category "horizon" :function #'horizon-tips-tool-context
@@ -667,6 +1154,9 @@ the first turn of a conversation."
         (gptel-make-tool :name "tips_shown" :category "horizon" :function #'horizon-tips-tool-shown
                          :description "The tips shown before: when, where, how long, what the learner did, why"
                          :args '((:name "count" :type integer :description "How many, newest first (30)" :optional t)))
+        (gptel-make-tool :name "tips_impressions" :category "horizon" :function #'horizon-tips-tool-impressions
+                         :description "What was done with each tip, in detail and with a score: hover, clicks, menu, what followed"
+                         :args '((:name "count" :type integer :description "How many tips, newest first (20)" :optional t)))
         (gptel-make-tool :name "tips_queue" :category "horizon" :function #'horizon-tips-tool-queue
                          :description "The tip shown now and those that wait, with their names" :args nil)
         (gptel-make-tool :name "tip_add" :category "horizon" :function #'horizon-tips-tool-add
@@ -801,6 +1291,8 @@ state it was in."
   (interactive)
   (require 'horizon-views)
   (let* ((shown (horizon-tips-shown))
+         (impressions (horizon-tips-impressions 200))
+         (taken (horizon-tips--taken impressions))
          (count (lambda (reaction) (cl-count reaction shown :key (lambda (entry) (plist-get entry :reaction)) :test #'equal))))
     (horizon-views--show
      "Tips, as they were shown" #'horizon-tips-timeline
@@ -809,6 +1301,9 @@ state it was in."
                 :text "An agent makes the tips, one after the other in one conversation, from what it finds with its tools: where you are, what Horizon has and what of it you used, how earlier tips were taken. Each is kept here with why it was shown."))
        (:type row :children
         ((:type stat :props (:label "Shown" :value ,(length shown)))
+         (:type stat :props (:label "Taken up" :value ,(alist-get "taken up" taken 0 nil #'equal)
+                             :note ,(if impressions (format "of the last %d" (length impressions)) "")))
+         (:type stat :props (:label "Turned down" :value ,(alist-get "turned down" taken 0 nil #'equal)))
          (:type stat :props (:label "Useful" :value ,(funcall count "useful")))
          (:type stat :props (:label "Tried" :value ,(funcall count "tried it")))
          (:type stat :props (:label "Not for me" :value ,(funcall count "not for me")))
@@ -830,22 +1325,36 @@ state it was in."
              '((:type text :props (:tone dim :text "No tip was shown yet. They come on the home view and while something is made.")))
            (mapcar
             (lambda (entry)
+              (let* ((events (cdr (assoc (plist-get entry :time) impressions)))
+                     (score (and events (horizon-tips--score events))))
               `(:type card
                 :props (:title ,(concat (format-time-string "%F %H:%M" (plist-get entry :time))
+                                        (if score (format "  ·  %s" (cdr score)) "")
                                         (pcase (plist-get entry :where) ('wait "  ·  on a wait") ('home "  ·  at home") (_ ""))
                                         (format "  ·  %d s of %d" (round (or (plist-get entry :stayed) 0))
                                                 (round (or (plist-get entry :seconds) 0)))
                                         (if (plist-get entry :reaction) (format "  ·  %s" (plist-get entry :reaction)) ""))
-                        :tone ,(pcase (plist-get entry :reaction)
-                                 ((or "useful" "tried it") 'good) ("not for me" 'warning) (_ 'plain)))
+                        :tone ,(pcase (cdr score)
+                                 ("taken up" 'good) ("turned down" 'warning)
+                                 (_ (pcase (plist-get entry :reaction)
+                                      ((or "useful" "tried it") 'good) ("not for me" 'warning) (_ 'plain)))))
                 :children
                 ((:type text :props (:text ,(or (plist-get entry :text) "")
                                      ,@(when (plist-get entry :details) (list :info (plist-get entry :details)))))
                  ,@(when (plist-get entry :why)
                      `((:type text :props (:tone dim :text ,(format "Why: %s" (plist-get entry :why))))))
+                 ,@(when (plist-get entry :action)
+                     `((:type text :props (:tone dim :text ,(format "A click on it: %s %s" (car (plist-get entry :action))
+                                                                    (cadr (plist-get entry :action)))))))
+                 ,@(when events
+                     `((:type fold :props (:label ,(format "What was done with it (%d)" (length events)))
+                        :children ((:type text
+                                    :props (:tone dim
+                                            :text ,(mapconcat (lambda (event) (concat "- " (horizon-tips--event-words event)))
+                                                              events "\n")))))))
                  ,@(when (plist-get entry :context)
                      `((:type fold :props (:label "How things stood")
-                        :children ((:type text :props (:tone dim :text ,(plist-get entry :context))))))))))
+                        :children ((:type text :props (:tone dim :text ,(plist-get entry :context)))))))))))
             (seq-take shown 60)))
        (:type row :children
         (,@(when (and (fboundp 'strata-timeline) (file-exists-p (horizon-tips-file)))
@@ -863,8 +1372,15 @@ state it was in."
         (call-interactively #'strata-timeline))
     (user-error "strata is not there, or no tip was shown yet")))
 
+(defun horizon-tips--at-the-end ()
+  "Write down what is still held when Emacs ends."
+  (ignore-errors (horizon-tips--settle t))
+  (horizon-tips--save-used))
+
 (add-hook 'post-command-hook #'horizon-tips--note-command)
-(add-hook 'kill-emacs-hook #'horizon-tips--save-used)
+(add-hook 'horizon-ui-over-functions #'horizon-tips--over-place)
+(remove-hook 'kill-emacs-hook #'horizon-tips--save-used)
+(add-hook 'kill-emacs-hook #'horizon-tips--at-the-end)
 
 (provide 'horizon-tips)
 ;;; horizon-tips.el ends here

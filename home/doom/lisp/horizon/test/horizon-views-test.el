@@ -256,6 +256,7 @@ be worn at once and customized like one of the learner's own."
          (horizon-tips--count 0) (horizon-tips--busy nil) (horizon-tips--asked 0.0)
          (horizon-tips--turns nil) (horizon-tips--told nil) (horizon-tips--reactions nil)
          (horizon-tips--session nil) (horizon-tips--used nil) (horizon-tips-gap 0)
+         (horizon-tips--before nil) (horizon-tips--after nil) (horizon-tips--hover nil)
          (horizon-tips-agent-function (lambda (_reason _where done) (funcall done t))))
      (unwind-protect (progn ,@body)
        (when horizon-tips--timer (cancel-timer horizon-tips--timer)))))
@@ -271,8 +272,8 @@ one is said, and one much like another is refused."
       (should (string-match-p "place 2 of 2"
                               (horizon-tips-tool-add "A course can be customized in your own words." 300 "never used"
                                                      "Say what should differ; the state before is kept." "gear" "home"
-                                                     "horizon-course-customize")))
-      (should (string-match-p "place 1 of 3" (horizon-tips-tool-add "Every lesson can be composed ahead of time." 2 "offline" nil nil "wait" nil 1)))
+                                                     "command" "horizon-course-customize")))
+      (should (string-match-p "place 1 of 3" (horizon-tips-tool-add "Every lesson can be composed ahead of time." 2 "offline" nil nil "wait" nil nil 1)))
       (should (equal '("t3" "t1" "t2") (mapcar (lambda (tip) (plist-get tip :id)) horizon-tips--queue)))
       ;; How long one stays is the agent's to say, within bounds.
       (should (equal '(6 20 120) (mapcar (lambda (tip) (plist-get tip :seconds)) horizon-tips--queue)))
@@ -284,7 +285,12 @@ one is said, and one much like another is refused."
       (should (string-match-p "needs its text" (horizon-tips-tool-add " " 20 "x")))
       (should (string-match-p "longer than 280" (horizon-tips-tool-add (make-string 300 ?a) 20 "x")))
       (should (string-match-p "no icon \"unicorn-of-nowhere\"" (horizon-tips-tool-add "Icons can move." 20 "x" nil "unicorn-of-nowhere")))
-      (should (string-match-p "command of Horizon" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "find-file")))
+      (should (string-match-p "is no command here" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "command" "find-no-such-file")))
+      (should (string-match-p "needs its `target'" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "go")))
+      (should (string-match-p "explain, go, command, set or lisp" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "dance" "now")))
+      (should (string-match-p "No view is called" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "go" "cellar")))
+      (should (string-match-p "is no user option" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "set" "no-such-option-anywhere 3")))
+      (should (string-match-p "one form that reads" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "lisp" "(message \"a\") (message \"b\")")))
       (should (= 3 (length horizon-tips--queue)))
       ;; An icon drawn for the tip, checked as any icon is.
       (should (string-match-p "Queued as"
@@ -325,7 +331,7 @@ there, strata is given the file, and the agent hears of it."
                 (pcase (length asked)
                   (1 (horizon-tips-tool-add "The review of what is due starts with r." 20 "nothing reviewed yet" "It takes what is due, oldest first.")
                      (horizon-tips-tool-add "A wait is a good time to read the introduction again." 30 "they wait" nil nil "wait")
-                     (horizon-tips-tool-add "Tokens and seconds are added up by day and by course." 25 "never opened" nil nil "home" "horizon-usage"))
+                     (horizon-tips-tool-add "Tokens and seconds are added up by day and by course." 25 "never opened" nil nil "home" "command" "horizon-usage"))
                   (2 (horizon-tips-tool-order "t3")))
                 (funcall done t))))
         (cl-letf (((symbol-function 'strata-record-file) (lambda (file &rest _) (push file recorded)))
@@ -348,7 +354,8 @@ there, strata is given the file, and the agent hears of it."
             (should (eq 'home (plist-get kept :where)))
             (should (string-match-p "home view" (plist-get kept :context)))
             (should (numberp (plist-get kept :stayed))))
-          (should (equal (list (horizon-tips-file)) (delete-dups recorded)))
+          (should (equal (list (horizon-tips-file) (horizon-tips-impressions-file))
+                         (sort (delete-dups recorded) (lambda (a b) (string> a b)))))
           ;; The learner says it is useful: kept so, and the next one fits the place.
           (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'tip 'useful))
           (should (equal "useful" (plist-get (car (horizon-tips-shown)) :reaction)))
@@ -384,6 +391,169 @@ there, strata is given the file, and the agent hears of it."
           (horizon-settings)
           (should-not problems)
           (should (string-search "Every tip that was shown" (horizon-views-test--text))))))))
+
+(ert-deftest horizon/a-click-on-a-tip-does-what-it-says-and-asks-first ()
+  "A tip brings what a click on it does: more to read, a view, a command, an
+option set, Lisp.  It is said under the mouse before, what changes something
+asks first, and a no leaves everything as it was.  Its menu is about it."
+  (require 'horizon-usage) (require 'horizon-ask)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (let* ((horizon-home-function #'horizon) asked (answer t) ran
+             (horizon-tips-confirm-function (lambda (question) (push question asked) answer))
+             (emit (lambda (&rest what)
+                     (with-current-buffer horizon-home-buffer (apply (plist-get horizon-ui-host :emit) 'tip what))))
+             (place (lambda (words)
+                      (with-current-buffer horizon-home-buffer
+                        (goto-char (point-min))
+                        (search-forward words)
+                        (get-text-property (1- (point)) 'horizon-ui-place)))))
+        (defvar horizon-views-test--option 1)
+        (put 'horizon-views-test--option 'standard-value '(1))
+        (put 'horizon-views-test--option 'custom-type 'integer)
+        (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) nil))
+                  ((symbol-function 'horizon-usage) (lambda () (interactive) (push 'usage ran))))
+          (horizon-tips-tool-add "A memory fades at its own pace." 20 "x" "The pace is worked out per answer."
+                                 "clock" nil "explain" "Each answer moves the day a thing comes back: sooner after a miss, later after a hit.")
+          (horizon-tips-tool-add "What the model took is counted." 20 "x" nil nil nil "go" "usage")
+          (horizon-tips-tool-add "The option can be three." 20 "x" nil nil nil "set" "horizon-views-test--option '3")
+          (horizon-tips-tool-add "The option can be doubled." 20 "x" nil nil nil "lisp"
+                                 "(setq horizon-views-test--option (* 2 horizon-views-test--option))")
+          (horizon-tips-tool-add "Words can be counted." 20 "x" nil nil nil "command" "count-words")
+          (should (= 5 (length horizon-tips--queue)))
+          (horizon)
+          (horizon-tips-look)
+          ;; More to read: said first, shown below, and the tip stays.
+          (let ((words (funcall place "A memory fades")))
+            (should (equal '(emit tip act) (plist-get words :act)))
+            (should (string-search "click: shows more about it" (substring-no-properties (horizon-ui-describe words))))
+            (let ((items (mapcar #'car-safe (horizon-ui--menu-items words))))
+              (should (equal "Shows more about it, in a window below" (car items)))
+              (dolist (entry '("Why this tip, why now" "Never one like this" "Let it stay longer" "No tips any more"))
+                (should (member entry items)))
+              ;; What is the tip's comes before what every place has.
+              (should (< (cl-position "Useful: more like it" items :test #'equal)
+                         (cl-position "Copy what it says" items :test #'equal)))))
+          (should (string-search "More about it" (horizon-views-test--text)))
+          (funcall emit 'act)
+          (should (get-buffer-window "*horizon-tip*"))
+          (with-current-buffer "*horizon-tip*"
+            (should (string-search "sooner after a miss" (buffer-string)))
+            (should (string-search "The pace is worked out per answer." (buffer-string))))
+          (should (equal "A memory fades at its own pace." (plist-get horizon-tips--current :text)))
+          (should-not asked)
+          ;; A view: gone there without a question.
+          (funcall emit 'next)
+          (should (string-search "Go there" (horizon-views-test--text)))
+          (should (string-search "click: opens what the model took"
+                                 (substring-no-properties (horizon-ui-describe (funcall place "What the model took")))))
+          (funcall emit 'act)
+          (should (eq 'usage (car ran)))
+          (should (equal "went there" (plist-get (car (horizon-tips-shown)) :reaction)))
+          (should-not asked)
+          ;; An option: asked first; a no leaves it, a yes sets it.
+          (horizon-tips-look)
+          (should (string-search "Set it" (horizon-views-test--text)))
+          (should (string-match-p "click: sets horizon-views-test--option to 3 for this session (it is 1); asks first"
+                                  (substring-no-properties (horizon-ui-describe (funcall place "The option can be three")))))
+          (setq answer nil)
+          (funcall emit 'act)
+          (should (string-match-p "sets horizon-views-test--option to 3" (car asked)))
+          (should (= 1 horizon-views-test--option))
+          (setq answer t)
+          (funcall emit 'act)
+          (should (= 3 horizon-views-test--option))
+          ;; Lisp: asked, with the form in sight.
+          (funcall emit 'next)
+          (should (string-search "Run it" (horizon-views-test--text)))
+          (funcall emit 'act)
+          (should (string-match-p "evaluates (setq horizon-views-test--option" (car asked)))
+          (should (= 6 horizon-views-test--option))
+          ;; A command that is not Horizon's asks; never asking is the learner's to set.
+          (funcall emit 'next)
+          (should (horizon-tips--asks-p (plist-get horizon-tips--current :action)))
+          (let ((horizon-tips-confirm 'never))
+            (should-not (horizon-tips--asks-p (plist-get horizon-tips--current :action))))
+          (let ((horizon-tips-confirm 'always))
+            (should (horizon-tips--asks-p '(:kind command :target horizon-usage)))
+            (should-not (horizon-tips--asks-p '(:kind go :target "usage"))))
+          ;; What was done is what the record says.
+          (should (equal '(explain "\"Each answer moves the day a thing comes back: sooner after a miss, later after a hit.\"")
+                         (plist-get (car (last (horizon-tips-shown))) :action))))))))
+
+(ert-deftest horizon/what-is-done-with-a-tip-is-written-down ()
+  "Every showing, look, click, choice and what followed is a line with when
+and where; a score comes of it, the timeline shows it and the agent reads it."
+  (require 'horizon-usage) (require 'horizon-ask)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (let* ((horizon-home-function #'horizon) recorded (now 1000.0)
+             (emit (lambda (&rest what)
+                     (with-current-buffer horizon-home-buffer (apply (plist-get horizon-ui-host :emit) 'tip what)))))
+        (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) nil))
+                  ((symbol-function 'float-time) (lambda (&rest _) now))
+                  ((symbol-function 'strata-record-file) (lambda (file &rest _) (push file recorded)))
+                  ((symbol-function 'horizon-usage) (lambda () (interactive) nil)))
+          (horizon-tips-tool-add "What the model took is counted." 20 "never opened" nil nil nil "command" "horizon-usage")
+          (horizon-tips-tool-add "A course can be put first." 20 "many courses")
+          (horizon-tips-tool-add "The map shows what builds on what." 20 "never opened")
+          (horizon)
+          (horizon-tips-look)
+          ;; The mouse rests on the words, then on a button; a pass over it is no look.
+          (horizon-tips--over-place '(:node "horizon-tip-text"))
+          (setq now 1003.5)
+          (horizon-tips--over-place '(:node "horizon-tip-useful"))
+          (setq now 1003.6)
+          (horizon-tips--over-place nil)
+          ;; A tip the mouse is on does not go when its time is over.
+          (horizon-tips--over-place '(:node "horizon-tip-text"))
+          (horizon-tips--over)
+          (should (equal "What the model took is counted." (plist-get horizon-tips--current :text)))
+          (setq now 1005.0)
+          (horizon-tips--over-place nil)
+          (let ((this-command 'horizon-map) (last-input-event ?m)) (horizon-tips--note-command))
+          (funcall emit 'menu 'useful)
+          ;; What follows: the command it was about is among it.
+          (dolist (command '(horizon-ui-next horizon-usage forward-char))
+            (let ((this-command command) (last-input-event ?x)) (horizon-tips--note-command)))
+          ;; A movement of the mouse is not the command before once more.
+          (let ((this-command 'forward-char) (last-input-event '(mouse-movement (nil 1 (0 . 0) 0))))
+            (horizon-tips--note-command))
+          ;; The second one is passed at once, the third runs out unseen.
+          (setq now 1007.0)
+          (funcall emit 'next)
+          (setq now 1030.0)
+          (horizon-tips--over)
+          (horizon-tips--settle t)
+          (should (member (horizon-tips-impressions-file) recorded))
+          (let* ((all (horizon-tips-impressions))
+                 (first (cdr (car (last all))))
+                 (what (lambda (events) (mapcar (lambda (event) (plist-get event :what)) events))))
+            ;; (The fourth came with Horizon, when none of the agent's was left.)
+            (should (= 4 (length all)))
+            (should (equal '(shown hover hover said left after) (funcall what first)))
+            (should (equal "text" (plist-get (nth 1 first) :part)))
+            (should (= 3.5 (plist-get (nth 1 first) :for)))
+            (should (eq 'menu (plist-get (nth 3 first) :by)))
+            (should (equal '(horizon-map) (plist-get (nth 3 first) :before)))
+            (should (equal '(horizon-ui-next horizon-usage forward-char) (plist-get (nth 5 first) :commands)))
+            (should (plist-get (nth 5 first) :followed))
+            ;; Useful, looked at for long, and followed: taken up.
+            (should (equal '(6 . "taken up") (horizon-tips--score first)))
+            (should (equal "turned down" (cdr (horizon-tips--score (cdr (nth 2 all))))))
+            (should (equal "passed" (cdr (horizon-tips--score (cdr (nth 1 all)))))))
+          (let ((told (horizon-tips-tool-impressions)))
+            (dolist (words '("Of the last 4 tips: 1 taken up, 0 looked at, 2 passed, 1 turned down"
+                             "At home: 4 shown, 1 taken up, 1 turned down"
+                             "taken up (+6) | What the model took is counted."
+                             "the mouse on its text for 3.5 s" "said: useful, by its menu"
+                             "then: horizon-ui-next, horizon-usage, forward-char (what the tip was about)"))
+              (should (string-search words told))))
+          (horizon-tips-timeline)
+          (should-not problems)
+          (let ((text (horizon-views-test--text)))
+            (dolist (words '("Taken up" "Turned down" "taken up" "What was done with it (6)" "A click on it: command horizon-usage"))
+              (should (string-search words text)))))))))
 
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
