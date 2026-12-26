@@ -507,6 +507,8 @@ NAMES is an alist of what KEY holds to the words shown for it."
                                       (format "%d lessons and reviews" (length sessions)))))
          (:type stat :props (:label "Remembered" :value ,(hash-table-count (plist-get (horizon-state) :memories))
                              :note ,(format "%d due now" (length (horizon-memories-due)))))))
+       ;; What the model makes of the numbers stands before the tables one looks things up in.
+       ,@(progn (require 'horizon-report) (horizon-report-nodes))
        ,@(unless (eq horizon-gamification 'off)
            `((:type heading :props (:level 2 :text "Badges"))
              (:type table :props (:columns ("Badge" "What for" "Where you are")
@@ -527,7 +529,6 @@ NAMES is an alist of what KEY holds to the words shown for it."
                                                 (mapcar (lambda (c) (cons (plist-get c :id) (plist-get c :name)))
                                                         (horizon-views-concepts)))))
           '(:type text :props (:tone dim :text "No answers yet.")))
-       ,@(progn (require 'horizon-report) (horizon-report-nodes))
        (:type heading :props (:level 2 :text "How the model composed"))
        ,@(if (null composed)
              '((:type text :props (:tone dim :text "No lesson was composed on this machine yet.")))

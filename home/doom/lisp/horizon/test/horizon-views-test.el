@@ -1088,7 +1088,13 @@ texts; for the next lesson it shows what would be sent now."
       (should (string-match-p "\\`Not taken"
                               (horizon-report-tool-write
                                "{\"type\":\"stack\",\"children\":[{\"type\":\"chart\",\"wrong\":1}]}")))
-      (should-not horizon-report--taken)
+      (should (string-match-p "bare array"
+                              (horizon-report-tool-write
+                               "{\"type\":\"stat\",\"label\":\"Days\",\"value\":[\"/\",120,[\"state\",\"pace\"]]}")))
+      (should (string-match-p "\\`Taken"
+                              (horizon-report-tool-write
+                               "{\"type\":\"stat\",\"label\":\"Days\",\"value\":{\"expr\":[\"/\",120,[\"state\",\"pace\"]]}}")))
+      (setq horizon-report--taken nil)
       (should (string-match-p "\\`Sound" (horizon-report-tool-check good)))
       (should (string-match-p "\\`Taken" (horizon-report-tool-write good)))
       (should (eq (plist-get horizon-report--taken :type) 'stack))

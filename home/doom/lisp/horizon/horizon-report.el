@@ -121,6 +121,17 @@ What makes it good:
    "\n\n# The catalog of parts\n\n"
    (horizon-ui-catalog '(layout text input figure))))
 
+(defun horizon-report--bare (node)
+  "The first value in NODE that reads as an expression but is not marked as one."
+  (when (and (consp node) (keywordp (car node)))
+    (or (cl-loop for (_ value) on (plist-get node :props) by #'cddr
+                 thereis (and (consp value) (stringp (car value)) (cdr value)
+                              (member (car value) '("state" "var" "+" "-" "*" "/" "round" "if" "pow" "format"
+                                                    "min" "max" "floor" "ceil" "concat" "=" "<" ">"))
+                              (or (member (car value) '("state" "var")) (seq-some #'consp (cdr value)))
+                              (format "%S" value)))
+        (seq-some #'horizon-report--bare (plist-get node :children)))))
+
 (defun horizon-report--checked (json)
   "The report written as JSON checked: (TREE) or (nil . WHAT-IS-WRONG)."
   (condition-case err
@@ -131,6 +142,9 @@ What makes it good:
                                  (mapconcat (lambda (problem) (format "- %s: %s" (car problem) (cdr problem)))
                                             (seq-take problems 20) "\n"))))
               ((horizon-ui-exercises tree) (cons nil "A report asks nothing of the learner: leave exercises out."))
+              ((horizon-report--bare tree)
+               (cons nil (format "%s is a bare array and would be shown as it stands. A value that follows others is written {\"expr\": [ … ]}."
+                                 (horizon-report--bare tree))))
               (t (list tree))))
     (error (cons nil (format "It does not read as JSON: %s" (error-message-string err))))))
 
