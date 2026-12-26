@@ -35,7 +35,8 @@
 ;;
 ;; Nothing is asked while no tip is in sight, while the learner is away,
 ;; or more often than `horizon-tips-gap'.  Until the first tips are there,
-;; and without the model, a few that come with Horizon are shown.
+;; and without the model, those that come with Horizon are shown: each a
+;; small program of its own, in horizon-tips-own.el.
 
 ;;; Code:
 
@@ -51,6 +52,7 @@
 (declare-function horizon-icon-problems "horizon-icon")
 (declare-function horizon-icon-names "horizon-icon")
 (declare-function horizon-ask-menu "horizon-ask")
+(declare-function horizon-tips-own-next "horizon-tips-own")
 (declare-function horizon-settings "horizon-views")
 (declare-function evil-make-overriding-map "ext:evil-core")
 (declare-function evil-set-initial-state "ext:evil-core")
@@ -392,7 +394,8 @@ what came before a tip or followed it."
 (defun horizon-tips--key (command)
   "The key of COMMAND as one says it, or nil."
   (when-let* ((keys (ignore-errors (where-is-internal command nil t))))
-    (key-description keys)))
+    ;; With evil a key is bound in a state: the state is not typed.
+    (replace-regexp-in-string "\\`<[a-z]+-state> " "" (key-description keys))))
 
 (defun horizon-tips--commands ()
   "The commands of Horizon: a list of (COMMAND KEY WORDS USED)."
@@ -487,9 +490,10 @@ what came before a tip or followed it."
 
 (defun horizon-tips--entry-line (entry)
   "ENTRY of what was shown, in one line for the agent."
-  (format "%s | %s | stayed %d s of %d | %s | %s | why: %s"
+  (format "%s | %s%s | stayed %d s of %d | %s | %s | why: %s"
           (format-time-string "%F %H:%M" (plist-get entry :time))
           (or (plist-get entry :where) "?")
+          (if (plist-get entry :own) ", Horizon's own" "")
           (round (or (plist-get entry :stayed) 0)) (round (or (plist-get entry :seconds) 0))
           (or (plist-get entry :reaction) "no reaction")
           (plist-get entry :text) (or (plist-get entry :why) "")))
@@ -632,39 +636,6 @@ Those not named follow in the order they had."
     (setq horizon-tips--queue (append named rest))
     (concat "The order now: "
             (mapconcat (lambda (tip) (plist-get tip :id)) horizon-tips--queue ", ") ".")))
-
-;;;; Tips that come with Horizon
-
-(defconst horizon-tips--own
-  '((horizon-ask "Anything on the screen can be asked about: put the mouse or the cursor on it and ask the tutor."
-                 "magnifier" "It knows what you point at and what you did there; you only say what you want to know.")
-    (horizon-usage "What the model took for you, and where its time goes, is counted."
-                   "chart" "Tokens, time and what it would have cost, by day, by course and by kind of request.")
-    (horizon-settings "How much of a game Horizon is, the mascot, the model and more are yours to set."
-                      "gear" "Each option says under the mouse what it changes.")
-    (horizon-mascot-back "A mascot can keep you company on the home view; twelve come along, drawn already."
-                         "star" "Each is shown in its three moods while you choose; any can be customized in your words.")
-    (horizon-course-customize "A course can be changed in your own words; what it was before is kept."
-                              "pencil" "Say what should be different: shorter, more practice, another order. Every earlier state can be brought back.")
-    (horizon-compose-all "All lessons of a course can be composed ahead: then it works without the model."
-                         "book" "It goes on beside your work; you are told when it is done.")
-    (horizon-tips-timeline "Every tip that was shown is kept, with why it was shown and what you did with it."
-                           "clock" "Useful and not for me teach the one who makes the tips."))
-  "Tips shown until the agent's first are there, and without it.
-Each: a command it is about, the words, an icon of the library, and more
-for the hover.")
-
-(defun horizon-tips--own-next ()
-  "One of the tips that come with Horizon which was not shown lately, or nil."
-  (let ((lately (mapcar (lambda (entry) (plist-get entry :text)) (horizon-tips-shown 20))))
-    (when-let* ((own (cl-find-if (lambda (own) (and (fboundp (car own)) (not (member (nth 1 own) lately))))
-                                 horizon-tips--own)))
-      (list :id (format "t%d" (cl-incf horizon-tips--count)) :text (nth 1 own) :seconds 25
-            :why "comes with Horizon; shown until the agent's own tips are there"
-            :details (nth 3 own)
-            :icon (and (member (nth 2 own) (ignore-errors (horizon-icon-names))) (list :name (nth 2 own)))
-            :where 'any :action (list :kind 'command :target (car own)) :command (car own)
-            :made (float-time) :own t))))
 
 ;;;; What a click on a tip does
 
@@ -989,15 +960,20 @@ WHY says in a few words why it goes, where no reaction does."
              :action (when-let* ((action (plist-get tip :action)))
                        (list (plist-get action :kind) (horizon-tips--short (plist-get action :target) 200)))
              :icon (or (plist-get (plist-get tip :icon) :text) (plist-get (plist-get tip :icon) :name))
-             :waiting (length horizon-tips--queue) :own (plist-get tip :own)))
+             :waiting (length horizon-tips--queue) :own (plist-get tip :own)
+             :own-name (plist-get tip :own-name)))
       (when (and reaction (not (plist-get tip :own)))
         (push (format "%s (\"%s\"): %s" (plist-get tip :id) (plist-get tip :text) reaction)
               horizon-tips--reactions)))))
 
 (defun horizon-tips--next (where)
   "Show the next tip that fits WHERE, if one waits; non-nil if one is shown then."
-  (let ((tip (or (cl-find-if (lambda (tip) (memq (plist-get tip :where) (list 'any where))) horizon-tips--queue)
-                 (and (null horizon-tips--queue) (horizon-tips--own-next)))))
+  (let ((tip (or
+              ;; One of Horizon's own that is pressing goes before the agent's;
+              ;; else the agent's come first, and Horizon's own when none waits.
+              (horizon-tips-own-next where t)
+              (cl-find-if (lambda (tip) (memq (plist-get tip :where) (list 'any where))) horizon-tips--queue)
+              (and (null horizon-tips--queue) (horizon-tips-own-next where)))))
     (when tip
       (setq horizon-tips--queue (delq tip horizon-tips--queue))
       (setq horizon-tips--current
@@ -1110,6 +1086,8 @@ For each tip you give:
   Give an action wherever the tip invites one to do something: a tip one can act on with one click is taken up more often than one that only tells.
 
 The queue is yours: tip_add (at its end, or at a place), tip_drop, tip_replace, tips_order, tips_queue. Keep three to six tips waiting. When you are told that the learner went elsewhere, look at what waits: drop or replace what no longer fits, and put first what fits now. When enough wait, use the turn for a closer look instead: read tips_shown and horizon_commands thoroughly, find what this learner has not found yet, and improve what waits.
+
+Horizon shows tips of its own as well, small programs that look at how things stand (tips_shown marks them \"Horizon's own\"): one when none of yours waits, and before yours when something presses, such as reviews that are due. Do not say what they said; say what a program cannot know.
 
 End each turn with one short line; it is not shown.
 
@@ -1391,4 +1369,7 @@ state it was in."
 (add-hook 'kill-emacs-hook #'horizon-tips--at-the-end)
 
 (provide 'horizon-tips)
+
+;; The tips that come with Horizon are defined with what is above.
+(require 'horizon-tips-own)
 ;;; horizon-tips.el ends here

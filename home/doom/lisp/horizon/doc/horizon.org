@@ -264,6 +264,80 @@ switch there.
 =M-x horizon-introduce-yourself= (=SPC L y=) tells Horizon who you are in
 a few sentences; all of it is optional.
 
+* Tips
+
+A tip stands on the home view and on a wait: one thing about Horizon
+that helps you now.  It is not taken from a fixed list.
+
+- An agent makes tips, in one conversation that goes on, so it knows
+  what it said.  It looks before it speaks: it has tools that say where
+  you are, what Horizon has and which of it you used, what this Emacs is
+  made of, and how earlier tips were taken.  It sees none of your
+  buffers.  What it makes waits in a queue that is its to change: while
+  one tip is shown, for as long as the agent said, it thinks about the
+  next ones, and when you go elsewhere it drops and reorders what no
+  longer fits.
+- More than fifty tips come with Horizon.  Each is a small program that
+  looks at how things stand: what is due, how far a course is, which
+  command was never used.  They need no model.  One of them is shown
+  when none of the agent's waits, and before those when it is pressing
+  (something is due, questions for a course are open).
+
+A tip has an icon, more to say under the mouse, and often something it
+does: a click on its words, or on the first button, shows more to read
+in a window below, opens a view, runs a command, sets an option or
+evaluates Lisp.  What the click does is said under the mouse and at the
+top before it happens.  What changes something asks first
+(=horizon-tips-confirm=: before what changes something, before every
+command, or never).
+
+| On a tip          | What it does                                        |
+|-------------------+-----------------------------------------------------|
+| click on the words | what the tip offers, as said under the mouse       |
+| "Useful"          | more like it                                        |
+| "Not for me"      | fewer like it; the next one comes                   |
+| "Next"            | the next one now                                    |
+| right click       | its menu: more about it, why now, never one like    |
+|                   | this, let it stay longer, the timeline, the settings |
+
+A tip the mouse is on does not go away when its time is over.
+
+Everything that happens with a tip is written down: that it was shown,
+where and for how long, how long the mouse rested on which part of it,
+what was clicked or chosen, whether what it offers was done or declined,
+how it left, the commands used before it and those that followed.  A
+score comes of that: taken up, looked at, passed, turned down.
+=M-x horizon-tips-timeline= shows every tip with why it was shown and,
+folded, what was done with it; the agent reads the same to make the next
+ones better.  The two files lie under =tips/= in the state directory,
+and strata is given them where it records.
+
+"Tips" in the settings shows them at home and on waits, on waits only,
+or not at all.  =horizon-tips-gap=, =horizon-tips-a-day= and
+=horizon-tips-enough= say how often the agent may think.
+
+** Tips of your own
+
+A tip is defined in Lisp, in your configuration:
+
+#+begin_src emacs-lisp
+(horizon-tips-define my-evening-review
+  :when (and (> (horizon-tips-due) 0) (>= (horizon-tips-hour) 20) 8)
+  :text (format "%s due, and it is evening: a short round now?"
+                (horizon-tips-count (horizon-tips-due) "thing is" "things are"))
+  :seconds 30 :icon "clock" :again 1
+  :action '(command horizon-review))
+#+end_src
+
+=:when= says when it fits: nil, or a number for how much it matters now
+(8 and more goes before the agent's tips).  =:text=, =:details=, =:why=,
+=:seconds= and =:action= are forms too, worked out each time, and see
+what =:when= gave as =it=.  =:action= gives a list: =(explain TEXT)=,
+=(go VIEW)=, =(command COMMAND)=, =(set (OPTION . VALUE))= or =(lisp
+FORM)=.  =:again= is the number of days before it is shown again.
+=horizon-tips-courses=, =horizon-tips-due=, =horizon-tips-used=,
+=horizon-tips-key= and their like say how things stand.
+
 * More ways to learn
 
 ** Introductions

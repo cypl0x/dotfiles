@@ -249,10 +249,21 @@ be worn at once and customized like one of the learner's own."
       (should (= 4 horizon-author-width))
       (should (= 4 (horizon-pref :width))))))
 
+(defconst horizon-views-test--own (copy-sequence horizon-tips-own)
+  "The tips that come with Horizon, as they were when the tests were loaded.")
+
 (defmacro horizon-views-test--with-tips (&rest body)
-  "Run BODY with the tips as in a new Emacs, and no agent but a stand-in."
+  "Run BODY with the tips as in a new Emacs, and no agent but a stand-in.
+Of the tips that come with Horizon there is one, which always fits."
   (declare (indent 0))
   `(let ((horizon-tips--queue nil) (horizon-tips--current nil) (horizon-tips--timer nil)
+         (horizon-tips-own
+          (list (cons 'horizon-views-test-own
+                      (list :when (lambda () 1)
+                            :text (lambda (_) "Anything on the screen can be asked about: point at it.")
+                            :details #'ignore :why #'ignore :seconds #'ignore
+                            :action (lambda (_) '(command horizon-ask))
+                            :icon "magnifier" :where 'any :again 14))))
          (horizon-tips--count 0) (horizon-tips--busy nil) (horizon-tips--asked 0.0)
          (horizon-tips--turns nil) (horizon-tips--told nil) (horizon-tips--reactions nil)
          (horizon-tips--session nil) (horizon-tips--used nil) (horizon-tips-gap 0)
@@ -310,11 +321,7 @@ one is said, and one much like another is refused."
       (should (string-match-p "horizon-usage | " (horizon-tips-tool-commands "took")))
       (should (string-match-p "Due for review: 0" (horizon-tips-tool-context)))
       (should (string-match-p "Emacs [0-9]" (horizon-tips-tool-emacs)))
-      (should (equal "No tip was shown yet." (horizon-tips-tool-shown)))
-      ;; The tips that come with Horizon are about commands there are.
-      (dolist (own horizon-tips--own)
-        (should (commandp (car own)))
-        (should (member (nth 2 own) (horizon-icon-names)))))))
+      (should (equal "No tip was shown yet." (horizon-tips-tool-shown))))))
 
 (ert-deftest horizon/a-tip-is-shown-kept-and-the-agent-told-what-came-of-it ()
   "A tip stands on the home view and on a wait; when its time is over or the
@@ -554,6 +561,197 @@ and where; a score comes of it, the timeline shows it and the agent reads it."
           (let ((text (horizon-views-test--text)))
             (dolist (words '("Taken up" "Turned down" "taken up" "What was done with it (6)" "A click on it: command horizon-usage"))
               (should (string-search words text)))))))))
+
+(defmacro horizon-views-test--own (&rest body)
+  "Run BODY with the tips Horizon brings as they are, and nothing shown yet."
+  (declare (indent 0))
+  `(let ((horizon-tips-own horizon-views-test--own) (horizon-tips--count 0)
+         (horizon-tips--queue nil) (horizon-tips--current nil)
+         (horizon-tips--used (make-hash-table :test #'eq)))
+     ,@body))
+
+(ert-deftest horizon/tips-of-its-own-are-many-and-each-is-sound ()
+  "More than fifty tips come with Horizon.  Whatever its condition says, each
+has words of the right length, an icon there is, an action that can be done
+and a time to stay: with a course there, and with nothing there at all."
+  (should (>= (length horizon-views-test--own) 50))
+  (should (= (length horizon-views-test--own)
+             (length (delete-dups (mapcar #'car horizon-views-test--own)))))
+  (require 'horizon-usage) (require 'horizon-ask) (require 'horizon-tutor) (require 'horizon-notebook)
+  (dolist (state '(with-a-course with-nothing))
+    (horizon-views-test--with
+      (horizon-views-test--own
+        (when (eq state 'with-nothing)
+          (delete-file (horizon-course-file (horizon-course "garden")))
+          (should-not (horizon-courses)))
+        (dolist (entry horizon-tips-own)
+          (pcase-let* ((`(,name . ,tip) entry)
+                       (horizon-tips-own--facts (make-hash-table :test #'eq))
+                       ;; Its condition must be answerable in any state …
+                       (it (funcall (plist-get tip :when))))
+            (ert-info ((format "%s, %s" name state))
+              (should (memq (plist-get tip :where) '(home wait any)))
+              (should (member (plist-get tip :icon) (horizon-icon-names)))
+              (should (and (integerp (plist-get tip :again)) (> (plist-get tip :again) 0)))
+              ;; … and where it holds, what it says is sound.
+              (when it
+                (let ((made (horizon-tips-own--make name tip it 'home)))
+                  (should made)
+                  (should (<= 30 (length (plist-get made :text)) 280))
+                  (should-not (string-match-p "\\bnil\\b\\|%[sd]" (plist-get made :text)))
+                  (should (<= 6 (plist-get made :seconds) 120))
+                  (should (stringp (plist-get made :why)))
+                  (should (eq name (plist-get made :own-name)))
+                  (when-let* ((action (plist-get made :action)))
+                    (should (stringp (nth 1 (horizon-tips--action-words action))))
+                    (pcase (plist-get action :kind)
+                      ((or 'go 'command) (should (commandp (horizon-tips--action-command action)))))))))))))))
+
+(ert-deftest horizon/a-tip-of-its-own-looks-before-it-speaks ()
+  "A tip that comes with Horizon says what is so now: what is due, how far a
+course is.  What matters most comes first, a pressing one before the
+agent's; one that was shown waits its days, and never means never."
+  (require 'horizon-usage) (require 'horizon-ask)
+  (horizon-views-test--with
+    (horizon-views-test--own
+      (let ((due 0) (now (float-time)))
+        (cl-letf (((symbol-function 'horizon-memories-due) (lambda (&rest _) (make-list due 'x)))
+                  ((symbol-function 'horizon-tips--where) (lambda () 'home)))
+          ;; A course is there and nothing was done: to begin it matters most.
+          (let ((tip (horizon-tips-own-next 'home)))
+            (should (eq 'begin-a-course (plist-get tip :own-name)))
+            (should (string-search "\"A garden\" is composed and not begun" (plist-get tip :text))))
+          (should-not (horizon-tips-own-next 'home t))
+          ;; Three things are due: that is pressing, and said with the number and the key.
+          (setq due 3)
+          (let ((tip (horizon-tips-own-next 'home t)))
+            (should (eq 'review-due (plist-get tip :own-name)))
+            (should (string-search "3 things are due for review. r goes through them" (plist-get tip :text)))
+            (should (equal "3 due now" (plist-get tip :why)))
+            (should (= 25 (plist-get tip :seconds)))
+            (should (equal '(:kind command :target horizon-review) (plist-get tip :action)))
+            (should (equal '(:name "clock") (plist-get tip :icon))))
+          (setq due 1)
+          ;; One alone matters less than a course not begun, and is said as one.
+          (should (eq 'begin-a-course (plist-get (horizon-tips-own-next 'home) :own-name)))
+          (should (string-search "1 thing is due"
+                                 (plist-get (horizon-tips-own--make 'review-due (alist-get 'review-due horizon-tips-own)
+                                                                    6 'home)
+                                            :text)))
+          ;; On a wait other ones fit, and none that is for the home view.
+          (dolist (candidate (horizon-tips-own-candidates 'wait))
+            (should (memq (plist-get (nth 2 candidate) :where) '(wait any))))
+          (should (assq 'while-it-is-made (mapcar #'cdr (horizon-tips-own-candidates 'wait))))
+          (should-not (assq 'while-it-is-made (mapcar #'cdr (horizon-tips-own-candidates 'home))))
+          ;; A command that was used is not pointed out as unused.
+          (should (assq 'the-manual (mapcar #'cdr (horizon-tips-own-candidates 'home))))
+          (puthash 'horizon-info 1 horizon-tips--used)
+          (should-not (assq 'the-manual (mapcar #'cdr (horizon-tips-own-candidates 'home))))
+          ;; Shown today: not again before its days are over (one, for what is due).
+          (horizon-tips--keep (list :time now :id "t1" :text "x" :own t :own-name 'review-due))
+          (should-not (assq 'review-due (mapcar #'cdr (horizon-tips-own-candidates 'home))))
+          (cl-letf (((symbol-function 'float-time) (lambda (&rest _) (+ now (* 2 86400)))))
+            (should (assq 'review-due (mapcar #'cdr (horizon-tips-own-candidates 'home)))))
+          ;; Never one like this: never.
+          (horizon-set-pref :tips-never '(begin-a-course))
+          (should-not (assq 'begin-a-course (mapcar #'cdr (horizon-tips-own-candidates 'home))))
+          ;; One's own is defined the same way, with Lisp of its own.
+          (horizon-tips-define horizon-views-test-mine
+            :when (and (= due 1) 50)
+            :text (format "Exactly %d thing is due, and this sentence knows it and says so." due)
+            :seconds (* 2 it) :icon "leaf" :again 1
+            :action (list 'lisp '(+ 1 2)))
+          (let ((tip (horizon-tips-own-next 'home t)))
+            (should (eq 'horizon-views-test-mine (plist-get tip :own-name)))
+            (should (= 100 (plist-get tip :seconds)))
+            (should (equal '(:kind lisp :target (+ 1 2)) (plist-get tip :action)))))))))
+
+(ert-deftest horizon/a-pressing-tip-of-its-own-goes-before-the-agents ()
+  "The agent's tips come first; Horizon's own when none waits, and before
+them when one is pressing.  Never one like this is remembered for it."
+  (require 'horizon-usage) (require 'horizon-ask)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (horizon-views-test--own
+        (let ((horizon-home-function #'horizon) (due 0))
+          (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) nil))
+                    ((symbol-function 'horizon-memories-due) (lambda (&rest _) (make-list due 'x))))
+            (horizon-tips-tool-add "The map shows what builds on what." 20 "never opened")
+            (horizon)
+            (horizon-tips-look)
+            (should (equal "The map shows what builds on what." (plist-get horizon-tips--current :text)))
+            (setq due 4)
+            (horizon-tips-tool-add "A wish for a course can name a file to learn from." 20 "x")
+            (horizon-tips--over)
+            (should (eq 'review-due (plist-get horizon-tips--current :own-name)))
+            (should (string-search "4 things are due for review" (horizon-views-test--text)))
+            (should (string-search "Try it" (horizon-views-test--text)))
+            (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'tip 'menu 'never))
+            (should (equal '(review-due) (horizon-pref :tips-never)))
+            (should (eq 'review-due (plist-get (car (horizon-tips-shown)) :own-name)))
+            ;; The agent's follows, and the one that was pressing does not come back.
+            (should (equal "A wish for a course can name a file to learn from." (plist-get horizon-tips--current :text)))
+            (horizon-tips--over)
+            (should (plist-get horizon-tips--current :own))
+            (should-not (eq 'review-due (plist-get horizon-tips--current :own-name)))))))))
+
+(ert-deftest horizon/every-tip-of-its-own-has-its-words-when-its-moment-comes ()
+  "With much going on (courses at every stage, things due, tutors, notes,
+things to read) every tip that comes with Horizon can say its sentence,
+also those whose moment is not now: none breaks on what it looks at."
+  (require 'horizon-usage) (require 'horizon-ask) (require 'horizon-tutor) (require 'horizon-notebook)
+  (horizon-views-test--with
+    (horizon-views-test--own
+      (let ((horizon--questions '(:request "x")) fitting)
+        (dolist (command '(horizon-ask horizon-ask-explain horizon-ask-own horizon-map))
+          (puthash command 2 horizon-tips--used))
+        (horizon-want "Knots")
+        (cl-letf (((symbol-function 'horizon-tips-courses)
+                   (lambda ()
+                     '((:title "Knots" :done 0 :all 3 :ready 1) (:title "Tides" :done 2 :all 4 :ready 4)
+                       (:title "Bread" :done 3 :all 3 :ready 3))))
+                  ((symbol-function 'horizon-tips-due) (lambda () 25))
+                  ((symbol-function 'horizon-tips-memories) (lambda () 40))
+                  ((symbol-function 'horizon-tips-log) (lambda (_what) 12))
+                  ((symbol-function 'horizon-tips-days) (lambda () 5))
+                  ((symbol-function 'horizon-tips-xp) (lambda () 250))
+                  ((symbol-function 'horizon-tips-notes) (lambda () 3))
+                  ((symbol-function 'horizon-tips-materials) (lambda () 2))
+                  ((symbol-function 'horizon-tips-hour) (lambda () 2))
+                  ((symbol-function 'horizon-removed-courses) (lambda () '((:title "a") (:title "b"))))
+                  ((symbol-function 'horizon-tutors) (lambda () '("Mara" "Ilo" "Sen")))
+                  ((symbol-function 'horizon-concepts) (lambda () (make-list 8 '("c"))))
+                  ((symbol-function 'horizon-streaks-p) (lambda () t))
+                  ((symbol-function 'horizon-streak) (lambda (&rest _) 4))
+                  ((symbol-function 'horizon-tips-shown) (lambda (&rest _) nil)))
+          (dolist (entry horizon-tips-own)
+            (pcase-let* ((`(,name . ,tip) entry)
+                         (it (funcall (plist-get tip :when))))
+              (when it (push name fitting))
+              (ert-info ((format "%s" name))
+                (let ((made (horizon-tips-own--make name tip (or it 1) 'home)))
+                  (should made)
+                  (should (<= 30 (length (plist-get made :text)) 280))
+                  (should-not (string-match-p "\\bnil\\b\\|%[sd]\\|  " (plist-get made :text)))))))
+          ;; Most of them have their moment in such a state.
+          (should (> (length fitting) 40))
+          ;; What they say is about what is there.
+          (cl-flet ((text (name) (plist-get (horizon-tips-own--make name (alist-get name horizon-tips-own) 1 'home) :text)))
+            (should (string-search "\"Tides\" stands at 2 of 4 lessons" (text 'go-on)))
+            (should (string-search "Only 2 lessons of \"Tides\" are left" (text 'nearly-there)))
+            (should (string-search "\"Bread\" is finished" (text 'what-follows)))
+            (should (string-search "2 lessons of \"Knots\" are not composed yet" (text 'compose-ahead)))
+            (should (string-search "\"Tides\" is composed whole" (text 'whole-course-offline)))
+            (should (string-search "25 things are due. A review takes at most 20" (text 'review-in-rounds)))
+            (should (string-search "2 removed courses are kept" (text 'removed-are-kept)))
+            (should (string-search "1 topic waits under" (text 'later-waits)))
+            (should (string-search "3 tutors are there" (text 'choose-who-answers)))
+            (should (string-search "Horizon remembers 3 things about you" (text 'what-is-remembered)))
+            (should (string-search "The model was asked 12 times" (text 'what-it-took)))
+            (should (string-search "2 things written for you to read lie ready" (text 'written-for-you)))
+            (should (string-search "Level 3, with 250 points" (text 'how-points-came-about)))
+            (should (string-search "4 days in a row" (text 'days-in-a-row)))
+            (should (string-search "a day begins at 4 o'clock" (text 'after-midnight)))))))))
 
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
