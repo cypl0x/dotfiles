@@ -24,6 +24,7 @@
 (require 'horizon-session)
 (require 'horizon-author)
 (require 'horizon-mascot)
+(require 'horizon-tips)
 (require 'horizon-indicator)
 (require 'horizon-prompt)
 
@@ -216,6 +217,7 @@ A plist :request :topic :questions :material.")
       :children
       (,(horizon-place-heading 'horizon)
        ,@(when-let* ((mascot (horizon-mascot-node due))) (list mascot))
+       ,@(when-let* ((tip (horizon-tips-node 'home))) (list tip))
        (:type row :children
         ((:type stat :props (:label "Due for review" :value ,due
                              :note ,(if (> due 0) "r starts the review" "nothing to repeat now")))
@@ -402,6 +404,7 @@ by its key; with a prefix argument one is chosen."
     ('mascot-customize (let ((horizon-mascot-customize-worn t)) (call-interactively #'horizon-mascot-customize)))
     ('mascot-customize-other (call-interactively #'horizon-mascot-customize))
     ('mascot-earlier (call-interactively #'horizon-mascot-back) (horizon))
+    ('tip (if (eq (car arguments) 'strata) (horizon-tips-strata) (horizon-tips-emit (car arguments))))
     ('mascot-reset (horizon-mascot-reset) (horizon))
     ('lesson (horizon-open-lesson (horizon-course (nth 0 arguments)) (nth 1 arguments)))
     ('file (find-file-other-window (horizon-course-file (horizon-course (car arguments)))))
@@ -560,6 +563,8 @@ there, drawn again."
       (unless horizon--in-place (pop-to-buffer-same-window buffer))
       (horizon-ui-set-tree tree))
     (unless keep (horizon--to-top))
+    ;; A tip where the view has room for one; after the view is there.
+    (run-at-time 0 nil #'horizon-tips-look)
     buffer))
 
 (defvar horizon--home-shown nil "Non-nil while the home buffer shows the home view itself.")
@@ -746,6 +751,8 @@ model does at the moment."
       ((:type heading :props (:text ,title))
        ,(horizon--waiting-scene title what)
        (:type callout :props (:tone note :title "One moment" :text ,words))
+       ;; Something to read while it is made.
+       ,@(when-let* ((tip (horizon-tips-node 'wait))) (list tip))
        (:type activity
         :props (:label ,(if what (concat "Making " what) "Working")
                 :since ,since

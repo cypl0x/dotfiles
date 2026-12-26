@@ -249,6 +249,142 @@ be worn at once and customized like one of the learner's own."
       (should (= 4 horizon-author-width))
       (should (= 4 (horizon-pref :width))))))
 
+(defmacro horizon-views-test--with-tips (&rest body)
+  "Run BODY with the tips as in a new Emacs, and no agent but a stand-in."
+  (declare (indent 0))
+  `(let ((horizon-tips--queue nil) (horizon-tips--current nil) (horizon-tips--timer nil)
+         (horizon-tips--count 0) (horizon-tips--busy nil) (horizon-tips--asked 0.0)
+         (horizon-tips--turns nil) (horizon-tips--told nil) (horizon-tips--reactions nil)
+         (horizon-tips--session nil) (horizon-tips--used nil) (horizon-tips-gap 0)
+         (horizon-tips-agent-function (lambda (_reason _where done) (funcall done t))))
+     (unwind-protect (progn ,@body)
+       (when horizon-tips--timer (cancel-timer horizon-tips--timer)))))
+
+(ert-deftest horizon/tips-wait-in-a-queue-the-agent-can-change ()
+  "The agent adds tips, drops, replaces and reorders them; what is wrong with
+one is said, and one much like another is refused."
+  (require 'horizon-usage) (require 'horizon-versions) (require 'horizon-ask)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (should (string-match-p "Queued as t1, place 1 of 1"
+                              (horizon-tips-tool-add "The review of what is due starts with r on the home view." 20 "three are due")))
+      (should (string-match-p "place 2 of 2"
+                              (horizon-tips-tool-add "A course can be customized in your own words." 300 "never used"
+                                                     "Say what should differ; the state before is kept." "gear" "home"
+                                                     "horizon-course-customize")))
+      (should (string-match-p "place 1 of 3" (horizon-tips-tool-add "Every lesson can be composed ahead of time." 2 "offline" nil nil "wait" nil 1)))
+      (should (equal '("t3" "t1" "t2") (mapcar (lambda (tip) (plist-get tip :id)) horizon-tips--queue)))
+      ;; How long one stays is the agent's to say, within bounds.
+      (should (equal '(6 20 120) (mapcar (lambda (tip) (plist-get tip :seconds)) horizon-tips--queue)))
+      (should (eq 'horizon-course-customize (plist-get (nth 2 horizon-tips--queue) :command)))
+      (should (equal '(:name "gear") (plist-get (nth 2 horizon-tips--queue) :icon)))
+      ;; Much like one that waits; no text; too long; no such icon; no command of Horizon.
+      (should (string-match-p "Much like one that waits"
+                              (horizon-tips-tool-add "On the home view, r starts the review of what is due." 20 "again")))
+      (should (string-match-p "needs its text" (horizon-tips-tool-add " " 20 "x")))
+      (should (string-match-p "longer than 280" (horizon-tips-tool-add (make-string 300 ?a) 20 "x")))
+      (should (string-match-p "no icon \"unicorn-of-nowhere\"" (horizon-tips-tool-add "Icons can move." 20 "x" nil "unicorn-of-nowhere")))
+      (should (string-match-p "command of Horizon" (horizon-tips-tool-add "Files can be found." 20 "x" nil nil nil "find-file")))
+      (should (= 3 (length horizon-tips--queue)))
+      ;; An icon drawn for the tip, checked as any icon is.
+      (should (string-match-p "Queued as"
+                              (horizon-tips-tool-add "Points are counted per answer." 15 "plays with points" nil
+                                                     "{\"frames\": [\"<circle cx='12' cy='12' r='7'/>\"], \"move\": \"pulse\", \"hue\": 2, \"text\": \"A ring\"}")))
+      (should (equal "A ring" (plist-get (plist-get (car (last horizon-tips--queue)) :icon) :text)))
+      (should (string-match-p "The icon:" (horizon-tips-tool-add "Badges are given for steps." 15 "x" nil "{\"frames\": [\"<script/>\"]}")))
+      ;; Another order, one dropped, one replaced in its place.
+      (should (string-match-p "t2, t3, t1" (horizon-tips-tool-order "t2, t3")))
+      (should (string-match-p "Dropped t3" (horizon-tips-tool-drop "t3")))
+      (should (string-match-p "No tip called t3" (horizon-tips-tool-drop "t3")))
+      (should (string-match-p "t1 is now t[0-9]+, place 2 of 3"
+                              (horizon-tips-tool-replace "t1" "The tutor answers about whatever the mouse is on." 30 "fits the wait")))
+      (should (string-match-p "tutor answers" (plist-get (nth 1 horizon-tips--queue) :text)))
+      (should (string-match-p "Waiting, the next first" (horizon-tips-tool-queue)))
+      ;; What it can look at says something.
+      (should (string-match-p "horizon-usage | " (horizon-tips-tool-commands "took")))
+      (should (string-match-p "Due for review: 0" (horizon-tips-tool-context)))
+      (should (string-match-p "Emacs [0-9]" (horizon-tips-tool-emacs)))
+      (should (equal "No tip was shown yet." (horizon-tips-tool-shown)))
+      ;; The tips that come with Horizon are about commands there are.
+      (dolist (own horizon-tips--own)
+        (should (commandp (car own)))
+        (should (member (nth 2 own) (horizon-icon-names)))))))
+
+(ert-deftest horizon/a-tip-is-shown-kept-and-the-agent-told-what-came-of-it ()
+  "A tip stands on the home view and on a wait; when its time is over or the
+learner says something of it, it is written down with how it came to be
+there, strata is given the file, and the agent hears of it."
+  (require 'horizon-usage)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (let* (asked recorded
+             (horizon-home-function #'horizon)
+             (horizon-tips-agent-function
+              (lambda (reason where done)
+                (push (list reason where (horizon-tips--prompt reason where (null (cdr asked)))) asked)
+                (pcase (length asked)
+                  (1 (horizon-tips-tool-add "The review of what is due starts with r." 20 "nothing reviewed yet" "It takes what is due, oldest first.")
+                     (horizon-tips-tool-add "A wait is a good time to read the introduction again." 30 "they wait" nil nil "wait")
+                     (horizon-tips-tool-add "Tokens and seconds are added up by day and by course." 25 "never opened" nil nil "home" "horizon-usage"))
+                  (2 (horizon-tips-tool-order "t3")))
+                (funcall done t))))
+        (cl-letf (((symbol-function 'strata-record-file) (lambda (file &rest _) (push file recorded)))
+                  ((symbol-function 'run-at-time) (lambda (&rest _) nil)))
+          (horizon)
+          (horizon-tips-look)
+          ;; Until the agent's are there, one that comes with Horizon; the agent was asked.
+          (should-not problems)
+          (should (plist-get horizon-tips--current :own))
+          (should (string-search "Anything on the screen can be asked about" (horizon-views-test--text)))
+          (should (string-match-p "No tip waits" (car (car asked))))
+          (should (string-match-p "Shown before this conversation" (nth 2 (car asked))))
+          (should (= 3 (length horizon-tips--queue)))
+          ;; Its time is over: written down, the agent's first comes.
+          (horizon-tips--over)
+          (should (equal "The review of what is due starts with r." (plist-get horizon-tips--current :text)))
+          (should (string-search "starts with r" (horizon-views-test--text)))
+          (let ((kept (car (horizon-tips-shown))))
+            (should (plist-get kept :own))
+            (should (eq 'home (plist-get kept :where)))
+            (should (string-match-p "home view" (plist-get kept :context)))
+            (should (numberp (plist-get kept :stayed))))
+          (should (equal (list (horizon-tips-file)) (delete-dups recorded)))
+          ;; The learner says it is useful: kept so, and the next one fits the place.
+          (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'tip 'useful))
+          (should (equal "useful" (plist-get (car (horizon-tips-shown)) :reaction)))
+          (should (equal "nothing reviewed yet" (plist-get (car (horizon-tips-shown)) :why)))
+          (should (equal "Tokens and seconds are added up by day and by course." (plist-get horizon-tips--current :text)))
+          (should (string-search "Try it" (horizon-views-test--text)))
+          ;; On a wait: the agent is told that the learner went elsewhere, with what they did.
+          (setq horizon-tips--queue (append horizon-tips--queue
+                                            (list (list :id "t9" :text "Mascots come along." :seconds 20 :where 'any))))
+          (horizon--wait "A lesson" "It is being composed." "a lesson")
+          (horizon-tips-look)
+          (should (string-match-p "went elsewhere" (car (car asked))))
+          (should (eq 'wait (nth 1 (car asked))))
+          ;; (What they did was told in the turn before: asked for more when few waited.)
+          (should (string-match-p "t2 (.*): useful" (nth 2 (cadr asked))))
+          (should-not (string-match-p "useful" (nth 2 (car asked))))
+          (should-not (string-match-p "Shown before this conversation" (nth 2 (car asked))))
+          (should (string-search "Tip" (horizon-views-test--text)))
+          ;; Switched off: nothing more is shown or asked.
+          (let ((turns (length asked)))
+            (with-current-buffer horizon-home-buffer (funcall (plist-get horizon-ui-host :emit) 'tip 'off))
+            (should (eq 'off (horizon-pref :tips)))
+            (should-not horizon-tips--current)
+            (should-not (horizon-tips-node 'home))
+            (horizon-tips-look)
+            (should (= turns (length asked))))
+          ;; Every one that was shown, with why.
+          (horizon-tips-timeline)
+          (should-not problems)
+          (let ((text (horizon-views-test--text)))
+            (dolist (words '("Tips, as they were shown" "starts with r" "Why: nothing reviewed yet" "useful" "at home"))
+              (should (string-search words text))))
+          (horizon-settings)
+          (should-not problems)
+          (should (string-search "Every tip that was shown" (horizon-views-test--text))))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")
