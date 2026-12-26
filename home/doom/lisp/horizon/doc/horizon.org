@@ -174,6 +174,7 @@ home, a right click offers every view.
 | Shelves                | =SPC L S= | courses others made, to take in                 |
 | What Horizon remembers | =SPC L R= | notes about you that go with every request      |
 | Removed courses        | =SPC L X= | what was removed, to bring back                 |
+| Tips                   | =SPC L H= | every tip that was shown, and what came of it   |
 | Settings               | =SPC L ,= | how Horizon is for you                          |
 | Horizon itself         | =SPC L ?= | what there is of it here, and where it lies     |
 
@@ -307,7 +308,7 @@ where and for how long, how long the mouse rested on which part of it,
 what was clicked or chosen, whether what it offers was done or declined,
 how it left, the commands used before it and those that followed.  A
 score comes of that: taken up, looked at, passed, turned down.
-=M-x horizon-tips-timeline= shows every tip with why it was shown and,
+=M-x horizon-tips-timeline= (=SPC L H=) shows every tip with why it was shown and,
 folded, what was done with it; the agent reads the same to make the next
 ones better.  The two files lie under =tips/= in the state directory,
 and strata is given them where it records.
