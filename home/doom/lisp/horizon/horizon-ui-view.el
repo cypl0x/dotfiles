@@ -591,13 +591,18 @@ first movement of the mouse on it, as long as a view was selected."
 
 ;;;; Menus
 
+(defun horizon-ui--sentence (words)
+  "WORDS with their first letter large, as a menu and a title begin."
+  (if (string-empty-p words) words
+    (concat (upcase (substring words 0 1)) (substring words 1))))
+
 (defun horizon-ui--menu-items (place)
   "The items of the menu for PLACE (nil: for the view as a whole)."
   (let ((host (when-let* ((menu (plist-get horizon-ui-host :menu))) (funcall menu place)))
         (own (plist-get place :menu))
         (bar (cl-loop for entry in (horizon-ui--bar-entries)
                       unless (member (car entry) '("RET" "m"))
-                      collect (cons (format "%s  (%s)" (capitalize (nth 1 entry)) (nth 0 entry))
+                      collect (cons (format "%s  (%s)" (horizon-ui--sentence (nth 1 entry)) (nth 0 entry))
                                     (nth 2 entry)))))
     (horizon-ui--tidy-menu
      (append (when-let* ((selected (horizon-ui-selection)))
@@ -605,7 +610,7 @@ first movement of the mouse on it, as long as a view was selected."
                           (lambda () (kill-new selected) (message "Copied the selection")))
                     "--"))
             (and place (plist-get place :act)
-                 (list (cons (capitalize (or (plist-get place :does) "do it")) (plist-get place :act))))
+                 (list (cons (horizon-ui--sentence (or (plist-get place :does) "do it")) (plist-get place :act))))
             own
             (and (or own (plist-get place :act)) host (list "--"))
             host
@@ -719,7 +724,7 @@ first movement of the mouse on it, as long as a view was selected."
                         (string-replace "%" "%%" label))
                 'mouse-face 'horizon-ui-hover
                 'pointer 'hand
-                'help-echo (concat (propertize (capitalize label) 'face 'bold)
+                'help-echo (concat (propertize (horizon-ui--sentence label) 'face 'bold)
                                    (and about (concat ": " about))
                                    (propertize (format "   click or %s" key) 'face 'shadow))
                 'local-map map)))
