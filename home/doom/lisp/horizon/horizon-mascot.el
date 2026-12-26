@@ -363,9 +363,15 @@ Each is as one drawn for the learner, with :library, the name of its file."
                      (directory-files horizon-mascot--library-directory t "\\.eld\\'")))))))
 
 (defun horizon-mascot-wear-library (name)
-  "Wear the mascot called NAME of those that come with Horizon."
-  (interactive (list (completing-read "Wear: " (mapcar (lambda (one) (plist-get one :name)) (horizon-mascot-library))
-                                      nil t)))
+  "Wear the mascot called NAME of those that come with Horizon.
+Asked for by its key, you choose among them and see each while you choose,
+moving, in its three moods: as with `horizon-mascot-back', which has every
+mascot there ever was."
+  (interactive
+   (list (plist-get (horizon-mascot-read
+                     "Wear: " nil
+                     (or (horizon-mascot-library) (user-error "No mascots come with this Horizon")))
+                    :name)))
   (let ((one (or (cl-find name (horizon-mascot-library) :key (lambda (one) (plist-get one :name)) :test #'equal)
                  (user-error "No mascot called %s comes with Horizon" name))))
     (horizon-mascot--wear one)
@@ -488,15 +494,16 @@ in the window is there again when one has chosen."
         (horizon-ui-set-tree (horizon-mascot--preview-tree mascot))
         (set-window-start window (point-min))))))
 
-(defun horizon-mascot-read (prompt &optional sun)
+(defun horizon-mascot-read (prompt &optional sun among)
   "Choose a mascot with PROMPT, and return it.
+AMONG is the mascots to choose from; without it, all of them:
 Every mascot that was drawn can be chosen, the worn one first, also the
 states and the removed ones only strata's record has, and those that come
 with Horizon.  With SUN the sun
 over the horizon can be chosen too, and is returned as the symbol `sun'.
 The one the cursor is on is shown beside, in its three moods, where
 consult is there."
-  (let* ((all (or (horizon-mascot-all) (unless sun (user-error "No mascot was drawn yet"))))
+  (let* ((all (or among (horizon-mascot-all) (unless sun (user-error "No mascot was drawn yet"))))
          (table (append (mapcar (lambda (mascot) (cons (horizon-mascot--line mascot) mascot)) all)
                         (and sun (list (cons "The sun over the horizon  the one that comes along" 'sun)))))
          (lines (mapcar #'car table))

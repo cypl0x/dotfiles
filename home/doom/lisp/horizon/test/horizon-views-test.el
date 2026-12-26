@@ -233,6 +233,17 @@ be worn at once and customized like one of the learner's own."
       (horizon-settings)
       (should-not problems)
       (should (string-search (format "Mascots that come with Horizon (%d)" (length library)) (horizon-views-test--text)))
+      ;; Asked for by its key, one chooses among those that come along only,
+      ;; each in a line that says what it is.
+      (let (offered)
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt lines &rest _)
+                     (setq offered lines)
+                     (seq-find (lambda (line) (string-prefix-p "Hoot" line)) lines))))
+          (call-interactively #'horizon-mascot-wear-library))
+        (should (= (length offered) (length (horizon-mascot-library))))
+        (should (cl-every (lambda (line) (string-search "comes with Horizon" line)) offered))
+        (should (equal "Hoot" (plist-get (horizon-pref :mascot-own) :name))))
       (horizon-views--emit 'mascot-wear-library "Pip")
       (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))
       ;; Customized, it is sent in parts.
