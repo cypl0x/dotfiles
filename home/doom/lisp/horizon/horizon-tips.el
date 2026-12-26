@@ -670,6 +670,16 @@ all.  What the click does is said under the mouse in every case."
     ("itself" horizon-itself "what Horizon is and where it lies"))
   "The views a tip can lead to: a name, the command that shows it, words.")
 
+(defun horizon-tips--view-there (command)
+  "Load what defines COMMAND, a command that shows a view, if it is not there."
+  (unless (fboundp command)
+    (require (pcase command
+               ('horizon-usage 'horizon-usage) ('horizon-points 'horizon-points)
+               ('horizon-info 'horizon-manual) ('horizon-shelves 'horizon-shelf)
+               ('horizon 'horizon) (_ 'horizon-views))
+             nil t))
+  (fboundp command))
+
 (defun horizon-tips--action (kind target)
   "What a click does, of the KIND and TARGET given: (ACTION) or (nil . WRONG).
 ACTION is nil where nothing was asked for, else a plist :kind :target; for
@@ -841,7 +851,9 @@ DOES is what the click does, said under the mouse before it happens."
         (horizon-tips--more tip target))
        ((memq kind '(go command))
         (horizon-tips--leave (if (eq kind 'go) "went there" "tried it"))
-        (call-interactively (horizon-tips--action-command action)))
+        (let ((command (horizon-tips--action-command action)))
+          (when (eq kind 'go) (horizon-tips--view-there command))
+          (call-interactively command)))
        ((eq kind 'set)
         (let ((before (and (boundp (car target)) (symbol-value (car target)))))
           (customize-set-variable (car target) (cdr target))

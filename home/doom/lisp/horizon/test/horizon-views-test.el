@@ -605,7 +605,8 @@ and a time to stay: with a course there, and with nothing there at all."
                   (when-let* ((action (plist-get made :action)))
                     (should (stringp (nth 1 (horizon-tips--action-words action))))
                     (pcase (plist-get action :kind)
-                      ((or 'go 'command) (should (commandp (horizon-tips--action-command action)))))))))))))))
+                      ('go (should (horizon-tips--view-there (horizon-tips--action-command action))))
+                      ('command (should (commandp (horizon-tips--action-command action)))))))))))))))
 
 (ert-deftest horizon/a-tip-of-its-own-looks-before-it-speaks ()
   "A tip that comes with Horizon says what is so now: what is due, how far a
