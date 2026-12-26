@@ -951,6 +951,12 @@ that nothing looks as if it stood still."
 
 (defvar horizon-ui--animation nil "The timer that moves the drawings, while one is in sight.")
 
+;; Loaded anew while drawings move: the timers of the file as it was would
+;; go on beside the new one, each waking Emacs for nothing.
+(dolist (timer (copy-sequence timer-list))
+  (when (eq (timer--function timer) 'horizon-ui--animate) (cancel-timer timer)))
+(setq horizon-ui--animation nil)
+
 (defvar horizon-ui--tick 0 "How often the timer of the drawings ran.")
 
 (defvar horizon-ui--words-due 0.0
@@ -969,6 +975,8 @@ costs, whatever it then draws."
 
 (defun horizon-ui--animate ()
   "Show the next frame of every moving drawing in sight; rest when there is none."
+  ;; One timer at a time, whoever called.
+  (when (timerp horizon-ui--animation) (cancel-timer horizon-ui--animation))
   (setq horizon-ui--animation nil)
   (cl-incf horizon-ui--tick)
   ;; Where a window ends is taken as the last redisplay left it, which costs
