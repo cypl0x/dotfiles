@@ -820,8 +820,13 @@ DOES is what the click does, said under the mouse before it happens."
       (horizon-ui-set-tree
        `(:type stack :props (:gap 1)
          :children ((:type heading :props (:level 2 :text ,title)) ,@children))))
-    (pop-to-buffer buffer '((display-buffer-reuse-window display-buffer-below-selected)
-                            (window-height . fit-window-to-buffer)))
+    ;; As high as what it says, and never more than four lines in ten of
+    ;; the frame: the tip it is about stays in sight above it.
+    (pop-to-buffer buffer
+                   `((display-buffer-reuse-window display-buffer-below-selected)
+                     (window-height . ,(lambda (window)
+                                         (fit-window-to-buffer
+                                          window (max 8 (round (* 0.4 (frame-height (window-frame window))))))))))
     buffer))
 
 (defun horizon-tips--more (tip &optional explanation)
@@ -839,10 +844,9 @@ DOES is what the click does, said under the mouse before it happens."
                                                           (nth 1 (horizon-tips--action-words action)))))))
        (:type text
         :props (:tone dim
-                :text ,(format "%s  It stays %d s."
-                               (cond ((plist-get tip :own) "It comes with Horizon and looked at how things stand before it spoke.")
-                                     (t "The agent that makes the tips wrote it from what its tools showed."))
-                               (round (plist-get tip :seconds)))))))))
+                :text ,(if (plist-get tip :own)
+                           "It comes with Horizon, and looked at how things stand before it spoke."
+                         "The agent that makes the tips wrote it from what its tools showed.")))))))
 
 (defun horizon-tips-act ()
   "Do what a click on the tip that is shown does, asking first where it must."
@@ -1344,8 +1348,12 @@ state it was in."
                  ,@(when (plist-get entry :why)
                      `((:type text :props (:tone dim :text ,(format "Why: %s" (plist-get entry :why))))))
                  ,@(when (plist-get entry :action)
-                     `((:type text :props (:tone dim :text ,(format "A click on it: %s %s" (car (plist-get entry :action))
-                                                                    (cadr (plist-get entry :action)))))))
+                     `((:type text
+                        :props (:tone dim
+                                :text ,(if (eq (car (plist-get entry :action)) 'explain)
+                                           "A click on it: more to read about it"
+                                         (format "A click on it: %s %s" (car (plist-get entry :action))
+                                                 (cadr (plist-get entry :action))))))))
                  ,@(when events
                      `((:type fold :props (:label ,(format "What was done with it (%d)" (length events)))
                         :children ((:type text
