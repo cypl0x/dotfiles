@@ -667,5 +667,45 @@ and the view holds how near one is and where nodes were pulled to."
           (horizon-ui-run '(check "w"))
           (should (= 1.0 (horizon-ui-exercise-credit "w"))))))))
 
+(ert-deftest horizon/ui-words-can-be-clicked-and-say-so-first ()
+  "A text with an action is a place: a click does it, what the click does is
+said with what it holds, and its own menu entries come before all others.
+Whoever wants to know is told which place the mouse came onto."
+  (let (heard over)
+    (horizon-ui-test--with-view
+        '(:type stack :children
+          ((:type text :id "words"
+            :props (:text "Reviews keep what you learned." :info "They come when a memory fades."
+                    :action (emit "more" 1) :does "shows more about it"
+                    :menu (("Why this" . (emit "why")))))
+           (:type button :id "b" :props (:label "Go" :action (emit "go") :does "opens the door"))))
+      (setq horizon-ui-host (list :emit (lambda (name &rest args) (push (cons name args) heard))))
+      (goto-char (point-min))
+      (search-forward "Reviews")
+      (let ((place (get-text-property (point) 'horizon-ui-place)))
+        (should (equal '(emit "more" 1) (plist-get place :act)))
+        (let ((said (substring-no-properties (horizon-ui-describe place))))
+          (should (string-search "They come when a memory fades." said))
+          (should (string-search "click: shows more about it" said)))
+        (let ((items (horizon-ui--menu-items place)))
+          (should (equal "Shows More About It" (car (nth 0 items))))
+          (should (equal "Why this" (car (nth 1 items)))))
+        (horizon-ui--do (plist-get place :act))
+        (should (equal '((more 1)) heard)))
+      (search-forward "Go")
+      (should (string-search "click: opens the door"
+                             (substring-no-properties
+                              (horizon-ui-describe (get-text-property (1- (point)) 'horizon-ui-place)))))
+      ;; The mouse comes onto the words, stays, and goes: told twice.
+      (let ((horizon-ui-over-functions (list (lambda (place) (push (plist-get place :node) over)))))
+        (cl-letf (((symbol-function 'horizon-ui--place-at)
+                   (let ((places (list (list :node "words") (list :node "words") nil)))
+                     (lambda (_event) (pop places)))))
+          (dotimes (_ 3)
+            (let ((window (selected-window)))
+              (set-window-buffer window (current-buffer))
+              (horizon-ui-hover `(mouse-movement (,window 1 (0 . 0) 0)))))))
+      (should (equal '(nil "words") over)))))
+
 (provide 'horizon-ui-test)
 ;;; horizon-ui-test.el ends here

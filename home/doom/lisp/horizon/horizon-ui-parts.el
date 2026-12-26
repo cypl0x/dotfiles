@@ -309,10 +309,15 @@ a click on it does something."
   :group text
   :props ((text text "The words." :required t :live t)
           (tone (enum plain dim good bad accent) "How it is set." :default plain)
-          (info string "More about it than the words say, for the echo area while the mouse or the keyboard is on it."))
+          (info string "More about it than the words say, for the echo area while the mouse or the keyboard is on it.")
+          (action action "What a click on the words does, if anything.")
+          (does string "What the click does, in words: said with the info, so nothing happens unannounced.")
+          (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
   :draw (lambda (node context)
           (let* ((block (horizon-ui-prose (format "%s" (horizon-ui-value node :text context ""))
                                           (plist-get context :width)))
+                 (action (horizon-ui-prop node :action))
+                 (menu (horizon-ui-prop node :menu))
                  (face (pcase (horizon-ui-prop node :tone 'plain)
                          ('dim 'horizon-ui-dim) ('good 'horizon-ui-good)
                          ('bad 'horizon-ui-bad) ('accent 'horizon-ui-accent)))
@@ -324,10 +329,12 @@ a click on it does something."
                                     block)
                           block)))
             ;; With more to say it is a place: the mouse and the keyboard stop on it.
-            (if (and (stringp info) (not (string-blank-p info)))
+            (if (or action menu (and (stringp info) (not (string-blank-p info))))
                 (mapcar (lambda (line)
                           (if (string-blank-p line) line
-                            (horizon-ui-live line node :plain t :title "More" :info info)))
+                            (horizon-ui-live line node :plain t :title "More" :info info
+                                             :act action :does (and action (or (horizon-ui-prop node :does) "do it"))
+                                             :menu menu)))
                         block)
               block))))
 
@@ -558,6 +565,7 @@ each step before it is shown."
                 "Its weight: with a tone it is filled, the one thing to do next; plain it is quiet."
                 :default plain)
           (info string "Words for the echo area: what it does.")
+          (does string "What the click does, in a few words, where \"do it\" says too little.")
           (menu any "More to do with it, for the menu of the right click: a list of (LABEL . ACTION)."))
   :example (:type button :props (:label "Start over" :action (set "speed" 0)))
   :draw (lambda (node context)
@@ -569,7 +577,8 @@ each step before it is shown."
                                    :face (if (memq (horizon-ui-prop node :tone 'plain) '(plain nil))
                                              'horizon-ui-button
                                            'horizon-ui-chosen)
-                                   :title label :info (horizon-ui-prop node :info) :does "do it"
+                                   :title label :info (horizon-ui-prop node :info)
+                                   :does (or (horizon-ui-prop node :does) "do it")
                                    :menu (horizon-ui-prop node :menu))))))
 
 (horizon-ui-define choice

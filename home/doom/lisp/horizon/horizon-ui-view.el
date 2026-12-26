@@ -56,6 +56,10 @@ only, or `auto' for what the frame can show."
 (defvar-local horizon-ui--spots nil "The places inside pictures: an alist of an area to its plist.")
 (defvar-local horizon-ui--focus-overlay nil)
 (defvar-local horizon-ui--said nil "What the echo area was last told, to say it once.")
+(defvar-local horizon-ui--over nil "(NODE . SUB): the place the mouse is over, of any kind.")
+(defvar horizon-ui-over-functions nil
+  "Functions called when the mouse comes onto another place, or off all.
+Each is called with the place, or nil, in the view's buffer.")
 (defvar-local horizon-ui-host nil
   "Who shows this view, a plist of functions, each optional:
 :changed (called with no argument after the state changed), :emit (called
@@ -572,6 +576,10 @@ first movement of the mouse on it, as long as a view was selected."
       (unless (equal key horizon-ui--hover)
         (setq horizon-ui--hover key)
         (horizon-ui-render))
+      (let ((over (and place (horizon-ui--key place))))
+        (unless (equal over horizon-ui--over)
+          (setq horizon-ui--over over)
+          (run-hook-with-args 'horizon-ui-over-functions place)))
       ;; Text says what it is by its help-echo; a picture's place here.
       ;; Said again with every movement: Emacs wipes the echo area when the
       ;; next one arrives, so words said once were gone before they were read.
