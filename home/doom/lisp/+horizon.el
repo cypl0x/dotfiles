@@ -83,6 +83,9 @@
 (autoload 'horizon-points "horizon-points" nil t)
 (autoload 'horizon-info "horizon-manual" nil t)
 (autoload 'horizon-manual-org "horizon-manual")
+(autoload 'horizon-manual-in-info "horizon-manual")
+;; The manual stands in Info's own directory too, among the other manuals.
+(with-eval-after-load 'info (horizon-manual-in-info))
 (autoload 'horizon-remember "horizon-views" nil t)
 (autoload 'horizon-remove-course "horizon" nil t)
 (autoload 'horizon-restore-course "horizon" nil t)

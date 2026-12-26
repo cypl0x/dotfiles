@@ -236,7 +236,23 @@ It is written only when its text changed, so its time says when it did."
     (with-temp-buffer
       (unless (zerop (call-process "makeinfo" nil t nil "--no-split" "--force" "-o" info texi))
         (error "Horizon: makeinfo failed: %s" (buffer-string))))
+    ;; Its line in a directory file beside it, so that Info lists the manual
+    ;; among the others (see `horizon-manual-in-info').
+    (when (executable-find "install-info")
+      (ignore-errors
+        (call-process "install-info" nil nil nil info (expand-file-name "dir" (file-name-directory info)))))
     info))
+
+(defvar Info-additional-directory-list)
+
+;;;###autoload
+(defun horizon-manual-in-info ()
+  "Let Info know where the manual of Horizon is.
+Then it stands in Info's directory (\\[info]) under Emacs, and
+\"(horizon)\" names it wherever a manual is asked for.  It is there
+once `horizon-info' has made it."
+  (require 'info)
+  (add-to-list 'Info-additional-directory-list (directory-file-name (horizon-manual--directory))))
 
 (defvar horizon-manual--making nil "The process that makes the manual now, or nil.")
 
@@ -246,6 +262,7 @@ It is written only when its text changed, so its time says when it did."
 After a change of Horizon it is made anew first, by another Emacs: that
 takes a few seconds, and the manual opens when it is there."
   (interactive)
+  (horizon-manual-in-info)
   (let* ((org (horizon-manual-org))
          (info (concat (file-name-sans-extension org) ".info"))
          (open (lambda () (info (if node (format "(%s)%s" info node) info)))))
