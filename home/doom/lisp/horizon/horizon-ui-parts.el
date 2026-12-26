@@ -305,7 +305,10 @@ a click on it does something."
 
 (horizon-ui-define text
     "Running text: paragraphs, lists (lines that start with - or 1.), with
-*bold*, /italic/ and `code`.  Keep a text to one idea."
+*bold*, /italic/ and `code`.  Keys are drawn as keys: <kbd>C-x C-s</kbd>.
+A command is named `M-x its-name`, or \\[its-name] to have the keys it has
+in this Emacs.  A formula stands between dollars in LaTeX, $e^{i\\pi} = -1$,
+and is set as mathematics.  Keep a text to one idea."
   :group text
   :props ((text text "The words." :required t :live t)
           (tone (enum plain dim good bad accent) "How it is set." :default plain)
@@ -396,6 +399,23 @@ example, an insight.  One per screen at most, or none stands out."
                                       lines)
                               (plist-get context :width)
                               (or (horizon-ui-prop node :title) (horizon-ui-prop node :language))))))
+
+(horizon-ui-define formula
+    "A formula on a line of its own, written as LaTeX writes it and set as
+mathematics.  Inside a text a formula stands between dollars instead."
+  :group text
+  :props ((tex string "The formula in LaTeX, without dollars: \\frac{a}{b} = c^2." :required t)
+          (says string "What it says, in words: for the echo area while the mouse or the keyboard is on it."))
+  :example (:type formula :props (:tex "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"
+                                  :says "The two solutions of a quadratic equation"))
+  :draw (lambda (node context)
+          (let* ((tex (format "%s" (horizon-ui-prop node :tex "")))
+                 (says (horizon-ui-prop node :says))
+                 (line (horizon-ui-math tex t))
+                 (line (if (and (stringp says) (not (string-blank-p says)))
+                           (horizon-ui-live line node :plain t :title "Formula" :info says :text tex)
+                         line)))
+            (list (horizon-ui-pad line (plist-get context :width) 'center)))))
 
 (horizon-ui-define quote
     "Someone's words."

@@ -784,6 +784,15 @@ first movement of the mouse on it, as long as a view was selected."
 
 (defun horizon-ui-redraw () "Draw the view again." (interactive) (horizon-ui-render))
 
+(defun horizon-ui--redraw-shown ()
+  "Draw every view that is in sight again: a formula's picture is ready."
+  (dolist (window (window-list-1 nil 'never 'visible))
+    (with-current-buffer (window-buffer window)
+      (when (and (derived-mode-p 'horizon-ui-view-mode) horizon-ui--tree)
+        (ignore-errors (horizon-ui-render))))))
+
+(add-hook 'horizon-ui-math-ready-hook #'horizon-ui--redraw-shown)
+
 ;;;; The mode
 
 (defvar horizon-ui-view-mode-map

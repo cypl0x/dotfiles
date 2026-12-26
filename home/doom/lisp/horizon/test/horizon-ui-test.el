@@ -707,5 +707,101 @@ Whoever wants to know is told which place the mouse came onto."
               (horizon-ui-hover `(mouse-movement (,window 1 (0 . 0) 0)))))))
       (should (equal '(nil "words") over)))))
 
+(ert-deftest horizon/ui-keys-commands-and-formulas-stand-out-in-a-text ()
+  "Keys are drawn as keys, a command by name or by its keys, a formula as
+mathematics; what only looks like one of them is left as it is."
+  (let ((horizon-ui-math-pictures nil))
+    (cl-flet ((face-at (string words)
+                (let ((at (string-match (regexp-quote words) string)))
+                  (and at (get-text-property at 'face string)))))
+      ;; Keys: said so, or code that can only be keys.
+      (let ((marked (horizon-ui-markup "Press <kbd>g g</kbd> or `C-x C-s`, then `SPC f f`.")))
+        (should (equal (substring-no-properties marked)
+                       (format "Press g%sg or C-x%sC-s, then SPC%sf%sf."
+                               (string #xa0) (string #xa0) (string #xa0) (string #xa0))))
+        (should (eq (face-at marked "C-x") 'horizon-ui-key))
+        (should (eq (face-at marked "SPC") 'horizon-ui-key)))
+      (should (horizon-ui-keys-p "M-RET"))
+      (should (horizon-ui-keys-p "<f5>"))
+      (should-not (horizon-ui-keys-p "q"))
+      (should-not (horizon-ui-keys-p "S-expression"))
+      (should-not (horizon-ui-keys-p "x y"))
+      (should (eq (face-at (horizon-ui-markup "a `q` b") "q") 'horizon-ui-code))
+      ;; Keys stay on one line.
+      (should (member (format "C-x%sC-s" (string #xa0))
+                      (mapcar #'substring-no-properties
+                              (horizon-ui-prose "Some words before `C-x C-s`" 22))))
+      ;; A command: by name, or by the keys it has here.
+      (let ((marked (horizon-ui-markup "Call `M-x horizon-home` now.")))
+        (should (eq (face-at marked "M-x") 'horizon-ui-key))
+        (should (eq (face-at marked "horizon-home") 'horizon-ui-command)))
+      (should (equal (substring-no-properties (horizon-ui-markup "\\[forward-char]")) "C-f"))
+      (should (string-match-p "M-x.horizon-ui-test-no-such-command"
+                              (horizon-ui-markup "\\[horizon-ui-test-no-such-command]")))
+      ;; Formulas, between dollars or \( \); money is not one.
+      (should (equal (substring-no-properties (horizon-ui-markup "So $x^2$ and \\(a_1\\)."))
+                     "So x² and a₁."))
+      (should (eq (face-at (horizon-ui-markup "So $x^2$.") "x²") 'horizon-ui-math))
+      (should (equal (substring-no-properties (horizon-ui-markup "From $5 to $10 it costs."))
+                     "From $5 to $10 it costs."))
+      ;; What stands in code or in a formula is not marked up again.
+      (let ((marked (horizon-ui-markup "`/usr/bin/` and $a*b*c$")))
+        (should (equal (substring-no-properties marked) "/usr/bin/ and a*b*c"))
+        (should (eq (face-at marked "/usr") 'horizon-ui-code))))))
+
+(ert-deftest horizon/ui-a-formula-is-said-with-signs ()
+  "LaTeX becomes words with Unicode's signs where no picture can be shown."
+  (dolist (pair '(("x^2 + y_1" . "x² + y₁")
+                  ("\\frac{a}{b}" . "a⁄b")
+                  ("\\frac{a+1}{b}" . "(a+1)⁄b")
+                  ("\\sqrt{x^2+1}" . "√(x²+1)")
+                  ("\\alpha \\cdot \\beta \\in \\mathbb{R}" . "α · β ∈ ℝ")
+                  ("\\sum_{i=1}^n i" . "∑ᵢ₌₁ⁿ i")
+                  ("e^{i\\pi} = -1" . "e^(iπ) = -1")
+                  ("\\left( \\frac{n}{2} \\right)^{k+1}" . "( n⁄2 )ᵏ⁺¹")
+                  ("O(n \\log n)" . "O(n log n)")
+                  ("a \\le b \\Rightarrow \\vec{v} \\ne 0" . "a ≤ b ⇒ v⃗ ≠ 0")))
+    (should (equal (horizon-ui-math-words (car pair)) (cdr pair))))
+  ;; The part: a line of its own, and it says what it holds.
+  (let* ((horizon-ui-math-pictures nil)
+         (block (horizon-ui-draw '(:type formula :props (:tex "a^2 + b^2 = c^2" :says "Pythagoras"))
+                                 '(:width 40 :frontend terminal))))
+    (should (= (length block) 1))
+    (should (string-match-p "a² \\+ b² = c²"
+                            (replace-regexp-in-string (string #xa0) " " (car block))))
+    (should (equal (plist-get (get-text-property (string-match "a" (car block)) 'horizon-ui-place (car block))
+                              :info)
+                   "Pythagoras"))))
+
+(ert-deftest horizon/ui-a-formula-is-set-by-latex-and-kept ()
+  "LaTeX sets a formula in the background; the picture is kept and found again."
+  (skip-unless (and (executable-find "latex") (executable-find "dvisvgm")))
+  (let* ((horizon-ui-math-directory (file-name-as-directory (make-temp-file "horizon-math-test" t)))
+         (horizon-ui-math--made (make-hash-table :test #'equal))
+         (horizon-ui-math--failed (make-hash-table :test #'equal))
+         (horizon-ui-math--running nil) (horizon-ui-math--waiting nil)
+         (horizon-ui-math-ready-hook nil) (told 0)
+         (good (horizon-ui-math--name "\\frac{a}{b}" nil))
+         (bad (horizon-ui-math--name "\\frac{a}{" nil)))
+    (unwind-protect
+        (progn
+          (add-hook 'horizon-ui-math-ready-hook (lambda () (cl-incf told)))
+          (setq horizon-ui-math--waiting (list (list good "\\frac{a}{b}" nil) (list bad "\\frac{a}{" nil)))
+          (horizon-ui-math--start)
+          (with-timeout (60 (ert-fail "LaTeX did not come back"))
+            (while (or horizon-ui-math--running horizon-ui-math--waiting horizon-ui-math--timer)
+              (accept-process-output nil 0.1)))
+          (should (file-exists-p (horizon-ui-math--file good)))
+          (should (>= told 1))
+          ;; What LaTeX could not set is not tried again, and no file is left.
+          (should (gethash bad horizon-ui-math--failed))
+          (should-not (file-exists-p (horizon-ui-math--file bad)))
+          (let ((picture (horizon-ui-math--picture good)))
+            (should (eq (car (car picture)) 'image))
+            (should (eq (plist-get (cdr (car picture)) :type) 'svg))
+            (should (>= (cdr picture) 1))
+            (should (string-match-p "fill='#" (plist-get (cdr (car picture)) :data)))))
+      (delete-directory horizon-ui-math-directory t))))
+
 (provide 'horizon-ui-test)
 ;;; horizon-ui-test.el ends here

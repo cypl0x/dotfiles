@@ -20,12 +20,17 @@
 ;;
 ;; Text may carry light markup, Org's or Markdown's, since models write
 ;; both: *bold* **bold**, /italic/, =code= ~code~ `code`, [[target][words]].
+;; Keys are drawn as keys (<kbd>C-x C-s</kbd>, or code that can only be
+;; keys), a command by its name (`M-x name`) or by the keys it has here
+;; (\[name]), a formula as mathematics ($x^2$ or \(x^2\); see
+;; horizon-ui-math.el).
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)
 (require 'horizon-ui)
+(require 'horizon-ui-math)
 
 (defgroup horizon-ui nil "Horizon's views." :group 'horizon :prefix "horizon-ui-")
 
@@ -34,6 +39,7 @@
 (defface horizon-ui-dim '((t :inherit shadow)) "What is beside the point.")
 (defface horizon-ui-code '((t :inherit font-lock-constant-face)) "Code inside text.")
 (defface horizon-ui-key '((t :inherit help-key-binding)) "A key to press.")
+(defface horizon-ui-command '((t :inherit font-lock-function-name-face)) "A command's name.")
 (defface horizon-ui-live '((t :inherit link :underline nil)) "What can be clicked.")
 (defface horizon-ui-hover '((t :inherit highlight)) "What the mouse is over.")
 ;; A ring, so that a button keeps its colour under the keyboard: a
@@ -160,31 +166,108 @@ state of CONTEXT.  DEFAULT when there is none or it goes wrong."
   "Markup: a regexp, the group that stays, its face, and the group that is
 replaced (the whole match when none is given).")
 
+(defconst horizon-ui--key-names
+  "SPC\\|RET\\|TAB\\|ESC\\|DEL\\|<[a-z0-9-]+>\\|f[0-9][0-9]?\\|left\\|right\\|up\\|down\\|home\\|end\\|return\\|backspace\\|tab\\|delete\\|escape\\|next\\|prior"
+  "The keys that have a name.")
+
+(defun horizon-ui-keys-p (words)
+  "Non-nil if WORDS can only be keys: C-x C-s, SPC f f, M-RET.
+Single letters alone are not taken for keys: they may be anything."
+  (let ((case-fold-search nil) (keys (split-string words "[ \u00a0]+" t)))
+    (and keys
+         (cl-every (lambda (key)
+                     (or (= (length key) 1)
+                         (string-match-p
+                          (concat "\\`\\(?:[CMSsHA]-\\)*\\(?:" horizon-ui--key-names "\\)\\'"
+                                  "\\|\\`\\(?:[CMSsHA]-\\)+.\\'")
+                          key)))
+                   keys)
+         (cl-some (lambda (key) (> (length key) 1)) keys))))
+
+(defun horizon-ui-keys (words)
+  "WORDS, keys with spaces between, each drawn as a key and kept on one line."
+  (propertize (mapconcat #'horizon-ui-key (split-string words "[ \u00a0]+" t) horizon-ui-tie)
+              'horizon-ui-verbatim t))
+
+(defun horizon-ui-command-key (command)
+  "The keys COMMAND has here, as Emacs writes them, or nil.
+The state a key of evil belongs to is left out."
+  (when-let* (((commandp command))
+              (key (where-is-internal command nil t)))
+    (replace-regexp-in-string "\\`<[a-z]+-state> " "" (key-description key))))
+
+(defun horizon-ui--command-words (name)
+  "The command named NAME as M-x and its name."
+  (propertize (concat (horizon-ui-key "M-x") horizon-ui-tie
+                      (propertize name 'face 'horizon-ui-command))
+              'horizon-ui-verbatim t))
+
+(defun horizon-ui--command (name)
+  "The command named NAME as the keys it has here, or as M-x and its name."
+  (if-let* ((keys (horizon-ui-command-key (intern-soft name))))
+      (horizon-ui-keys keys)
+    (horizon-ui--command-words name)))
+
+(defun horizon-ui--code (words)
+  "WORDS that stood as code: keys where they can only be keys, a command
+after M-x, code otherwise.  Nothing in it is marked up again."
+  (save-match-data
+    (cond ((string-match "\\`M-x[ \u00a0]+\\([^ \u00a0]+\\)\\'" words)
+           (horizon-ui--command-words (match-string 1 words)))
+          ((horizon-ui-keys-p words) (horizon-ui-keys words))
+          (t (propertize words 'face 'horizon-ui-code 'horizon-ui-verbatim t)))))
+
+(defconst horizon-ui--set-apart
+  (list
+   (list "<kbd>\\([^<\n]+?\\)</kbd>" 0 (lambda () (horizon-ui-keys (match-string 1))))
+   (list "\\\\\\[\\([a-zA-Z0-9/+:-]+\\)\\]" 0 (lambda () (horizon-ui--command (match-string 1))))
+   (list "\\\\(\\(.+?\\)\\\\)" 0 (lambda () (horizon-ui-math (match-string 1))))
+   ;; A formula between dollars begins and ends without a blank, and no
+   ;; number follows it: "from $5 to $10" is not one.
+   (list (concat "\\(?:^\\|[^$\\\\[:alnum:]]\\)"
+                 "\\(\\$\\([^$ \n]\\|[^$ \n][^$\n]*?[^$ \n\\\\]\\)\\$\\)"
+                 "\\(?:$\\|[^$[:digit:]]\\)")
+         1 (lambda () (horizon-ui-math (match-string 2)))))
+  "What is taken out of a text before its markup is read: a regexp, the
+group that is replaced, and what gives the string that stands there then.")
+
 (defun horizon-ui-markup (text)
   "TEXT with its markup turned into faces and the marks gone."
   (if (or (null text) (not (stringp text))) ""
-    (with-temp-buffer
-      (insert text)
-      (pcase-dolist (`(,regexp ,keep ,face ,whole) horizon-ui--markup)
-        (goto-char (point-min))
-        (while (re-search-forward regexp nil t)
-          (let* ((whole (or whole 0))
-                 (words (match-string keep))
-                 (target (and (eq face 'link) (match-string 1)))
-                 (start (match-beginning whole)))
-            (replace-match (if (eq face 'link)
-                               (propertize words 'face 'horizon-ui-live 'horizon-ui-link target)
-                             (propertize words 'face face))
-                           t t nil whole)
-            (goto-char (+ start (length words))))))
-      (buffer-string))))
+    (let ((case-fold-search nil))
+      (with-temp-buffer
+        (insert text)
+        ;; Keys, commands and formulas first: what they hold is not markup.
+        (pcase-dolist (`(,regexp ,whole ,make) horizon-ui--set-apart)
+          (goto-char (point-min))
+          (while (re-search-forward regexp nil t)
+            (let ((start (match-beginning whole))
+                  (words (save-match-data (funcall make))))
+              (replace-match words t t nil whole)
+              (goto-char (+ start (length words))))))
+        (pcase-dolist (`(,regexp ,keep ,face ,whole) horizon-ui--markup)
+          (goto-char (point-min))
+          (while (re-search-forward regexp nil t)
+            (if (text-property-any (match-beginning 0) (match-end 0) 'horizon-ui-verbatim t)
+                (goto-char (1+ (match-beginning 0)))
+              (let* ((whole (or whole 0))
+                     (words (match-string keep))
+                     (target (and (eq face 'link) (match-string 1)))
+                     (start (match-beginning whole))
+                     (new (cond ((eq face 'link)
+                                 (propertize words 'face 'horizon-ui-live 'horizon-ui-link target))
+                                ((eq face 'horizon-ui-code) (horizon-ui--code words))
+                                (t (propertize words 'face face)))))
+                (replace-match new t t nil whole)
+                (goto-char (+ start (length new)))))))
+        (buffer-string)))))
 
 (defun horizon-ui-wrap (string width)
   "STRING, one paragraph, as lines of at most WIDTH columns, faces kept."
   (let ((width (max 8 width)) lines (line "") (words (split-string string "[ \t\n]+" t)))
     (dolist (word words)
       (cond ((string-empty-p line) (setq line word))
-            ((<= (+ (string-width line) 1 (string-width word)) width)
+            ((<= (+ (horizon-ui-width line) 1 (horizon-ui-width word)) width)
              (setq line (concat line " " word)))
             (t (push line lines) (setq line word)))
       ;; A word longer than the line is cut rather than left to stick out.
