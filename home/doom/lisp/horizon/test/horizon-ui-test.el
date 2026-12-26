@@ -804,5 +804,13 @@ mathematics; what only looks like one of them is left as it is."
             (should (string-match-p "fill='#" (plist-get (cdr (car picture)) :data)))))
       (delete-directory horizon-ui-math-directory t))))
 
+(ert-deftest horizon/ui-a-formula-on-a-line-of-its-own-is-set-large ()
+  "Between double dollars on its own line a formula is set large; money stays money."
+  (let (seen)
+    (cl-letf (((symbol-function 'horizon-ui-math)
+               (lambda (tex &optional display) (push (cons tex display) seen) "F")))
+      (horizon-ui-markup "Before.\n\n$$a^2 + b^2 = c^2$$\n\nAnd $x$ inline; from $5 to $10 not."))
+    (should (equal (reverse seen) '(("a^2 + b^2 = c^2" . t) ("x"))))))
+
 (provide 'horizon-ui-test)
 ;;; horizon-ui-test.el ends here

@@ -308,7 +308,8 @@ a click on it does something."
 *bold*, /italic/ and `code`.  Keys are drawn as keys: <kbd>C-x C-s</kbd>.
 A command is named `M-x its-name`, or \\[its-name] to have the keys it has
 in this Emacs.  A formula stands between dollars in LaTeX, $e^{i\\pi} = -1$,
-and is set as mathematics.  Keep a text to one idea."
+and is set as mathematics; between double dollars on a line of its own it
+is set large.  Keep a text to one idea."
   :group text
   :props ((text text "The words." :required t :live t)
           (tone (enum plain dim good bad accent) "How it is set." :default plain)

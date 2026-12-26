@@ -231,6 +231,8 @@ after M-x, code otherwise.  Nothing in it is marked up again."
    (list "<kbd>\\([^<\n]+?\\)</kbd>" 0 (lambda () (horizon-ui-keys (match-string 1))))
    (list "\\\\\\[\\([a-zA-Z0-9/+:-]+\\)\\]" 0 (lambda () (horizon-ui--command (match-string 1))))
    (list "\\\\(\\(.+?\\)\\\\)" 0 (lambda () (horizon-ui-math (match-string 1))))
+   ;; Between double dollars on a line of its own: set large, as on a board.
+   (list "^[ \t]*\\$\\$\\([^$\n]+?\\)\\$\\$[ \t]*$" 0 (lambda () (horizon-ui-math (match-string 1) t)))
    ;; A formula between dollars begins and ends without a blank, and no
    ;; number follows it: "from $5 to $10" is not one.
    (list (concat "\\(?:^\\|[^$\\\\[:alnum:]]\\)"

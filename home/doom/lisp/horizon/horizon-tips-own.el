@@ -330,7 +330,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
              (horizon-tips-unused-p 'horizon-course-up 'horizon-course-down 'horizon-course-drop)
              3)
   :where home :icon "map"
-  :text (format "With %d courses the order matters: M-k and M-j on a course move it up and down, and \"Put in order\" shows them all as lines to drag."
+  :text (format "With %d courses the order matters: <kbd>M-k</kbd> and <kbd>M-j</kbd> on a course move it up and down, and *Put in order* shows them all as lines to drag."
                 (length (horizon-tips-courses)))
   :details "The order is remembered; a new course comes first."
   :why "several courses, and their order was never changed")
@@ -348,7 +348,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
   :when (and (plist-get (horizon-state) :todo) 2)
   :where home :icon "lightbulb" :again 7
   :text (let ((topics (plist-get (horizon-state) :todo)))
-          (format "%s under \"Learn later\" on the home view. A click on one makes the course."
+          (format "%s under *Learn later* on the home view. A click on one makes the course."
                   (horizon-tips-count (length topics) "topic waits" "topics wait")))
   :why "topics were noted for later")
 
@@ -422,7 +422,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
                 (round (* 100 (if (boundp 'horizon-fsrs-retention) horizon-fsrs-retention 0.9))))
   :why "enough is remembered for the number to matter"
   :action (list 'explain
-                "What you answer is remembered with the day it is likely to fade, by the FSRS method.\n\n- Answered right, a thing comes back after a longer while each time.\n- Missed, it comes back soon.\n- horizon-fsrs-retention is the chance to recall at which a thing is shown again: 0.9 from the start. At 0.95 there are about twice as many reviews; at 0.85 clearly fewer, and more misses.\n\nM-x customize-option RET horizon-fsrs-retention sets it for good."))
+                "What you answer is remembered with the day it is likely to fade, by the FSRS method. Each thing has a /stability/ $S$: the days after which the chance to recall it has fallen to 90 %. After $t$ days that chance is\n\n$$R(t) = \\left(1 + f \\cdot \\frac{t}{S}\\right)^{-w}$$\n\nwith $f$ and $w$ fixed by the method so that $R(S) = 0.9$.\n\n- Answered right, $S$ grows: the thing comes back after a longer while each time.\n- Missed, $S$ shrinks: it comes back soon.\n- `horizon-fsrs-retention` is the $R$ at which a thing is shown again: 0.9 from the start. At 0.95 there are about twice as many reviews; at 0.85 clearly fewer, and more misses.\n\n`M-x customize-option`, then `horizon-fsrs-retention`, sets it for good."))
 
 (horizon-tips-define after-midnight
   :when (and (< (horizon-tips-hour) horizon-day-starts) (> (horizon-tips-days) 0))
@@ -437,7 +437,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
   :when (and (> (horizon-tips-log 'answer) 0) (horizon-tips-unused-p 'horizon-session-hint))
   :icon "lightbulb"
   :text "In an exercise, <kbd>H</kbd> shows the next hint. One also comes by itself when nothing was answered for a while."
-  :details (format "By itself after %s seconds; \"Hints that come by themselves\" in the settings changes that."
+  :details (format "By itself after %s seconds; *Hints that come by themselves* in the settings changes that."
                    (mapconcat #'number-to-string
                               (if (consp (bound-and-true-p horizon-hint-delays)) horizon-hint-delays '(45 100))
                               " and "))
@@ -465,7 +465,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define lesson-in-your-words
   :when (and (>= (horizon-tips-lessons-done) 3) (horizon-tips-unused-p 'horizon-lesson-customize))
   :icon "pencil"
-  :text "One thing about a lesson can be changed in your words while the rest stays: <kbd>C</kbd> in the lesson, or \"Customize…\" at its end."
+  :text "One thing about a lesson can be changed in your words while the rest stays: <kbd>C</kbd> in the lesson, or *Customize…* at its end."
   :details "The lesson stays as it is until the changed one has come; what it was before is kept."
   :why "no lesson was ever customized")
 
@@ -524,7 +524,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define ask-follows-up
   :when (> (+ (horizon-tips-used 'horizon-ask) (horizon-tips-used 'horizon-ask-own)) 0)
   :icon "brain" :again 45
-  :text "One conversation belongs to each lesson: a later question builds on the earlier ones, so \"and why?\" is enough."
+  :text "One conversation belongs to each lesson: a later question builds on the earlier ones, so /and why?/ is enough."
   :why "the tutor is being asked")
 
 (horizon-tips-define embark-asks
@@ -587,7 +587,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
   :icon "chart"
   :text (format "The model was asked %d times for you so far. %s adds up tokens, time and what it would have cost, by day, by course and by kind."
                 (horizon-tips-log 'request) (horizon-tips-key 'horizon-usage))
-  :details "\"Where the time goes\" in the same view says what is slow before anything is changed for speed."
+  :details "*Where the time goes* in the same view says what is slow before anything is changed for speed."
   :why "requests were made and what they took was never looked at"
   :action '(go "usage"))
 
@@ -611,7 +611,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define lessons-at-a-time
   :when (>= (horizon-tips-log 'request) 10)
   :icon "gear" :again 45
-  :text (format "%s composed at a time. One, two or four: \"Lessons composed at a time\" in the settings."
+  :text (format "%s composed at a time. One, two or four: *Lessons composed at a time* in the settings."
                 (horizon-tips-count (if (numberp (bound-and-true-p horizon-author-width)) horizon-author-width 2)
                                     "lesson is" "lessons are"))
   :details "More at a time finishes a course sooner; each single lesson takes as long as before."
@@ -629,7 +629,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define thinking-first
   :when 2
   :where wait :icon "brain" :again 5
-  :text "Most of a wait is the model thinking before its first word; then it writes quickly. \"Where the time goes\" in what the model took shows both."
+  :text "Most of a wait is the model thinking before its first word; then it writes quickly. *Where the time goes* in what the model took shows both."
   :why "something is being made"
   :action '(go "usage"))
 
@@ -761,14 +761,14 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define how-much-of-a-game
   :when (not (plist-member (plist-get (horizon-state) :prefs) :gamification))
   :icon "dice" :again 30
-  :text "How much of a game Horizon is, is yours to say: nothing counted, points and a level, or also days in a row. It is \"How much of a game\" in the settings."
+  :text "How much of a game Horizon is, is yours to say: nothing counted, points and a level, or also days in a row. It is *How much of a game* in the settings."
   :why "it was left as it came"
   :action '(go "settings"))
 
 (horizon-tips-define days-in-a-row
   :when (and (horizon-streaks-p) (>= (horizon-streak (horizon-active-days)) 3))
   :icon "sun" :again 30
-  :text (format "%d days in a row. If counting them presses more than it helps, \"Days in a row\" in the settings shows them nowhere."
+  :text (format "%d days in a row. If counting them presses more than it helps, *Days in a row* in the settings shows them nowhere."
                 (horizon-streak (horizon-active-days)))
   :why "days in a row are counted and shown"
   :action '(go "settings"))
@@ -798,7 +798,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define course-in-your-words
   :when (and (horizon-tips-courses) (horizon-tips-unused-p 'horizon-course-customize))
   :icon "pencil"
-  :text (format "A course can be changed in your own words: more, less, another order, a unit on something it lacks. \"Customize…\" on its card%s."
+  :text (format "A course can be changed in your own words: more, less, another order, a unit on something it lacks. *Customize…* on its card%s."
                 (if (bound-and-true-p strata-record-mode) "; strata keeps what it was before" ""))
   :details "A lesson that stays as it was planned keeps what was composed for it and what you did in it."
   :why "no course was ever customized")
@@ -806,14 +806,14 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define lisp-in-lessons
   :when (and (horizon-tips-courses) (not (plist-member (plist-get (horizon-state) :prefs) :lisp)))
   :icon "code" :again 60
-  :text "Lessons may bring Emacs Lisp, which lets them practise in real buffers. \"Emacs Lisp in lessons\" in the settings switches that off."
+  :text "Lessons may bring Emacs Lisp, which lets them practise in real buffers. *Emacs Lisp in lessons* in the settings switches that off."
   :why "it was left as it came"
   :action '(go "settings"))
 
 (horizon-tips-define tips-are-kept
   :when (and (>= (length (horizon-tips-shown 12)) 10) (horizon-tips-unused-p 'horizon-tips-timeline))
   :icon "clock" :again 30
-  :text "Every tip that was shown is kept, with why it was shown and what you did with it. Useful and Not for me teach the one who makes them."
+  :text "Every tip that was shown is kept, with why it was shown and what you did with it. *Useful* and *Not for me* teach the one who makes them."
   :why "tips were shown and their timeline never opened"
   :action '(go "tips"))
 
@@ -822,7 +822,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
              (let ((taken (horizon-tips--taken (horizon-tips-impressions 30))))
                (>= (alist-get "turned down" taken 0 nil #'equal) 5)))
   :icon "gear" :again 30
-  :text "Tips can be shown on waits only, or not at all: \"Tips\" in the settings. The menu of a tip has \"Never one like this\" for a single one."
+  :text "Tips can be shown on waits only, or not at all: *Tips* in the settings. The menu of a tip has *Never one like this* for a single one."
   :why "several tips were turned down lately"
   :action '(go "settings"))
 
@@ -841,25 +841,25 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 
 (horizon-tips-define on-usage-cache
   :when (and (> (horizon-tips-log 'request) 3) 6) :where usage :icon "chart" :again 30
-  :text "\"From the cache\" is the part of a request the model had read before. The higher it is, the sooner the first word comes: questions asked in a row in one lesson keep it high."
+  :text "*From the cache* is the part of a request the model had read before. The higher it is, the sooner the first word comes: questions asked in a row in one lesson keep it high."
   :why "this view shows what the model took")
 
 (horizon-tips-define on-usage-effort
   :when (and (> (horizon-tips-log 'request) 3) 6) :where usage :icon "clock" :again 30
-  :text (format "\"First word after\" is the time the model thinks before it writes. A lower effort shortens it, a higher one makes what is written more careful: %s."
+  :text (format "*First word after* is the time the model thinks before it writes. A lower effort shortens it, a higher one makes what is written more careful: %s."
                 (horizon-tips-key 'horizon-select-effort))
   :why "this view shows how long the model takes"
   :action '(command horizon-select-effort))
 
 (horizon-tips-define on-points
   :when 6 :where points :icon "star" :again 30
-  :text "Points come from what you answer and finish. Whether anything is counted at all is yours to say: \"How much of a game\" in the settings."
+  :text "Points come from what you answer and finish. Whether anything is counted at all is yours to say: *How much of a game* in the settings."
   :why "this view shows the points"
   :action '(go "settings"))
 
 (horizon-tips-define on-analytics
   :when (and (> (horizon-tips-lessons-done) 0) 6) :where analytics :icon "target" :again 30
-  :text "\"Right at the first try\" tells whether lessons fit: far below two thirds they are too hard, near all of it too easy. <kbd>R</kbd> in a lesson composes it anew, easier or harder."
+  :text "*Right at the first try* tells whether lessons fit: far below two thirds they are too hard, near all of it too easy. <kbd>R</kbd> in a lesson composes it anew, easier or harder."
   :why "this view shows how learning goes")
 
 (horizon-tips-define on-timeline
@@ -875,7 +875,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 
 (horizon-tips-define on-notebook
   :when 6 :where notebook :icon "book" :again 30
-  :text "What stands here goes along with every request, so that lessons are written for you. \"Forget\" takes a line out; it stays under Forgotten and can be remembered again."
+  :text "What stands here goes along with every request, so that lessons are written for you. *Forget* takes a line out; it stays under Forgotten and can be remembered again."
   :why "this view shows what Horizon remembers about you")
 
 (horizon-tips-define on-settings
@@ -885,7 +885,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 
 (horizon-tips-define on-parts
   :when 6 :where parts :icon "puzzle" :again 45
-  :text "Every lesson is made of these parts, chosen anew each time. A wish names them: \"more plots, fewer quizzes\" under \"How should every lesson be\" in the settings."
+  :text "Every lesson is made of these parts, chosen anew each time. A wish names them: /more plots, fewer quizzes/ under *How should every lesson be* in the settings."
   :why "this view shows the parts lessons are made of"
   :action '(go "settings"))
 
@@ -896,7 +896,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 
 (horizon-tips-define on-removed
   :when 6 :where removed :icon "leaf" :again 45
-  :text "A removed course keeps what you did in it. \"Bring back\" puts it among your courses again; only \"Delete for good\" deletes its file."
+  :text "A removed course keeps what you did in it. *Bring back* puts it among your courses again; only *Delete for good* deletes its file."
   :why "this view shows the courses that were removed")
 
 (horizon-tips-define ask-about-a-tip
