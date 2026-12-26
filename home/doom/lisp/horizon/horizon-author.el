@@ -131,8 +131,10 @@ that came so far) and :first (when the first of them came); once it ended
 also :seconds,
 :first-token, :input, :output and :cached (tokens), :equivalent (what it
 would cost at the prices of the paid interface), :why (it failed).
-:parts is of what it was made, as `horizon-author-footprint' says it, and
-:course the course it was for, if it was for one, and :lesson its lesson.")
+:parts is of what it was made, as `horizon-author-footprint' says it,
+:texts the names under which what was sent is kept word for word (see
+`horizon-author-keep-texts'), and :course the course it was for, if it
+was for one, and :lesson its lesson.")
 
 (defvar horizon-author-course nil
   "The id of the course the requests sent now are for, or nil.
@@ -157,6 +159,58 @@ What composes says so itself; else it is the lesson this buffer shows."
 
 (defvar horizon-author--parts nil
   "Of what the request being sent is made: see `horizon-author-footprint'.")
+
+(defcustom horizon-author-keep-texts t
+  "Which requests are kept word for word, as they were sent to the model.
+Kept are Horizon's instructions (the system prompt), the request itself
+(the prompt) and what was told about the learner.  They lie in
+`horizon-author-texts-directory', each text once however often it was
+sent, and `horizon-footprint' shows them with what they made."
+  :type '(choice (const :tag "Every request" t)
+                 (const :tag "The requests for a course" courses)
+                 (const :tag "None" nil))
+  :group 'horizon)
+
+(defvar horizon-author--texts nil
+  "The texts of the request being sent: a plist.
+:prompt, :instructions (the system prompt as Horizon wrote it) and :about
+(what is told about the learner, which is sent after the instructions).")
+
+(defun horizon-author-texts-directory ()
+  "Where what was sent is kept, each text in a file named by what it says."
+  (expand-file-name "sent/" horizon-state-directory))
+
+(defun horizon-author--keep-text (text)
+  "Keep TEXT in a file named by what it says; the name, or nil without text."
+  (when (and (stringp text) (not (string-empty-p text)))
+    (let* ((text (encode-coding-string (substring-no-properties text) 'utf-8))
+           (name (sha1 text))
+           (file (expand-file-name name (horizon-author-texts-directory))))
+      (unless (file-exists-p file)
+        (make-directory (file-name-directory file) t)
+        (let ((coding-system-for-write 'binary)) (write-region text nil file nil 'silent)))
+      name)))
+
+(defun horizon-author-kept-text (name)
+  "The text kept under NAME, or nil when it is not there any more."
+  (let ((file (and (stringp name) (string-match-p "\\`[0-9a-f]+\\'" name)
+                   (expand-file-name name (horizon-author-texts-directory)))))
+    (when (and file (file-readable-p file))
+      (with-temp-buffer
+        (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+        (buffer-string)))))
+
+(defun horizon-author--keep-texts (prompt system)
+  "Keep what is sent now, PROMPT with SYSTEM; the names of the texts, a plist.
+:prompt, :instructions and :about, as `horizon-author--texts' has them.
+Nil where `horizon-author-keep-texts' says that this one is not kept."
+  (when (pcase horizon-author-keep-texts
+          ('nil nil) ('courses horizon-author-course) (_ t))
+    (ignore-errors
+      (let ((texts (or horizon-author--texts (list :prompt prompt :instructions system))))
+        (cl-loop for key in '(:prompt :instructions :about)
+                 for name = (horizon-author--keep-text (plist-get texts key))
+                 when name append (list key name))))))
 
 (defun horizon-author-footprint (prompt system &optional about)
   "Of what a request is made, in characters: a plist.
@@ -213,7 +267,8 @@ The request is one of `horizon-author--requests'.")
                                                                  (not (plist-get other :local))))
                                             horizon-author--requests)
                        :parts (or horizon-author--parts (horizon-author-footprint prompt system))
-                       :course horizon-author-course :lesson horizon-author-lesson-id)))
+                       :course horizon-author-course :lesson horizon-author-lesson-id
+                       :texts (horizon-author--keep-texts prompt system))))
     (push request horizon-author--requests)
     (when-let* ((rest (nthcdr 199 horizon-author--requests))) (setcdr rest nil))
     (run-hook-with-args 'horizon-author-request-functions request)
@@ -241,7 +296,8 @@ The request is one of `horizon-author--requests'.")
                  :written (plist-get request :written) :beside (plist-get request :beside)
                  :effort (plist-get request :effort)
                  :parts (plist-get request :parts) :course (plist-get request :course)
-                 :lesson (plist-get request :lesson))
+                 :lesson (plist-get request :lesson) :texts (plist-get request :texts)
+                 :why (plist-get request :why))
     (run-hook-with-args 'horizon-author-request-functions request)))
 
 (defun horizon-author-usage (&optional requests)
@@ -383,6 +439,7 @@ obeyed."
                   (string-join parts "\n\n")))
          (where (and course (plist-get (horizon-course course) :title)))
          (horizon-author--parts (horizon-author-footprint prompt system about))
+         (horizon-author--texts (list :prompt prompt :instructions system :about about))
          (horizon-model (or (plist-get said :model) horizon-model))
          (horizon-effort (or (plist-get said :effort) horizon-effort)))
     (funcall horizon-author-function prompt

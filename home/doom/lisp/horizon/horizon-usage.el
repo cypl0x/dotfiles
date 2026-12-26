@@ -581,6 +581,8 @@ chosen; drawn again, it is the one shown last."
        (:type row :children
         ((:type button :props (:label "Every course" :action (emit usage)
                                :info "What the model took for all of Horizon, in depth"))
+         (:type button :props (:label "Made with" :action (emit footprint ,(plist-get course :id))
+                               :info "With what this course and each lesson were made: the model, how hard it thought, when, and word for word what was sent"))
          (:type button :props (:label "Another course…" :action (emit course-usage)
                                :info "The same for another of your courses"))
          (:type button :props (:label "Open the file" :action (emit file ,(plist-get course :id))

@@ -176,6 +176,8 @@ home, a right click offers every view.
 | What is being made     | =SPC L P= | the requests that wait, how far every course is |
 | What the model took    | =SPC L U= | tokens, time and worth, in depth                |
 | What a course took     | =SPC L C= | the same for one course, lesson by lesson       |
+| With what it was made  | =SPC L F= | a course and each lesson: model, effort, when,  |
+|                        |           | and word for word what was sent                 |
 | Parts                  | =SPC L p= | every part, to try out                          |
 | Shelves                | =SPC L S= | courses others made, to take in                 |
 | What Horizon remembers | =SPC L R= | notes about you that go with every request      |
@@ -257,6 +259,23 @@ how long one takes, how much of that passes before the first word (the
 model thinks, nothing is seen) and how long it then writes, how large the
 answer was, and how many other requests were under way beside it.  What
 is slow is read off there before anything is changed for speed.
+
+** With what a course was made
+
+"Made with" on a course at home (=SPC L F=, =M-x horizon-footprint=)
+shows every request that made the course: its plan, its introduction,
+each lesson, each change, each question to the tutor.  For each: the
+model, how hard it thought, when, how long it took, how much it read and
+wrote.  Three buttons show word for word what was sent: the instructions
+(the system prompt), the request (the prompt), and what was told about
+you.  From within a lesson the view opens at that lesson.  For the next
+lesson that is not composed yet it shows what would be sent now, before
+anything is sent.
+
+What is sent is kept since this view exists, each text once however
+often it was sent, in the directory =sent= beside the log
+(=horizon-author-keep-texts=: every request, those for a course, or
+none).  Of what was made before, the numbers are known.
 
 * What Horizon remembers about you
 

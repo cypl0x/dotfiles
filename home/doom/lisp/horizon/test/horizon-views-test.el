@@ -871,6 +871,88 @@ and the marks do not count for its length."
           (should (cl-find-if (lambda (event) (and (eq (plist-get event :what) 'said) (eq (plist-get event :value) 'ask)))
                               (cdr (car (horizon-tips-impressions 1))))))))))
 
+(ert-deftest horizon/what-was-sent-is-kept-and-shown-with-what-it-made ()
+  "A request is kept word for word, each text once; the view of a course
+says for every lesson which model made it, how and when, and shows the
+texts; for the next lesson it shows what would be sent now."
+  (require 'horizon-usage) (require 'horizon-footprint) (require 'horizon-ask)
+  (horizon-views-test--with
+    (let* ((horizon-home-function #'horizon)
+           (course (car (horizon-courses)))
+           (lessons (horizon-course-lessons course))
+           (first (plist-get (car lessons) :id))
+           (horizon-model "test-model") (horizon-effort 'high)
+           (horizon-author-function
+            (lambda (prompt system callback)
+              (let ((request (horizon-author--began prompt system)))
+                (horizon-author--ended request t (list :seconds 12 :first-token 3
+                                                       :tokens (list :input 3000 :output 700 :cached 1000)))
+                (funcall callback "{}" nil)))))
+      ;; Two requests with the same instructions, one for a lesson.
+      (let ((horizon-author-course (plist-get course :id)))
+        (horizon-author-send "Plan a course about beds." "You plan a course. Rules follow." #'ignore)
+        (let ((horizon-author-lesson-id first))
+          (horizon-author-send "Compose the lesson about soil." "You compose one lesson. Parts follow." #'ignore)
+          (horizon-author-send "Compose the lesson about soil, easier." "You compose one lesson. Parts follow." #'ignore)))
+      (let* ((requests (horizon-footprint-requests course))
+             (lesson (car (last requests)))
+             (texts (plist-get lesson :texts)))
+        (should (= 3 (length requests)))
+        (should (equal "a lesson" (plist-get lesson :purpose)))
+        (should (equal first (plist-get lesson :lesson)))
+        (should (eq 'high (plist-get lesson :effort)))
+        ;; Word for word, the instructions without what is told about the learner.
+        (should (equal "Compose the lesson about soil, easier." (horizon-author-kept-text (plist-get texts :prompt))))
+        (should (equal "You compose one lesson. Parts follow." (horizon-author-kept-text (plist-get texts :instructions))))
+        (should (equal (horizon-notebook-text) (horizon-author-kept-text (plist-get texts :about))))
+        ;; Each text once: three prompts, two instructions, one about.
+        (should (= 6 (length (directory-files (horizon-author-texts-directory) nil "\\`[0-9a-f]+\\'"))))
+        (should-not (horizon-author-kept-text "../../etc/passwd"))
+        ;; The view.
+        (horizon-footprint course first)
+        (should-not problems)
+        (let ((text (horizon-views-test--text)))
+          (should (string-search (format "Of what \"%s\" was made" (plist-get course :title)) text))
+          (should (string-search "The course itself" text))
+          (should (string-search "The plan of a course" text))
+          (should (string-search "test-model" text))
+          (should (string-search "effort high" text))
+          (should (string-search "3.0k in (1.0k from the cache), 700 out" text))
+          (should (string-search "first word after" text))
+          ;; The lesson asked for is open, with both requests that made it.
+          (should (string-search "▾ 1. " text))
+          (should (= 2 (cl-count-if (lambda (line) (string-match-p "A lesson +· +test-model" line))
+                                    (split-string text "\n")))))
+        ;; A button shows the text in a window of its own.
+        (cl-letf (((symbol-function 'pop-to-buffer) (lambda (buffer &rest _) buffer)))
+          (with-current-buffer horizon-home-buffer
+            (funcall (plist-get horizon-ui-host :emit) 'footprint 'text (plist-get texts :prompt) "The request of lesson 1"))
+          (with-current-buffer horizon-footprint-buffer
+            (should (equal "Compose the lesson about soil, easier.\n" (buffer-string)))
+            (should (string-search "The request of lesson 1" header-line-format))
+            (should (derived-mode-p 'horizon-footprint-text-mode)))
+          ;; The next lesson to compose: what would be sent now, nothing sent.
+          (when-let* ((next (cl-find-if-not #'horizon-lesson-ready-p lessons)))
+            (let ((sent 0))
+              (setq horizon-author-function (lambda (&rest _) (cl-incf sent)))
+              (horizon-footprint course (plist-get next :id))
+              (should (string-search "It is the next lesson to compose" (horizon-views-test--text)))
+              (with-current-buffer horizon-home-buffer
+                (funcall (plist-get horizon-ui-host :emit) 'footprint 'would (plist-get next :id) :prompt "As it would be"))
+              (with-current-buffer horizon-footprint-buffer
+                (should (string-search (plist-get next :title) (buffer-string))))
+              (should (zerop sent)))))
+        (when (get-buffer horizon-footprint-buffer) (kill-buffer horizon-footprint-buffer))
+        ;; Kept for none when that is said.
+        (let ((horizon-author-keep-texts nil) (horizon-author-course "garden"))
+          (should-not (horizon-author--keep-texts "Another one." "Rules.")))
+        ;; Or only for what belongs to a course.
+        (let ((horizon-author-keep-texts 'courses))
+          (should-not (let ((horizon-author-course nil)) (horizon-author--keep-texts "Another one." "Rules.")))
+          (should (plist-get (let ((horizon-author-course "garden"))
+                               (horizon-author--keep-texts "Another one." "Rules."))
+                             :prompt)))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")

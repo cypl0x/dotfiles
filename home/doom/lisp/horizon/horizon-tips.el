@@ -721,6 +721,7 @@ all.  What the click does is said under the mouse in every case."
     ("points" horizon-points "the points and the level")
     ("notebook" horizon-notebook "what Horizon remembers about you")
     ("progress" horizon-progress "what is being made")
+    ("footprint" horizon-footprint "with what a course and its lessons were made")
     ("parts" horizon-gallery "the parts lessons are made of")
     ("manual" horizon-info "the manual")
     ("shelves" horizon-shelves "the shelves of courses")
@@ -734,6 +735,7 @@ all.  What the click does is said under the mouse in every case."
   (unless (fboundp command)
     (require (pcase command
                ('horizon-usage 'horizon-usage) ('horizon-points 'horizon-points)
+               ('horizon-footprint 'horizon-footprint)
                ('horizon-info 'horizon-manual) ('horizon-shelves 'horizon-shelf)
                ('horizon 'horizon) (_ 'horizon-views))
              nil t))
@@ -1178,10 +1180,10 @@ For each tip you give:
 - why: why this one, now, for this learner. It is kept with the tip and shown in its timeline.
 - details: one or two sentences more, shown when the mouse is on the tip: the how, a caveat, where it leads. It may be marked like the text.
 - icon: a small picture for it. The name of an icon of the library, or one you draw, as JSON {\"frames\": [ … ], \"move\": …, \"hue\": …, \"text\": …}. Draw one where no icon of the library says it.
-- where: home, wait, the name of an overview (settings, usage, timeline, map, analytics, points, notebook, progress, parts, manual, shelves, removed, itself), or any.
+- where: home, wait, the name of an overview (settings, usage, timeline, map, analytics, points, notebook, progress, footprint, parts, manual, shelves, removed, itself), or any.
 - action and target: what a click on the tip does, if it should do something. The learner gets a button for it too, and what it does is said under the mouse before it happens. action is one of:
   - explain: target is a longer explanation, up to 1500 characters, shown in a window below: the how, an example, what to watch out for. For what does not fit into two sentences. It may be marked like the text, and may have paragraphs and lists (lines that begin with a hyphen).
-  - go: target is a view of Horizon: home, settings, usage, timeline, map, analytics, points, notebook, progress, parts, manual, shelves, removed, tips, itself.
+  - go: target is a view of Horizon: home, settings, usage, timeline, map, analytics, points, notebook, progress, footprint, parts, manual, shelves, removed, tips, itself.
   - command: target is a command, as horizon_commands lists it, or one of Emacs that you checked with describe. One that is not Horizon's asks the learner first.
   - set: target is a user option and its new value as Lisp, as in: horizon-tips-gap 60. Check the option with describe first. It holds for the session and asks the learner first.
   - lisp: target is one Lisp form, for what none of the others can do. Keep it small, say in the text exactly what it does, and never let it delete or send anything. It asks the learner first.
