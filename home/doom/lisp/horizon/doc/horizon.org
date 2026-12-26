@@ -373,6 +373,60 @@ FORM)=.  =:again= is the number of days before it is shown again.
 =horizon-tips-courses=, =horizon-tips-due=, =horizon-tips-used=,
 =horizon-tips-key= and their like say how things stand.
 
+* Insights
+
+On the home view, right of the level, stands one number about your own
+learning at a time, with a few words: a /statistic/ (what was: how much
+you got right at the first try this week), a /rule of thumb/ (what the
+numbers suggest: one concept goes worse than the others, one hour of
+the day better) or a /forecast/ (what is to be expected: when the next
+level is reached at your pace, what comes up for review this week, when
+a course is done).  After a while another one comes.
+
+- The mouse on it says what is behind it.  A click, or =RET= on it,
+  shows that in a window below, with a figure where one helps and what
+  can be done about it.
+- The right click (or =m=) has the rest: why this one, ask the tutor
+  about it (it is told the number and every number it comes from), more
+  or fewer like it, never this one, keep it there, another one, copy it.
+- =SPC L #= (=M-x horizon-insights=) shows everything at once: what can
+  be said now, what was shown and what you did with it, and all the
+  numbers.
+
+There are two sources.  Horizon reckons some itself, from its log and
+from what is due; they need no model.  The agent that makes the tips
+makes others, in the same conversation: it reads the same numbers with
+its tools (=horizon_numbers=, =horizon_log=), reckons with Emacs'
+calculator rather than in its head, and queues what a fixed program
+cannot say.  It is told what you did with each.  Its insights go before
+Horizon's own.
+
+"Insights" in the settings switches them off.  =horizon-insight-seconds=
+is how long one of Horizon's own stays, =horizon-insight-enough= how
+many of the agent's wait before it is asked for more.  Where strata
+records, the file they are written to (=insights/shown.eld= in the state
+directory) has every state it was in.
+
+** Insights of your own
+
+#+begin_src emacs-lisp
+(horizon-insight-define my-reviews-done
+  :kind statistic
+  :when (> (horizon-insight--sum (plist-get f :week) :reviews) 0)
+  :label "Reviews done, 7 days"
+  :value (horizon-insight--sum (plist-get f :week) :reviews)
+  :note "each keeps something alive"
+  :details "How many rounds of review you finished in the last seven days."
+  :why "reviews were done")
+#+end_src
+
+=:kind= is =statistic=, =heuristic= or =forecast=.  The other entries
+are forms that see the numbers as =f= (what =horizon-insight-facts=
+gives; =M-x horizon-insights= shows them as text) and, after =:when=,
+what it gave as =it=.  =:spark= gives numbers for a small line of bars,
+=:figure= a part of the library for the window, =:action= a list as for
+a tip.
+
 * More ways to learn
 
 ** Introductions

@@ -847,21 +847,25 @@ together decide a third, or for a pattern over rows and columns."
                  (info (horizon-ui-value node :info context))
                  (action (horizon-ui-prop node :action))
                  (number (propertize (if (numberp value) (horizon-ui-number value) (format "%s" value))
-                                     'face 'horizon-ui-heading)))
-            ;; With something to say or do all three lines are one place: a
-            ;; single digit alone would be too small to point at.
+                                     'face 'horizon-ui-heading))
+                 (lines (delq nil
+                              (list (propertize label 'face 'horizon-ui-dim)
+                                    number
+                                    (when-let* ((note (horizon-ui-value node :note context)))
+                                      (propertize (format "%s" note) 'face 'horizon-ui-dim)))))
+                 (wide (apply #'max (mapcar #'string-width lines))))
+            ;; With something to say or do all three lines are one place, and
+            ;; each as wide as the widest: a single digit alone would be too
+            ;; small to point at.
             (mapcar (lambda (line)
                       (if (or info action)
-                          (horizon-ui-live line node :act action :plain t
+                          (horizon-ui-live (concat line (make-string (max 0 (- wide (string-width line))) ?\s))
+                                           node :act action :plain t
                                            :title label :info (and info (format "%s" info))
                                            :does (horizon-ui-prop node :does)
                                            :menu (horizon-ui-prop node :menu))
                         line))
-                    (delq nil
-                          (list (propertize label 'face 'horizon-ui-dim)
-                                number
-                                (when-let* ((note (horizon-ui-value node :note context)))
-                                  (propertize (format "%s" note) 'face 'horizon-ui-dim))))))))
+                    lines))))
 
 ;;;; activity: something that is being made right now
 

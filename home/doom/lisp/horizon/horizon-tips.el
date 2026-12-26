@@ -83,6 +83,11 @@
 (defvar horizon-ui--index)
 (defvar horizon-author--icon-system)
 (defvar doom-modules)
+(defvar horizon-insight-system)
+(declare-function horizon-insight--prompt-words "horizon-insight")
+(declare-function horizon-insight-tools "horizon-insight")
+(declare-function horizon-insight-wanting "horizon-insight")
+(declare-function horizon-insights "horizon-insight")
 
 (defcustom horizon-tips-gap 45
   "Seconds at least between two turns of the agent that makes the tips."
@@ -727,6 +732,7 @@ all.  What the click does is said under the mouse in every case."
     ("shelves" horizon-shelves "the shelves of courses")
     ("removed" horizon-removed "the courses that were removed")
     ("tips" horizon-tips-timeline "every tip that was shown")
+    ("insights" horizon-insights "what your numbers say")
     ("itself" horizon-itself "what Horizon is and where it lies"))
   "The views a tip can lead to: a name, the command that shows it, words.")
 
@@ -1083,6 +1089,10 @@ changed the queue.  Does nothing where no tip is in sight."
            (when horizon-tips--current
              (horizon-tips--leave nil "it went out of sight")))
           (t
+           ;; One made for another view does not follow the learner here.
+           (when (and horizon-tips--current
+                      (not (memq (plist-get horizon-tips--current :where) (list nil 'any where))))
+             (horizon-tips--leave nil "the learner went elsewhere"))
            (unless horizon-tips--current (horizon-tips--next where))
            (horizon-tips--draw)
            (horizon-tips--think where)))))
@@ -1180,10 +1190,10 @@ For each tip you give:
 - why: why this one, now, for this learner. It is kept with the tip and shown in its timeline.
 - details: one or two sentences more, shown when the mouse is on the tip: the how, a caveat, where it leads. It may be marked like the text.
 - icon: a small picture for it. The name of an icon of the library, or one you draw, as JSON {\"frames\": [ … ], \"move\": …, \"hue\": …, \"text\": …}. Draw one where no icon of the library says it.
-- where: home, wait, the name of an overview (settings, usage, timeline, map, analytics, points, notebook, progress, footprint, parts, manual, shelves, removed, itself), or any.
+- where: home, wait, the name of an overview (settings, usage, timeline, map, analytics, points, notebook, progress, footprint, parts, manual, shelves, removed, insights, itself), or any.
 - action and target: what a click on the tip does, if it should do something. The learner gets a button for it too, and what it does is said under the mouse before it happens. action is one of:
   - explain: target is a longer explanation, up to 1500 characters, shown in a window below: the how, an example, what to watch out for. For what does not fit into two sentences. It may be marked like the text, and may have paragraphs and lists (lines that begin with a hyphen).
-  - go: target is a view of Horizon: home, settings, usage, timeline, map, analytics, points, notebook, progress, footprint, parts, manual, shelves, removed, tips, itself.
+  - go: target is a view of Horizon: home, settings, usage, timeline, map, analytics, points, notebook, progress, footprint, parts, manual, shelves, removed, tips, insights, itself.
   - command: target is a command, as horizon_commands lists it, or one of Emacs that you checked with describe. One that is not Horizon's asks the learner first.
   - set: target is a user option and its new value as Lisp, as in: horizon-tips-gap 60. Check the option with describe first. It holds for the session and asks the learner first.
   - lisp: target is one Lisp form, for what none of the others can do. Keep it small, say in the text exactly what it does, and never let it delete or send anything. It asks the learner first.
@@ -1215,6 +1225,7 @@ the first turn of a conversation."
                (when horizon-tips--reactions
                  (concat "# What the learner did with tips since your last turn\n"
                          (string-join (reverse horizon-tips--reactions) "\n")))
+               (horizon-insight--prompt-words)
                (when first
                  (concat "# Shown before this conversation\n" (horizon-tips-tool-shown 25)))))
    "\n\n"))
@@ -1261,6 +1272,7 @@ the first turn of a conversation."
         (gptel-make-tool :name "tips_order" :category "horizon" :function #'horizon-tips-tool-order
                          :description "Put the queue into another order; names not given follow as they were"
                          :args '((:name "ids" :type string :description "Names in the order wanted, commas between"))))
+       (horizon-insight-tools)
        ;; Emacs' own knowledge, where familiar has tools for it; nothing
        ;; that reads a buffer or changes anything.
        (when (boundp 'familiar-ask-tools)
@@ -1295,7 +1307,7 @@ shown before."
               horizon-tips--session
               (familiar-agent-start
                :model (format "%s" (horizon-model-id)) :effort horizon-effort
-               :system horizon-tips--system :owner 'horizon-tips
+               :system (concat horizon-tips--system horizon-insight-system) :owner 'horizon-tips
                :directory horizon-state-directory
                :options (append (familiar-agent-tools-options familiar-agent-transport offer)
                                 (list :allowed-tools (familiar-agent-tools-names offer)
@@ -1357,7 +1369,12 @@ function to call with non-nil when the turn ended well.")
                        ((and horizon-tips--reactions
                              (cl-some (lambda (line) (string-match-p "not for me\\'" line)) horizon-tips--reactions))
                         "The learner said of a tip that it is not for them. Enough tips wait, so take your time: see whether what waits is like it, and change that.")
-                       (t nil))))
+                       (t nil)))
+         ;; Tips only where tips are wanted; an insight may be wanted too.
+         (reason (and (horizon-tips-on-p where) reason))
+         (insight (and (eq where 'home) (horizon-insight-wanting)))
+         (reason (cond ((and reason insight) (concat reason "\n\n" insight))
+                       (t (or reason insight)))))
     (when (and reason (horizon-tips--may-think-p))
       (setq horizon-tips--busy (float-time) horizon-tips--asked (float-time) horizon-tips--told where)
       (cl-incf (cdr horizon-tips--turns))
@@ -1485,4 +1502,6 @@ state it was in."
 
 ;; The tips that come with Horizon are defined with what is above.
 (require 'horizon-tips-own)
+;; The insights are made by the same agent, in the same conversation.
+(require 'horizon-insight)
 ;;; horizon-tips.el ends here

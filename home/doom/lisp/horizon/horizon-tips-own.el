@@ -907,5 +907,19 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
   :text "A tip that leaves a question open can be asked about: *Ask* on it has the tutor explain it, say it more simply or show it, with the tip and the view told along."
   :why "tips were shown and none was asked about")
 
+(horizon-tips-define the-number-beside-the-level
+  :when (and (> (horizon-tips-lessons-done) 0) (not (eq (horizon-pref :insights) 'off)) 3)
+  :where home :icon "chart" :again 30
+  :text (format "Right of the level stands one number about your own learning, and another after a while: what was, what it suggests, what is to be expected. A click shows what is behind it; %s shows them all, with every number they come from."
+                (horizon-tips-key 'horizon-insights))
+  :why "lessons were done, so there are numbers to read"
+  :action '(go "insights"))
+
+(horizon-tips-define insights-view
+  :when 6
+  :where insights :icon "chart" :again 20
+  :text "*What can be said now* lists every number Horizon reckons itself; the one on the home view is taken from these in turn. *All the numbers* at the bottom is what the agent reads before it writes one of its own."
+  :why "this view shows where the insights come from")
+
 (provide 'horizon-tips-own)
 ;;; horizon-tips-own.el ends here

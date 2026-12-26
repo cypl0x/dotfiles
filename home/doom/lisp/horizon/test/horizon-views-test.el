@@ -268,8 +268,12 @@ Of the tips that come with Horizon there is one, which always fits."
          (horizon-tips--turns nil) (horizon-tips--told nil) (horizon-tips--reactions nil)
          (horizon-tips--session nil) (horizon-tips--used nil) (horizon-tips-gap 0)
          (horizon-tips--before nil) (horizon-tips--after nil) (horizon-tips--hover nil)
+         (horizon-insight--queue nil) (horizon-insight--current nil) (horizon-insight--timer nil)
+         (horizon-insight--facts nil) (horizon-insight--last nil) (horizon-insight--reactions nil)
+         (horizon-insight--count 0) (horizon-insight--hover nil)
          (horizon-tips-agent-function (lambda (_reason _where done) (funcall done t))))
      (unwind-protect (progn ,@body)
+       (when horizon-insight--timer (cancel-timer horizon-insight--timer))
        (when horizon-tips--timer (cancel-timer horizon-tips--timer)))))
 
 (ert-deftest horizon/tips-wait-in-a-queue-the-agent-can-change ()
@@ -952,6 +956,102 @@ texts; for the next lesson it shows what would be sent now."
           (should (plist-get (let ((horizon-author-course "garden"))
                                (horizon-author--keep-texts "Another one." "Rules."))
                              :prompt)))))))
+
+(ert-deftest horizon/an-insight-stands-beside-the-level-and-comes-of-the-numbers ()
+  "Numbers of the log become insights; one stands at home, and can be turned away."
+  (horizon-views-test--with
+   (horizon-views-test--with-tips
+    (let* ((now (float-time))
+           (horizon-home-function #'horizon)
+           (horizon-gamification 'minimal))
+      ;; Nothing counted: that is said, and nothing else.
+      (let ((made (horizon-insight--own-next)))
+        (should (eq (plist-get made :own-name) 'nothing-yet))
+        (should (equal (plist-get made :value) "none yet")))
+      ;; Twelve first tries over six days, nine of them right, one concept weak.
+      (dotimes (n 12)
+        (horizon-log :what 'answer :time (- now (* 86400 (/ n 2)) 60) :first t
+                     :credit (if (memq n '(1 5 9)) 0 1) :hints (if (= n 1) 1 0) :seconds (+ 20 n)
+                     :concept (if (memq n '(1 5 9 10)) "limits" "sums") :part 'choice))
+      (dotimes (n 3) (horizon-log :what 'lesson :time (- now (* 86400 n) 30) :seconds 600 :exercises 4 :right 3))
+      (horizon-memory-add "m1" :concept "limits")
+      (setq horizon-insight--facts nil)
+      (let* ((f (horizon-insight-facts))
+             (week (plist-get f :week)))
+        (should (= (plist-get f :answers-all) 12))
+        (should (= (horizon-insight--sum week :firsts) 12))
+        (should (= (horizon-insight--sum week :right) 9))
+        (should (= (horizon-insight--sum week :seconds) 1800))
+        (should (= (plist-get (plist-get f :memories) :due) 1))
+        (should (equal (car (car (plist-get f :concepts))) "limits"))
+        (let ((first (horizon-insight--own-make 'first-try f))
+              (weak (horizon-insight--own-make 'weakest-concept f))
+              (time (horizon-insight--own-make 'time-week f)))
+          (should (equal (plist-get first :value) "75 %"))
+          (should (plist-get first :figure))
+          (should (equal (plist-get weak :note) "1 of 4 right at once"))
+          (should (eq (plist-get weak :kind) 'heuristic))
+          (should (equal (plist-get time :value) "30 min")))
+        (should-not (horizon-insight--own-make 'nothing-yet f))
+        ;; Whatever fits says something sound and short.
+        (dolist (own horizon-insight-own)
+          (when-let* ((made (horizon-insight--own-make (car own) f)))
+            (ert-info ((format "%s" (car own)))
+              (should (<= (length (plist-get made :label)) 30))
+              (should (<= (length (horizon-ui-number (plist-get made :value))) 24))
+              (should (<= (length (or (plist-get made :note) "")) 44))
+              (should (plist-get made :details))
+              (should (plist-get made :why)))))
+        (should (string-match-p "12 first tries, 9 of them right" (horizon-insight-numbers-words))))
+      (should (equal (horizon-insight-spark '(0 4 8)) "▁▅█"))
+      ;; At home it stands in the row of numbers, and turns when told to.
+      (unwind-protect
+          (progn
+            (horizon)
+            (horizon-insight-look)
+            (let ((first horizon-insight--current))
+              (should first)
+              (with-current-buffer horizon-home-buffer
+                (should (gethash "horizon-insight-stat" horizon-ui--index))
+                (should (string-match-p (regexp-quote (plist-get first :label)) (buffer-string))))
+              (horizon-insight-emit 'not)
+              (should horizon-insight--current)
+              (should-not (eq (plist-get horizon-insight--current :own-name) (plist-get first :own-name)))
+              (should (equal (plist-get (car (horizon-insight-shown 1)) :reaction) "not for me"))
+              ;; Kept: its time does not run.
+              (horizon-insight-emit 'pin)
+              (should (plist-get horizon-insight--current :pinned))
+              (should-not horizon-insight--timer)
+              (horizon-insight-emit 'pin)
+              (should horizon-insight--timer))
+            ;; The agent's go first, and what does not hold is refused.
+            (should (string-prefix-p "Not taken" (horizon-insight-tool-add "forecast" "Level" "soon" "" "why")))
+            (should (string-prefix-p "Not taken" (horizon-insight-tool-add "guess" "Level 3" "in 4 days" "" "why")))
+            (should (string-prefix-p "Taken as"
+                                     (horizon-insight-tool-add "forecast" "Sums, all right" "in 4 days" "at 3 a day" "it is near"
+                                                               "Reckoned from 12 answers." 60 "1, 2, 3"
+                                                               "{\"type\": \"progress\", \"props\": {\"value\": 40}}"
+                                                               "go" "points")))
+            (should (string-prefix-p "Not taken" (horizon-insight-tool-add "forecast" "sums, all right" "in 5 days" "" "again")))
+            (should (= (length horizon-insight--queue) 1))
+            (should (string-match-p "Sums, all right: in 4 days" (horizon-insight-tool-queue)))
+            (horizon-insight-emit 'next)
+            (should (equal (plist-get horizon-insight--current :label) "Sums, all right"))
+            (should (eq (horizon-ui-type (plist-get horizon-insight--current :figure)) 'progress))
+            (horizon-insight-emit 'useful)
+            (should (string-match-p "useful" (car horizon-insight--reactions)))
+            (should (string-match-p "Sums, all right.*useful" (horizon-insight-tool-shown 5)))
+            (should (equal (horizon-insight-tool-reckon "round(100 * 9 / 12)") "75"))
+            (should (string-match-p "12 events" (horizon-insight-tool-log "answer" 30)))
+            ;; Its view shows what can be said, and the numbers.
+            (horizon-insights)
+            (with-current-buffer horizon-home-buffer
+              (should (string-match-p "What can be said now" (buffer-string))))
+            ;; Off: nothing stands there.
+            (horizon-insight-emit 'off)
+            (should-not (horizon-insight-node))
+            (should-not horizon-insight--current))
+        (horizon-set-pref :insights nil))))))
 
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))

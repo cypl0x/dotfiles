@@ -106,6 +106,15 @@ state of CONTEXT.  DEFAULT when there is none or it goes wrong."
   "BLOCKS on top of each other."
   (apply #'append blocks))
 
+(defun horizon-ui--trim-right (string)
+  "STRING without the blanks at its end, but for those that are a place.
+A place may be wider than its words, so that the mouse finds it."
+  (let ((end (length string)))
+    (while (and (> end 0) (memq (aref string (1- end)) '(?\s ?\t))
+                (not (get-text-property (1- end) 'horizon-ui-place string)))
+      (setq end (1- end)))
+    (substring string 0 end)))
+
 (defun horizon-ui-beside (blocks &optional gap)
   "BLOCKS side by side, GAP columns between them, tops aligned."
   (let* ((blocks (delq nil blocks))
@@ -113,7 +122,7 @@ state of CONTEXT.  DEFAULT when there is none or it goes wrong."
          (height (if blocks (apply #'max (mapcar #'length blocks)) 0))
          (widths (mapcar #'horizon-ui-block-width blocks)))
     (cl-loop for row from 0 below height
-             collect (string-trim-right
+             collect (horizon-ui--trim-right
                       (mapconcat #'identity
                                  (cl-loop for block in blocks for width in widths
                                           collect (horizon-ui-pad (or (nth row block) "") width))
