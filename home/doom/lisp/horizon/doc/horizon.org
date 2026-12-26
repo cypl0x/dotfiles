@@ -666,6 +666,21 @@ A mascot is drawn once, as named parts, and each of its frames only says
 which parts it shows and how they are moved.  So it is the same figure
 in every frame, and it is there in well under a minute.
 
+What lies between two frames is not drawn but reckoned: a part that is
+turned, shifted or scaled goes there evenly, slowly at both ends, and a
+part that comes or goes (eyes that shut) fades in the middle of the way.
+So a smoother mascot costs the model no time, and the twelve that come
+along move smoothly as they are.  How many steps lead from one frame to
+the next is yours to say: on the mascot's menu ("Move more smoothly",
+"Move in fewer steps"), in the settings, or in your words when you have
+one drawn or customized ("smoother", "let it jump as it was drawn").  The
+number is 1 (it jumps) to 12; without yours it is
+=horizon-mascot-smooth=, 6.  Measured with the owl on the home view: six
+steps are ten pictures a second and cost half as much again of the
+processor as the jumping mascot; twelve are seventeen a second and cost
+nearly four times as much; more is hardly told apart by eye.  A mascot from before they were drawn in
+parts jumps as it did.
+
 Icons move while the mouse or the keyboard is on them.  "Icons" in the
 settings lets them move all the time (the sun of Horizon's own icon then
 keeps coming up) or never.

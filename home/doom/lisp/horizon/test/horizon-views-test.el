@@ -128,7 +128,8 @@ off the map and puts them back, and the map follows the mouse on it."
            (checked (horizon-ui-check (copy-tree node))))
       ;; The sun that comes along is a drawing that passes its own check.
       (should-not (cdr checked))
-      (should (= 4 (length (horizon-ui-prop (car (horizon-ui-children (car checked))) :frames)))))
+      (should (= (* 4 (horizon-mascot-smooth))
+                 (length (horizon-ui-prop (car (horizon-ui-children (car checked))) :frames)))))
     (dolist (mood horizon-mascot-moods)
       (dolist (frame (horizon-mascot--sun mood)) (should-not (horizon-ui--drawing-problem frame))))
     ;; Still: one frame.
@@ -1299,6 +1300,82 @@ texts; for the next lesson it shows what would be sent now."
         (should (string-match-p "horizon" (horizon-match-tool-packages "horizon")))
         (should (stringp (horizon-match-tool-usage)))))))
 
+(ert-deftest horizon/mascot-moves-smoothly-between-its-frames ()
+  "What lies between two frames is reckoned: parts move evenly, others fade."
+  (horizon-views-test--with
+    (let* ((parts '(("body" . "<circle cx='70' cy='60' r='20' fill='#888'/>")
+                    ("wing" . "<path d='M90 60 l12 -6' stroke='#888'/>")
+                    ("eyes" . "<circle cx='64' cy='54' r='2' fill='#222'/>")
+                    ("shut" . "<path d='M62 54 h4' stroke='#222'/>")))
+           (way (horizon-mascot--way '("body" "wing rotate(-10 96 58)" "eyes" "wing rotate(20 10 10)")
+                                     '("body translate(0 -4)" "wing rotate(10 96 58)" "shut" "wing translate(4 0)")))
+           (half (horizon-mascot--between way 0.5 parts))
+           (start (horizon-mascot--between way 0.0 parts)))
+      ;; A turn goes evenly, a part that was at rest is shifted from nothing.
+      (should (string-search "rotate(0.00 96.00 58.00)" half))
+      (should (string-search "translate(0.00 -2.00)" half))
+      ;; A turn here, a shift there: the one comes to rest while the other sets in.
+      (should (string-search "rotate(10.00 10.00 10.00) translate(2.00 0.00)" half))
+      ;; What goes and what comes fade, the one over the other.
+      (should (= 2 (cl-count-if (lambda (at) at) (list (string-search "opacity=\"0.50\"><circle cx='64'" half)
+                                                         (string-search "opacity=\"0.50\"><path d='M62" half)))))
+      ;; At its start the way is the first frame: nothing of the next, nothing faded.
+      (should (string-search "rotate(-10.00 96.00 58.00)" start))
+      (should-not (string-search "M62 54" start))
+      (should-not (string-search "opacity" start))
+      (should-not (horizon-ui--drawing-problem half))
+      ;; A mascot drawn in parts gets so many steps from each frame to the next, round.
+      (let* ((json (json-parse-string
+                    (json-encode `((name . "Pip")
+                                   (parts . ,(mapcar (lambda (part) (cons (intern (car part)) (cdr part))) parts))
+                                   (moods . ((glad . [["body" "wing rotate(-10 96 58)" "eyes"]
+                                                      ["body translate(0 -4)" "wing rotate(10 96 58)" "shut"]
+                                                      ["body" "wing" "eyes"]])
+                                             (waiting . [["body" "eyes"] ["body" "shut"]])
+                                             (asleep . [["body" "shut"]])))))
+                    :object-type 'alist :array-type 'list))
+             (mascot (car (horizon-mascot--from-json json)))
+             (drawn (plist-get (plist-get mascot :moods) 'glad)))
+        (should mascot)
+        (should (eq drawn (horizon-mascot--smooth-frames mascot 'glad 1)))
+        (let ((frames (horizon-mascot--smooth-frames mascot 'glad 4)))
+          (should (= 12 (length frames)))
+          (should-not (cl-some #'horizon-ui--drawing-problem frames))
+          ;; Reckoned once.
+          (should (eq frames (horizon-mascot--smooth-frames mascot 'glad 4))))
+        ;; One frame only: nothing to move between.
+        (should (= 1 (length (horizon-mascot--smooth-frames mascot 'asleep 8))))
+        ;; On the home view: the learner's number decides, and a round takes as long as before.
+        (horizon-set-pref :mascot t)
+        (horizon-set-pref :mascot-own mascot)
+        (horizon-set-pref :mascot-smooth 3)
+        (cl-letf (((symbol-function 'horizon-mascot-mood) (lambda (&rest _) 'glad)))
+          (let ((picture (car (horizon-ui-children (horizon-mascot-node 0)))))
+            (should (= 9 (length (horizon-ui-prop picture :frames))))
+            (should (< (abs (- (/ 0.7 3) (horizon-ui-prop picture :every))) 0.001))
+            (should (cl-some (lambda (entry) (and (consp entry) (string-prefix-p "Move more smoothly" (car entry))
+                                                  (equal '(emit mascot-smoother 2) (cdr entry))))
+                             (horizon-ui-prop picture :menu))))
+          ;; Fewer and more, within what is told apart.
+          (should (= 1 (horizon-mascot-smoother -2)))
+          (should (= 1 (horizon-mascot-smoother -2)))
+          (should (eq drawn (horizon-ui-prop (car (horizon-ui-children (horizon-mascot-node 0))) :frames)))
+          (should (= horizon-mascot-smooth-most (horizon-mascot-smoother 40))))
+        ;; Said in words: the model answers with the number alone, the mascot stays.
+        (let ((horizon-author-function
+               (lambda (prompt system callback)
+                 (should (string-search "steps from one frame to the next now" prompt))
+                 (should (string-search "\"smooth\"" system))
+                 (funcall callback "{\"smooth\": 9}" nil))))
+          (horizon-mascot-customize "a little smoother" (horizon-pref :mascot-own))
+          (should (= 9 (horizon-mascot-smooth)))
+          (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))))
+      ;; The sun turns its rays in as many steps.
+      (horizon-set-pref :mascot-own nil)
+      (should (= 20 (length (horizon-mascot--sun 'glad nil 5))))
+      (should (= 6 (length (horizon-mascot--sun 'asleep nil 3))))
+      (dolist (frame (horizon-mascot--sun 'asleep nil 3)) (should-not (horizon-ui--drawing-problem frame))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")
@@ -1441,7 +1518,7 @@ next of its remarks, and its menu has what it can do."
        (should (string-match-p "Next would be" (words)))
        ;; Then it is as it was, and goes on saying what it said last.
        (setq horizon-mascot--poked (- (float-time) 5))
-       (should (equal (horizon-mascot--sun 'waiting) (horizon-ui-prop (picture) :frames)))
+       (should (equal (horizon-mascot--sun 'waiting nil (horizon-mascot-smooth)) (horizon-ui-prop (picture) :frames)))
        (should (string-match-p "Next would be" (words)))
        ;; From the home view, by its place there.
        (let ((horizon-ui-frontend 'graphical))

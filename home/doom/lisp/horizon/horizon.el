@@ -410,6 +410,7 @@ by its key; with a prefix argument one is chosen."
                   (horizon)
                   (run-at-time (+ horizon-mascot-poke-seconds 0.1) nil #'horizon--refresh-home))
     ('mascot-how (horizon-set-pref :mascot (car arguments)) (horizon-save) (horizon))
+    ('mascot-smoother (horizon-mascot-smoother (car arguments)) (horizon))
     ('mascot-make (call-interactively #'horizon-mascot-make))
     ('mascot-customize (let ((horizon-mascot-customize-worn t)) (call-interactively #'horizon-mascot-customize)))
     ('mascot-customize-other (call-interactively #'horizon-mascot-customize))

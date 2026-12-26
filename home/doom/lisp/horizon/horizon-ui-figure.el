@@ -953,19 +953,26 @@ that nothing looks as if it stood still."
 
 (defvar horizon-ui--tick 0 "How often the timer of the drawings ran.")
 
+(defvar horizon-ui--pace 5
+  "How long the timer of the drawings rests between two runs, in fiftieths
+of a second: 5, ten runs a second, while nothing in sight moves faster,
+down to 2 while something does.")
+
 (defun horizon-ui-animate ()
   "Let what has frames move from now on, while it is in sight.
 A line with the property `horizon-ui-frames', a list of images, shows one
 after the other, each for `horizon-ui-every' seconds (0.6 without).  A line
 with the property `horizon-ui-moving', a function, shows what that returns,
-asked five times a second."
+asked five times a second.  The timer runs ten times a second, and up to
+twenty-five times while a drawing in sight wants its frames faster."
   (unless (or horizon-ui--animation noninteractive)
-    (setq horizon-ui--animation (run-with-timer 0.1 0.1 #'horizon-ui--animate))))
+    (let ((rest (* 0.02 horizon-ui--pace)))
+      (setq horizon-ui--animation (run-with-timer rest rest #'horizon-ui--animate)))))
 
 (defun horizon-ui--animate ()
   "Show the next frame of every moving drawing in sight; rest when there is none."
   (cl-incf horizon-ui--tick)
-  (let (found)
+  (let (found (fastest 5))
     (dolist (window (window-list-1 nil 'never 'visible))
       (with-current-buffer (window-buffer window)
         (when (derived-mode-p 'horizon-ui-view-mode)
@@ -979,9 +986,11 @@ asked five times a second."
               (let* ((frames (get-text-property at 'horizon-ui-frames))
                      (stop (or (next-single-property-change at 'horizon-ui-frames nil end) end))
                      (n (mod (1+ (or (get-text-property at 'horizon-ui-frame) 0)) (length frames)))
-                     ;; The timer runs ten times a second; a frame stays its time.
-                     (ticks (max 1 (round (* 10 (or (get-text-property at 'horizon-ui-every) 0.6))))))
-                (setq found t)
+                     ;; A frame stays its time, in fiftieths of a second, which
+                     ;; is so many runs of the timer at its pace of now.
+                     (stays (max 1 (round (* 50 (or (get-text-property at 'horizon-ui-every) 0.6)))))
+                     (ticks (max 1 (round (/ (float stays) horizon-ui--pace)))))
+                (setq found t fastest (min fastest stays))
                 (when (zerop (mod horizon-ui--tick ticks))
                   (with-silent-modifications
                     (put-text-property at stop 'horizon-ui-frame n)
@@ -993,14 +1002,20 @@ asked five times a second."
                         (setq at (text-property-not-all at end 'horizon-ui-moving nil)))
               (let ((stop (or (next-single-property-change at 'horizon-ui-moving nil end) end)))
                 (setq found t)
-                (when (cl-evenp horizon-ui--tick)
+                (when (zerop (mod horizon-ui--tick (max 1 (round (/ 10.0 horizon-ui--pace)))))
                   (when-let* ((words (ignore-errors (funcall (get-text-property at 'horizon-ui-moving)))))
                     (with-silent-modifications (put-text-property at stop 'display words))))
                 (setq at stop)))
-            (set-buffer-modified-p modified)))))
-    (unless found
-      (when horizon-ui--animation (cancel-timer horizon-ui--animation))
-      (setq horizon-ui--animation nil))))
+            ;; Not `set-buffer-modified-p': that has the mode line drawn
+            ;; anew at every run, which costs more than the frames do.
+            (restore-buffer-modified-p modified)))))
+    (let ((pace (max 2 fastest)))
+      (when (or (not found) (/= pace horizon-ui--pace))
+        (when horizon-ui--animation (cancel-timer horizon-ui--animation))
+        (setq horizon-ui--animation nil horizon-ui--pace (if found pace 5))
+        ;; Something moves faster, or nothing that fast any more: the timer
+        ;; goes on at the pace of the fastest in sight.
+        (when found (horizon-ui-animate))))))
 
 (defun horizon-ui--drawing-problem (frame)
   "What is wrong with FRAME, the inside of an SVG picture, or nil."

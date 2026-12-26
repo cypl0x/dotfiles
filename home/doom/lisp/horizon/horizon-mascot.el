@@ -35,13 +35,42 @@
 
 (defconst horizon-mascot-moods '(glad waiting asleep) "The moods a mascot has.")
 
+(defconst horizon-mascot-smooth-most 12
+  "The most steps from one frame of a mascot to the next.
+More than these cannot be told from fewer by eye, and cost more.")
+
+(defcustom horizon-mascot-smooth 6
+  "How many steps lead from one frame of the mascot to the next.
+With 1 it jumps from frame to frame, as it was drawn.  With more, Horizon
+reckons what lies between: a part that is turned, moved or scaled goes
+there evenly, one that comes or goes fades halfway.  The model draws no
+frame more for it.  The learner's own number, set on the mascot or in the
+settings, comes before this one."
+  :type 'integer :group 'horizon)
+
+(defun horizon-mascot-smooth ()
+  "How many steps lead from one frame of the mascot to the next, as it is set."
+  (let ((own (horizon-pref :mascot-smooth)))
+    (max 1 (min horizon-mascot-smooth-most (if (integerp own) own horizon-mascot-smooth)))))
+
 ;;;; The sun that comes along
 
-(defun horizon-mascot--sun (mood &optional doing)
+(defun horizon-mascot--sun (mood &optional doing steps)
   "The frames of the sun over the horizon in MOOD, as SVG.
 DOING is nil, `hover' (the mouse is on it: it looks up) or `poke' (it was
-clicked: it jumps, or wakes)."
-  (let* ((gold (horizon-ui-colour 'warning :foreground "#e5a50a"))
+clicked: it jumps, or wakes).  With STEPS above 1 its rays turn, and its z
+rises, in so many steps from one frame to the next."
+  (let* ((steps (max 1 (or steps 1)))
+         ;; Every share of the way from one frame to the next, and to which.
+         (shares (lambda (frames)
+                   (cl-loop for n below frames
+                            append (cl-loop for step below steps
+                                            collect (list n (mod (1+ n) frames)
+                                                          (let ((share (/ (float step) steps)))
+                                                            (* share share (- 3 (* 2 share)))))))))
+         (at (lambda (numbers from to share)
+               (+ (nth from numbers) (* share (- (nth to numbers) (nth from numbers))))))
+         (gold (horizon-ui-colour 'warning :foreground "#e5a50a"))
          (line (horizon-ui-colour 'shadow :foreground "#888888"))
          (ink (horizon-ui--back))
          (y (pcase mood ('glad 50) ('asleep 84) (_ 62)))
@@ -93,14 +122,19 @@ clicked: it jumps, or wakes)."
                               collect (funcall sun 'open 'smile turn 4)))
       (`(,_ . poke) (cl-loop for lift in '(4 11 16 18 16 11 4 0) for turn from 0.0 by 0.2
                              collect (funcall sun (if (>= lift 11) 'shut 'open) 'laugh turn lift)))
-      ('(asleep) (list (concat (funcall sun 'shut 'none 0)
-                             (format "<text x='104' y='70' fill='%s' font-size='13'>z</text>" line))
-                     (concat (funcall sun 'shut 'none 0)
-                             (format "<text x='110' y='60' fill='%s' font-size='16'>z</text>" line))))
-      ('(glad) (list (funcall sun 'open 'smile 0.0) (funcall sun 'open 'smile 0.2)
-                   (funcall sun 'open 'smile 0.4) (funcall sun 'shut 'smile 0.2)))
-      (_ (list (funcall sun 'open 'small 0.0) (funcall sun 'open 'small 0.2)
-               (funcall sun 'open 'small 0.0) (funcall sun 'shut 'small 0.2))))))
+      ('(asleep) (cl-loop for (from to share) in (funcall shares 2)
+                          collect (concat (funcall sun 'shut 'none 0)
+                                          (format "<text x='%.1f' y='%.1f' fill='%s' font-size='%.1f'>z</text>"
+                                                  (funcall at '(104 110) from to share)
+                                                  (funcall at '(70 60) from to share) line
+                                                  (funcall at '(13 16) from to share)))))
+      ;; The fourth frame is a blink: the eyes are shut for as long as it lasts.
+      ('(glad) (cl-loop for (from to share) in (funcall shares 4)
+                        collect (funcall sun (if (= from 3) 'shut 'open) 'smile
+                                         (funcall at '(0.0 0.2 0.4 0.2) from to share))))
+      (_ (cl-loop for (from to share) in (funcall shares 4)
+                  collect (funcall sun (if (= from 3) 'shut 'open) 'small
+                                   (funcall at '(0.0 0.2 0.0 0.2) from to share)))))))
 
 ;;;; What it is like now, and what it says
 
@@ -180,8 +214,12 @@ its menu has what it can do."
            (due (or due 0))
            (own (horizon-pref :mascot-own))
            (mine (plist-get (plist-get own :moods) mood))
-           (frames (or mine (horizon-mascot--sun mood)))
            (still (eq how 'still))
+           (steps (if still 1 (horizon-mascot-smooth)))
+           (frames (if mine (horizon-mascot--smooth-frames own mood steps)
+                     (horizon-mascot--sun mood nil steps)))
+           ;; One round takes as long as it did frame by frame.
+           (every (/ (* 0.7 (length (or mine (horizon-mascot--sun mood)))) (max 1 (length frames))))
            (poked (< (- (float-time) horizon-mascot--poked) horizon-mascot-poke-seconds))
            (name (or (plist-get own :name) "The sun over the horizon"))
            (remarks (horizon-mascot-remarks mood due))
@@ -201,7 +239,7 @@ its menu has what it can do."
                                 (t (horizon-mascot--sun mood 'hover)))
                   :text ,name
                   :width ,(or (plist-get own :width) 140) :height ,(or (plist-get own :height) 110)
-                  :every ,(if poked 0.1 0.7)
+                  :every ,(if poked 0.1 every)
                   :action (emit mascot-poke)
                   :info ,(pcase mood
                            ('glad "glad that you were here today")
@@ -216,6 +254,11 @@ its menu has what it can do."
                          "--"
                          ,(if still '("Move again" . (emit mascot-how t))
                             '("Stand still" . (emit mascot-how still)))
+                         ,@(unless still
+                             `(,@(when (< steps horizon-mascot-smooth-most)
+                                   `((,(format "Move more smoothly (%d steps now)" steps) . (emit mascot-smoother 2))))
+                               ,@(when (> steps 1)
+                                   `((,(format "Move in fewer steps (%d now)" steps) . (emit mascot-smoother -2))))))
                          ("Have one of my own drawn…" . (emit mascot-make))
                          ,@(when own '(("Customize it, in my words…" . (emit mascot-customize))))
                          ,@(when (cdr (horizon-mascot-kept))
@@ -230,11 +273,11 @@ its menu has what it can do."
 ;;;; One of the learner's own
 
 (defconst horizon-mascot--system
-  (concat "A learner describes a small figure that keeps them company in a learning environment inside Emacs. Draw it. It has three moods: glad (the learner did something today), waiting (something is due) and asleep (nothing for days). For each mood give two to four frames that differ a little (a blink, a wave, a bounce, a z rising), so that shown one after the other it lives. "
+  (concat "A learner describes a small figure that keeps them company in a learning environment inside Emacs. Draw it. It has three moods: glad (the learner did something today), waiting (something is due) and asleep (nothing for days). For each mood give two to four frames that differ a little (a blink, a wave, a bounce, a z rising), so that shown one after the other it lives. What lies between two frames is not yours to draw: the environment moves every part evenly from where it is in one frame to where it is in the next (turned, shifted, scaled), and lets a part that comes or goes fade; after the last frame it moves to the first again. So a frame is a pose, and two poses that differ clearly move more than four that differ hardly. "
           "Draw the figure ONCE, as named parts, and let each frame only say which parts it shows and how they are moved; so the figure is the same in every frame and mood, one character, and nothing is written twice. "
           "A part is the INSIDE of an SVG picture 140 units wide and 110 high: shapes, paths and text only; no <svg> element, no script, no image, no link, nothing from outside; under 6000 characters. Flat colours that read on a dark and on a light background; no background rectangle. Cut the parts where the figure moves or changes: what never changes as one part (or a few, if something has to lie between them), and one part for each thing that moves or comes and goes (eyes open, eyes shut, a wing, a z). "
           "A frame is a list of parts, drawn in that order, the later over the earlier. An entry is the name of a part, or the name and after a space an SVG transform for it, like \"wing rotate(-14 96 58)\" or \"body translate(0 -3)\". "
-          "JSON: {\"name\": \"what it is called\", \"parts\": {\"body\": \"…\", \"eyes\": \"…\", …}, \"moods\": {\"glad\": [[\"body\", \"eyes\", \"wing\"], [\"body\", \"eyes\", \"wing rotate(-14 96 58)\"], …], \"waiting\": [ … ], \"asleep\": [ … ]}}. "
+          "JSON: {\"name\": \"what it is called\", \"parts\": {\"body\": \"…\", \"eyes\": \"…\", …}, \"moods\": {\"glad\": [[\"body\", \"eyes\", \"wing\"], [\"body\", \"eyes\", \"wing rotate(-14 96 58)\"], …], \"waiting\": [ … ], \"asleep\": [ … ]}}. Only when the learner says how smoothly it should move (smoother, in more steps, rougher, jumping, as drawn), add \"smooth\": the steps from one frame to the next, 1 (it jumps) to 12; and when that is all they ask for, answer with {\"smooth\": N} alone. "
           horizon-author--json-only)
   "What the model is told when it draws a mascot.")
 
@@ -259,6 +302,158 @@ the name, a space and an SVG transform."
                      (t (format "<g transform=\"%s\">%s</g>" move part)))))
            entries "")
           nil)))
+
+;;;; Smooth movement: what lies between two frames is reckoned, not drawn
+
+(defun horizon-mascot--eased (share)
+  "SHARE of a way, 0 to 1, gone slowly at both ends."
+  (* share share (- 3 (* 2 share))))
+
+(defun horizon-mascot--moves (move)
+  "The SVG transform MOVE as a list of (NAME NUMBER…), nil for none.
+A turn has its centre, a shift and a scale both their numbers, said or not."
+  (let ((at 0) found)
+    (while (and move (string-match "\\([A-Za-z]+\\) *(\\([^)]*\\))" move at))
+      (let* ((name (match-string 1 move))
+             (inside (match-string 2 move))
+             (end (match-end 0))
+             (numbers (mapcar #'string-to-number (split-string inside "[ ,]+" t))))
+        (setq at end)
+        (push (cons name (pcase (cons name (length numbers))
+                           ('("rotate" . 1) (append numbers (list 0 0)))
+                           ('("translate" . 1) (append numbers (list 0)))
+                           ('("scale" . 1) (append numbers numbers))
+                           (_ numbers)))
+              found)))
+    (nreverse found)))
+
+(defun horizon-mascot--rest (move)
+  "MOVE, a (NAME NUMBER…), as the same that moves nothing."
+  (cons (car move)
+        (pcase (car move)
+          ("rotate" (cons 0 (cddr move)))
+          ("scale" (list 1 1))
+          ("matrix" (list 1 0 0 1 0 0))
+          (_ (make-list (length (cdr move)) 0)))))
+
+(defun horizon-mascot--paired (from to)
+  "The moves FROM and TO as pairs that go one into the other, or `unlike'.
+Where one has a move the other has not, the other gets it at rest: a part
+that is only turned in one frame and shifted and turned in the next is
+shifted from nothing.  Moves that do not fit that way, as a turn here and
+a shift there, come to rest while the others set in.  `unlike' only where
+a move has other numbers than its like."
+  (let ((names (lambda (moves) (mapcar #'car moves)))
+        (fill (lambda (few many)
+                ;; FEW within MANY, in order, or nil.
+                (let ((pairs (cl-loop for one in many
+                                      collect (if (equal (car one) (caar few)) (cons (pop few) one)
+                                                (cons (horizon-mascot--rest one) one)))))
+                  (and (null few) pairs)))))
+    (let ((pairs (cond ((equal (funcall names from) (funcall names to)) (cl-mapcar #'cons from to))
+                       ((and (<= (length from) (length to)) (funcall fill from to)))
+                       ((and (> (length from) (length to))
+                             (mapcar (lambda (pair) (cons (cdr pair) (car pair))) (funcall fill to from))))
+                       (t (append (mapcar (lambda (one) (cons one (horizon-mascot--rest one))) from)
+                                  (mapcar (lambda (one) (cons (horizon-mascot--rest one) one)) to))))))
+      (if (cl-every (lambda (pair) (= (length (car pair)) (length (cdr pair)))) pairs) pairs 'unlike))))
+
+(defun horizon-mascot--way (from to)
+  "What happens to every part on the way from the entries FROM to the entries TO.
+A list of (NAME KIND FROM-MOVE TO-MOVE PAIRS), in the order they are drawn:
+KIND is `both' (PAIRS as of `horizon-mascot--paired'), `goes' or `comes'."
+  (let* ((keyed (lambda (entries)
+                  ;; The same part twice in a frame: told apart by its turn.
+                  (let (counts)
+                    (mapcar (lambda (entry)
+                              (let* ((space (string-search " " entry))
+                                     (name (if space (substring entry 0 space) entry))
+                                     (count (cl-incf (alist-get name counts 0 nil #'equal))))
+                                (list (cons name count) name (and space (string-trim (substring entry space))))))
+                            entries))))
+         (way (mapcar (lambda (one) (list (car one) (nth 1 one) 'goes (nth 2 one) nil nil)) (funcall keyed from)))
+         last)
+    (dolist (one (funcall keyed to))
+      (if-let* ((there (assoc (car one) way)))
+          (let ((paired (horizon-mascot--paired (horizon-mascot--moves (nth 3 there))
+                                                (horizon-mascot--moves (nth 2 one)))))
+            (setcdr there (list (nth 1 there) 'both (nth 3 there) (nth 2 one) paired))
+            (setq last there))
+        ;; What comes lies over what was before it in its own frame.
+        (let ((new (list (car one) (nth 1 one) 'comes nil (nth 2 one) nil)))
+          (if last (setcdr (memq last way) (cons new (cdr (memq last way))))
+            (push new way))
+          (setq last new))))
+    (mapcar #'cdr way)))
+
+(defun horizon-mascot--between (way share parts)
+  "The frame SHARE (0 to 1) along WAY, of `horizon-mascot--way', made of PARTS."
+  (mapconcat
+   (pcase-lambda (`(,name ,kind ,from ,to ,pairs))
+     (let* ((part (or (cdr (assoc name parts)) ""))
+            ;; What comes or goes does so in the middle third of the way: eyes
+            ;; that shut for a blink are not half there for the whole of it.
+            (faded (max 0.0 (min 1.0 (/ (- share 0.35) 0.3))))
+            (moved (lambda (move) (if (and move (not (string-empty-p move)))
+                                      (format "<g transform=\"%s\">%s</g>" move part)
+                                    part))))
+       (pcase kind
+         ('goes (cond ((>= faded 0.99) "")
+                      ((<= faded 0.01) (funcall moved from))
+                      (t (format "<g opacity=\"%.2f\">%s</g>" (- 1 faded) (funcall moved from)))))
+         ('comes (cond ((<= faded 0.01) "")
+                       ((>= faded 0.99) (funcall moved to))
+                       (t (format "<g opacity=\"%.2f\">%s</g>" faded (funcall moved to)))))
+         ;; Moves that do not go one into the other change in the middle.
+         ((guard (eq pairs 'unlike)) (funcall moved (if (< share 0.5) from to)))
+         (_ (funcall moved
+                     (mapconcat
+                      (lambda (pair)
+                        (format "%s(%s)" (caar pair)
+                                (mapconcat (lambda (number) (format "%.2f" number))
+                                           (cl-mapcar (lambda (a b) (+ a (* share (- b a)))) (cdar pair) (cddr pair))
+                                           " ")))
+                      pairs " "))))))
+   way ""))
+
+(defvar horizon-mascot--smoothed nil
+  "The frames reckoned last: a list of (PARTS POSES STEPS FRAMES), a few.")
+
+(defun horizon-mascot--smooth-frames (mascot mood steps)
+  "The frames of MASCOT in MOOD with STEPS from each drawn one to the next.
+The drawn frames as they are when STEPS is 1, when there is one frame only
+or when the mascot was not drawn in parts.  It goes round: after the last
+frame it moves to the first again."
+  (let* ((drawn (plist-get (plist-get mascot :moods) mood))
+         (parts (plist-get mascot :parts))
+         (poses (plist-get (plist-get mascot :made-of) mood)))
+    (if (or (< steps 2) (null (cdr poses)) (null parts) (cl-some #'stringp poses))
+        drawn
+      (or (nth 3 (cl-find-if (lambda (kept) (and (eq (nth 0 kept) parts) (eq (nth 1 kept) poses) (eql (nth 2 kept) steps)))
+                             horizon-mascot--smoothed))
+          (let ((frames
+                 (cl-loop for (from . more) on poses
+                          for way = (horizon-mascot--way from (if more (car more) (car poses)))
+                          append (cl-loop for step below steps
+                                          collect (horizon-mascot--between
+                                                   way (horizon-mascot--eased (/ (float step) steps)) parts)))))
+            ;; A frame too long to be shown would be left out and the
+            ;; movement stumble: then rather as it was drawn.
+            (if (cl-some #'horizon-ui--drawing-problem frames) drawn
+              (push (list parts poses steps frames) horizon-mascot--smoothed)
+              (when (nthcdr 8 horizon-mascot--smoothed) (setcdr (nthcdr 7 horizon-mascot--smoothed) nil))
+              frames))))))
+
+(defun horizon-mascot-smoother (by)
+  "Let the mascot take BY steps more from frame to frame; fewer below 0.
+The number it is then."
+  (let ((steps (max 1 (min horizon-mascot-smooth-most (+ (horizon-mascot-smooth) by)))))
+    (horizon-set-pref :mascot-smooth steps)
+    (horizon-save)
+    (message (if (= steps 1) "Horizon: the mascot jumps from frame to frame, as it was drawn"
+               "Horizon: the mascot takes %d steps from one frame to the next")
+             steps)
+    steps))
 
 (defun horizon-mascot--from-json (json)
   "The mascot in JSON as a plist, or nil and what is wrong with it.
@@ -294,6 +489,7 @@ were drawn before, a whole drawing.  The plist has the frames whole in
 ;;;; Every mascot is kept
 
 (declare-function strata-record-file "strata-record")
+(declare-function horizon--refresh-home "horizon")
 
 (defun horizon-mascot-directory ()
   "Where every mascot that was drawn is kept."
@@ -537,9 +733,19 @@ consult is there."
 
 (defun horizon-mascot--drawn (json why wish &optional from)
   "Take the mascot the model drew as JSON, or say WHY there is none.
-WISH is what was asked for; FROM the name of the one it was changed from."
-  (pcase-let ((`(,mascot . ,wrong) (if json (horizon-mascot--from-json json) (cons nil why))))
-    (if (null mascot) (message "Horizon: no mascot was drawn: %s" wrong)
+WISH is what was asked for; FROM the name of the one it was changed from.
+When the model says how smoothly it shall move, that is set; and when it
+says nothing else, the mascot stays the one it is."
+  (pcase-let* ((smooth (and json (horizon-author--get json 'smooth)))
+               (smooth (and (numberp smooth) (max 1 (min horizon-mascot-smooth-most (round smooth)))))
+               (only (and smooth (null (horizon-author--get json 'moods))))
+               (`(,mascot . ,wrong) (cond (only nil) (json (horizon-mascot--from-json json)) (t (cons nil why)))))
+    (when smooth (horizon-set-pref :mascot-smooth smooth) (horizon-save))
+    (if (null mascot)
+        (if only (progn (message "Horizon: the mascot takes %d %s from one frame to the next now"
+                                 smooth (if (= smooth 1) "step" "steps"))
+                        (when (fboundp 'horizon--refresh-home) (horizon--refresh-home)))
+          (message "Horizon: no mascot was drawn: %s" wrong))
       (let ((mascot (horizon-mascot--keep
                      (append mascot (list :wish wish) (and from (list :from from))))))
         (horizon-mascot--wear mascot)
@@ -579,6 +785,7 @@ of one, and see each while you choose.  What comes of it is worn."
                   (moods . ,(cl-loop for (mood frames) on (or made-of (plist-get own :moods)) by #'cddr
                                      collect (cons mood (vconcat (mapcar (lambda (frame) (if (stringp frame) frame (vconcat frame)))
                                                                          frames))))))))
+             (format "\n\nIt moves in %d steps from one frame to the next now." (horizon-mascot-smooth))
              "\n\nChange it like this, and leave everything else about it as it is"
              (if (plist-get own :made-of) "" " (but give it in parts, as described)")
              ": " wish)

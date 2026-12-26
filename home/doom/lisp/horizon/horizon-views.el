@@ -1140,6 +1140,11 @@ remembered.  What is being composed right now goes on with the old one."
                   '((nil "None" "No figure")
                     (t "Moving" "A small figure that moves a little and says what there is to do")
                     (still "Still" "The figure, without movement")))
+       ,@(options "How the mascot gets from one frame to the next" :mascot-smooth (horizon-pref :mascot-smooth)
+                  '((1 "It jumps" "Frame after frame, as it was drawn")
+                    (3 "In a few steps" "Three steps from one frame to the next")
+                    (nil "Smoothly" "Its parts turn and shift evenly and what comes or goes fades; Horizon reckons that, nothing more is drawn")
+                    (12 "As smoothly as it goes" "Twelve steps from one frame to the next; more cannot be told apart")))
        (:type row :children
         ((:type button :props (:label "Have a mascot of your own drawn" :action (emit mascot-make)
                                :info "Say what it is and how it looks; it is drawn for you in three moods"))
