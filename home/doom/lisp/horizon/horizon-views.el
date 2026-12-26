@@ -164,7 +164,13 @@
   (setq horizon-views--current draw)
   (horizon--show
    `(:type stack :props (:gap 1)
-     :children (,(horizon-place-heading draw title) ,@children))
+     :children (,(horizon-place-heading draw title)
+                ;; A tip about what this view shows, where tips have a
+                ;; name for the view.
+                ,@(when-let* ((where (horizon-tips--view-name draw))
+                              (tip (horizon-tips-node where)))
+                    (list tip))
+                ,@children))
    (list :emit #'horizon-views--emit :bar #'horizon-views--bar
          :menu #'horizon-ask-menu)
    ;; Another overview starts at its top; the same one drawn again stays.
@@ -1101,8 +1107,8 @@ remembered.  What is being composed right now goes on with the old one."
                     (always "Always move" "Every icon moves all the time: the sun at home keeps coming up")
                     (never "Stand still" "No icon moves, wherever it is")))
        ,@(options "Tips" :tips (horizon-pref :tips)
-                  '((nil "At home and while waiting" "A tip on the home view and while something is made. An agent makes them from where you are and what you have not used yet; it is asked only while you are in Horizon")
-                    (waits "Only while waiting" "A tip while a course or a lesson is being made, none at home")
+                  '((nil "Everywhere" "A tip on the home view, on the overviews and while something is made. An agent makes them from where you are, what you have in front of you and what you have not used yet; it is asked only while you are in Horizon")
+                    (waits "Only while waiting" "A tip while a course or a lesson is being made, none at home or on an overview")
                     (off "None" "No tips, and nothing is asked of the model for them")))
        (:type button :props (:label "Every tip that was shown" :tone plain :action (emit tip timeline)
                              :info "When, where and why each was shown, how long it stayed and what you did with it; also what waits"))

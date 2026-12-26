@@ -59,7 +59,8 @@ Made by `horizon-tips-define'.")
 :action   what a click does, a list (KIND TARGET): (explain TEXT),
           (go VIEW), (command COMMAND), (set (OPTION . VALUE)), (lisp FORM).
 :icon     the name of an icon of the library (a string, not a form).
-:where    `home', `wait' or `any' (not a form).
+:where    `home', `wait', the name of an overview (as `horizon-tips--views'
+          has it: `progress', `usage', `settings') or `any' (not a form).
 :again    days before it is shown again (14; not a form).
 All but the last three are forms, evaluated each time; those after :when
 see what it gave as `it'."
@@ -139,8 +140,10 @@ PREDICATE is called with the lessons done, all of them, and those ready."
   (cl-every (lambda (command) (zerop (horizon-tips-used command))) commands))
 
 (defun horizon-tips-key (command)
-  "How COMMAND is reached here: its key, or M-x and its name."
-  (or (horizon-tips--key command) (format "M-x %s" command)))
+  "How COMMAND is reached here, marked for a text: its keys, or M-x and its name."
+  (if-let* ((keys (horizon-tips--key command)))
+      (format "<kbd>%s</kbd>" keys)
+    (format "`M-x %s`" command)))
 
 (defun horizon-tips-count (n one many)
   "N with ONE or MANY after it, as in \"3 lessons are\"."
@@ -194,7 +197,7 @@ IT is what its `:when' gave, WHERE where it is shown."
     (let* ((text (value :text))
            (action (pcase (value :action)
                      (`(,kind ,target) (car (horizon-tips--action kind target))))))
-      (when (and (stringp text) (not (string-blank-p text)) (<= (length text) 280)
+      (when (and (stringp text) (not (string-blank-p text)) (<= (length (horizon-ui-markup text)) 280)
                  (not (horizon-tips--like-before text)))
         (let ((seconds (value :seconds)) (details (value :details)) (why (value :why)))
           (list :id (format "t%d" (cl-incf horizon-tips--count))
@@ -245,7 +248,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define first-course
   :when (and (null (horizon-tips-courses)) (not (bound-and-true-p horizon--questions)) 9)
   :where home :icon "rocket" :again 2
-  :text "There is no course yet. o on the home view asks what you want to learn: say it in your own words, as long or short as you like."
+  :text "There is no course yet. <kbd>o</kbd> on the home view asks what you want to learn: say it in your own words, as long or short as you like."
   :details "If something is unclear, a few questions follow, so the course begins where you are."
   :why "no course is there"
   :action '(command horizon-new-course))
@@ -391,7 +394,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
   :icon "clock" :again 1
   :text (format "%s due for review. %s goes through them, the longest due first."
                 (horizon-tips-count (horizon-tips-due) "thing is" "things are")
-                (if (eq (horizon-tips--where) 'home) "r" (horizon-tips-key 'horizon-review)))
+                (if (eq (horizon-tips--where) 'home) "<kbd>r</kbd>" (horizon-tips-key 'horizon-review)))
   :details "A thing comes back shortly before you would forget it; answered then, it stays much longer."
   :seconds 25
   :why (format "%d due now" (horizon-tips-due))
@@ -415,7 +418,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define how-often-reviews-come
   :when (>= (horizon-tips-memories) 30)
   :icon "brain" :again 60
-  :text (format "A review comes when the chance to recall a thing falls to %d %%. The option horizon-fsrs-retention sets that: higher means more reviews."
+  :text (format "A review comes when the chance to recall a thing falls to %d %%. The option `horizon-fsrs-retention` sets that: higher means more reviews."
                 (round (* 100 (if (boundp 'horizon-fsrs-retention) horizon-fsrs-retention 0.9))))
   :why "enough is remembered for the number to matter"
   :action (list 'explain
@@ -424,7 +427,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define after-midnight
   :when (and (< (horizon-tips-hour) horizon-day-starts) (> (horizon-tips-days) 0))
   :icon "sun" :again 30
-  :text (format "It is after midnight, and what you do now still counts for yesterday: a day begins at %d o'clock (horizon-day-starts)."
+  :text (format "It is after midnight, and what you do now still counts for yesterday: a day begins at %d o'clock (`horizon-day-starts`)."
                 horizon-day-starts)
   :why "it is between midnight and the hour a day begins")
 
@@ -433,7 +436,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define hints
   :when (and (> (horizon-tips-log 'answer) 0) (horizon-tips-unused-p 'horizon-session-hint))
   :icon "lightbulb"
-  :text "In an exercise, H shows the next hint. One also comes by itself when nothing was answered for a while."
+  :text "In an exercise, <kbd>H</kbd> shows the next hint. One also comes by itself when nothing was answered for a while."
   :details (format "By itself after %s seconds; \"Hints that come by themselves\" in the settings changes that."
                    (mapconcat #'number-to-string
                               (if (consp (bound-and-true-p horizon-hint-delays)) horizon-hint-delays '(45 100))
@@ -443,45 +446,45 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define theory-again
   :when (and (> (horizon-tips-log 'answer) 0) (horizon-tips-unused-p 'horizon-session-theory))
   :icon "glasses"
-  :text "While an exercise waits, t opens what was explained before in a window below it. There p and n walk through the steps and q closes."
+  :text "While an exercise waits, <kbd>t</kbd> opens what was explained before in a window below it. There <kbd>p</kbd> and <kbd>n</kbd> walk through the steps and <kbd>q</kbd> closes."
   :why "the theory was never looked at again during an exercise")
 
 (horizon-tips-define step-back
   :when (and (> (horizon-tips-lessons-done) 0) (horizon-tips-unused-p 'horizon-session-back))
   :icon "compass"
-  :text "b in a lesson shows the step before exactly as you left it: answers stay answered and are not counted again. c leads forward."
+  :text "<kbd>b</kbd> in a lesson shows the step before exactly as you left it: answers stay answered and are not counted again. <kbd>c</kbd> leads forward."
   :why "the step before was never looked at again")
 
 (horizon-tips-define lesson-anew
   :when (and (>= (horizon-tips-lessons-done) 2) (horizon-tips-unused-p 'horizon-session-anew))
   :icon "dice"
-  :text "A lesson that was too easy or too hard can be composed anew: R in the lesson, or the buttons at its end: easier, harder, or as you say."
+  :text "A lesson that was too easy or too hard can be composed anew: <kbd>R</kbd> in the lesson, or the buttons at its end: easier, harder, or as you say."
   :details "The version before is told to the model, so that easier has something to be easier than."
   :why "lessons were done and none was composed anew")
 
 (horizon-tips-define lesson-in-your-words
   :when (and (>= (horizon-tips-lessons-done) 3) (horizon-tips-unused-p 'horizon-lesson-customize))
   :icon "pencil"
-  :text "One thing about a lesson can be changed in your words while the rest stays: C in the lesson, or \"Customize…\" at its end."
+  :text "One thing about a lesson can be changed in your words while the rest stays: <kbd>C</kbd> in the lesson, or \"Customize…\" at its end."
   :details "The lesson stays as it is until the changed one has come; what it was before is kept."
   :why "no lesson was ever customized")
 
 (horizon-tips-define numbers-choose
   :when (and (> (horizon-tips-log 'answer) 3) 1)
   :icon "key" :again 45
-  :text "The options of an exercise have numbers: 1 to 9 choose without the mouse, c checks, and c again goes on."
+  :text "The options of an exercise have numbers: <kbd>1</kbd> to <kbd>9</kbd> choose without the mouse, <kbd>c</kbd> checks, and <kbd>c</kbd> again goes on."
   :why "exercises are answered")
 
 (horizon-tips-define sliders-back
   :when (> (horizon-tips-lessons-done) 1)
   :icon "gear" :again 45
-  :text "A slider or a choice you changed shows a small mark after it: a click on the mark puts that one back, 0 puts all of them back."
+  :text "A slider or a choice you changed shows a small mark after it: a click on the mark puts that one back, <kbd>0</kbd> puts all of them back."
   :why "lessons with sliders may have been changed")
 
 (horizon-tips-define leave-and-return
   :when (and (horizon-tips-courses) (zerop (horizon-tips-lessons-done)))
   :icon "anchor" :again 30
-  :text "A lesson can be left at any step with q: it waits where it was left, with every answer as you gave it."
+  :text "A lesson can be left at any step with <kbd>q</kbd>: it waits where it was left, with every answer as you gave it."
   :why "no lesson was finished yet")
 
 ;;;; Asking
@@ -491,7 +494,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
              (horizon-tips-unused-p 'horizon-ask 'horizon-ask-explain 'horizon-ask-own 'horizon-ask-this)
              4)
   :icon "magnifier"
-  :text "Anything on screen can be asked about: a in a lesson, or a right click on a sentence, a bar of a chart, an answer marked wrong."
+  :text "Anything on screen can be asked about: <kbd>a</kbd> in a lesson, or a right click on a sentence, a bar of a chart, an answer marked wrong."
   :details "You say only what you want to know; the course, the step, what you answered and the thing you point at go along by themselves."
   :why "the tutor was never asked")
 
@@ -508,7 +511,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
                 0)
              (horizon-tips-unused-p 'horizon-ask-keep))
   :icon "note"
-  :text "An answer of the tutor worth keeping: K writes it into the course file, where it is there without the model. [ and ] go through the answers."
+  :text "An answer of the tutor worth keeping: <kbd>K</kbd> writes it into the course file, where it is there without the model. <kbd>[</kbd> and <kbd>]</kbd> go through the answers."
   :why "the tutor was asked and no answer was kept")
 
 (horizon-tips-define more-than-explaining
@@ -527,7 +530,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define embark-asks
   :when (and (featurep 'embark) (horizon-tips-courses) (horizon-tips-unused-p 'horizon-ask-dispatch))
   :icon "lightning" :again 45
-  :text "Embark works on the places of a lesson too: act on one, then H asks the tutor about it."
+  :text "Embark works on the places of a lesson too: act on one, then <kbd>H</kbd> asks the tutor about it."
   :why "embark is loaded here")
 
 (horizon-tips-define a-tutor-of-your-own
@@ -635,19 +638,19 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define keywords-in-a-prompt
   :when (horizon-tips-courses)
   :icon "key" :again 30
-  :text "Where Horizon asks for your words, @ completes keywords: @file:PATH hands a file over as material, @lang: sets the language, @scope:deep the size of a course."
+  :text "Where Horizon asks for your words, <kbd>@</kbd> completes keywords: `@file:PATH` hands a file over as material, `@lang:` sets the language, `@scope:deep` the size of a course."
   :why "prompts are written")
 
 (horizon-tips-define prompt-in-a-buffer
   :when (horizon-tips-courses)
   :icon "terminal" :again 45
-  :text "A long wish is easier in a buffer of its own: C-c ' while Horizon asks for words, then C-c C-c takes it and C-c C-k throws it away."
+  :text "A long wish is easier in a buffer of its own: <kbd>C-c '</kbd> while Horizon asks for words, then <kbd>C-c C-c</kbd> takes it and <kbd>C-c C-k</kbd> throws it away."
   :why "prompts are written")
 
 (horizon-tips-define earlier-prompts
   :when (>= (horizon-tips-log 'request) 4)
   :icon "clock" :again 45
-  :text "Earlier prompts come back where Horizon asks for words: C-r picks one, M-p and M-n go through them."
+  :text "Earlier prompts come back where Horizon asks for words: <kbd>C-r</kbd> picks one, <kbd>M-p</kbd> and <kbd>M-n</kbd> go through them."
   :why "several prompts were written")
 
 (horizon-tips-define something-to-read
@@ -682,7 +685,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define moving-in-a-graph
   :when (> (horizon-tips-used 'horizon-map) 0)
   :icon "compass" :again 45
-  :text "In a graph, + and - come nearer and step back, = shows the whole of it, and Shift with an arrow moves the view. A click chooses a node."
+  :text "In a graph, <kbd>+</kbd> and <kbd>-</kbd> come nearer and step back, <kbd>=</kbd> shows the whole of it, and Shift with an arrow moves the view. A click chooses a node."
   :why "the map of concepts is used")
 
 (horizon-tips-define day-by-day
@@ -738,7 +741,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define everything-here
   :when t
   :icon "key" :again 30
-  :text "? in any view of Horizon shows everything that can be done there, with its keys; m opens the menu of what the cursor is on."
+  :text "<kbd>?</kbd> in any view of Horizon shows everything that can be done there, with its keys; <kbd>m</kbd> opens the menu of what the cursor is on."
   :why "it holds everywhere")
 
 (horizon-tips-define under-the-mouse
@@ -780,7 +783,7 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
 (horizon-tips-define mascot-in-your-words
   :when (and (horizon-pref :mascot) (horizon-tips-unused-p 'horizon-mascot-customize 'horizon-mascot-make))
   :where home :icon "pencil" :again 30
-  :text "The mascot can be changed in your words: a hat, another colour, another temper. M-x horizon-mascot-customize; the one before is kept."
+  :text "The mascot can be changed in your words: a hat, another colour, another temper. `M-x horizon-mascot-customize`; the one before is kept."
   :why "a mascot is shown and was never changed"
   :action '(command horizon-mascot-customize))
 
@@ -822,6 +825,87 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
   :text "Tips can be shown on waits only, or not at all: \"Tips\" in the settings. The menu of a tip has \"Never one like this\" for a single one."
   :why "several tips were turned down lately"
   :action '(go "settings"))
+
+;;;; On the overviews
+
+;; Each of these is for one view and is about what that view shows.  They
+;; weigh 6: on their view they come before what fits anywhere, and after
+;; what presses.
+
+(horizon-tips-define on-progress
+  :when 6 :where progress :icon "gear" :again 20
+  :text "Lessons are composed ahead of you. This view shows the requests that wait or run and how far each course is composed: a lesson that is there opens at once."
+  :details "How many lessons are composed at a time is a setting."
+  :why "this view shows what is being made"
+  :action '(go "settings"))
+
+(horizon-tips-define on-usage-cache
+  :when (and (> (horizon-tips-log 'request) 3) 6) :where usage :icon "chart" :again 30
+  :text "\"From the cache\" is the part of a request the model had read before. The higher it is, the sooner the first word comes: questions asked in a row in one lesson keep it high."
+  :why "this view shows what the model took")
+
+(horizon-tips-define on-usage-effort
+  :when (and (> (horizon-tips-log 'request) 3) 6) :where usage :icon "clock" :again 30
+  :text (format "\"First word after\" is the time the model thinks before it writes. A lower effort shortens it, a higher one makes what is written more careful: %s."
+                (horizon-tips-key 'horizon-select-effort))
+  :why "this view shows how long the model takes"
+  :action '(command horizon-select-effort))
+
+(horizon-tips-define on-points
+  :when 6 :where points :icon "star" :again 30
+  :text "Points come from what you answer and finish. Whether anything is counted at all is yours to say: \"How much of a game\" in the settings."
+  :why "this view shows the points"
+  :action '(go "settings"))
+
+(horizon-tips-define on-analytics
+  :when (and (> (horizon-tips-lessons-done) 0) 6) :where analytics :icon "target" :again 30
+  :text "\"Right at the first try\" tells whether lessons fit: far below two thirds they are too hard, near all of it too easy. <kbd>R</kbd> in a lesson composes it anew, easier or harder."
+  :why "this view shows how learning goes")
+
+(horizon-tips-define on-timeline
+  :when (and (> (horizon-tips-days) 0) 6) :where timeline :icon "clock" :again 30
+  :text (format "A day here begins at %d o'clock, not at midnight (`horizon-day-starts`): what is done late at night counts for the day it belongs to."
+                horizon-day-starts)
+  :why "this view shows the days")
+
+(horizon-tips-define on-map
+  :when (and (> (horizon-tips-memories) 0) 6) :where map :icon "compass" :again 30
+  :text "Every node is a concept of your courses. <kbd>+</kbd> and <kbd>-</kbd> come nearer and step back, <kbd>=</kbd> shows all of it; a right click on a node asks the tutor about that concept."
+  :why "this view shows the map of concepts")
+
+(horizon-tips-define on-notebook
+  :when 6 :where notebook :icon "book" :again 30
+  :text "What stands here goes along with every request, so that lessons are written for you. \"Forget\" takes a line out; it stays under Forgotten and can be remembered again."
+  :why "this view shows what Horizon remembers about you")
+
+(horizon-tips-define on-settings
+  :when 6 :where settings :icon "gear" :again 45
+  :text "Every choice here holds at once and is kept. What a choice changes is said under the mouse, or with the keyboard on it: <kbd>TAB</kbd> goes from one to the next."
+  :why "this view shows the settings")
+
+(horizon-tips-define on-parts
+  :when 6 :where parts :icon "puzzle" :again 45
+  :text "Every lesson is made of these parts, chosen anew each time. A wish names them: \"more plots, fewer quizzes\" under \"How should every lesson be\" in the settings."
+  :why "this view shows the parts lessons are made of"
+  :action '(go "settings"))
+
+(horizon-tips-define on-shelves
+  :when 6 :where shelves :icon "book" :again 45
+  :text "A shelf is a git repository of courses others wrote. A course taken from one is yours: your answers and your notes stay with you, and the shelf is never written to."
+  :why "this view shows the shelves")
+
+(horizon-tips-define on-removed
+  :when 6 :where removed :icon "leaf" :again 45
+  :text "A removed course keeps what you did in it. \"Bring back\" puts it among your courses again; only \"Delete for good\" deletes its file."
+  :why "this view shows the courses that were removed")
+
+(horizon-tips-define ask-about-a-tip
+  :when (and (>= (length (horizon-tips-shown 8)) 6)
+             (not (cl-some (lambda (entry) (equal (plist-get entry :reaction) "asked about it"))
+                           (horizon-tips-shown 60))))
+  :icon "lightbulb" :again 30
+  :text "A tip that leaves a question open can be asked about: *Ask* on it has the tutor explain it, say it more simply or show it, with the tip and the view told along."
+  :why "tips were shown and none was asked about")
 
 (provide 'horizon-tips-own)
 ;;; horizon-tips-own.el ends here

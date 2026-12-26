@@ -52,6 +52,10 @@
 (declare-function horizon-icon-problems "horizon-icon")
 (declare-function horizon-icon-names "horizon-icon")
 (declare-function horizon-ask-menu "horizon-ask")
+(declare-function horizon-ask "horizon-ask")
+(declare-function horizon-ask--screen "horizon-ask")
+(defvar horizon--overview)
+(defvar horizon-ui--tree)
 (declare-function horizon-tips-own-next "horizon-tips-own")
 (declare-function horizon-settings "horizon-views")
 (declare-function evil-make-overriding-map "ext:evil-core")
@@ -120,19 +124,43 @@ With this many or more it is told to take its time for a closer look."
   (or (horizon-pref :tips) 'all))
 
 (defun horizon-tips-on-p (&optional where)
-  "Non-nil if tips are shown; with WHERE (`home' or `wait'), if they are there."
+  "Non-nil if tips are shown; with WHERE, if they are shown there.
+WHERE is `home', `wait' or the name of an overview."
   (pcase (horizon-tips-wanted)
     ('off nil)
     ('waits (or (null where) (eq where 'wait)))
     (_ t)))
 
 (defun horizon-tips--where ()
-  "Where a tip is in sight now: `home', `wait' or nil."
+  "Where a tip is in sight now, or nil.
+`home', `wait', or the name of the overview that is shown, as
+`horizon-tips--views' has it: `progress', `usage', `map'."
   (when-let* ((buffer (get-buffer (bound-and-true-p horizon-home-buffer)))
               ((get-buffer-window buffer 'visible))
               (index (buffer-local-value 'horizon-ui--index buffer))
               ((gethash horizon-tips--node-id index)))
-    (if (buffer-local-value 'horizon--waiting buffer) 'wait 'home)))
+    (cond ((buffer-local-value 'horizon--waiting buffer) 'wait)
+          ((horizon-tips--view-name (buffer-local-value 'horizon--overview buffer)))
+          (t 'home))))
+
+(defun horizon-tips--view-name (command)
+  "The name of the overview COMMAND shows, a symbol; nil if tips have none.
+The view of the tips themselves has none: no tip stands above the tips."
+  (when-let* ((command)
+              (entry (cl-find command horizon-tips--views :key #'cadr))
+              ((not (member (car entry) '("home" "tips")))))
+    (intern (car entry))))
+
+(defun horizon-tips--place-words (where &optional short)
+  "WHERE a tip is shown, in words: \"on the home view\".
+SHORT non-nil: as few words as say it, \"at home\"."
+  (pcase where
+    ('home (if short "at home" "on the home view"))
+    ('wait (if short "on a wait" "waiting for something that is being made"))
+    ((or 'nil 'any) (if short "anywhere" "where no tip is in sight"))
+    (_ (let ((entry (assoc (symbol-name where) horizon-tips--views)))
+         (if short (format "on \"%s\"" where)
+           (format "on the view \"%s\" (%s)" where (or (nth 2 entry) "an overview")))))))
 
 (defun horizon-tips--away-p ()
   "Non-nil if the learner did nothing for `horizon-tips-away' seconds."
@@ -285,7 +313,7 @@ seconds a little; turned down or passed at once against it."
   (let ((at (format "%d s" (round (or (plist-get event :since) 0)))))
     (pcase (plist-get event :what)
       ('shown (format "shown %s for %d s, %d more waiting"
-                      (pcase (plist-get event :at) ('wait "on a wait") (_ "at home"))
+                      (horizon-tips--place-words (or (plist-get event :at) 'home) t)
                       (round (or (plist-get event :seconds) 0)) (or (plist-get event :waiting) 0)))
       ('hover (format "the mouse on its %s for %.1f s (until %s)" (plist-get event :part)
                       (or (plist-get event :for) 0) at))
@@ -325,11 +353,11 @@ seconds a little; turned down or passed at once against it."
                  (mapconcat (lambda (words) (format "%d %s" (alist-get words taken 0 nil #'equal) words))
                             '("taken up" "looked at" "passed" "turned down") ", "))
          (let (lines)
-           (dolist (where '(home wait))
+           (dolist (where (delete-dups (delq nil (mapcar (lambda (one) (plist-get (cadr one) :at)) all))))
              (when-let* ((there (seq-filter (lambda (one) (eq where (plist-get (cadr one) :at))) all))
                          (taken (horizon-tips--taken there)))
                (push (format "%s: %d shown, %d taken up, %d turned down"
-                             (if (eq where 'wait) "On a wait" "At home") (length there)
+                             (horizon-ui--sentence (horizon-tips--place-words where t)) (length there)
                              (alist-get "taken up" taken 0 nil #'equal)
                              (alist-get "turned down" taken 0 nil #'equal))
                      lines)))
@@ -437,8 +465,8 @@ what came before a tip or followed it."
                  (pcase where
                    ('wait (format "The learner waits for something that is being made%s."
                                   (if waiting (format ": %s" waiting) "")))
-                   ('home "The learner is on the home view.")
-                   (_ "No tip is in sight at the moment."))
+                   ('nil "No tip is in sight at the moment.")
+                   (_ (format "The learner is %s." (horizon-tips--place-words where))))
                  (format "Due for review: %d." due)
                  (if courses
                      (concat "Courses: "
@@ -458,9 +486,34 @@ what came before a tip or followed it."
                          (horizon-tips-wanted) (horizon-model-id))))
      "\n")))
 
+(defun horizon-tips--screen-words ()
+  "The view a tip is in sight on, as the learner has it in front of them.
+Without the tip itself.  Nil where no tip is in sight."
+  (when-let* (((horizon-tips--where))
+              (buffer (get-buffer (bound-and-true-p horizon-home-buffer)))
+              (tree (buffer-local-value 'horizon-ui--tree buffer))
+              ((require 'horizon-ask nil t)))
+    (let* ((without (horizon-tips--without tree))
+           (words (with-current-buffer buffer (ignore-errors (horizon-ask--screen without)))))
+      (when (and words (not (string-blank-p words)))
+        (if (> (length words) 2400) (concat (substring words 0 2400) "\n…") words)))))
+
+(defun horizon-tips--without (node)
+  "NODE, a tree, without the part a tip stands in."
+  (if (not (consp (plist-get node :children))) node
+    (let ((copy (copy-sequence node)))
+      (plist-put copy :children
+                 (delq nil (mapcar (lambda (child)
+                                     (unless (equal (plist-get child :id) horizon-tips--node-id)
+                                       (horizon-tips--without child)))
+                                   (plist-get node :children)))))))
+
 (defun horizon-tips-tool-context ()
   "What the agent is told of where the learner is and how things stand."
   (concat (horizon-tips--context-words)
+          (if-let* ((screen (horizon-tips--screen-words)))
+              (format "\n\n# The view, as the learner has it in front of them\n%s\n" screen)
+            "")
           (let ((never (seq-filter (lambda (entry) (and (nth 1 entry) (zerop (nth 3 entry)))) (horizon-tips--commands))))
             (if never
                 (format "\nCommands with a key this learner never used since tips exist: %d (see horizon_commands)." (length never))
@@ -558,15 +611,21 @@ takes them."
   (let* ((text (and (stringp text) (string-trim text)))
          (icon (horizon-tips--icon icon))
          (where (and where (not (equal where "")) (intern (downcase (format "%s" where)))))
+         (places (append '(home wait any)
+                         (delq nil (mapcar (lambda (view) (horizon-tips--view-name (cadr view)))
+                                           horizon-tips--views))))
          (action (horizon-tips--action action target))
          (like (and text (horizon-tips--like-before text but))))
     (cond ((or (null text) (string-empty-p text)) (cons nil "A tip needs its text."))
-          ((> (length text) 280) (cons nil "The text is longer than 280 characters: one idea, two sentences at most."))
+          ;; What is read counts, not the marks around keys and code.
+          ((> (length (horizon-ui-markup text)) 280)
+           (cons nil "The text is longer than 280 characters: one idea, two sentences at most."))
           (like (cons nil (format "Much like one %s: \"%s\". Say something else."
                                   (if (plist-get like :id) "that waits or is shown" "shown before")
                                   (plist-get like :text))))
           ((cdr icon) icon)
-          ((and where (not (memq where '(home wait any)))) (cons nil "`where' is home, wait or any."))
+          ((and where (not (memq where places)))
+           (cons nil (format "`where' is one of: %s." (mapconcat #'symbol-name places ", "))))
           ((cdr action) action)
           (t (list (list :id (format "t%d" (cl-incf horizon-tips--count))
                          :text text
@@ -574,7 +633,7 @@ takes them."
                          :why (and (stringp why) (string-trim why))
                          :details (and (stringp details) (not (string-blank-p details)) (string-trim details))
                          :icon (car icon)
-                         :where (if (memq where '(home wait)) where 'any)
+                         :where (or where 'any)
                          :action (car action)
                          :command (horizon-tips--action-command (car action))
                          :made (float-time)))))))
@@ -881,6 +940,7 @@ DOES is what the click does, said under the mouse before it happens."
     `(,@(unless (eq (plist-get action :kind) 'explain)
           '(("More about it" . (emit tip menu more))))
       ("Why this tip, why now" . (emit tip menu why))
+      ("Ask about it…" . (emit tip menu ask))
       "--"
       ("Useful: more like it" . (emit tip menu useful))
       ("Not for me: fewer like it" . (emit tip menu not))
@@ -894,7 +954,8 @@ DOES is what the click does, said under the mouse before it happens."
       ("No tips any more" . (emit tip menu off)))))
 
 (defun horizon-tips-node (where)
-  "The part a tip stands in on a view that is WHERE (`home' or `wait'), or nil.
+  "The part a tip stands in on a view that is WHERE, or nil.
+WHERE is `home', `wait' or the name of an overview.
 It is there also while no tip is, so that one can come without the view
 being drawn anew."
   (when (horizon-tips-on-p where)
@@ -925,6 +986,9 @@ being drawn anew."
                    `((:type button :id "horizon-tip-act"
                       :props (:label ,label :action (emit tip act) :does ,does :menu ,menu
                               :info ,(concat (horizon-ui--sentence does) ".")))))
+               (:type button :id "horizon-tip-ask"
+                :props (:label "Ask" :tone plain :action (emit tip ask) :menu ,menu
+                        :info "Asks the tutor about this tip: explain it, say it more simply, go deeper, show it, or your own question. It is told what the tip says and where you are"))
                (:type button :id "horizon-tip-useful"
                 :props (:label "Useful" :tone plain :action (emit tip useful) :menu ,menu
                         :info "Says so to the one who makes the tips: more like it"))
@@ -943,7 +1007,7 @@ being drawn anew."
     (with-current-buffer buffer
       (ignore-errors
         (horizon-ui-put-node horizon-tips--node-id
-                             (or (horizon-tips-node (if horizon--waiting 'wait 'home))
+                             (or (horizon-tips-node (or (horizon-tips--where) 'home))
                                  ;; Switched off meanwhile: the place stays, empty.
                                  `(:type stack :id ,horizon-tips--node-id :children nil)))))))
 
@@ -985,7 +1049,7 @@ WHY says in a few words why it goes, where no reaction does."
               ;; else the agent's come first, and Horizon's own when none waits.
               (horizon-tips-own-next where t)
               (cl-find-if (lambda (tip) (memq (plist-get tip :where) (list 'any where))) horizon-tips--queue)
-              (and (null horizon-tips--queue) (horizon-tips-own-next where)))))
+              (horizon-tips-own-next where))))
     (when tip
       (setq horizon-tips--queue (delq tip horizon-tips--queue))
       (setq horizon-tips--current
@@ -1025,9 +1089,10 @@ changed the queue.  Does nothing where no tip is in sight."
 
 (defun horizon-tips-emit (what &optional by)
   "Do WHAT the learner asked of the tip that is shown.
-`act' (what a click on it does), `useful', `not', `never', `next', `stay',
-`more', `why', `timeline', `settings', `off', `strata'.  `menu' before one
-of them says that it came from the tip's menu; BY says so otherwise."
+`act' (what a click on it does), `ask', `useful', `not', `never', `next',
+`stay', `more', `why', `timeline', `settings', `off', `strata'.  `menu'
+before one of them says that it came from the tip's menu; BY says so
+otherwise."
   (if (eq what 'menu) (horizon-tips-emit by 'menu)
     (let ((tip horizon-tips--current))
       (unless (memq what '(act strata))
@@ -1039,6 +1104,7 @@ of them says that it came from the tip's menu; BY says so otherwise."
         ('timeline (horizon-tips-timeline))
         ('settings (require 'horizon-views) (horizon-settings))
         ('more (when tip (horizon-tips--stay) (horizon-tips--more tip)))
+        ('ask (when tip (horizon-tips-ask tip)))
         ('why (when tip
                 (message "Horizon: %s" (or (plist-get tip :why) "nothing was said about why"))))
         ('stay (when tip
@@ -1059,16 +1125,40 @@ of them says that it came from the tip's menu; BY says so otherwise."
              ('not (message "Horizon: noted, fewer like it"))
              ('never (message "Horizon: noted, none like it any more"))))))))
 
+(defun horizon-tips-ask (tip)
+  "Ask the tutor about TIP: what can be asked is offered, the tip is told.
+The tip stays meanwhile, and what is asked goes on in the conversation
+of the view it stands on."
+  (require 'horizon-ask)
+  (plist-put tip :reaction "asked about it")
+  (horizon-tips--stay)
+  (let ((action (plist-get tip :action)))
+    (horizon-ask
+     (list :node "horizon-tip-text" :title "This tip"
+           :info (substring-no-properties (horizon-ui-markup (plist-get tip :text)))
+           :text (string-join
+                  (delq nil
+                        (list (format "A tip Horizon shows the learner %s: %s"
+                                      (horizon-tips--place-words (plist-get tip :at)) (plist-get tip :text))
+                              (when-let* ((details (plist-get tip :details))) (format "More about it: %s" details))
+                              (when-let* ((why (plist-get tip :why))) (format "Why it is shown now: %s" why))
+                              (when action
+                                (format "A click on it %s." (nth 1 (horizon-tips--action-words action))))
+                              (when (eq (plist-get action :kind) 'explain)
+                                (format "The longer explanation it offers: %s" (plist-get action :target)))
+                              "The question is about what this tip says: Horizon, or Emacs as Horizon uses it."))
+                  "\n")))))
+
 ;;;; The agent
 
 (defconst horizon-tips--system
   (concat
-   "You make the tips of Horizon, a learning environment inside Emacs, for the one learner who uses it. A tip stands on the home view and on the view of a wait (while a course or a lesson is being made); it is one thing about Horizon, or about Emacs as Horizon uses it, that helps THIS learner NOW.
+   "You make the tips of Horizon, a learning environment inside Emacs, for the one learner who uses it. A tip stands on the home view, on the view of a wait (while a course or a lesson is being made) and on the overviews (what is being made, what the model took, the map of concepts, the settings and so on); it is one thing about Horizon, or about Emacs as Horizon uses it, that helps THIS learner NOW.
 
 You do not answer in text: nobody reads it. You work with your tools on a queue of tips. The tip at its head is shown for the seconds you gave it, then the next. While one is shown, you have that time to look around and to think about the following ones.
 
 Look before you write:
-- horizon_context: where the learner is, their courses and how far they are, what is due, their settings.
+- horizon_context: where the learner is, their courses and how far they are, what is due, their settings, and the view they have in front of them, as text. On an overview the best tip is about what that view shows right now: a number in it, a row, a button nobody would find.
 - horizon_commands: every command of Horizon with its key, what it does, and how often this learner used it. A tip names only keys and commands this list has, exactly as it has them. Never make up a key.
 - horizon_emacs: what this Emacs is made of.
 - tips_shown: the tips shown before, with where, why, how long each stayed and what the learner did with it (useful, not for me, tried it, asked for the next, or nothing).
@@ -1079,18 +1169,18 @@ What a good tip is:
 - Grounded: it follows from something you saw with a tool. A course half done, a review that is due, a command with a key that was never used, a setting left as it came.
 - One idea, two sentences at most, under 280 characters. Say what to do and what one gets from it. Name the key as horizon_commands has it.
 - New: not what was shown before or waits already (such a tip is refused), and not the same idea in other words.
-- Fitting the place: on a wait, something to read or to try in a minute; at home, what to do next. Give `where` when it fits only one of them.
+- Fitting the place: on a wait, something to read or to try in a minute; at home, what to do next; on an overview, what can be read from it or done in it. Give `where` when it fits only one place: such a tip is shown there only, and waits while the learner is elsewhere.
 - Plain. No praise, no exclamation marks, no \"Did you know\".
 
 For each tip you give:
-- text: the tip.
+- text: the tip. Mark what stands out, sparingly: keys as <kbd>SPC L H</kbd> (they are drawn as keys), a command as `M-x its-name`, the name of an option or a piece of code in `backticks`, a formula in LaTeX between dollars ($2^{10}$, it is set as mathematics), and at most one *word* in bold that carries the tip. Nothing else: no headings, no lists, no links.
 - seconds: how long it stays, 6 to 120. Long enough to read it twice and, if it invites one to try, to decide: about 8 plus a third of a second per character; more for what makes one think.
 - why: why this one, now, for this learner. It is kept with the tip and shown in its timeline.
-- details: one or two sentences more, shown when the mouse is on the tip: the how, a caveat, where it leads.
+- details: one or two sentences more, shown when the mouse is on the tip: the how, a caveat, where it leads. It may be marked like the text.
 - icon: a small picture for it. The name of an icon of the library, or one you draw, as JSON {\"frames\": [ … ], \"move\": …, \"hue\": …, \"text\": …}. Draw one where no icon of the library says it.
-- where: home, wait or any.
+- where: home, wait, the name of an overview (settings, usage, timeline, map, analytics, points, notebook, progress, parts, manual, shelves, removed, itself), or any.
 - action and target: what a click on the tip does, if it should do something. The learner gets a button for it too, and what it does is said under the mouse before it happens. action is one of:
-  - explain: target is a longer explanation, up to 1500 characters, shown in a window below: the how, an example, what to watch out for. For what does not fit into two sentences.
+  - explain: target is a longer explanation, up to 1500 characters, shown in a window below: the how, an example, what to watch out for. For what does not fit into two sentences. It may be marked like the text, and may have paragraphs and lists (lines that begin with a hyphen).
   - go: target is a view of Horizon: home, settings, usage, timeline, map, analytics, points, notebook, progress, parts, manual, shelves, removed, tips, itself.
   - command: target is a command, as horizon_commands lists it, or one of Emacs that you checked with describe. One that is not Horizon's asks the learner first.
   - set: target is a user option and its new value as Lisp, as in: horizon-tips-gap 60. Check the option with describe first. It holds for the session and asks the learner first.
@@ -1099,7 +1189,9 @@ For each tip you give:
 
 The queue is yours: tip_add (at its end, or at a place), tip_drop, tip_replace, tips_order, tips_queue. Keep three to six tips waiting. When you are told that the learner went elsewhere, look at what waits: drop or replace what no longer fits, and put first what fits now. When enough wait, use the turn for a closer look instead: read tips_shown and horizon_commands thoroughly, find what this learner has not found yet, and improve what waits.
 
-Horizon shows tips of its own as well, small programs that look at how things stand (tips_shown marks them \"Horizon's own\"): one when none of yours waits, and before yours when something presses, such as reviews that are due. Do not say what they said; say what a program cannot know.
+The learner can also ask the tutor about a tip (a button on it); tips_impressions says when they did, which is a sign that the tip was worth a thought but not clear enough.
+
+Horizon shows tips of its own as well, small programs that look at how things stand (tips_shown marks them \"Horizon's own\"): one when none of yours fits the place, and before yours when something presses, such as reviews that are due. Do not say what they said; say what a program cannot know.
 
 End each turn with one short line; it is not shown.
 
@@ -1133,13 +1225,13 @@ the first turn of a conversation."
           (why '(:name "why" :type string :description "Why this tip, now, for this learner"))
           (more '((:name "details" :type string :description "One or two sentences more, for the hover" :optional t)
                   (:name "icon" :type string :description "The name of an icon of the library, or one drawn, as JSON" :optional t)
-                  (:name "where" :type string :description "home, wait or any" :optional t)
+                  (:name "where" :type string :description "home, wait, the name of an overview, or any" :optional t)
                   (:name "action" :type string :description "What a click on it does: explain, go, command, set or lisp" :optional t)
                   (:name "target" :type string :description "What the action takes: the explanation, the view, the command, the option and its value, or the form" :optional t))))
       (append
        (list
         (gptel-make-tool :name "horizon_context" :category "horizon" :function #'horizon-tips-tool-context
-                         :description "Where the learner is, their courses, what is due, their settings" :args nil)
+                         :description "Where the learner is, their courses, what is due, their settings, and the view in front of them as text" :args nil)
         (gptel-make-tool :name "horizon_commands" :category "horizon" :function #'horizon-tips-tool-commands
                          :description "Horizon's commands: key, what each does, how often this learner used it"
                          :args '((:name "filter" :type string :description "Words to find in name or description" :optional t)))
@@ -1245,16 +1337,21 @@ function to call with non-nil when the turn ended well.")
 
 (defun horizon-tips--think (where)
   "Have the agent take a turn if there is reason for one, the learner being WHERE."
-  (let* ((waiting (length horizon-tips--queue))
-         (moved (and horizon-tips--told (not (eq where horizon-tips--told)) (> waiting 0)))
+  (let* ((all (length horizon-tips--queue))
+         ;; What counts is what can be shown here.
+         (waiting (cl-count-if (lambda (tip) (memq (plist-get tip :where) (list 'any where)))
+                               horizon-tips--queue))
+         (moved (and horizon-tips--told (not (eq where horizon-tips--told)) (> all 0)))
          (reason (cond (moved
-                        (format "The learner went elsewhere while tips wait: they were %s, now they are %s. Look at what waits: drop, replace or reorder what no longer fits, and add what fits now."
-                                (if (eq horizon-tips--told 'wait) "waiting for something being made" "on the home view")
-                                (if (eq where 'wait) "waiting for something being made" "on the home view")))
+                        (format "The learner went elsewhere while tips wait: they were %s, now they are %s. Read horizon_context to see what they have in front of them. Look at what waits: drop, replace or reorder what no longer fits, and add what fits this place now."
+                                (horizon-tips--place-words horizon-tips--told)
+                                (horizon-tips--place-words where)))
                        ((< waiting horizon-tips-enough)
                         (format "%s Look around, then queue the next tips."
-                                (if (zerop waiting) "No tip waits." (format "Only %d tip%s wait%s." waiting
-                                                                              (if (= waiting 1) "" "s") (if (= waiting 1) "s" "")))))
+                                (if (zerop waiting) "No tip waits that fits where the learner is."
+                                  (format "Only %d tip%s wait%s that fit%s where the learner is." waiting
+                                          (if (= waiting 1) "" "s") (if (= waiting 1) "s" "")
+                                          (if (= waiting 1) "s" "")))))
                        ((and horizon-tips--reactions
                              (cl-some (lambda (line) (string-match-p "not for me\\'" line)) horizon-tips--reactions))
                         "The learner said of a tip that it is not for them. Enough tips wait, so take your time: see whether what waits is like it, and change that.")
@@ -1324,7 +1421,9 @@ state it was in."
               `(:type card
                 :props (:title ,(concat (format-time-string "%F %H:%M" (plist-get entry :time))
                                         (if score (format "  ·  %s" (cdr score)) "")
-                                        (pcase (plist-get entry :where) ('wait "  ·  on a wait") ('home "  ·  at home") (_ ""))
+                                        (if-let* ((where (plist-get entry :where)))
+                                            (format "  ·  %s" (horizon-tips--place-words where t))
+                                          "")
                                         (format "  ·  %d s of %d" (round (or (plist-get entry :stayed) 0))
                                                 (round (or (plist-get entry :seconds) 0)))
                                         (if (plist-get entry :reaction) (format "  ·  %s" (plist-get entry :reaction)) ""))

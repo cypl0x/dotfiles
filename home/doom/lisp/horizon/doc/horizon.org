@@ -62,6 +62,12 @@ Horizon uses each of these words for one thing only.
 A lesson is worked through step by step.  A bar at the top says how far
 it is.
 
+In every text, keys are drawn as keys, and commands, options and code
+stand out.  A formula is set as mathematics: as a picture where =latex=
+and =dvisvgm= are installed and the frame can show pictures (each
+formula is set once, in the background, and kept), and with Unicode's
+signs everywhere else (=horizon-ui-math-pictures=).
+
 | Key        | What it does                                              |
 |------------+-----------------------------------------------------------|
 | =c=        | check the answer that waits; then: go on to the next step |
@@ -267,22 +273,29 @@ a few sentences; all of it is optional.
 
 * Tips
 
-A tip stands on the home view and on a wait: one thing about Horizon
-that helps you now.  It is not taken from a fixed list.
+A tip stands on the home view, on a wait and on the overviews (what
+is being made, what the model took, the map, the settings and the
+others): one thing about Horizon that helps you now, where you are.  It
+is not taken from a fixed list.  On an overview it is about what that
+view shows: the agent is told the view as you have it in front of you.
 
 - An agent makes tips, in one conversation that goes on, so it knows
   what it said.  It looks before it speaks: it has tools that say where
   you are, what Horizon has and which of it you used, what this Emacs is
   made of, and how earlier tips were taken.  It sees none of your
-  buffers.  What it makes waits in a queue that is its to change: while
+  buffers, only Horizon's own views.  What it makes waits in a queue that is its to change: while
   one tip is shown, for as long as the agent said, it thinks about the
   next ones, and when you go elsewhere it drops and reorders what no
   longer fits.
 - More than fifty tips come with Horizon.  Each is a small program that
   looks at how things stand: what is due, how far a course is, which
   command was never used.  They need no model.  One of them is shown
-  when none of the agent's waits, and before those when it is pressing
-  (something is due, questions for a course are open).
+  when none of the agent's fits where you are, and before those when
+  it is pressing (something is due, questions for a course are open).
+  Some are for one view only and say what can be read from it.
+
+In a tip keys are drawn as keys, commands, options and code stand out,
+and a formula is set as mathematics.
 
 A tip has an icon, more to say under the mouse, and often something it
 does: a click on its words, or on the first button, shows more to read
@@ -295,10 +308,12 @@ command, or never).
 | On a tip          | What it does                                        |
 |-------------------+-----------------------------------------------------|
 | click on the words | what the tip offers, as said under the mouse       |
+| "Ask"             | ask the tutor about it: explain, simpler, deeper, a |
+|                   | picture, or your own question; the tip is told along |
 | "Useful"          | more like it                                        |
 | "Not for me"      | fewer like it; the next one comes                   |
 | "Next"            | the next one now                                    |
-| right click       | its menu: more about it, why now, never one like    |
+| right click       | its menu: more about it, why now, ask, never one like |
 |                   | this, let it stay longer, the timeline, the settings |
 
 A tip the mouse is on does not go away when its time is over.

@@ -590,14 +590,17 @@ and a time to stay: with a course there, and with nothing there at all."
                        ;; Its condition must be answerable in any state …
                        (it (funcall (plist-get tip :when))))
             (ert-info ((format "%s, %s" name state))
-              (should (memq (plist-get tip :where) '(home wait any)))
+              (should (or (memq (plist-get tip :where) '(home wait any))
+                          (rassq (plist-get tip :where)
+                                 (mapcar (lambda (view) (cons nil (horizon-tips--view-name (cadr view))))
+                                         horizon-tips--views))))
               (should (member (plist-get tip :icon) (horizon-icon-names)))
               (should (and (integerp (plist-get tip :again)) (> (plist-get tip :again) 0)))
               ;; … and where it holds, what it says is sound.
               (when it
                 (let ((made (horizon-tips-own--make name tip it 'home)))
                   (should made)
-                  (should (<= 30 (length (plist-get made :text)) 280))
+                  (should (<= 30 (length (horizon-ui-markup (plist-get made :text))) 280))
                   (should-not (string-match-p "\\bnil\\b\\|%[sd]" (plist-get made :text)))
                   (should (<= 6 (plist-get made :seconds) 120))
                   (should (stringp (plist-get made :why)))
@@ -627,7 +630,7 @@ agent's; one that was shown waits its days, and never means never."
           (setq due 3)
           (let ((tip (horizon-tips-own-next 'home t)))
             (should (eq 'review-due (plist-get tip :own-name)))
-            (should (string-search "3 things are due for review. r goes through them" (plist-get tip :text)))
+            (should (string-search "3 things are due for review. <kbd>r</kbd> goes through them" (plist-get tip :text)))
             (should (equal "3 due now" (plist-get tip :why)))
             (should (= 25 (plist-get tip :seconds)))
             (should (equal '(:kind command :target horizon-review) (plist-get tip :action)))
@@ -753,6 +756,120 @@ also those whose moment is not now: none breaks on what it looks at."
             (should (string-search "Level 3, with 250 points" (text 'how-points-came-about)))
             (should (string-search "4 days in a row" (text 'days-in-a-row)))
             (should (string-search "a day begins at 4 o'clock" (text 'after-midnight)))))))))
+
+(ert-deftest horizon/a-tip-stands-on-the-overviews-and-is-about-them ()
+  "An overview has a tip too.  The tips know which view is shown, the agent
+is told what the learner has in front of them, and a tip made for one view
+is shown there only, before those that fit anywhere."
+  (require 'horizon-usage) (require 'horizon-ask) (require 'horizon-points)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (let ((horizon-home-function #'horizon)
+            (text (lambda () (with-current-buffer horizon-home-buffer
+                               (replace-regexp-in-string (string #xa0) " " (buffer-string))))))
+        (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) nil)))
+          ;; Every place has a name the agent can give.
+          (should (string-match-p "Queued as t1"
+                                  (horizon-tips-tool-add "The settings say under the mouse what each choice changes."
+                                                         20 "x" nil nil "settings")))
+          (should (string-match-p "`where' is one of: home, wait, any, settings"
+                                  (horizon-tips-tool-add "A place that is not there is refused." 20 "x" nil nil "nowhere")))
+          (should (string-match-p "Queued as t2" (horizon-tips-tool-add "Anything fits anywhere at all times." 20 "x")))
+          (should-not (horizon-tips--view-name 'horizon-tips-timeline))
+          (should (eq 'progress (horizon-tips--view-name 'horizon-progress)))
+          ;; At home the one for the settings is not shown: the other is.
+          (horizon)
+          (should (eq 'home (horizon-tips--where)))
+          (horizon-tips-look)
+          (should (equal "t2" (plist-get horizon-tips--current :id)))
+          (should (string-search "Anything fits anywhere" (funcall text)))
+          ;; On the settings there is a tip as well, and it is the one made for them.
+          (horizon-tips--leave)
+          (horizon-tips-tool-add "Another one that fits anywhere, whatever is shown." 20 "x")
+          (horizon-settings)
+          (should (eq 'settings (horizon-tips--where)))
+          (horizon-tips-look)
+          (should (equal "t1" (plist-get horizon-tips--current :id)))
+          (should (eq 'settings (plist-get horizon-tips--current :at)))
+          (should (string-search "The settings say under the mouse" (funcall text)))
+          ;; The agent is told the view, without the tip that stands on it.
+          (let ((context (horizon-tips-tool-context)))
+            (should (string-search "The learner is on the view \"settings\" (the settings)." context))
+            (should (string-search "# The view, as the learner has it in front of them" context))
+            (should (string-search "Tips" context))
+            (should-not (string-search "The settings say under the mouse" context)))
+          ;; What was shown says where.
+          (horizon-tips--leave "useful")
+          (should (eq 'settings (plist-get (car (horizon-tips-shown 1)) :where)))
+          (should (string-search "on \"settings\"" (horizon-tips-tool-impressions 5)))
+          ;; Going elsewhere while tips wait is told with both places by name.
+          (let (reasons)
+            (setq horizon-tips-agent-function (lambda (reason _where done) (push reason reasons) (funcall done t))
+                  horizon-tips--told 'settings)
+            (cl-letf (((symbol-function 'horizon-tips--may-think-p) (lambda () t)))
+              (horizon-tips--think 'home))
+            (should (string-search "they were on the view \"settings\" (the settings), now they are on the home view"
+                                   (car reasons))))
+          ;; The view of the tips themselves has none above it.
+          (horizon-tips-timeline)
+          (should-not (horizon-tips--where))))))
+  ;; Horizon's own tips for a view fit that view only, and come first there.
+  (horizon-views-test--with
+    (let ((horizon-tips-own--facts (make-hash-table :test #'eq)))
+      (should (eq 'on-settings (nth 1 (car (horizon-tips-own-candidates 'settings)))))
+      (should-not (assq 'on-settings (mapcar #'cdr (horizon-tips-own-candidates 'home))))
+      (should (>= (cl-count-if (lambda (entry) (not (memq (plist-get (cdr entry) :where) '(home wait any))))
+                               horizon-tips-own)
+                  10)))))
+
+(ert-deftest horizon/a-tip-can-be-asked-about-and-marks-what-stands-out ()
+  "A tip has a button and a menu entry to ask the tutor about it, told what
+it says, why and where.  Keys, code and formulas in it are drawn as such,
+and the marks do not count for its length."
+  (require 'horizon-usage) (require 'horizon-ask)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (let ((horizon-home-function #'horizon) (horizon-ui-math-pictures nil) asked)
+        (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) nil))
+                  ((symbol-function 'horizon-ask) (lambda (&optional place) (setq asked place))))
+          ;; 280 characters are what is read: the marks come on top.
+          (let ((long (concat "Press <kbd>SPC L H</kbd> for `horizon-tips-timeline`, as $2^{10}$ says. "
+                              (make-string 215 ?a))))
+            (should (> (length long) 280))
+            (should (string-match-p "Queued as t1" (horizon-tips-tool-add long 20 "x")))
+            (horizon-tips-tool-drop "t1"))
+          (should (string-match-p "longer than 280"
+                                  (horizon-tips-tool-add (make-string 281 ?a) 20 "x")))
+          (horizon-tips-tool-add "Press <kbd>SPC L H</kbd>, or `M-x horizon-tips-timeline`; $2^{10}$ fits *well*."
+                                 30 "they never opened it" "It lists every tip.")
+          (horizon)
+          (horizon-tips-look)
+          (with-current-buffer horizon-home-buffer
+            (goto-char (point-min))
+            ;; Drawn: keys as keys, the command by name, the formula with signs.
+            (should (search-forward "SPC" nil t))
+            (should (eq 'horizon-ui-key (car (ensure-list (get-text-property (1- (point)) 'face)))))
+            (should (search-forward "horizon-tips-timeline" nil t))
+            (should (memq 'horizon-ui-command (ensure-list (get-text-property (1- (point)) 'face))))
+            (should (search-forward "2¹⁰" nil t))
+            (should-not (save-excursion (goto-char (point-min)) (search-forward "<kbd>" nil t)))
+            ;; The button, and the entry of the menu.
+            (goto-char (point-min))
+            (should (search-forward "Ask" nil t))
+            (let ((place (get-text-property (1- (point)) 'horizon-ui-place)))
+              (should (equal (plist-get place :act) '(emit tip ask)))
+              (should (rassoc '(emit tip menu ask) (plist-get place :menu))))
+            (funcall (plist-get horizon-ui-host :emit) 'tip 'ask))
+          ;; The tutor is told the tip, its why and where it stands; it stays.
+          (should (equal (plist-get asked :node) "horizon-tip-text"))
+          (should (string-search "SPC L H" (plist-get asked :text)))
+          (should (string-search "Why it is shown now: they never opened it" (plist-get asked :text)))
+          (should (string-search "on the home view" (plist-get asked :text)))
+          (should (string-search "More about it: It lists every tip." (plist-get asked :text)))
+          (should horizon-tips--current)
+          (should (equal "asked about it" (plist-get horizon-tips--current :reaction)))
+          (should (cl-find-if (lambda (event) (and (eq (plist-get event :what) 'said) (eq (plist-get event :value) 'ask)))
+                              (cdr (car (horizon-tips-impressions 1))))))))))
 
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
