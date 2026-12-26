@@ -190,15 +190,16 @@ PREDICATE is called with the lessons done, all of them, and those ready."
           (unless (assq name last) (push (cons name (plist-get entry :time)) last))))
       last)))
 
-(defun horizon-tips-own--make (name tip it where)
+(defun horizon-tips-own--make (name tip it where &optional again)
   "The tip NAME as it is shown, of its definition TIP; nil if it has no words.
-IT is what its `:when' gave, WHERE where it is shown."
+IT is what its `:when' gave, WHERE where it is shown.  One whose words
+were shown not long ago is none, unless AGAIN."
   (cl-flet ((value (key) (condition-case nil (funcall (plist-get tip key) it) (error nil))))
     (let* ((text (value :text))
            (action (pcase (value :action)
                      (`(,kind ,target) (car (horizon-tips--action kind target))))))
       (when (and (stringp text) (not (string-blank-p text)) (<= (length (horizon-ui-markup text)) 280)
-                 (not (horizon-tips--like-before text)))
+                 (or again (not (horizon-tips--like-before text))))
         (let ((seconds (value :seconds)) (details (value :details)) (why (value :why)))
           (list :id (format "t%d" (cl-incf horizon-tips--count))
                 :text text
@@ -215,9 +216,11 @@ IT is what its `:when' gave, WHERE where it is shown."
                 :command (horizon-tips--action-command action)
                 :made (float-time) :own t :own-name name))))))
 
-(defun horizon-tips-own-candidates (where)
+(defun horizon-tips-own-candidates (where &optional again)
   "The tips that fit now, the learner being WHERE: (WEIGHT NAME TIP IT) each.
-The one that matters most first; among equals the one not shown longest."
+The one that matters most first; among equals the one not shown longest.
+With AGAIN also those shown not long ago, and the one not shown longest
+first whatever it weighs."
   (let* ((never (horizon-pref :tips-never))
          (last (horizon-tips-own--last))
          (now (float-time)) fitting)
@@ -226,22 +229,24 @@ The one that matters most first; among equals the one not shown longest."
                    (shown (alist-get name last)))
         (when (and (not (memq name never))
                    (memq (plist-get tip :where) (list 'any where))
-                   (or (null shown) (> (- now shown) (* 86400 (plist-get tip :again)))))
+                   (or again (null shown) (> (- now shown) (* 86400 (plist-get tip :again)))))
           (when-let* ((it (condition-case nil (funcall (plist-get tip :when)) (error nil))))
             (push (list (if (numberp it) it 1) name tip it (or shown 0)) fitting)))))
     (sort (nreverse fitting)
-          (lambda (a b) (or (> (car a) (car b))
-                            (and (= (car a) (car b)) (< (nth 4 a) (nth 4 b))))))))
+          (lambda (a b) (if again (< (nth 4 a) (nth 4 b))
+                          (or (> (car a) (car b))
+                              (and (= (car a) (car b)) (< (nth 4 a) (nth 4 b)))))))))
 
-(defun horizon-tips-own-next (where &optional pressing)
+(defun horizon-tips-own-next (where &optional pressing again)
   "The tip of these that fits best now, the learner being WHERE; nil if none.
-With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
+With PRESSING, only one that matters `horizon-tips-own-pressing' or more.
+With AGAIN, also one that was shown not long ago."
   (let ((horizon-tips-own--facts (make-hash-table :test #'eq)))
     (cl-some (lambda (candidate)
                (pcase-let ((`(,weight ,name ,tip ,it) candidate))
                  (and (or (not pressing) (>= weight horizon-tips-own-pressing))
-                      (horizon-tips-own--make name tip it where))))
-             (horizon-tips-own-candidates where))))
+                      (horizon-tips-own--make name tip it where again))))
+             (horizon-tips-own-candidates where again))))
 
 ;;;; Beginning
 

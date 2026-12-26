@@ -609,12 +609,22 @@ GIVEN is the name of an icon of the library, or JSON as for a course's icon."
              (if problems (cons nil (concat "The icon: " (string-join problems " ")))
                (list icon))))))
 
-(defun horizon-tips--made (text seconds why details icon where action target &optional but)
+(defun horizon-tips--made (text seconds why details icon where action target &optional but when)
   "A tip of what the agent gave, as (TIP) or (nil . WHAT-IS-WRONG).
 ACTION and TARGET say what a click on it does, as `horizon-tips--action'
-takes them."
+takes them.  WHEN is a Lisp form as text: the tip is shown only while it
+holds.  A tip given no icon gets the lamp, so that every tip has one."
   (let* ((text (and (stringp text) (string-trim text)))
          (icon (horizon-tips--icon icon))
+         (icon (if (or (cdr icon) (car icon)) icon
+                 (list (list :name (or (cl-find-if (lambda (name) (member name (horizon-icon-names)))
+                                                   '("lightbulb" "bulb" "lamp" "spark" "star"))
+                                       (car (horizon-icon-names)))))))
+         (when (and (stringp when) (not (string-blank-p when)) (string-trim when)))
+         (holds (and when (condition-case nil
+                              (pcase-let ((`(,form . ,end) (read-from-string when)))
+                                (and (= end (length when)) (list form)))
+                            (error nil))))
          (where (and where (not (equal where "")) (intern (downcase (format "%s" where)))))
          (places (append '(home wait any)
                          (delq nil (mapcar (lambda (view) (horizon-tips--view-name (cadr view)))
@@ -632,7 +642,9 @@ takes them."
           ((and where (not (memq where places)))
            (cons nil (format "`where' is one of: %s." (mapconcat #'symbol-name places ", "))))
           ((cdr action) action)
+          ((and when (null holds)) (cons nil "`when` is one Lisp form that reads; this does not."))
           (t (list (list :id (format "t%d" (cl-incf horizon-tips--count))
+                         :when (car holds) :when-text (and holds when)
                          :text text
                          :seconds (max 6 (min 120 (if (numberp seconds) seconds 20)))
                          :why (and (stringp why) (string-trim why))
@@ -654,16 +666,27 @@ takes them."
           (if horizon-tips--queue
               (concat "Waiting, the next first:\n"
                       (cl-loop for tip in horizon-tips--queue for n from 1
-                               concat (format "%d. %s (%s, %d s): %s\n" n (plist-get tip :id) (plist-get tip :where)
-                                              (round (plist-get tip :seconds)) (plist-get tip :text))))
+                               concat (format "%d. %s (%s, %d s%s): %s\n" n (plist-get tip :id) (plist-get tip :where)
+                                              (round (plist-get tip :seconds))
+                                              (if-let* ((when (plist-get tip :when-text)))
+                                                  (format ", only when %s, which %s now" when
+                                                          (if (horizon-tips--holds-p tip) "holds" "does not hold"))
+                                                "")
+                                              (plist-get tip :text))))
             "Nothing waits.")))
+
+(defun horizon-tips--holds-p (tip)
+  "Non-nil if TIP may be shown now: it has no condition, or its condition holds."
+  (or (null (plist-get tip :when-text))
+      (condition-case nil (eval (plist-get tip :when) t) (error nil))))
 
 (defun horizon-tips-tool-queue () "What the agent is told of the queue." (horizon-tips--queue-words))
 
-(defun horizon-tips-tool-add (text seconds why &optional details icon where action target place)
+(defun horizon-tips-tool-add (text seconds why &optional details icon where action target place when)
   "Put a tip into the queue, as the agent asks; say what came of it.
-PLACE is where in the queue (1: the next), at its end without it."
-  (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where action target)))
+PLACE is where in the queue (1: the next), at its end without it.  WHEN
+is a condition, see `horizon-tips--made'."
+  (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where action target nil when)))
     (if (null tip) (concat "Not queued. " wrong)
       (let ((at (if (and (integerp place) (>= place 1)) (min (1- place) (length horizon-tips--queue))
                   (length horizon-tips--queue))))
@@ -680,11 +703,11 @@ PLACE is where in the queue (1: the next), at its end without it."
              (format "Dropped %s; %d wait." id (length horizon-tips--queue)))
     (format "No tip called %s waits (one that is shown cannot be dropped)." id)))
 
-(defun horizon-tips-tool-replace (id text seconds why &optional details icon where action target)
+(defun horizon-tips-tool-replace (id text seconds why &optional details icon where action target when)
   "Put another tip in the place of the one called ID."
   (let ((at (cl-position id horizon-tips--queue :key (lambda (tip) (plist-get tip :id)) :test #'equal)))
     (if (null at) (format "No tip called %s waits (one that is shown cannot be replaced)." id)
-      (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where action target id)))
+      (pcase-let ((`(,tip . ,wrong) (horizon-tips--made text seconds why details icon where action target id when)))
         (if (null tip) (concat "Not replaced. " wrong)
           (setf (nth at horizon-tips--queue) tip)
           (format "%s is now %s, place %d of %d." id (plist-get tip :id) (1+ at) (length horizon-tips--queue)))))))
@@ -1057,8 +1080,14 @@ WHY says in a few words why it goes, where no reaction does."
               ;; One of Horizon's own that is pressing goes before the agent's;
               ;; else the agent's come first, and Horizon's own when none waits.
               (horizon-tips-own-next where t)
-              (cl-find-if (lambda (tip) (memq (plist-get tip :where) (list 'any where))) horizon-tips--queue)
-              (horizon-tips-own-next where))))
+              (cl-find-if (lambda (tip) (and (memq (plist-get tip :where) (list 'any where))
+                                             (horizon-tips--holds-p tip)))
+                          horizon-tips--queue)
+              (horizon-tips-own-next where)
+              ;; Nothing waits and each of Horizon's own had its turn not
+              ;; long ago: then one of them again, the one longest not
+              ;; shown, so the place is not empty until the agent has more.
+              (horizon-tips-own-next where nil t))))
     (when tip
       (setq horizon-tips--queue (delq tip horizon-tips--queue))
       (setq horizon-tips--current
@@ -1094,7 +1123,13 @@ changed the queue.  Does nothing where no tip is in sight."
            (when (and horizon-tips--current
                       (not (memq (plist-get horizon-tips--current :where) (list nil 'any where))))
              (horizon-tips--leave nil "the learner went elsewhere"))
-           (unless horizon-tips--current (horizon-tips--next where))
+           (unless horizon-tips--current
+             (unless (horizon-tips--next where)
+               ;; Nothing to show now: look again in a while, a tip may
+               ;; have come to fit meanwhile.
+               (unless horizon-tips--timer
+                 (setq horizon-tips--timer
+                       (run-at-time 30 nil (lambda () (setq horizon-tips--timer nil) (horizon-tips-look)))))))
            (horizon-tips--draw)
            (horizon-tips--think where)))))
 
@@ -1190,7 +1225,7 @@ For each tip you give:
 - seconds: how long it stays, 6 to 120. Long enough to read it twice and, if it invites one to try, to decide: about 8 plus a third of a second per character; more for what makes one think.
 - why: why this one, now, for this learner. It is kept with the tip and shown in its timeline.
 - details: one or two sentences more, shown when the mouse is on the tip: the how, a caveat, where it leads. It may be marked like the text.
-- icon: a small picture for it. The name of an icon of the library, or one you draw, as JSON {\"frames\": [ … ], \"move\": …, \"hue\": …, \"text\": …}. Draw one where no icon of the library says it.
+- icon: a small picture for it; every tip has one. The name of an icon of the library, or one you draw, as JSON {\"frames\": [ … ], \"move\": …, \"hue\": …, \"text\": …}. Draw one where no icon of the library says it; a tip you give none gets a lamp, which says nothing.
 - where: home, wait, the name of an overview (settings, usage, timeline, map, analytics, points, notebook, progress, footprint, parts, manual, shelves, removed, insights, itself), or any.
 - action and target: what a click on the tip does, if it should do something. The learner gets a button for it too, and what it does is said under the mouse before it happens. action is one of:
   - explain: target is a longer explanation, up to 1500 characters, shown in a window below: the how, an example, what to watch out for. For what does not fit into two sentences. It may be marked like the text, and may have paragraphs and lists (lines that begin with a hyphen).
@@ -1199,6 +1234,7 @@ For each tip you give:
   - set: target is a user option and its new value as Lisp, as in: horizon-tips-gap 60. Check the option with describe first. It holds for the session and asks the learner first.
   - lisp: target is one Lisp form, for what none of the others can do. Keep it small, say in the text exactly what it does, and never let it delete or send anything. It asks the learner first.
   Give an action wherever the tip invites one to do something: a tip one can act on with one click is taken up more often than one that only tells.
+- when: under which condition it is shown, if it fits only then: one Lisp form that reads how things stand and changes nothing, as in (> (horizon-tips-due) 0) or (< (string-to-number (format-time-string \"%H\")) 12). While it does not hold the tip waits and others go first; tips_queue says of each whether its condition holds now. So where, when, for how long and after which other tip a tip is shown is all yours to say, and tips_shown and tips_impressions tell you how your choices were taken.
 
 The queue is yours: tip_add (at its end, or at a place), tip_drop, tip_replace, tips_order, tips_queue. Keep three to six tips waiting. When you are told that the learner went elsewhere, look at what waits: drop or replace what no longer fits, and put first what fits now. When enough wait, use the turn for a closer look instead: read tips_shown and horizon_commands thoroughly, find what this learner has not found yet, and improve what waits.
 
@@ -1241,7 +1277,8 @@ the first turn of a conversation."
                   (:name "icon" :type string :description "The name of an icon of the library, or one drawn, as JSON" :optional t)
                   (:name "where" :type string :description "home, wait, the name of an overview, or any" :optional t)
                   (:name "action" :type string :description "What a click on it does: explain, go, command, set or lisp" :optional t)
-                  (:name "target" :type string :description "What the action takes: the explanation, the view, the command, the option and its value, or the form" :optional t))))
+                  (:name "target" :type string :description "What the action takes: the explanation, the view, the command, the option and its value, or the form" :optional t)))
+          (condition '((:name "when" :type string :description "A condition, one Lisp form: the tip is shown only while it holds" :optional t))))
       (append
        (list
         (gptel-make-tool :name "horizon_context" :category "horizon" :function #'horizon-tips-tool-context
@@ -1262,14 +1299,15 @@ the first turn of a conversation."
         (gptel-make-tool :name "tip_add" :category "horizon" :function #'horizon-tips-tool-add
                          :description "Put a tip into the queue: at its end, or at `place` (1 is the next)"
                          :args (append (list text seconds why) more
-                                       '((:name "place" :type integer :description "Where in the queue, 1 the next" :optional t))))
+                                       '((:name "place" :type integer :description "Where in the queue, 1 the next" :optional t))
+                                       condition))
         (gptel-make-tool :name "tip_drop" :category "horizon" :function #'horizon-tips-tool-drop
                          :description "Take a waiting tip out of the queue"
                          :args '((:name "id" :type string :description "Its name, like t7")))
         (gptel-make-tool :name "tip_replace" :category "horizon" :function #'horizon-tips-tool-replace
                          :description "Put another tip in the place of a waiting one"
                          :args (append '((:name "id" :type string :description "The name of the one to replace"))
-                                       (list text seconds why) more))
+                                       (list text seconds why) more condition))
         (gptel-make-tool :name "tips_order" :category "horizon" :function #'horizon-tips-tool-order
                          :description "Put the queue into another order; names not given follow as they were"
                          :args '((:name "ids" :type string :description "Names in the order wanted, commas between"))))
@@ -1338,6 +1376,9 @@ function to call with non-nil when the turn ended well.")
   "Non-nil if the agent may take a turn now."
   (let ((day (horizon-day)))
     (unless (equal (car horizon-tips--turns) day) (setq horizon-tips--turns (cons day 0)))
+    ;; A turn that never came back does not keep every later one away.
+    (when (and (numberp horizon-tips--busy) (> (- (float-time) horizon-tips--busy) 600))
+      (setq horizon-tips--busy nil))
     (and (not horizon-tips--busy)
          (not (horizon-tips--away-p))
          ;; Tips go on while the view is in sight; new ones are made only
