@@ -308,17 +308,26 @@ a click on it does something."
 *bold*, /italic/ and `code`.  Keep a text to one idea."
   :group text
   :props ((text text "The words." :required t :live t)
-          (tone (enum plain dim good bad accent) "How it is set." :default plain))
+          (tone (enum plain dim good bad accent) "How it is set." :default plain)
+          (info string "More about it than the words say, for the echo area while the mouse or the keyboard is on it."))
   :draw (lambda (node context)
-          (let ((block (horizon-ui-prose (format "%s" (horizon-ui-value node :text context ""))
-                                         (plist-get context :width)))
-                (face (pcase (horizon-ui-prop node :tone 'plain)
-                        ('dim 'horizon-ui-dim) ('good 'horizon-ui-good)
-                        ('bad 'horizon-ui-bad) ('accent 'horizon-ui-accent))))
-            (if face
-                (mapcar (lambda (line) (let ((line (copy-sequence line)))
-                                         (add-face-text-property 0 (length line) face t line)
-                                         line))
+          (let* ((block (horizon-ui-prose (format "%s" (horizon-ui-value node :text context ""))
+                                          (plist-get context :width)))
+                 (face (pcase (horizon-ui-prop node :tone 'plain)
+                         ('dim 'horizon-ui-dim) ('good 'horizon-ui-good)
+                         ('bad 'horizon-ui-bad) ('accent 'horizon-ui-accent)))
+                 (info (horizon-ui-prop node :info))
+                 (block (if face
+                            (mapcar (lambda (line) (let ((line (copy-sequence line)))
+                                                     (add-face-text-property 0 (length line) face t line)
+                                                     line))
+                                    block)
+                          block)))
+            ;; With more to say it is a place: the mouse and the keyboard stop on it.
+            (if (and (stringp info) (not (string-blank-p info)))
+                (mapcar (lambda (line)
+                          (if (string-blank-p line) line
+                            (horizon-ui-live line node :plain t :title "More" :info info)))
                         block)
               block))))
 

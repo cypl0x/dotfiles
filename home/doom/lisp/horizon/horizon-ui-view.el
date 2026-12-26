@@ -861,6 +861,21 @@ first movement of the mouse on it, as long as a view was selected."
     (horizon-ui-render)
     problems))
 
+(defun horizon-ui-put-node (id node)
+  "Put NODE where the node called ID is in this buffer's view, and draw it.
+The rest of the view stays as it is, and where one was in it.  NODE is
+checked first; it keeps the name ID.  Returns non-nil if there was such a
+node and NODE could be shown."
+  (when-let* ((old (and horizon-ui--index (gethash id horizon-ui--index)))
+              (new (car (horizon-ui-check (plist-put (copy-sequence node) :id id)))))
+    ;; In place: whoever holds the old node holds the new one.
+    (setcar old (car new))
+    (setcdr old (cdr new))
+    (setq horizon-ui--index (make-hash-table :test #'equal))
+    (horizon-ui-walk horizon-ui--tree (lambda (node) (puthash (horizon-ui-id node) node horizon-ui--index)))
+    (horizon-ui-render)
+    t))
+
 (defun horizon-ui-show (name tree &optional host)
   "Show TREE in the buffer NAME and return the buffer.
 HOST is as `horizon-ui-host' says."
