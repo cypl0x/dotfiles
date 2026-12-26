@@ -153,12 +153,27 @@ A place may be wider than its words, so that the mouse finds it."
                     (concat " " (truncate-string-to-width title (- inner 2 extra) nil nil "…") " ")
                   ""))
          (wide (+ (string-width title) extra))
-         (line (lambda (s) (propertize s 'face face))))
+         (line (lambda (s) (propertize s 'face face)))
+         ;; Beside a picture the line is as high as the picture, and the
+         ;; sign for the side of the frame is not: there the side is a
+         ;; thin blank in the frame's colour, which is as high as the line.
+         (cell (and (display-graphic-p) (frame-char-width)))
+         (bar (and cell (if (>= cell 9) 2 1)))
+         (colour (and cell (face-foreground face nil t)))
+         (tall (lambda (before after)
+                 (concat (propertize " " 'display `(space :width (,before)))
+                         (propertize " " 'display `(space :width (,bar)) 'face `(:background ,colour))
+                         (propertize " " 'display `(space :width (,after)) 'horizon-ui-columns 0)))))
     (append
      (list (concat (funcall line "╭─") title
                    (funcall line (concat (make-string (max 0 (- inner wide)) ?─) "─╮"))))
      (mapcar (lambda (row)
-               (concat (funcall line "│ ") (horizon-ui-pad row inner) (funcall line " │")))
+               (if (and colour (text-property-not-all 0 (length row) 'horizon-ui-pixels nil row))
+                   (let ((left (/ (- cell bar) 2)))
+                     (concat (funcall tall left (- (* 2 cell) left bar))
+                             (horizon-ui-pad row inner)
+                             (funcall tall (+ cell left) (- cell left bar))))
+                 (concat (funcall line "│ ") (horizon-ui-pad row inner) (funcall line " │"))))
              block)
      (list (funcall line (concat "╰" (make-string (+ inner 2) ?─) "╯"))))))
 
