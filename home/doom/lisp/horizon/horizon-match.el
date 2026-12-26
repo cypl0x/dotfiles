@@ -54,6 +54,9 @@
 (declare-function familiar-agent-tools-withdraw "familiar-agent-tools")
 (declare-function strata-record-file "strata-record")
 (declare-function +usage-evidence "+usage")
+(declare-function +firefox-history "+firefox")
+(declare-function +firefox-tabs "+firefox")
+(declare-function +firefox-bookmarks "+firefox")
 (defvar familiar-agent-transport)
 (defvar horizon-effort)
 (defvar horizon-home-buffer)
@@ -687,6 +690,56 @@ Only the names of the programs are told, never what was given to them."
                              (seq-take (sort rows (lambda (a b) (> (cdr a) (cdr b)))) 70)
                              "\n")))))))
 
+(defun horizon-match--host (url)
+  "The site URL is on, without what follows it."
+  (and (stringp url) (string-match "\\`[a-z]+://\\(?:www\\.\\)?\\([^/:?#]+\\)" url) (match-string 1 url)))
+
+(defun horizon-match-tool-browser ()
+  "What the agent is told of what the learner reads in the browser.
+Titles of pages and the sites they are on; never an address in full."
+  (if (not (fboundp '+firefox-history)) "Nothing of the browser can be read here."
+    (let* ((history (ignore-errors (+firefox-history)))
+           (sites (let ((table (make-hash-table :test #'equal)) rows)
+                    (dolist (row history)
+                      (when-let* ((host (horizon-match--host (nth 1 row))))
+                        (cl-incf (gethash host table 0) (or (nth 3 row) 1))))
+                    (maphash (lambda (host visits) (push (cons host visits) rows)) table)
+                    (seq-take (sort rows (lambda (a b) (> (cdr a) (cdr b)))) 40)))
+           (titles (lambda (rows count)
+                     (mapconcat (lambda (row)
+                                  (format "- %s (%s)" (truncate-string-to-width (format "%s" (car row)) 90 nil nil "…")
+                                          (or (horizon-match--host (nth 1 row)) "?")))
+                                (seq-take rows count) "\n"))))
+      (if (and (null history) (not (fboundp '+firefox-bookmarks))) "The browser's history could not be read."
+        (string-join
+         (delq nil
+               (list (when sites
+                       (concat "Sites by visits: "
+                               (mapconcat (lambda (site) (format "%s %d" (car site) (cdr site))) sites ", ")))
+                     (when history (concat "The pages visited last:\n" (funcall titles history 50)))
+                     (when-let* ((tabs (and (fboundp '+firefox-tabs) (ignore-errors (+firefox-tabs)))))
+                       (concat "Open tabs:\n" (funcall titles tabs 40)))
+                     (when-let* ((marks (and (fboundp '+firefox-bookmarks) (ignore-errors (+firefox-bookmarks)))))
+                       (concat "Bookmarks, the last changed first:\n" (funcall titles marks 50)))))
+         "\n\n")))))
+
+(defun horizon-match-tool-prompts ()
+  "What the agent is told the learner asked models about lately: the first lines."
+  (let* ((directory (bound-and-true-p familiar-history-directory))
+         (files (and directory (file-directory-p directory)
+                     (seq-take (nreverse (directory-files directory t "\\`[0-9]+-[0-9]+\\.org\\'")) 2)))
+         titles)
+    (dolist (file files)
+      (with-temp-buffer
+        (let ((size (file-attribute-size (file-attributes file))))
+          (insert-file-contents file nil (max 0 (- size 400000)) size))
+        (goto-char (point-max))
+        (while (and (< (length titles) 120) (re-search-backward "^\\*+ \\(.+\\)$" nil t))
+          (push (match-string 1) titles))))
+    (if (null titles) "No history of prompts is kept here."
+      (concat "The first line of what the learner asked models from Emacs lately, the newest last:\n"
+              (mapconcat (lambda (title) (concat "- " title)) (last titles 120) "\n")))))
+
 (defun horizon-match-tool-machine ()
   "What the agent is told of the machine this runs on."
   (let ((first (lambda (file pattern)
@@ -845,6 +898,10 @@ Only the names of the programs are told, never what was given to them."
         (funcall make "emacs_packages" #'horizon-match-tool-packages
                  "The packages and loaded libraries of this Emacs, by name"
                  '(:name "filter" :type string :optional t :description "A word the names must have"))
+        (funcall make "browser" #'horizon-match-tool-browser
+                 "What the learner reads in the browser: sites by visits, titles of the pages visited last, open tabs, bookmarks")
+        (funcall make "prompts" #'horizon-match-tool-prompts
+                 "What the learner asked models from Emacs lately: the first line of each prompt")
         (funcall make "machine" #'horizon-match-tool-machine
                  "The machine: system, processor, memory, display, desktop, shell")
         (funcall make "projects" #'horizon-match-tool-projects
@@ -891,7 +948,7 @@ Only the names of the programs are told, never what was given to them."
    "You find courses that could suit one learner in Horizon, a learning environment inside Emacs, and keep them as a queue of cards. The learner sees one card at a time and decides: no, later, create the course now. You do not answer in text: nobody reads it. You work with your tools, and end each turn with one short line.
 
 # Look around first
-Nobody told you who this learner is: find out. `learner' is what Horizon knows. Then hunt, as far as your curiosity goes, for what they do and what they miss: `emacs_usage' (what they use, and what they do the long way), `emacs_setup' and `emacs_packages' (what is installed and hardly used is a course waiting), `projects' and `project' (what they build, in which languages, what they added last), `recent_files', `shell_commands', `machine' (the hardware and the desktop they work on), `look_directory' and `read_file' (their configuration, their notes, whatever lies there). A gap between what they have and what they use, a tool beside the one they know, the theory under what they practise, the next step of a course they finished, something far away that fits how they think: all of these are cards.
+Nobody told you who this learner is: find out. `learner' is what Horizon knows. Then hunt, as far as your curiosity goes, for what they do and what they miss: `emacs_usage' (what they use, and what they do the long way), `emacs_setup' and `emacs_packages' (what is installed and hardly used is a course waiting), `projects' and `project' (what they build, in which languages, what they added last), `recent_files', `shell_commands', `machine' (the hardware and the desktop they work on), `browser' (what they read) and `prompts' (what they ask models about), `look_directory' and `read_file' (their configuration, their notes, whatever lies there). A gap between what they have and what they use, a tool beside the one they know, the theory under what they practise, the next step of a course they finished, something far away that fits how they think: all of these are cards.
 
 # What was decided teaches you
 `matches_timeline' is every card shown, how long it was looked at, whether it was opened or asked about, and what was decided. Read it at every turn. More of what was wanted, but not the same again; less of what got a quick no. `matches_wishes' is what they asked for in words and the filter they set: both hold.

@@ -478,8 +478,10 @@ The cards are kept by an agent.  It looks around with tools: what you
 learn in Horizon, how you use Emacs (commands, keys, the order you work
 in), which packages are there, your projects (languages, the last
 commits, the README), the files you had open, the programs you run in
-the shell (names only), and directories and text files under your home
-directory.  What may hold a secret by its name (keys, tokens, passwords,
+the shell (names only), the machine, what you read in the browser
+(titles and sites, never an address in full), the first lines of what
+you asked models from Emacs, and directories and text files under your
+home directory.  What may hold a secret by its name (keys, tokens, passwords,
 =.ssh=, =.gnupg=, a browser's profile) is never shown to it.  It adds,
 replaces, drops and orders cards, and before each turn reads what
 happened: which card was shown, how long you looked (in front, and
