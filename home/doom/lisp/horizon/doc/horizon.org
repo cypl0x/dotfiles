@@ -450,6 +450,50 @@ is there without the model.  With =horizon-report-after= (3 days) it is
 written anew by itself when the view is opened, the newest is older than
 that and something was answered since; =nil= leaves it to you.
 
+* Matches: courses that could suit you
+
+=SPC L f= (=M-x horizon-matches=) shows courses that could suit you, one
+card at a time: an icon, a small scene that moves and answers the mouse,
+a pitch, what the course is about, how hard and how long it is for you,
+and why you see it.
+
+| =x= | not for me: the card goes to the left               |
+| =s= | later: to the right, onto what you noted to learn   |
+| =c= | create the course now, from the card as it is       |
+| =o= | in your words: change what it is made from, then make it |
+| =a= | ask the tutor; it is told everything on the card    |
+| =d= | more about it: goals, what you need before, uses, what lies around it, curious facts |
+| =u= | take the last decision back                          |
+| =r= | have the agent look for more cards now               |
+| =p= | filter: some categories, easier, shorter             |
+| =i= | instructions: what kind of courses you want to see   |
+
+Everything is a button on the card as well, and a click on the scene or
+the description opens the rest.  On a touchpad a swipe to the side
+decides (left: no, right: later; =horizon-match-swipe=).  A click on a
+category shows only that category; a click on a concept under "Related",
+"More general" or "More special" asks for cards toward it.
+
+The cards are kept by an agent.  It looks around with tools: what you
+learn in Horizon, how you use Emacs (commands, keys, the order you work
+in), which packages are there, your projects (languages, the last
+commits, the README), the files you had open, the programs you run in
+the shell (names only), and directories and text files under your home
+directory.  What may hold a secret by its name (keys, tokens, passwords,
+=.ssh=, =.gnupg=, a browser's profile) is never shown to it.  It adds,
+replaces, drops and orders cards, and before each turn reads what
+happened: which card was shown, how long you looked (in front, and
+beside other work), whether you opened or asked about it, what you
+decided.  It works when fewer than =horizon-match-low= (3) cards wait,
+after every five decisions, and when you ask; by itself at most
+=horizon-match-turns-a-day= (8) times a day.
+
+"Timeline" on the view (=M-x horizon-match-timeline=) shows all of that
+to you.  The queue, the decisions and the events are files under
+=matches/= in =horizon-state-directory=; with strata every state of them
+is in its record.  "Instructions…" are kept; "For now…" holds until
+Emacs ends.
+
 * More ways to learn
 
 ** Introductions

@@ -733,6 +733,7 @@ all.  What the click does is said under the mouse in every case."
     ("removed" horizon-removed "the courses that were removed")
     ("tips" horizon-tips-timeline "every tip that was shown")
     ("insights" horizon-insights "what your numbers say")
+    ("matches" horizon-matches "courses that could suit, one card at a time")
     ("itself" horizon-itself "what Horizon is and where it lies"))
   "The views a tip can lead to: a name, the command that shows it, words.")
 

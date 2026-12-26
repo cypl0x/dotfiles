@@ -921,5 +921,19 @@ With PRESSING, only one that matters `horizon-tips-own-pressing' or more."
   :text "*What can be said now* lists every number Horizon reckons itself; the one on the home view is taken from these in turn. *All the numbers* at the bottom is what the agent reads before it writes one of its own."
   :why "this view shows where the insights come from")
 
+(horizon-tips-define matches-on-cards
+  :when (and (> (horizon-tips-lessons-done) 1) 3)
+  :where home :icon "heart" :again 30
+  :text (format "What could you learn next? %s shows courses that could suit you, one card at a time: no, later, or create it. An agent finds them from what you learn and what you work with."
+                (horizon-tips-key 'horizon-matches))
+  :why "lessons were done; what comes next can be looked for"
+  :action '(go "matches"))
+
+(horizon-tips-define matches-how-they-learn
+  :when 6
+  :where matches :icon "heart" :again 20
+  :text "The cards learn from you: how long you look, what you open (<kbd>d</kbd>) and ask about (<kbd>a</kbd>), and what you decide. *Instructions…* says in words what you want to see; a click on a concept asks for more toward it."
+  :why "this view shows the cards")
+
 (provide 'horizon-tips-own)
 ;;; horizon-tips-own.el ends here

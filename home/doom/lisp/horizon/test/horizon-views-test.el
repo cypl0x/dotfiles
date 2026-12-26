@@ -1146,6 +1146,117 @@ texts; for the next lesson it shows what would be sent now."
           (horizon-report-emit 'ask))
         (should (string-match-p "12 first tries, 9 of them right" (plist-get place :text)))))))
 
+(defconst horizon-views-test--match
+  "{\"title\":\"%s\",\"icon\":\"terminal\",\"pitch\":\"Make the shell do the typing you repeat.\",\"description\":\"You write small scripts that take over what you type again and again: loops over files, pipes that filter, functions with arguments. Each lesson ends with a script you keep and use the same day.\",\"why\":\"You ran the same three commands 212 times last month.\",\"request\":\"A course on shell scripting for someone who uses the shell daily but writes no scripts.\",\"categories\":[\"shell\",\"automation\"],\"goals\":[\"Write a loop over files\",\"Turn a repeated command into a function\"],\"related\":[\"pipes\"],\"special\":[\"awk\"],\"facts\":[\"The pipe is from 1973.\"],\"difficulty\":%d,\"hours\":6,\"lessons\":8,\"scene\":{\"type\":\"drawing\",\"frames\":[\"<path d='M5 5 L20 20'/>\",\"<path d='M5 20 L20 5'/>\"],\"hover\":[\"<circle cx='12' cy='12' r='6'/>\"],\"text\":\"A prompt that blinks\"}}"
+  "A card as the agent hands it in: its title and its difficulty are filled in.")
+
+(ert-deftest horizon/matches-are-cards-one-decides-and-the-agent-keeps ()
+  "A card is checked, shown alone, decided; what happened is kept; the agent is asked when few wait."
+  (horizon-views-test--with
+    (require 'horizon-match)
+    (let* ((horizon-match--queue nil) (horizon-match--current nil) (horizon-match--clock nil)
+           (horizon-match--open nil) (horizon-match--busy nil) (horizon-match--turns nil)
+           (horizon-match--since-turn 0) (horizon-match--wish-now nil)
+           (reasons nil) (finish nil) (made nil)
+           (horizon-match-agent-function (lambda (reason done) (push reason reasons) (setq finish done))))
+      (cl-letf (((symbol-function 'horizon-new-course) (lambda (&optional request _material) (setq made request))))
+        ;; What the agent hands in is checked.
+        (should (string-match-p "\\`Not taken.*JSON" (horizon-match-tool-add "{no")))
+        (should (string-match-p "needs its title" (horizon-match-tool-add "{\"pitch\":\"x\"}")))
+        (should (string-match-p "no icon \"wobble\""
+                                (horizon-match-tool-add
+                                 (string-replace "\"terminal\"" "\"wobble\"" (format horizon-views-test--match "Shell" 2)))))
+        (should (string-match-p "hover"
+                                (horizon-match-tool-add
+                                 (string-replace ",\"hover\":[\"<circle cx='12' cy='12' r='6'/>\"]" ""
+                                                 (format horizon-views-test--match "Shell" 2)))))
+        (should-not (horizon-match-queue))
+        (should (string-match-p "\\`Taken" (horizon-match-tool-add (format horizon-views-test--match "Shell scripts" 2))))
+        (should (string-match-p "waits already" (horizon-match-tool-add (format horizon-views-test--match "Shell scripts" 2))))
+        (dolist (title '("Regular expressions" "Git from the inside" "Nix flakes"))
+          (should (string-match-p "\\`Taken" (horizon-match-tool-add (format horizon-views-test--match title 4)))))
+        (should (= (length (horizon-match-queue)) 4))
+        (should (string-match-p "shell-scripts | Shell scripts | shell, automation | 2 | 6 | agent"
+                                (horizon-match-tool-queue)))
+        ;; The agent orders, replaces and drops.
+        (horizon-match-tool-order "nix-flakes")
+        (should (equal (plist-get (car (horizon-match-queue)) :id) "nix-flakes"))
+        (should (equal (horizon-match-tool-replace "nix-flakes" (format horizon-views-test--match "Nix flakes" 5))
+                       "Replaced."))
+        (should (= (plist-get (car (horizon-match-queue)) :difficulty) 5))
+        (should (equal (horizon-match-tool-drop "regular-expressions" "stale") "Dropped."))
+        (horizon-match-tool-order "shell-scripts")
+        ;; One card is shown, with what can be done.
+        (horizon-matches)
+        (should-not problems)
+        (should (equal horizon-match--current "shell-scripts"))
+        (let ((text (horizon-views-test--text)))
+          (should (string-match-p "Shell scripts" text))
+          (should (string-match-p "Make the shell do the typing" text))
+          (should (string-match-p "212 times" text))
+          (should (string-match-p "1 of 3" text))
+          (should (string-match-p "Not for me" text))
+          (should-not (string-match-p "Git from the inside" text))
+          (should-not (string-match-p "Write a loop over files" text)))
+        (should (equal (mapcar #'car (seq-take (horizon-match--bar) 6)) '("x" "s" "c" "o" "a" "d")))
+        ;; More about it.
+        (horizon-match-emit 'details)
+        (should-not problems)
+        (should (string-match-p "Write a loop over files" (horizon-views-test--text)))
+        (should (string-match-p "awk" (horizon-views-test--text)))
+        ;; Asking hands the whole card over.
+        (let (place)
+          (cl-letf (((symbol-function 'horizon-ask) (lambda (&optional p) (setq place p))))
+            (horizon-match-emit 'ask))
+          (should (string-match-p "Learning goals: Write a loop over files" (plist-get place :text)))
+          (should (string-match-p "The pipe is from 1973" (plist-get place :text))))
+        ;; Later: it is noted, the next card is in front, and it was the third to wait: the agent is asked.
+        (horizon-match-emit 'later)
+        (should (member "A course on shell scripting for someone who uses the shell daily but writes no scripts."
+                        (plist-get (horizon-state) :todo)))
+        (should (equal horizon-match--current "nix-flakes"))
+        (should (= (length reasons) 1))
+        (should (string-match-p "only 2 cards wait" (car reasons)))
+        (should (string-match-p "The agent works on the cards" (horizon-views-test--text)))
+        (funcall finish t)
+        (should-not horizon-match--busy)
+        ;; A slip to the side does nothing; a swipe to the left says no.  Taken back.
+        (with-current-buffer horizon-home-buffer
+          (dotimes (_ 3) (horizon-match-swipe '(wheel-left)))
+          (should (equal horizon-match--current "nix-flakes"))
+          (setq horizon-match--swipe nil)
+          (dotimes (_ 9) (horizon-match-swipe '(wheel-left))))
+        (should (equal horizon-match--current "git-from-the-inside"))
+        (should (equal (mapcar (lambda (card) (plist-get card :decision)) (horizon-match-decided)) '(later no)))
+        (horizon-match-undo)
+        (should (equal horizon-match--current "nix-flakes"))
+        (should (= (length (horizon-match-decided)) 1))
+        (should (string-match-p "decided already" (horizon-match-tool-add (format horizon-views-test--match "Shell scripts" 2))))
+        ;; The filter leaves out what is too hard; a click on a category narrows too.
+        (horizon-set-pref :match-filter '(:difficulty 4))
+        (should (equal (mapcar (lambda (card) (plist-get card :id)) (horizon-match-deck)) '("git-from-the-inside")))
+        (horizon-match-emit 'no-filter)
+        (should (= (length (horizon-match-deck)) 2))
+        ;; Create: the course is made from the card's words.
+        (horizon-match-emit 'create)
+        (should (string-match-p "\\`A course on shell scripting" made))
+        (should (eq (plist-get (car (last (horizon-match-decided))) :decision) 'create))
+        (should-error (horizon-match-undo))
+        ;; What happened is there for the learner and for the agent.
+        (let ((whats (mapcar (lambda (event) (plist-get event :what)) (horizon-match-events))))
+          (dolist (what '(added replaced dropped shown opened asked decided agent undone filter))
+            (should (memq what whats))))
+        (should (string-match-p "2 cards decided" (horizon-match-tool-timeline)))
+        (should (string-match-p "decision=later" (horizon-match-tool-timeline)))
+        (setq problems nil)
+        (horizon-match-timeline)
+        (should-not problems)
+        (should (string-match-p "decided: later" (horizon-views-test--text)))
+        ;; What may hold a secret is never shown to the agent.
+        (should (string-match-p "secret" (horizon-match-tool-file "~/.ssh/id_ed25519")))
+        (should (string-match-p "Only under the home directory\\|There is no" (horizon-match-tool-file "/etc/passwd")))
+        (should (string-match-p "learned" (horizon-match-tool-learner)))))))
+
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
   "Where this file is, to find the files beside Horizon.")

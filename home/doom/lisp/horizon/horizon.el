@@ -33,6 +33,7 @@
 ;; Asking about what is on screen is loaded when it is first used.
 (autoload 'horizon-ask "horizon-ask" nil t)
 (autoload 'horizon-ask-menu "horizon-ask")
+(autoload 'horizon-matches "horizon-match" nil t)
 (declare-function horizon-map "horizon-views")
 (declare-function horizon-timeline "horizon-views")
 (declare-function horizon-analytics "horizon-views")
@@ -320,6 +321,7 @@ A plist :request :topic :questions :material.")
     (horizon-map "map" "Map of concepts" "what you know, what is due, what can come next")
     (horizon-timeline "hourglass" "Timeline" "what you did, day by day")
     (horizon-analytics "chart" "Analytics" "how learning goes, and how lessons were composed")
+    (horizon-matches "heart" "Matches" "courses that could suit you, one card at a time")
     (horizon-points "star" "Points and level" "how the points came about, day by day, and what follows")
     (horizon-progress "gear" "What is being made" "the requests that wait, and how far every course is")
     (horizon-usage "lightning" "What the model took" "tokens, time and worth, in depth")
@@ -447,6 +449,19 @@ begin); a key does what the line says, never something else."
         (horizon-ui--do (nth 2 entry))
       (call-interactively otherwise))))
 
+(defvar evil-normal-state-map)
+
+(defun horizon--key-elsewhere (key)
+  "A command that does what KEY does where Horizon's views are not."
+  (lambda ()
+    (interactive)
+    (let ((command (or (and (bound-and-true-p evil-local-mode) (boundp 'evil-normal-state-map)
+                            (lookup-key evil-normal-state-map (kbd key)))
+                       (lookup-key global-map (kbd key)))))
+      (if (and (commandp command) (not (eq command 'self-insert-command)))
+          (call-interactively command)
+        (user-error "%s does nothing here; ? shows what does" key)))))
+
 (defun horizon--course-of-key (key)
   "The id of the course the place KEY of the home view belongs to, or nil."
   (cl-loop for course in (horizon-courses)
@@ -518,7 +533,11 @@ the line of another.  Any other drag is a click where it began."
     (define-key map (kbd "r") (horizon--key "r" #'horizon-session-review))
     (define-key map (kbd "c") (horizon--key "c" #'horizon))
     (define-key map (kbd "q") (horizon--key "q" #'quit-window))
-    (define-key map (kbd "a") #'horizon-ask)
+    (define-key map (kbd "a") (horizon--key "a" #'horizon-ask))
+    ;; Keys only some views name in their line at the top (the cards of
+    ;; the matches): elsewhere they do what they do without Horizon.
+    (dolist (key '("x" "s" "d" "u" "p" "i"))
+      (define-key map (kbd key) (horizon--key key (horizon--key-elsewhere key))))
     (define-key map (kbd "g r") #'horizon-again)
     (define-key map (kbd "M-<up>") #'horizon-course-up)
     (define-key map (kbd "M-<down>") #'horizon-course-down)
