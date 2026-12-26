@@ -1160,6 +1160,17 @@ texts; for the next lesson it shows what would be sent now."
            (reasons nil) (finish nil) (made nil)
            (horizon-match-agent-function (lambda (reason done) (push reason reasons) (setq finish done))))
       (cl-letf (((symbol-function 'horizon-new-course) (lambda (&optional request _material) (setq made request))))
+        ;; What the map suggested waits as cards before the agent looked around; opening asks it.
+        (horizon-set-pref :suggested '((:topic "Tides" :kind "wider" :why "The moon pulls.")))
+        (should (equal (mapcar (lambda (card) (plist-get card :title)) (horizon-match-queue)) '("Tides")))
+        (let ((horizon-match-low 1))
+          (horizon-matches)
+          (should-not problems)
+          (should (string-match-p "The moon pulls" (horizon-views-test--text)))
+          (should (string-match-p "none of yours waits yet" (car reasons)))
+          (funcall finish t))
+        (horizon-match--set-queue nil)
+        (setq reasons nil horizon-match--current nil horizon-match--clock nil)
         ;; What the agent hands in is checked.
         (should (string-match-p "\\`Not taken.*JSON" (horizon-match-tool-add "{no")))
         (should (string-match-p "needs its title" (horizon-match-tool-add "{\"pitch\":\"x\"}")))
@@ -1269,7 +1280,13 @@ texts; for the next lesson it shows what would be sent now."
                 (should (string-match-p "looks like a key" (horizon-match-tool-file file))))
             (delete-directory directory t)))
         (should (string-match-p "Only under the home directory\\|There is no" (horizon-match-tool-file "/etc/passwd")))
-        (should (string-match-p "learned" (horizon-match-tool-learner)))))))
+        (should (string-match-p "learned" (horizon-match-tool-learner)))
+        (should (string-match-p "\\`System: " (horizon-match-tool-machine)))
+        (should (stringp (horizon-match-tool-shell)))
+        (should (stringp (horizon-match-tool-projects)))
+        (should (stringp (horizon-match-tool-recent)))
+        (should (string-match-p "horizon" (horizon-match-tool-packages "horizon")))
+        (should (stringp (horizon-match-tool-usage)))))))
 
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))

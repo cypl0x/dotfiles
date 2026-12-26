@@ -687,6 +687,30 @@ Only the names of the programs are told, never what was given to them."
                              (seq-take (sort rows (lambda (a b) (> (cdr a) (cdr b)))) 70)
                              "\n")))))))
 
+(defun horizon-match-tool-machine ()
+  "What the agent is told of the machine this runs on."
+  (let ((first (lambda (file pattern)
+                 (when (file-readable-p file)
+                   (with-temp-buffer
+                     (insert-file-contents file)
+                     (when (re-search-forward pattern nil t) (string-trim (match-string 1))))))))
+    (string-join
+     (delq nil
+           (list (format "System: %s%s." system-type
+                         (if-let* ((name (funcall first "/etc/os-release" "^PRETTY_NAME=\"?\\([^\"\n]+\\)")))
+                             (format ", %s" name) ""))
+                 (when-let* ((cpu (funcall first "/proc/cpuinfo" "^model name[ \t]*:[ \t]*\\(.+\\)")))
+                   (format "Processor: %s, %d threads." cpu (num-processors)))
+                 (when-let* ((memory (funcall first "/proc/meminfo" "^MemTotal:[ \t]*\\([0-9]+\\)")))
+                   (format "Memory: %d GB." (round (/ (string-to-number memory) 1048576.0))))
+                 (when (display-graphic-p)
+                   (format "Display: %d by %d pixels, %s%s." (display-pixel-width) (display-pixel-height)
+                           (or window-system "")
+                           (if-let* ((desktop (getenv "XDG_CURRENT_DESKTOP"))) (format ", desktop %s" desktop) "")))
+                 (when (file-directory-p "/sys/class/power_supply/BAT0") "It has a battery: a laptop.")
+                 (format "Shell: %s." (file-name-nondirectory (or (getenv "SHELL") shell-file-name)))))
+     "\n")))
+
 (defun horizon-match-tool-learner ()
   "What the agent is told of the learner in Horizon."
   (require 'horizon-views)
@@ -821,6 +845,8 @@ Only the names of the programs are told, never what was given to them."
         (funcall make "emacs_packages" #'horizon-match-tool-packages
                  "The packages and loaded libraries of this Emacs, by name"
                  '(:name "filter" :type string :optional t :description "A word the names must have"))
+        (funcall make "machine" #'horizon-match-tool-machine
+                 "The machine: system, processor, memory, display, desktop, shell")
         (funcall make "projects" #'horizon-match-tool-projects
                  "The learner's projects as Emacs knows them, the last changed first")
         (funcall make "project" #'horizon-match-tool-project
@@ -865,7 +891,7 @@ Only the names of the programs are told, never what was given to them."
    "You find courses that could suit one learner in Horizon, a learning environment inside Emacs, and keep them as a queue of cards. The learner sees one card at a time and decides: no, later, create the course now. You do not answer in text: nobody reads it. You work with your tools, and end each turn with one short line.
 
 # Look around first
-Nobody told you who this learner is: find out. `learner' is what Horizon knows. Then hunt, as far as your curiosity goes, for what they do and what they miss: `emacs_usage' (what they use, and what they do the long way), `emacs_setup' and `emacs_packages' (what is installed and hardly used is a course waiting), `projects' and `project' (what they build, in which languages, what they added last), `recent_files', `shell_commands', `look_directory' and `read_file' (their configuration, their notes, whatever lies there). A gap between what they have and what they use, a tool beside the one they know, the theory under what they practise, the next step of a course they finished, something far away that fits how they think: all of these are cards.
+Nobody told you who this learner is: find out. `learner' is what Horizon knows. Then hunt, as far as your curiosity goes, for what they do and what they miss: `emacs_usage' (what they use, and what they do the long way), `emacs_setup' and `emacs_packages' (what is installed and hardly used is a course waiting), `projects' and `project' (what they build, in which languages, what they added last), `recent_files', `shell_commands', `machine' (the hardware and the desktop they work on), `look_directory' and `read_file' (their configuration, their notes, whatever lies there). A gap between what they have and what they use, a tool beside the one they know, the theory under what they practise, the next step of a course they finished, something far away that fits how they think: all of these are cards.
 
 # What was decided teaches you
 `matches_timeline' is every card shown, how long it was looked at, whether it was opened or asked about, and what was decided. Read it at every turn. More of what was wanted, but not the same again; less of what got a quick no. `matches_wishes' is what they asked for in words and the filter they set: both hold.
@@ -1199,8 +1225,11 @@ not counted."
          (same (and card (equal (plist-get card :id) horizon-match--current)))
          (filter (horizon-match--filter-words)))
     (horizon-match--now-showing card)
-    (when (< (length deck) horizon-match-low)
-      (horizon-match-think (format "only %d cards wait%s" (length deck) (if filter " that pass the filter" ""))))
+    (cond ((< (length deck) horizon-match-low)
+           (horizon-match-think (format "only %d cards wait%s" (length deck) (if filter " that pass the filter" ""))))
+          ;; Only what the map suggested waits: the agent has not looked around yet.
+          ((not (cl-find 'agent queue :key (lambda (c) (plist-get c :by))))
+           (horizon-match-think "the learner opened the cards, and none of yours waits yet")))
     (setq horizon-views--current #'horizon-matches)
     (horizon--show
      `(:type stack :props (:gap 1)
