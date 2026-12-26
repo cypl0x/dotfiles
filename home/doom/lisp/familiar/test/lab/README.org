@@ -53,7 +53,14 @@ picker.  Your =*familiar-ask*= conversation is replaced by a new one.
 - =cage=, =wtype=, =grim=; found on =PATH=, cage also in the Nix store.
 - =vptr=, built on first start by =build-vptr.sh= from =vptr.c=: a client of
   the virtual pointer protocol, some forty lines.  It needs a C compiler,
-  =wayland-scanner=, libwayland-client and the protocol's XML.
+  =wayland-scanner=, libwayland-client and the protocol's XML.  A pointer
+  built elsewhere is taken instead when =LAB_VPTR= names it.
+
+With Nix nothing has to be found or built at the first start: the flake
+of the repository this lies in has the package =emacs-lab=, the same
+script with cage, wtype, grim and the pointer pinned
+(=nix run .#emacs-lab -- start=, then =emacs-lab key=, =click=, =shot= and
+so on).  Emacs itself is the one on =PATH=, with your configuration.
 
 * What to know
 

@@ -107,6 +107,9 @@
       };
     };
 
+    # The headless Emacs lab with its tools pinned: see the file.
+    emacsLab = import ./pkgs/emacs-lab.nix {inherit pkgs;};
+
     mkRepoCheck = {
       name,
       nativeBuildInputs,
@@ -135,6 +138,9 @@
       proxy = import ./home/proxy.nix;
     };
   in {
+    # `nix run .#emacs-lab -- start`, or `emacs-lab` on the thinkpad.
+    packages.${system}.emacs-lab = emacsLab;
+
     nixosConfigurations = {
       # ThinkPad laptop configuration (using unstable)
       thinkpad = nixpkgs.lib.nixosSystem {
@@ -154,6 +160,7 @@
               (import ./modules/overlays/emacs-master.nix)
             ];
           }
+          {environment.systemPackages = [emacsLab];}
           home-manager.nixosModules.home-manager
           {
             home-manager = {

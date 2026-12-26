@@ -21,6 +21,9 @@ SERVER=${LAB_SERVER:-familiar-lab}
 SIZE_W=1280 SIZE_H=720
 here=$(cd "$(dirname "$0")" && pwd)
 E="emacsclient -s $SERVER"
+# The virtual pointer: one that is given (the flake's emacs-lab names its
+# own), else one compiled into the lab's directory on the first start.
+VPTR=${LAB_VPTR:-$LAB/vptr}
 
 find_tool() { # on PATH, else one in the Nix store
   command -v "$1" 2>/dev/null && return
@@ -41,7 +44,7 @@ start)
     echo "lab: cage not found" >&2
     exit 1
   }
-  [ -x "$LAB/vptr" ] || "$here/build-vptr.sh" "$LAB"
+  [ -x "$VPTR" ] || "$here/build-vptr.sh" "$LAB"
   if [ -n "${LAB_EMACS:-}" ]; then
     # Another Emacs (neomacs): no daemon, one frame, its server under SERVER.
     start="exec $LAB_EMACS --eval '(progn (setq server-name \"$SERVER\") (server-start))' >\"$LAB/daemon.log\" 2>&1"
@@ -118,10 +121,10 @@ key)
   shift
   WAYLAND_DISPLAY=$(dpy) wtype "$@"
   ;;
-click) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H click "$2" "$3" "${4:-1}" ;;
-move) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H move "$2" "$3" ;;
-scroll) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H scroll "$2" "$3" "$4" ;;
-drag) WAYLAND_DISPLAY=$(dpy) "$LAB/vptr" $SIZE_W $SIZE_H drag "$2" "$3" "$4" "$5" ;;
+click) WAYLAND_DISPLAY=$(dpy) "$VPTR" $SIZE_W $SIZE_H click "$2" "$3" "${4:-1}" ;;
+move) WAYLAND_DISPLAY=$(dpy) "$VPTR" $SIZE_W $SIZE_H move "$2" "$3" ;;
+scroll) WAYLAND_DISPLAY=$(dpy) "$VPTR" $SIZE_W $SIZE_H scroll "$2" "$3" "$4" ;;
+drag) WAYLAND_DISPLAY=$(dpy) "$VPTR" $SIZE_W $SIZE_H drag "$2" "$3" "$4" "$5" ;;
 shot)
   WAYLAND_DISPLAY=$(dpy) grim "$LAB/shots/$2.png"
   echo "$LAB/shots/$2.png"
