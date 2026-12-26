@@ -132,9 +132,12 @@ The second value says whether one of them is still open."
   (when place
     (let ((title (plist-get place :title)) (info (plist-get place :info)))
       (horizon-ask--cut
-       (substring-no-properties
-        (horizon-ui-markup (cond ((and title info (not (string-empty-p info))) (format "%s: %s" title info))
-                                 (title) (info) (t "This place"))))
+       ;; Plain words: keys were tied together with blanks that do not break.
+       (replace-regexp-in-string
+        (string #xa0) " "
+        (substring-no-properties
+         (horizon-ui-markup (cond ((and title info (not (string-empty-p info))) (format "%s: %s" title info))
+                                  (title) (info) (t "This place")))))
        70))))
 
 (defun horizon-ask--around ()

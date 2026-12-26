@@ -799,7 +799,8 @@ mathematics; what only looks like one of them is left as it is."
           (let ((picture (horizon-ui-math--picture good)))
             (should (eq (car (car picture)) 'image))
             (should (eq (plist-get (cdr (car picture)) :type) 'svg))
-            (should (>= (cdr picture) 1))
+            (should (>= (nth 1 picture) 1))
+            (should (>= (nth 2 picture) 0))
             (should (string-match-p "fill='#" (plist-get (cdr (car picture)) :data)))))
       (delete-directory horizon-ui-math-directory t))))
 

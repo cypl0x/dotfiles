@@ -261,8 +261,10 @@ put on the line of the text around it."
                (setq horizon-ui-math--running (delete name horizon-ui-math--running)))))))
 
 (defun horizon-ui-math--picture (name)
-  "The picture of the formula named NAME and how many columns it takes, or nil.
-A cons (IMAGE . COLUMNS); nil when the picture is not made."
+  "The picture of the formula named NAME and the room it takes, or nil.
+A list (IMAGE COLUMNS MISSING): it takes COLUMNS columns when MISSING
+pixels of blank follow it; the rest of the blank it needs for that is
+around it already, half on each side.  Nil when the picture is not made."
   (let* ((colour (let ((colour (face-attribute 'default :foreground nil t)))
                    (if (and (stringp colour) (color-defined-p colour))
                        (apply #'format "#%02x%02x%02x"
@@ -293,11 +295,14 @@ A cons (IMAGE . COLUMNS); nil when the picture is not made."
                     (insert (format "fill='%s' " colour))
                     (let ((pixels (max 1 (round (* wide scale)))))
                       (puthash key
-                               (cons (list 'image :type 'svg :scale 1
-                                           :width pixels
-                                           :ascent (max 0 (min 100 (round (* 100 (/ height (max 0.01 (+ height depth)))))))
-                                           :data (encode-coding-string (buffer-string) 'utf-8))
-                                     (max 1 (ceiling pixels (float (frame-char-width)))))
+                               (let* ((columns (max 1 (ceiling pixels (float (frame-char-width)))))
+                                      (missing (max 0 (- (* columns (frame-char-width)) pixels))))
+                                 (list (list 'image :type 'svg :scale 1
+                                             :width pixels :margin (cons (/ missing 2) 0)
+                                             :ascent (max 0 (min 100 (round (* 100 (/ height (max 0.01 (+ height depth)))))))
+                                             :data (encode-coding-string (buffer-string) 'utf-8))
+                                       columns
+                                       (- missing (* 2 (/ missing 2)))))
                                horizon-ui-math--made)))))))))))
 
 (defun horizon-ui-math (tex &optional display)
@@ -311,7 +316,11 @@ then for the next time the view is drawn."
          (picture (and name (not (gethash name horizon-ui-math--failed))
                        (ignore-errors (horizon-ui-math--picture name)))))
     (cond (picture
-           (propertize "*" 'display (car picture) 'horizon-ui-columns (cdr picture)
+           ;; The picture and the blank after it take whole columns
+           ;; together: what stands to its right stays in line.
+           (propertize (concat (propertize "*" 'display (nth 0 picture)
+                                           'horizon-ui-columns (max 1 (1- (nth 1 picture))))
+                               (propertize (string #xa0) 'display `(space :width (,(nth 2 picture)))))
                        'horizon-ui-verbatim t 'horizon-ui-says (substring-no-properties words)))
           (t
            (when (and name (not (gethash name horizon-ui-math--failed))
