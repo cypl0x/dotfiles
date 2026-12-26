@@ -1254,6 +1254,20 @@ texts; for the next lesson it shows what would be sent now."
         (should (string-match-p "decided: later" (horizon-views-test--text)))
         ;; What may hold a secret is never shown to the agent.
         (should (string-match-p "secret" (horizon-match-tool-file "~/.ssh/id_ed25519")))
+        (dolist (name '("/home/x/.config/gh/hosts.yml" "/home/x/.zsh_history" "/home/x/.config/nix/nix.conf"
+                        "/home/x/notes/api-key.txt" "/home/x/.local/share/atuin/key" "/home/x/.git-credentials"))
+          (should (let ((case-fold-search t)) (string-match-p horizon-match--secret name))))
+        (dolist (name '("/home/x/dev/author/README.md" "/home/x/dotfiles/flake.nix" "/home/x/vault/inbox.org"))
+          (should-not (let ((case-fold-search t)) (string-match-p horizon-match--secret name))))
+        (let* ((directory (file-name-as-directory (make-temp-file (expand-file-name "horizon-match-test" "~/") t)))
+               (file (expand-file-name "notes.txt" directory)))
+          (unwind-protect
+              (progn
+                (write-region "Fine words about tides.\n" nil file nil 'silent)
+                (should (string-match-p "Fine words about tides" (horizon-match-tool-file file)))
+                (write-region "deploy:\n  token = abcdefgh12345678\n" nil file nil 'silent)
+                (should (string-match-p "looks like a key" (horizon-match-tool-file file))))
+            (delete-directory directory t)))
         (should (string-match-p "Only under the home directory\\|There is no" (horizon-match-tool-file "/etc/passwd")))
         (should (string-match-p "learned" (horizon-match-tool-learner)))))))
 

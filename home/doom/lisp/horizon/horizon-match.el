@@ -486,8 +486,17 @@ Where no card is shown, the swipe scrolls to the side as it does elsewhere."
 (defconst horizon-match--secret
   (concat "/\\.\\(?:ssh\\|gnupg\\|aws\\|kube\\|docker\\|password-store\\|mozilla\\|pki\\)\\(?:/\\|\\'\\)"
           "\\|credential\\|secret\\|token\\|passw\\|cookie\\|\\.pem\\'\\|\\.key\\'\\|\\.age\\'\\|\\.gpg\\'"
-          "\\|id_\\(?:rsa\\|ed25519\\|ecdsa\\)\\|\\.netrc\\|\\.authinfo\\|\\.env\\(?:\\.\\|\\'\\)\\|sops\\|keyring\\|wallet")
+          "\\|id_\\(?:rsa\\|ed25519\\|ecdsa\\)\\|\\.netrc\\|\\.authinfo\\|\\.env\\(?:\\.\\|\\'\\)\\|sops\\|keyring\\|wallet"
+          "\\|[/._-]auth\\(?:[._-]\\|\\'\\)\\|oauth\\|api[-_]?key\\|private\\|\\.kdbx\\'\\|bitwarden\\|1password"
+          "\\|_history\\'\\|atuin\\|cachix\\|rclone\\|restic\\|tailscale\\|wireguard\\|openvpn\\|\\.npmrc\\|\\.pypirc"
+          "\\|/gh/hosts\\.yml\\|/nix/nix\\.conf\\|/\\.config/\\(?:gcloud\\|op\\|rbw\\|pass\\)\\(?:/\\|\\'\\)")
   "What the name of a file has that the agent is never shown.")
+
+(defconst horizon-match--secret-words
+  (concat "-----BEGIN [A-Z ]*PRIVATE KEY\\|\\bgh[pousr]_[A-Za-z0-9]\\{20,\\}\\|\\bsk-[A-Za-z0-9_-]\\{20,\\}"
+          "\\|\\bAKIA[0-9A-Z]\\{16\\}\\|\\bxox[abps]-[A-Za-z0-9-]\\{10,\\}"
+          "\\|\\(?:passw\\(?:or\\)?d\\|secret\\|token\\|api[-_]?key\\)[\"' \t]*[:=][\"' \t]*[^ \t\n\"']\\{8,\\}")
+  "What a text has that the agent is never shown, whatever its file is called.")
 
 (defun horizon-match--path (path)
   "PATH as the agent may look at it: (FILE) or (nil . WHY-NOT)."
@@ -532,9 +541,12 @@ Where no card is shown, the swipe scrolls to the side as it does elsewhere."
                     (size (file-attribute-size (file-attributes file))))
                 (with-temp-buffer
                   (insert-file-contents file nil from (min size (+ from 6000)))
-                  (if (save-excursion (search-forward "\0" nil t)) "That is no text."
-                    (format "%s, bytes %d to %d of %d:\n%s" (abbreviate-file-name file) from
-                            (min size (+ from 6000)) size (buffer-string))))))))))
+                  (cond
+                   ((save-excursion (search-forward "\0" nil t)) "That is no text.")
+                   ((let ((case-fold-search t)) (save-excursion (re-search-forward horizon-match--secret-words nil t)))
+                    "That part holds what looks like a key or a password; it is not shown.")
+                   (t (format "%s, bytes %d to %d of %d:\n%s" (abbreviate-file-name file) from
+                            (min size (+ from 6000)) size (buffer-string)))))))))))
 
 (defun horizon-match--git (directory &rest arguments)
   "What git says in DIRECTORY to ARGUMENTS, or nil when it fails.
