@@ -305,18 +305,24 @@ view shows: the agent is told the view as you have it in front of you.
   buffers, only Horizon's own views.  What it makes waits in a queue that is its to change: while
   one tip is shown, for as long as the agent said, it thinks about the
   next ones, and when you go elsewhere it drops and reorders what no
-  longer fits.
+  longer fits.  It says of each tip where it is shown, for how long,
+  after which other, and, if it likes, under which condition: such a
+  tip waits until its condition holds.
 - More than fifty tips come with Horizon.  Each is a small program that
   looks at how things stand: what is due, how far a course is, which
   command was never used.  They need no model.  One of them is shown
   when none of the agent's fits where you are, and before those when
   it is pressing (something is due, questions for a course are open).
-  Some are for one view only and say what can be read from it.
+  Some are for one view only and say what can be read from it.  When
+  the agent has nothing waiting and each of these had its turn not long
+  ago, the one longest not shown comes again, so the place of the tip
+  is not empty; the agent makes new ones only while you are in
+  Horizon's window, not while you work beside it.
 
 In a tip keys are drawn as keys, commands, options and code stand out,
 and a formula is set as mathematics.
 
-A tip has an icon, more to say under the mouse, and often something it
+Every tip has an icon, more to say under the mouse, and often something it
 does: a click on its words, or on the first button, shows more to read
 in a window below, opens a view, runs a command, sets an option or
 evaluates Lisp.  What the click does is said under the mouse and at the
@@ -670,16 +676,34 @@ What lies between two frames is not drawn but reckoned: a part that is
 turned, shifted or scaled goes there evenly, slowly at both ends, and a
 part that comes or goes (eyes that shut) fades in the middle of the way.
 So a smoother mascot costs the model no time, and the twelve that come
-along move smoothly as they are.  How many steps lead from one frame to
-the next is yours to say: on the mascot's menu ("Move more smoothly",
-"Move in fewer steps"), in the settings, or in your words when you have
-one drawn or customized ("smoother", "let it jump as it was drawn").  The
-number is 1 (it jumps) to 12; without yours it is
-=horizon-mascot-smooth=, 6.  Measured with the owl on the home view: six
-steps are ten pictures a second and cost half as much again of the
-processor as the jumping mascot; twelve are seventeen a second and cost
-nearly four times as much; more is hardly told apart by eye.  A mascot from before they were drawn in
-parts jumps as it did.
+along move smoothly as they are.  How many frames are reckoned between
+two drawn ones is yours to say: on the mascot's menu ("Move more
+smoothly", "Move less smoothly"), in the settings, or in your words
+when you have one drawn or customized ("smoother", "let it jump as it
+was drawn").  The option =horizon-mascot-smooth= takes a number or a
+name:
+
+| name                    | frames between | pictures a second | processor, in the lab |
+|-------------------------+----------------+-------------------+-----------------------|
+| =static=, =min=         |              0 |               1.4 | under 1 %             |
+| =compromise=, =default= |              6 |                10 | 9 %                   |
+| =average=               |              8 |                13 | 12 %                  |
+| =max=                   |             16 |                24 | 24 %                  |
+
+These were measured, with the owl on the home view of a headless Emacs
+that draws without a graphics card, twice for twelve seconds each: the
+share of one processor core above the mascot standing still.  Up to
+eight frames between, a picture more a second costs a little under one
+percent; from ten on about twice that.  Where the time goes: each
+waking of the timer costs about as much as a picture, whatever is drawn,
+so the timer of the drawings now wakes only when a frame is due.  Before
+that the mascot that only jumped cost 8 %; it costs under 1 % now, and
+six frames between cost what the jumping mascot did.  The frames are
+reckoned once, in under a seventh of a second for the largest number,
+and kept.  Had the model to write the frames between itself, a mascot
+with six between took it 90 seconds and 12800 tokens instead of 33
+seconds and 4100 (one call each).  A mascot from before they were drawn
+in parts jumps as it did.
 
 Icons move while the mouse or the keyboard is on them.  "Icons" in the
 settings lets them move all the time (the sun of Horizon's own icon then

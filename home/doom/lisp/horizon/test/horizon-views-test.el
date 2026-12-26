@@ -128,7 +128,7 @@ off the map and puts them back, and the map follows the mouse on it."
            (checked (horizon-ui-check (copy-tree node))))
       ;; The sun that comes along is a drawing that passes its own check.
       (should-not (cdr checked))
-      (should (= (* 4 (horizon-mascot-smooth))
+      (should (= (* 4 (1+ (horizon-mascot-between)))
                  (length (horizon-ui-prop (car (horizon-ui-children (car checked))) :frames)))))
     (dolist (mood horizon-mascot-moods)
       (dolist (frame (horizon-mascot--sun mood)) (should-not (horizon-ui--drawing-problem frame))))
@@ -1348,33 +1348,97 @@ texts; for the next lesson it shows what would be sent now."
         ;; On the home view: the learner's number decides, and a round takes as long as before.
         (horizon-set-pref :mascot t)
         (horizon-set-pref :mascot-own mascot)
-        (horizon-set-pref :mascot-smooth 3)
+        (horizon-set-pref :mascot-smooth 2)
         (cl-letf (((symbol-function 'horizon-mascot-mood) (lambda (&rest _) 'glad)))
           (let ((picture (car (horizon-ui-children (horizon-mascot-node 0)))))
             (should (= 9 (length (horizon-ui-prop picture :frames))))
             (should (< (abs (- (/ 0.7 3) (horizon-ui-prop picture :every))) 0.001))
+            ;; Under the mouse it goes on as it moves, bobbing, at the same pace.
+            (should (= 9 (length (horizon-ui-prop picture :hover))))
+            (should (= (horizon-ui-prop picture :every) (horizon-ui-prop picture :hover-every)))
+            (should-not (cl-some #'horizon-ui--drawing-problem (horizon-ui-prop picture :hover)))
             (should (cl-some (lambda (entry) (and (consp entry) (string-prefix-p "Move more smoothly" (car entry))
                                                   (equal '(emit mascot-smoother 2) (cdr entry))))
                              (horizon-ui-prop picture :menu))))
           ;; Fewer and more, within what is told apart.
-          (should (= 1 (horizon-mascot-smoother -2)))
-          (should (= 1 (horizon-mascot-smoother -2)))
+          (should (= 0 (horizon-mascot-smoother -2)))
+          (should (= 0 (horizon-mascot-smoother -2)))
           (should (eq drawn (horizon-ui-prop (car (horizon-ui-children (horizon-mascot-node 0))) :frames)))
-          (should (= horizon-mascot-smooth-most (horizon-mascot-smoother 40))))
+          (should (= horizon-mascot-smooth-most (horizon-mascot-smoother 40)))
+          ;; By name, as the variable and the settings say it.
+          (dolist (name '(static min compromise default average max))
+            (horizon-set-pref :mascot-smooth name)
+            (should (= (cdr (assq name horizon-mascot-smooth-levels)) (horizon-mascot-between))))
+          (should (= 0 (cdr (assq 'static horizon-mascot-smooth-levels))))
+          (should (< 0 (cdr (assq 'compromise horizon-mascot-smooth-levels))
+                     (cdr (assq 'max horizon-mascot-smooth-levels))))
+          (horizon-set-pref :mascot-smooth nil)
+          (let ((horizon-mascot-smooth 3)) (should (= 3 (horizon-mascot-between))))
+          (let ((horizon-mascot-smooth 'static)) (should (= 0 (horizon-mascot-between))))
+          (horizon-set-pref :mascot-smooth 2))
         ;; Said in words: the model answers with the number alone, the mascot stays.
         (let ((horizon-author-function
                (lambda (prompt system callback)
-                 (should (string-search "steps from one frame to the next now" prompt))
+                 (should (string-search "Between two of its frames 2 are reckoned now" prompt))
                  (should (string-search "\"smooth\"" system))
                  (funcall callback "{\"smooth\": 9}" nil))))
           (horizon-mascot-customize "a little smoother" (horizon-pref :mascot-own))
-          (should (= 9 (horizon-mascot-smooth)))
+          (should (= 9 (horizon-mascot-between)))
           (should (equal "Pip" (plist-get (horizon-pref :mascot-own) :name)))))
       ;; The sun turns its rays in as many steps.
       (horizon-set-pref :mascot-own nil)
       (should (= 20 (length (horizon-mascot--sun 'glad nil 5))))
       (should (= 6 (length (horizon-mascot--sun 'asleep nil 3))))
       (dolist (frame (horizon-mascot--sun 'asleep nil 3)) (should-not (horizon-ui--drawing-problem frame))))))
+
+(ert-deftest horizon/a-tip-is-always-there-and-may-wait-for-its-condition ()
+  "With nothing new to show, one of Horizon's own comes again; the agent's
+tip with a condition waits until it holds; every tip has an icon."
+  (require 'horizon-usage)
+  (horizon-views-test--with
+    (horizon-views-test--with-tips
+      (let ((horizon-home-function #'horizon) (horizon-views-test--flag nil))
+        (cl-letf (((symbol-function 'strata-record-file) (lambda (&rest _) nil))
+                  ((symbol-function 'run-at-time) (lambda (&rest _) nil)))
+          (horizon)
+          ;; Every one of Horizon's own that fits was shown a moment ago.
+          (let ((names (mapcar #'cadr (horizon-tips-own-candidates 'home))))
+            (should names)
+            (cl-letf (((symbol-function 'horizon-tips-own--last)
+                       (lambda () (cl-loop for name in (mapcar #'car horizon-tips-own) for n from 0
+                                           collect (cons name (- (float-time) n))))))
+              (should-not (horizon-tips-own-next 'home))
+              ;; The place is not empty for that: the one longest not shown comes again.
+              (should (horizon-tips-own-next 'home nil t))
+              (horizon-tips-look)
+              (should (plist-get horizon-tips--current :own))
+              (horizon-tips--leave)
+              ;; A tip of the agent's that waits for its condition does not come before it holds.
+              (should (string-match-p "Queued as"
+                                      (horizon-tips-tool-add "The flag is up: look at the map of concepts." 20 "the flag"
+                                                             nil nil nil nil nil nil "(bound-and-true-p horizon-views-test--flag)")))
+              (should (string-match-p "only when (bound-and-true-p horizon-views-test--flag), which does not hold now"
+                                      (horizon-tips-tool-queue)))
+              (horizon-tips-look)
+              (should (plist-get horizon-tips--current :own))
+              (horizon-tips--leave)
+              (setq horizon-views-test--flag t)
+              (should (string-match-p "which holds now" (horizon-tips-tool-queue)))
+              (horizon-tips-look)
+              (should (equal "The flag is up: look at the map of concepts." (plist-get horizon-tips--current :text)))
+              ;; Given no icon, it has one all the same.
+              (should (plist-get (plist-get horizon-tips--current :icon) :name))
+              (should-not problems))))
+        ;; A condition that does not read is refused.
+        (should (string-match-p "one Lisp form that reads"
+                                (horizon-tips-tool-add "Something else entirely about shelves." 20 "x"
+                                                       nil nil nil nil nil nil "(broken")))
+        ;; A turn of the agent that never came back does not keep the next away for good.
+        (setq horizon-tips--busy (- (float-time) 700))
+        (horizon-tips--may-think-p)
+        (should-not horizon-tips--busy)))))
+
+(defvar horizon-views-test--flag nil "Set by a test of the tips: a condition reads it.")
 
 (defconst horizon-views-test--directory
   (file-name-directory (or load-file-name buffer-file-name default-directory))
@@ -1498,7 +1562,11 @@ next of its remarks, and its menu has what it can do."
                (words () (horizon-ui-prop (cadr (horizon-ui-children (horizon-mascot-node 2))) :text)))
        ;; As it is: it says what is due, looks up under the mouse, can be clicked.
        (should (string-match-p "2 things are due" (words)))
-       (should (equal (horizon-mascot--sun 'waiting 'hover) (horizon-ui-prop (picture) :hover)))
+       ;; Under the mouse it shows a picture as often as it does anyway.
+       (let ((turns (max 1 (round (/ 0.2 (horizon-ui-prop (picture) :every))))))
+         (should (equal (horizon-mascot--sun 'waiting 'hover turns) (horizon-ui-prop (picture) :hover)))
+         (should (= (* 6 turns) (length (horizon-ui-prop (picture) :hover))))
+         (should (< (abs (- (/ 0.2 turns) (horizon-ui-prop (picture) :hover-every))) 0.001)))
        (should (equal '(emit mascot-poke) (horizon-ui-prop (picture) :action)))
        (let ((menu (horizon-ui-prop (picture) :menu)))
          (should (equal '(emit review) (cdr (assoc "Review what is due (2)" menu))))
@@ -1518,7 +1586,7 @@ next of its remarks, and its menu has what it can do."
        (should (string-match-p "Next would be" (words)))
        ;; Then it is as it was, and goes on saying what it said last.
        (setq horizon-mascot--poked (- (float-time) 5))
-       (should (equal (horizon-mascot--sun 'waiting nil (horizon-mascot-smooth)) (horizon-ui-prop (picture) :frames)))
+       (should (equal (horizon-mascot--sun 'waiting nil (1+ (horizon-mascot-between))) (horizon-ui-prop (picture) :frames)))
        (should (string-match-p "Next would be" (words)))
        ;; From the home view, by its place there.
        (let ((horizon-ui-frontend 'graphical))

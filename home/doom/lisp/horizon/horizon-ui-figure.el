@@ -953,69 +953,84 @@ that nothing looks as if it stood still."
 
 (defvar horizon-ui--tick 0 "How often the timer of the drawings ran.")
 
-(defvar horizon-ui--pace 5
-  "How long the timer of the drawings rests between two runs, in fiftieths
-of a second: 5, ten runs a second, while nothing in sight moves faster,
-down to 2 while something does.")
+(defvar horizon-ui--words-due 0.0
+  "When the lines that say themselves anew are asked next, as a float time.")
 
 (defun horizon-ui-animate ()
   "Let what has frames move from now on, while it is in sight.
 A line with the property `horizon-ui-frames', a list of images, shows one
 after the other, each for `horizon-ui-every' seconds (0.6 without).  A line
 with the property `horizon-ui-moving', a function, shows what that returns,
-asked five times a second.  The timer runs ten times a second, and up to
-twenty-five times while a drawing in sight wants its frames faster."
+asked five times a second.  The timer wakes when the next frame in sight
+is due and not before, at most twenty-five times a second: every waking
+costs, whatever it then draws."
   (unless (or horizon-ui--animation noninteractive)
-    (let ((rest (* 0.02 horizon-ui--pace)))
-      (setq horizon-ui--animation (run-with-timer rest rest #'horizon-ui--animate)))))
+    (setq horizon-ui--animation (run-with-timer 0.1 nil #'horizon-ui--animate))))
 
 (defun horizon-ui--animate ()
   "Show the next frame of every moving drawing in sight; rest when there is none."
+  (setq horizon-ui--animation nil)
   (cl-incf horizon-ui--tick)
-  (let (found (fastest 5))
+  ;; Where a window ends is taken as the last redisplay left it, which costs
+  ;; nothing.  Right after a view was drawn that is the end of the view
+  ;; before, and what moves would be taken for out of sight and the timer
+  ;; rest: so before it rests, the ends are reckoned anew, once.
+  (when-let* ((wait (or (horizon-ui--move nil) (horizon-ui--move t)))
+              ((not noninteractive)))
+    (setq horizon-ui--animation
+          (run-with-timer (max 0.04 (min 1.0 wait)) nil #'horizon-ui--animate))))
+
+(defun horizon-ui--move (sure)
+  "Show the next frame of what moves in sight, where its time has come.
+The seconds until the next frame in sight is due, or nil when nothing in
+sight moves.  SURE: where the windows end is reckoned anew instead of
+taken from the last redisplay."
+  (let* ((now (float-time)) wait
+         (words (<= horizon-ui--words-due (+ now 0.01))))
     (dolist (window (window-list-1 nil 'never 'visible))
       (with-current-buffer (window-buffer window)
         (when (derived-mode-p 'horizon-ui-view-mode)
-          ;; Where the window ends as it is now: right after a view was drawn
-          ;; the end known from the last redisplay is that of the view before,
-          ;; and what moves would be taken for out of sight, and the timer rest.
-          (let ((at (window-start window)) (end (or (window-end window t) (point-max)))
+          (let ((at (window-start window)) (end (or (window-end window sure) (point-max)))
                 (inhibit-read-only t) (modified (buffer-modified-p)))
             (while (and at (< at end)
                         (setq at (text-property-not-all at end 'horizon-ui-frames nil)))
               (let* ((frames (get-text-property at 'horizon-ui-frames))
                      (stop (or (next-single-property-change at 'horizon-ui-frames nil end) end))
-                     (n (mod (1+ (or (get-text-property at 'horizon-ui-frame) 0)) (length frames)))
-                     ;; A frame stays its time, in fiftieths of a second, which
-                     ;; is so many runs of the timer at its pace of now.
-                     (stays (max 1 (round (* 50 (or (get-text-property at 'horizon-ui-every) 0.6)))))
-                     (ticks (max 1 (round (/ (float stays) horizon-ui--pace)))))
-                (setq found t fastest (min fastest stays))
-                (when (zerop (mod horizon-ui--tick ticks))
-                  (with-silent-modifications
-                    (put-text-property at stop 'horizon-ui-frame n)
-                    (put-text-property at stop 'display (nth n frames))))
+                     (every (max 0.04 (or (get-text-property at 'horizon-ui-every) 0.6)))
+                     (due (get-text-property at 'horizon-ui-due)))
+                (cond
+                 ;; Seen for the first time: the frame it shows stays its time.
+                 ((null due) (setq due (+ now every))
+                  (with-silent-modifications (put-text-property at stop 'horizon-ui-due due)))
+                 ((<= due (+ now 0.01))
+                  (let ((n (mod (1+ (or (get-text-property at 'horizon-ui-frame) 0)) (length frames))))
+                    ;; From when it was due, so that it keeps its time on the
+                    ;; whole; from now when it was long out of sight.
+                    (setq due (if (> (+ due every) now) (+ due every) (+ now every)))
+                    (with-silent-modifications
+                      (put-text-property at stop 'horizon-ui-frame n)
+                      (put-text-property at stop 'horizon-ui-due due)
+                      (put-text-property at stop 'display (nth n frames))))))
+                (setq wait (min (or wait 1000) (- due now)))
                 (setq at stop)))
             ;; What says itself anew: the words of the moment in place of the line.
             (setq at (window-start window))
             (while (and at (< at end)
                         (setq at (text-property-not-all at end 'horizon-ui-moving nil)))
               (let ((stop (or (next-single-property-change at 'horizon-ui-moving nil end) end)))
-                (setq found t)
-                (when (zerop (mod horizon-ui--tick (max 1 (round (/ 10.0 horizon-ui--pace)))))
-                  (when-let* ((words (ignore-errors (funcall (get-text-property at 'horizon-ui-moving)))))
-                    (with-silent-modifications (put-text-property at stop 'display words))))
+                (setq wait (min (or wait 1000) 0.2))
+                (when words
+                  (when-let* ((said (ignore-errors (funcall (get-text-property at 'horizon-ui-moving))))
+                              ;; The same words again change nothing, and
+                              ;; nothing is drawn anew for them.
+                              ((not (equal-including-properties said (get-text-property at 'display)))))
+                    (with-silent-modifications (put-text-property at stop 'display said))))
                 (setq at stop)))
             ;; Not `set-buffer-modified-p': that has the mode line drawn
-            ;; anew at every run, which costs more than the frames do.
+            ;; anew at every run.
             (restore-buffer-modified-p modified)))))
-    (let ((pace (max 2 fastest)))
-      (when (or (not found) (/= pace horizon-ui--pace))
-        (when horizon-ui--animation (cancel-timer horizon-ui--animation))
-        (setq horizon-ui--animation nil horizon-ui--pace (if found pace 5))
-        ;; Something moves faster, or nothing that fast any more: the timer
-        ;; goes on at the pace of the fastest in sight.
-        (when found (horizon-ui-animate))))))
+    (when words (setq horizon-ui--words-due (+ now 0.2)))
+    wait))
 
 (defun horizon-ui--drawing-problem (frame)
   "What is wrong with FRAME, the inside of an SVG picture, or nil."
@@ -1045,6 +1060,7 @@ something a click does (`action')."
           (height integer "How many units, and pixels, high." :default 120)
           (every number "Seconds a frame stays; 0 for the first frame only." :default 0.6)
           (hover (list string) "Frames shown instead while the mouse or the keyboard is on it.")
+          (hover-every number "Seconds a frame of `hover' stays; without it as `every', a fifth of a second at most.")
           (action action "What a click on it does, if anything.")
           (info string "Words for the echo area: more about what it shows.")
           (does string "What a click does, in two or three words." :default "do it")
@@ -1074,7 +1090,8 @@ something a click does (`action')."
                  (frames (if lit over
                            (cl-remove-if #'horizon-ui--drawing-problem (horizon-ui-prop node :frames))))
                  ;; Under the mouse it is lively.
-                 (every (if lit (min 0.2 (max 0.05 (horizon-ui-prop node :every 0.6)))
+                 (every (if lit (or (horizon-ui-prop node :hover-every)
+                                    (min 0.2 (max 0.05 (horizon-ui-prop node :every 0.6))))
                           (horizon-ui-prop node :every 0.6))))
             (if (not (and frames (horizon-ui--graphical-p context)))
                 (list (propertize (format "[%s]" (horizon-ui-prop node :text "a picture")) 'face 'horizon-ui-dim))

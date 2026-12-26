@@ -35,23 +35,44 @@
 
 (defconst horizon-mascot-moods '(glad waiting asleep) "The moods a mascot has.")
 
-(defconst horizon-mascot-smooth-most 12
-  "The most steps from one frame of a mascot to the next.
-More than these cannot be told from fewer by eye, and cost more.")
+(defconst horizon-mascot-smooth-levels
+  '((static . 0) (min . 0) (compromise . 6) (default . 6) (average . 8) (max . 16))
+  "How many frames are reckoned between two drawn ones, by name.
+A drawn frame stays 0.7 seconds, so N between make (N + 1) / 0.7 pictures
+a second.  `static' and `min': none, the mascot jumps from frame to frame
+as it was drawn.  `compromise', and `default', which is another name for
+it: 10 pictures a second, where a movement begins to read as one.
+`average': the middle of none and `max', 13 pictures a second, the last
+before a picture more costs twice what the ones before did.  `max': 24
+pictures a second, as often as the timer of the drawings wakes at all.
+The numbers were measured, see the manual.")
 
-(defcustom horizon-mascot-smooth 6
-  "How many steps lead from one frame of the mascot to the next.
-With 1 it jumps from frame to frame, as it was drawn.  With more, Horizon
-reckons what lies between: a part that is turned, moved or scaled goes
-there evenly, one that comes or goes fades halfway.  The model draws no
-frame more for it.  The learner's own number, set on the mascot or in the
-settings, comes before this one."
-  :type 'integer :group 'horizon)
+(defconst horizon-mascot-smooth-most (cdr (assq 'max horizon-mascot-smooth-levels))
+  "The most frames reckoned between two drawn frames of a mascot.")
 
-(defun horizon-mascot-smooth ()
-  "How many steps lead from one frame of the mascot to the next, as it is set."
-  (let ((own (horizon-pref :mascot-smooth)))
-    (max 1 (min horizon-mascot-smooth-most (if (integerp own) own horizon-mascot-smooth)))))
+(defcustom horizon-mascot-smooth 'default
+  "How many frames Horizon reckons between two drawn frames of the mascot.
+A number, 0 and up, or a name of `horizon-mascot-smooth-levels': `static'
+or `min' (0: it jumps from frame to frame, as it was drawn), `compromise',
+`default', `average' or `max'.  Between two frames a part that is turned,
+moved or scaled goes there evenly, one that comes or goes fades halfway.
+The model draws no frame more for it.  The learner's own choice, made on
+the mascot or in the settings, comes before this one."
+  :type '(choice (const static) (const min) (const compromise) (const default)
+                 (const average) (const max) (integer :tag "Frames between two"))
+  :group 'horizon)
+
+(defun horizon-mascot--smooth-number (value)
+  "VALUE, a number or the name of a level as symbol or text, as a number or nil."
+  (cond ((numberp value) (max 0 (min horizon-mascot-smooth-most (round value))))
+        ((and value (symbolp value)) (cdr (assq value horizon-mascot-smooth-levels)))
+        ((stringp value) (cdr (assq (intern-soft (downcase (string-trim value))) horizon-mascot-smooth-levels)))))
+
+(defun horizon-mascot-between ()
+  "How many frames are reckoned between two drawn frames of the mascot now."
+  (or (horizon-mascot--smooth-number (horizon-pref :mascot-smooth))
+      (horizon-mascot--smooth-number horizon-mascot-smooth)
+      (cdr (assq 'default horizon-mascot-smooth-levels))))
 
 ;;;; The sun that comes along
 
@@ -118,8 +139,10 @@ rises, in so many steps from one frame to the next."
                                  collect (concat (funcall sun 'open 'small 0 lift)
                                                  (format "<text x='108' y='40' fill='%s' font-size='18' font-weight='bold'>!</text>" gold))))
       ;; Awake it looks up and its rays turn; a click makes it jump.
-      (`(,_ . hover) (cl-loop for turn in '(0.0 0.13 0.26 0.39 0.52 0.65)
-                              collect (funcall sun 'open 'smile turn 4)))
+      ;; Six frames lead the rays once round to where they began; with
+      ;; STEPS it is so many times six, each turned so much less.
+      (`(,_ . hover) (cl-loop for n below (* 6 steps)
+                              collect (funcall sun 'open 'smile (* n (/ 0.13 steps)) 4)))
       (`(,_ . poke) (cl-loop for lift in '(4 11 16 18 16 11 4 0) for turn from 0.0 by 0.2
                              collect (funcall sun (if (>= lift 11) 'shut 'open) 'laugh turn lift)))
       ('(asleep) (cl-loop for (from to share) in (funcall shares 2)
@@ -215,11 +238,15 @@ its menu has what it can do."
            (own (horizon-pref :mascot-own))
            (mine (plist-get (plist-get own :moods) mood))
            (still (eq how 'still))
-           (steps (if still 1 (horizon-mascot-smooth)))
+           (between (if still 0 (horizon-mascot-between)))
+           (steps (1+ between))
            (frames (if mine (horizon-mascot--smooth-frames own mood steps)
                      (horizon-mascot--sun mood nil steps)))
            ;; One round takes as long as it did frame by frame.
            (every (/ (* 0.7 (length (or mine (horizon-mascot--sun mood)))) (max 1 (length frames))))
+           ;; Under the mouse the sun turns a fifth of a second a frame; with
+           ;; frames between, as often as it shows a picture anyway.
+           (turns (if (or mine (eq mood 'asleep)) 1 (max 1 (round (/ 0.2 every)))))
            (poked (< (- (float-time) horizon-mascot--poked) horizon-mascot-poke-seconds))
            (name (or (plist-get own :name) "The sun over the horizon"))
            (remarks (horizon-mascot-remarks mood due))
@@ -234,9 +261,17 @@ its menu has what it can do."
                                  (t frames))
                   ;; While it jumps it does not look up as well.
                   :hover ,(cond ((or still poked) nil)
+                                ;; It goes on as it moves and bobs with it:
+                                ;; up and down once from frame to frame.
+                                ((and mine (> (length frames) (length mine)))
+                                 (cl-loop for frame in frames for n from 0
+                                          for lift = (* 4 (abs (sin (/ (* float-pi n) steps))))
+                                          collect (format "<g transform='translate(0 %.1f)'>%s</g>" (- lift) frame)))
                                 (mine (append (horizon-mascot--lifted (car mine) '(2 4))
                                               (horizon-mascot--lifted (or (cadr mine) (car mine)) '(4 2))))
-                                (t (horizon-mascot--sun mood 'hover)))
+                                (t (horizon-mascot--sun mood 'hover turns)))
+                  :hover-every ,(cond ((and mine (> (length frames) (length mine))) every)
+                                      (t (/ 0.2 turns)))
                   :text ,name
                   :width ,(or (plist-get own :width) 140) :height ,(or (plist-get own :height) 110)
                   :every ,(if poked 0.1 every)
@@ -255,10 +290,12 @@ its menu has what it can do."
                          ,(if still '("Move again" . (emit mascot-how t))
                             '("Stand still" . (emit mascot-how still)))
                          ,@(unless still
-                             `(,@(when (< steps horizon-mascot-smooth-most)
-                                   `((,(format "Move more smoothly (%d steps now)" steps) . (emit mascot-smoother 2))))
-                               ,@(when (> steps 1)
-                                   `((,(format "Move in fewer steps (%d now)" steps) . (emit mascot-smoother -2))))))
+                             `(,@(when (< between horizon-mascot-smooth-most)
+                                   `((,(format "Move more smoothly (%d frames between two now)" between)
+                                      . (emit mascot-smoother 2))))
+                               ,@(when (> between 0)
+                                   `((,(format "Move less smoothly (%d frames between two now)" between)
+                                      . (emit mascot-smoother -2))))))
                          ("Have one of my own drawn…" . (emit mascot-make))
                          ,@(when own '(("Customize it, in my words…" . (emit mascot-customize))))
                          ,@(when (cdr (horizon-mascot-kept))
@@ -277,7 +314,9 @@ its menu has what it can do."
           "Draw the figure ONCE, as named parts, and let each frame only say which parts it shows and how they are moved; so the figure is the same in every frame and mood, one character, and nothing is written twice. "
           "A part is the INSIDE of an SVG picture 140 units wide and 110 high: shapes, paths and text only; no <svg> element, no script, no image, no link, nothing from outside; under 6000 characters. Flat colours that read on a dark and on a light background; no background rectangle. Cut the parts where the figure moves or changes: what never changes as one part (or a few, if something has to lie between them), and one part for each thing that moves or comes and goes (eyes open, eyes shut, a wing, a z). "
           "A frame is a list of parts, drawn in that order, the later over the earlier. An entry is the name of a part, or the name and after a space an SVG transform for it, like \"wing rotate(-14 96 58)\" or \"body translate(0 -3)\". "
-          "JSON: {\"name\": \"what it is called\", \"parts\": {\"body\": \"…\", \"eyes\": \"…\", …}, \"moods\": {\"glad\": [[\"body\", \"eyes\", \"wing\"], [\"body\", \"eyes\", \"wing rotate(-14 96 58)\"], …], \"waiting\": [ … ], \"asleep\": [ … ]}}. Only when the learner says how smoothly it should move (smoother, in more steps, rougher, jumping, as drawn), add \"smooth\": the steps from one frame to the next, 1 (it jumps) to 12; and when that is all they ask for, answer with {\"smooth\": N} alone. "
+          "JSON: {\"name\": \"what it is called\", \"parts\": {\"body\": \"…\", \"eyes\": \"…\", …}, \"moods\": {\"glad\": [[\"body\", \"eyes\", \"wing\"], [\"body\", \"eyes\", \"wing rotate(-14 96 58)\"], …], \"waiting\": [ … ], \"asleep\": [ … ]}}. Only when the learner says how smoothly it should move (smoother, in more steps, rougher, jumping, as drawn), add \"smooth\": how many frames the environment reckons between two of yours, 0 (it jumps, as drawn) to "
+          (number-to-string horizon-mascot-smooth-most)
+          ", or one of \"static\", \"min\", \"compromise\", \"default\", \"average\", \"max\"; and when that is all they ask for, answer with {\"smooth\": N} alone. "
           horizon-author--json-only)
   "What the model is told when it draws a mascot.")
 
@@ -445,15 +484,15 @@ frame it moves to the first again."
               frames))))))
 
 (defun horizon-mascot-smoother (by)
-  "Let the mascot take BY steps more from frame to frame; fewer below 0.
+  "Have BY frames more reckoned between two of the mascot's; fewer below 0.
 The number it is then."
-  (let ((steps (max 1 (min horizon-mascot-smooth-most (+ (horizon-mascot-smooth) by)))))
-    (horizon-set-pref :mascot-smooth steps)
+  (let ((between (max 0 (min horizon-mascot-smooth-most (+ (horizon-mascot-between) by)))))
+    (horizon-set-pref :mascot-smooth between)
     (horizon-save)
-    (message (if (= steps 1) "Horizon: the mascot jumps from frame to frame, as it was drawn"
-               "Horizon: the mascot takes %d steps from one frame to the next")
-             steps)
-    steps))
+    (message (if (= between 0) "Horizon: the mascot jumps from frame to frame, as it was drawn"
+               "Horizon: %d frames are reckoned between two of the mascot's")
+             between)
+    between))
 
 (defun horizon-mascot--from-json (json)
   "The mascot in JSON as a plist, or nil and what is wrong with it.
@@ -737,13 +776,14 @@ WISH is what was asked for; FROM the name of the one it was changed from.
 When the model says how smoothly it shall move, that is set; and when it
 says nothing else, the mascot stays the one it is."
   (pcase-let* ((smooth (and json (horizon-author--get json 'smooth)))
-               (smooth (and (numberp smooth) (max 1 (min horizon-mascot-smooth-most (round smooth)))))
+               (smooth (horizon-mascot--smooth-number smooth))
                (only (and smooth (null (horizon-author--get json 'moods))))
                (`(,mascot . ,wrong) (cond (only nil) (json (horizon-mascot--from-json json)) (t (cons nil why)))))
     (when smooth (horizon-set-pref :mascot-smooth smooth) (horizon-save))
     (if (null mascot)
-        (if only (progn (message "Horizon: the mascot takes %d %s from one frame to the next now"
-                                 smooth (if (= smooth 1) "step" "steps"))
+        (if only (progn (message (if (= smooth 0) "Horizon: the mascot jumps from frame to frame now, as it was drawn"
+                                   "Horizon: %d frames are reckoned between two of the mascot's now")
+                                 smooth)
                         (when (fboundp 'horizon--refresh-home) (horizon--refresh-home)))
           (message "Horizon: no mascot was drawn: %s" wrong))
       (let ((mascot (horizon-mascot--keep
@@ -785,7 +825,7 @@ of one, and see each while you choose.  What comes of it is worn."
                   (moods . ,(cl-loop for (mood frames) on (or made-of (plist-get own :moods)) by #'cddr
                                      collect (cons mood (vconcat (mapcar (lambda (frame) (if (stringp frame) frame (vconcat frame)))
                                                                          frames))))))))
-             (format "\n\nIt moves in %d steps from one frame to the next now." (horizon-mascot-smooth))
+             (format "\n\nBetween two of its frames %d are reckoned now." (horizon-mascot-between))
              "\n\nChange it like this, and leave everything else about it as it is"
              (if (plist-get own :made-of) "" " (but give it in parts, as described)")
              ": " wish)
